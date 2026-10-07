@@ -1,6 +1,7 @@
 import { typeRegistry } from './TypeRegistry.js';
-import { PLANAR_SPHERICAL, elevationEntries, opacityControl } from './common.js';
+import { PLANAR_SPHERICAL, elevationEntries, opacityControl, pick } from './common.js';
 import { createCoastlineBridge } from '../ui/bridges/ControlBridges.js';
+import { createCoastlineLayer } from '../layers/CoastlineLayer.js';
 
 /** Base-layer coastlines (overview file + HD tile pyramid). */
 typeRegistry.register({
@@ -11,5 +12,12 @@ typeRegistry.register({
     projections: PLANAR_SPHERICAL,
     controls: () => [...elevationEntries(), opacityControl(1.0)],
     bridge: createCoastlineBridge,
+    createLayer: createCoastlineLayer,
+    // The file or tile folder they are read from
+    save: (ds) => ({
+        dataSource: { ...ds.dataSource },
+        dataMetadata: pick(ds.dataMetadata, ['description', 'group']),
+    }),
+    restore: ({ id, name, type, source }) => ({ id, name, dataSpec: type, ...source }),
     outliner: { order: 0, icon: { char: '⌇', color: '#ffcc80' } },
 });

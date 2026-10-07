@@ -125,11 +125,12 @@ test('Coastlines HD tiles load from the data root', async ({ prismPage: page }) 
             if (String(url).includes('h01-missing')) fetched.push(new URL(String(url), location.href).href);
             return realFetch(url, opts);
         };
+        const tiles = APP.layers.get(APP.coastlineHDDatasetId).renderer;
         try {
-            await APP.coastlineTileRenderer._fetchTile('h01-missing/0/0');
+            await tiles._fetchTile('h01-missing/0/0');
         } finally {
             window.fetch = realFetch;
-            APP.coastlineTileRenderer._tileCache.delete('h01-missing/0/0');
+            tiles._tileCache.delete('h01-missing/0/0');
         }
         return { fetched, root: new URL('./', location.href).href };
     });

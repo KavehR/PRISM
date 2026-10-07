@@ -33,7 +33,6 @@ export class DatasetEventRouter {
      * @param {Function} opts.ensureTrackingArrowToggle
      * @param {Function} opts.ensureShockwaveToggle
      * @param {Function} opts.ensureMantleDynamicsToggle
-     * @param {Function} opts.updateCoastlines
      * @param {Function} opts.updateCornerLabels
      */
     constructor(APP, opts) {
@@ -49,7 +48,6 @@ export class DatasetEventRouter {
         this._ensureTrackingArrowToggle = opts.ensureTrackingArrowToggle;
         this._ensureShockwaveToggle = opts.ensureShockwaveToggle;
         this._ensureMantleDynamicsToggle = opts.ensureMantleDynamicsToggle;
-        this._updateCoastlines = opts.updateCoastlines;
         this._updateCornerLabels = opts.updateCornerLabels;
     }
 
@@ -175,7 +173,6 @@ export class DatasetEventRouter {
             APP.lassoTool.setVolumeHalfSize(volumeHalfSize);
         }
 
-        if (this._updateCoastlines) this._updateCoastlines();
         this._updateCornerLabels();
     }
 
@@ -617,18 +614,6 @@ export class DatasetEventRouter {
             if (visible && viewportManager._volumeTextureStale) {
                 viewportManager.recreateTexture();
             }
-        }
-
-        // Coastlines
-        if (datasetId === projectManager.coastlineDatasetId && APP.coastlineRenderer) {
-            APP.coastlineRenderer.setVisible(visible);
-            log.info('Coastlines visibility changed:', visible);
-        }
-
-        // Coastlines HD
-        if (datasetId === APP.coastlineHDDatasetId && APP.coastlineTileRenderer) {
-            APP.coastlineTileRenderer.setVisible(visible);
-            log.info('Coastlines HD visibility changed:', visible);
         }
 
         // GEBCO_2024 DEM

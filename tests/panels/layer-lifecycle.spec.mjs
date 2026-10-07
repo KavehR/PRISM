@@ -209,7 +209,8 @@ test('New Project disposes every layer', async ({ page }) => {
             const layer = APP.layers.get(id);
             return layer.root ?? layer.renderer._group;
         });
-        const before = APP.layers.size;
+        // Its own layers (the boot's coastlines are layers too)
+        const before = ids.filter((id) => APP.layers.has(id)).length;
         projectManager.newProject();
         return { before, after: APP.layers.size, attached: roots.filter((o) => o.parent !== null).length };
     }, ids);

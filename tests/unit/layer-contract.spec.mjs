@@ -12,6 +12,7 @@ import { TRACK_DATASETS, routeTracks } from '../helpers/track-fixtures.mjs';
 import { VECTOR_DATASETS } from '../helpers/vector-fixtures.mjs';
 import { LOCAL_FIELD } from '../helpers/field-fixtures.mjs';
 import { CURRENTS } from '../helpers/currents-fixtures.mjs';
+import { COASTLINE_DATASETS, routeCoastlines } from '../helpers/coastline-fixtures.mjs';
 
 const HARNESS_URL = `${APP_BASE}/tests/unit/__layer-contract-harness.html`;
 const IMPORTS = {
@@ -28,6 +29,7 @@ const { wfs, wcs, ...OGC_LAYERS } = OGC_DATASETS;
 const FIXTURES = {
     ...OGC_LAYERS,
     ...TRACK_DATASETS,
+    ...COASTLINE_DATASETS,
     'vector-features': { a: wfs.a, b: VECTOR_DATASETS['vector-features'].b },
     '2d-field': { a: wcs.a, b: LOCAL_FIELD },
     'vector-field': CURRENTS,
@@ -247,6 +249,7 @@ for (const [typeId, fx] of Object.entries(FIXTURES)) {
     test(`${typeId} layers conform`, async ({ page }) => {
         await routeOgc(page);
         await routeTracks(page);
+        await routeCoastlines(page);
         const r = await page.evaluate(
             async ({ fx, box }) => {
                 const { Dataset } = await import('../../src/project/Dataset.js');

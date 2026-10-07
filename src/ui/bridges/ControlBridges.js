@@ -318,10 +318,11 @@ export function createTrackingBridge(app, datasetId) {
 export function createCoastlineBridge(app, datasetId) {
     return {
         applyValue(controlId, value) {
-            const renderer = datasetId === app.coastlineHDDatasetId ? app.coastlineTileRenderer : app.coastlineRenderer;
+            // The dataset's layer; a spin-off page draws its one coastline renderer
+            const target = app.layers ? app.layers.get(datasetId) : app.coastlineRenderer;
             switch (controlId) {
                 case 'opacity':
-                    if (renderer) renderer.setOpacity(value);
+                    target?.setOpacity(value);
                     break;
             }
         },

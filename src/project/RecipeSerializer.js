@@ -53,6 +53,7 @@ export function resolveBundleKey(dataset) {
             }
             return 'volume';
         }
+        // Older files: their coastlines came back with GEBCO's step
         case DataSpec.COASTLINES:
             return 'coastlinesGebco';
 
@@ -60,7 +61,7 @@ export function resolveBundleKey(dataset) {
             const dp = src.path || src.metadataPath || '';
             const tf = dataset.tileMetadata?.folder || '';
             if (/VGG/i.test(dp) || /VGG/i.test(tf)) return 'vggDem';
-            return 'coastlinesGebco';
+            return 'gebco';
         }
         case DataSpec.TRACKING_DATA:
             return 'tracking';

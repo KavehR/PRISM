@@ -2,7 +2,7 @@
  * CoastlineTileRenderer.js — Tiled HD coastline renderer.
  *
  * Loads coastline tiles on demand based on the current viewport.
- * Tile scheme: data/CoastlinesHD/tiles/{z}/{x}/{y}.json
+ * Tile scheme: <tileDir>/{z}/{x}/{y}.bin (or .json), tileDir under the data root
  * Each tile is a JSON array of linestrings: [[[lon,lat], ...], ...]
  *
  * Uses merged THREE.LineSegments (single draw call) for both planar and
@@ -18,7 +18,7 @@ import { dataUrl } from '../../utils/appUrls.js';
 
 const log = createLogger('CoastlineTileRenderer');
 
-const TILE_DIR = 'data/CoastlinesHD/tiles'; // under the data root
+const TILE_DIR = 'data/CoastlinesHD/tiles'; // default tile folder, under the data root
 
 /**
  * Determine the best tile zoom for a given viewport longitude range.
@@ -41,8 +41,13 @@ const SPHERE_RADIUS = GLOBE_R.coast; // matches CoastlineRenderer
 const _xyz = [0, 0, 0]; // lonLatToSphere scratch
 
 export class CoastlineTileRenderer {
-    constructor(scene) {
+    /**
+     * @param {THREE.Object3D} scene - Holds the line groups
+     * @param {{tileDir?: string}} [options] - tileDir: tile folder under the data root
+     */
+    constructor(scene, { tileDir = TILE_DIR } = {}) {
         this.scene = scene;
+        this.tileDir = tileDir;
 
         // Planar group
         this.groupPlanar = new THREE.Group();
@@ -234,12 +239,12 @@ export class CoastlineTileRenderer {
         try {
             // Try binary tile first (faster: no JSON.parse overhead)
             let lines;
-            const binResp = await fetch(dataUrl(`${TILE_DIR}/${key}.bin`));
+            const binResp = await fetch(dataUrl(`${this.tileDir}/${key}.bin`));
             if (binResp.ok) {
                 lines = this._parseBinaryTile(await binResp.arrayBuffer());
             } else {
                 // Fall back to JSON tile
-                const jsonResp = await fetch(dataUrl(`${TILE_DIR}/${key}.json`));
+                const jsonResp = await fetch(dataUrl(`${this.tileDir}/${key}.json`));
                 if (jsonResp.ok) {
                     lines = await jsonResp.json();
                 }
@@ -251,6 +256,7 @@ export class CoastlineTileRenderer {
             if (!lines) {
                 lines = await this._fetchParentFallback(key);
             }
+            if (this._disposed) return;
 
             this._tileCache.set(key, { lines: lines || [], fetching: false });
             this._loadedTileKeys.add(key);
@@ -290,11 +296,11 @@ export class CoastlineTileRenderer {
         if (cached && cached.lines) {
             parentLines = cached.lines;
         } else {
-            const binResp = await fetch(dataUrl(`${TILE_DIR}/${parentKey}.bin`));
+            const binResp = await fetch(dataUrl(`${this.tileDir}/${parentKey}.bin`));
             if (binResp.ok) {
                 parentLines = this._parseBinaryTile(await binResp.arrayBuffer());
             } else {
-                const jsonResp = await fetch(dataUrl(`${TILE_DIR}/${parentKey}.json`));
+                const jsonResp = await fetch(dataUrl(`${this.tileDir}/${parentKey}.json`));
                 if (jsonResp.ok) parentLines = await jsonResp.json();
             }
         }
@@ -629,6 +635,9 @@ export class CoastlineTileRenderer {
     // ====================================================================
 
     dispose() {
+        // Tiles still on their way are dropped when they arrive
+        this._disposed = true;
+        clearTimeout(this._tileRebuildTimer);
         this._clearRendered();
         if (this._planarMaterial) {
             this._planarMaterial.dispose();

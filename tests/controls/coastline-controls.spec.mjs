@@ -34,6 +34,8 @@ test.describe('Coastline Controls', () => {
 
     test('Coastlines HD opacity slider drives the tile renderer only', async ({ prismPage: page }) => {
         const r = await page.evaluate(async () => {
+            const hd = APP.layers.get(APP.coastlineHDDatasetId).renderer;
+            const base = APP.layers.get(projectManager.coastlineDatasetId).renderer;
             projectManager.setActiveDataset(APP.coastlineHDDatasetId);
             await new Promise((res) => setTimeout(res, 300));
             const rows = APP.controlPanel.datasetContentElement.querySelectorAll('.prism-control-row');
@@ -41,10 +43,10 @@ test.describe('Coastline Controls', () => {
                 (el) => el.querySelector('.prism-control-label')?.textContent.trim() === 'Opacity'
             );
             const slider = row.querySelector('input.prism-slider');
-            const baseBefore = APP.coastlineRenderer.opacity;
+            const baseBefore = base.opacity;
             slider.value = '0.3';
             slider.dispatchEvent(new Event('input', { bubbles: true }));
-            return { hd: APP.coastlineTileRenderer.opacity, base: APP.coastlineRenderer.opacity, baseBefore };
+            return { hd: hd.opacity, base: base.opacity, baseBefore };
         });
         expect(r.hd).toBeCloseTo(0.3, 5);
         expect(r.base).toBe(r.baseBefore);

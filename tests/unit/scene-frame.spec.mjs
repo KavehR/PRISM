@@ -133,7 +133,8 @@ test('spherical layers sit on their globe radii', async ({ prismPage: page }) =>
             const p = geom.attributes.position.array;
             return Math.hypot(p[0], p[1], p[2]);
         };
-        const coastLine = APP.coastlineRenderer.groupSpherical?.children.find((c) => c.geometry?.attributes?.position);
+        const coast = APP.layers.get(projectManager.coastlineDatasetId).renderer;
+        const coastLine = coast.groupSpherical?.children.find((c) => c.geometry?.attributes?.position);
         const s102 = projectManager.getAllDatasets().find((d) => d.dataMetadata?.group === 'IHO S-102');
         return {
             projection: APP.currentProjection,
@@ -153,8 +154,8 @@ test('prism-app facades and layers read the frame module', async ({ prismPage: p
         return {
             wypm: APP.WORLD_Y_PER_METER === f.WORLD_Y_PER_METER,
             m2y: APP.metersToWorldY === f.metersToWorldY,
-            coast: APP.coastlineRenderer.planarYOffset === f.metersToWorldY(1),
-            coastHD: APP.coastlineTileRenderer.planarYOffset === f.metersToWorldY(2),
+            coast: APP.layers.get(projectManager.coastlineDatasetId).renderer.planarYOffset === f.metersToWorldY(1),
+            coastHD: APP.layers.get(APP.coastlineHDDatasetId).renderer.planarYOffset === f.metersToWorldY(2),
             tracking: APP.layers.get(projectManager.trackingDatasetId).renderer.yOffset === f.metersToWorldY(3),
             demR: APP.demRendererGEBCO.sphereRadius,
             grid: APP.WORLD_SIZE,

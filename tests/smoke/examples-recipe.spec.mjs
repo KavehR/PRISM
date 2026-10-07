@@ -115,6 +115,7 @@ test('Examples: bundleLoaders surface + vggDem idempotent', async ({ page }) => 
     const surface = await page.evaluate(() => Object.keys(APP.bundleLoaders).sort());
     expect(surface).toEqual([
         'coastlinesGebco',
+        'gebco',
         'geoTectonic',
         'iho',
         'ihoS111',

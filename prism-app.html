@@ -311,7 +311,7 @@
             "./src/rendering/renderers/DEMTileRenderer.js":"./src/rendering/renderers/DEMTileRenderer.js?v=74",
             "./src/rendering/TileAtlas.js":                 "./src/rendering/TileAtlas.js?v=1",
             "./src/workers/WorkerPool.js":                  "./src/workers/WorkerPool.js?v=1",
-            "./src/ui/bridges/ControlBridges.js":           "./src/ui/bridges/ControlBridges.js?v=35",
+            "./src/ui/bridges/ControlBridges.js":           "./src/ui/bridges/ControlBridges.js?v=36",
             "./src/data/loaders/TrackingDataLoader.js":     "./src/data/loaders/TrackingDataLoader.js?v=6",
             "./src/data/import/csvColumnDetect.js":         "./src/data/import/csvColumnDetect.js?v=2",
             "./src/ui/components/ColumnBindingDialog.js":    "./src/ui/components/ColumnBindingDialog.js?v=1",
@@ -333,7 +333,7 @@
             "./src/ui/components/ContextMenu.js":           "./src/ui/components/ContextMenu.js?v=1",
             "./src/app/GradientManager.js":                 "./src/app/GradientManager.js?v=9",
             "./src/app/NavigationHelpers.js":               "./src/app/NavigationHelpers.js?v=10",
-            "./src/app/DatasetEventRouter.js":              "./src/app/DatasetEventRouter.js?v=14",
+            "./src/app/DatasetEventRouter.js":              "./src/app/DatasetEventRouter.js?v=15",
             "./src/app/AutoLoaders.js":                     "./src/app/AutoLoaders.js?v=7",
             "./src/simulation/MantleDynamics.js":           "./src/simulation/MantleDynamics.js?v=21",
             "./src/app/CornerLabels.js":                    "./src/app/CornerLabels.js?v=4",
@@ -405,17 +405,17 @@
             "./src/rendering/renderers/S111ParticleLayer3D.js": "./src/rendering/renderers/S111ParticleLayer3D.js?v=10",
             "./src/rendering/renderers/S111SmokeLayer.js": "./src/rendering/renderers/S111SmokeLayer.js?v=5",
             "./src/rendering/renderers/CoastlineRenderer.js":       "./src/rendering/renderers/CoastlineRenderer.js?v=4",
-            "./src/rendering/renderers/CoastlineTileRenderer.js":   "./src/rendering/renderers/CoastlineTileRenderer.js?v=10",
+            "./src/rendering/renderers/CoastlineTileRenderer.js":   "./src/rendering/renderers/CoastlineTileRenderer.js?v=11",
             "./src/ui/components/MenuBar.js":                  "./src/ui/components/MenuBar.js?v=5",
             "./src/ui/examples/RecipeRunner.js":               "./src/ui/examples/RecipeRunner.js?v=6",
-            "./src/project/RecipeSerializer.js":            "./src/project/RecipeSerializer.js?v=8",
+            "./src/project/RecipeSerializer.js":            "./src/project/RecipeSerializer.js?v=9",
             "./src/types/TypeRegistry.js":                  "./src/types/TypeRegistry.js?v=3",
             "./src/types/coreTypes.js":                     "./src/types/coreTypes.js?v=6",
             "./src/types/common.js":                        "./src/types/common.js?v=5",
             "./src/types/volume.js":                        "./src/types/volume.js?v=6",
             "./src/types/dem.js":                           "./src/types/dem.js?v=6",
             "./src/types/tracks.js":                        "./src/types/tracks.js?v=8",
-            "./src/types/coastlines.js":                    "./src/types/coastlines.js?v=5",
+            "./src/types/coastlines.js":                    "./src/types/coastlines.js?v=6",
             "./src/types/vector-field.js":                  "./src/types/vector-field.js?v=8",
             "./src/types/vector-features.js":               "./src/types/vector-features.js?v=9",
             "./src/types/2d-field.js":                      "./src/types/2d-field.js?v=7",
@@ -425,6 +425,7 @@
             "./src/layers/LayerContract.js":                "./src/layers/LayerContract.js?v=1",
             "./src/layers/VectorFieldLayer.js":             "./src/layers/VectorFieldLayer.js?v=2",
             "./src/data/loaders/RemoteCurrentsLoader.js":   "./src/data/loaders/RemoteCurrentsLoader.js?v=1",
+            "./src/layers/CoastlineLayer.js":               "./src/layers/CoastlineLayer.js?v=1",
             "./src/layers/common.js":                       "./src/layers/common.js?v=2",
             "./src/layers/WmsLayer.js":                     "./src/layers/WmsLayer.js?v=1",
             "./src/layers/SosLayer.js":                     "./src/layers/SosLayer.js?v=1",
@@ -516,8 +517,6 @@
 
         // PRISM Rendering
         import { VolumeRenderer } from './src/rendering/renderers/VolumeRenderer.js';
-        import { CoastlineRenderer } from './src/rendering/renderers/CoastlineRenderer.js';
-        import { CoastlineTileRenderer } from './src/rendering/renderers/CoastlineTileRenderer.js';
         import { LassoTool } from './src/ui/tools/LassoTool.js';
 
         // Yelkouan Tracking Features
@@ -526,6 +525,7 @@
         import {
             vectorFieldGrids, vectorFieldLayerOf, DEFAULT_DISPLAY as DEFAULT_VECTOR_DISPLAY,
         } from './src/layers/VectorFieldLayer.js';
+        import { coastlineLayers } from './src/layers/CoastlineLayer.js';
         import { LayerList } from './src/layers/LayerList.js';
         import { trackRendererOf } from './src/layers/TrackLayer.js';
         import { vectorFeatureLayers, vectorFeaturesLayerOf } from './src/layers/VectorFeaturesLayer.js';
@@ -694,7 +694,6 @@
 
             // ── [REF] Renderers (set once during init) ──
             volumeRenderer: null,
-            coastlineRenderer: null,
             demRendererGEBCO: null,
             demRendererVGG: null,
             lassoTool: null,
@@ -1014,8 +1013,8 @@
                 initVolumeRenderer();
                 await sleep(100);
 
-                splash.setProgress(70, 'Initializing coastline renderer...');
-                await initCoastlineRenderer();
+                splash.setProgress(70, 'Loading coastlines...');
+                await _addBundledCoastlines({ overviewVisible: false });
                 await sleep(100);
 
                 splash.setProgress(80, 'Setting up lasso tool...');
@@ -1275,17 +1274,13 @@
                         }
                     },
                     coastlinesGebco: async () => {
-                        if (!projectManager.coastlineDatasetId && APP.coastlineRenderer) {
-                            const coastDs = new Dataset({
-                                name: 'Coastlines',
-                                dataSpec: DataSpec.COASTLINES,
-                                dataSource: { type: 'file', path: 'data/coastlines.json', format: 'json' },
-                                dataMetadata: { description: 'World coastlines overlay' },
-                                visualization: { visible: true, projection: 'planar', renderMode: 'lines', opacity: 0.8 },
-                            });
-                            projectManager.coastlineDatasetId = coastDs.id;
-                            projectManager.addDataset(coastDs);
+                        await _addBundledCoastlines({ overviewVisible: true });
+                        if (!projectManager.gebcoDatasetId) {
+                            createYelkouanDatasets({ gebco: true, vgg: false });
                         }
+                    },
+                    // GEBCO alone: project files save their coastlines by type
+                    gebco: async () => {
                         if (!projectManager.gebcoDatasetId) {
                             createYelkouanDatasets({ gebco: true, vgg: false });
                         }
@@ -2620,7 +2615,6 @@
         let _ihoSyncTimer = null;
         viewportManager.onViewportChanged = () => {
             updateCornerLabels();
-            updateCoastlines(); // also syncs GeoTectonic via LayerSync
             updateDEMTrackingPosition();
             // One view per change, the same for every layer (getSubRectDims rule).
             if (APP.layers?.size > 0) APP.layers.setViewport(viewportManager.getSubRectDims());
@@ -3758,101 +3752,52 @@
         }
 
         // ====================================================================
-        // COASTLINE RENDERER
+        // COASTLINES
         // ====================================================================
-        async function initCoastlineRenderer() {
-            APP.coastlineRenderer = new CoastlineRenderer(APP.scene, {
-                color: 0xffffff,
-                opacity: 0.8,
-                projection: 'planar'
-            });
-
-            // Load real coastline data
-            let coastlinesLoaded = false;
-            try {
-                const loaded = await APP.coastlineRenderer.loadData('data/coastlines.json');
-                if (loaded) {
-                    log.info('Coastlines loaded successfully');
-                    coastlinesLoaded = true;
-                } else {
-                    log.warn('Failed to load coastlines, using empty data');
-                }
-            } catch (error) {
-                log.warn('Could not load coastlines:', error.message);
-            }
-
-            APP.coastlineRenderer.init(APP.camera);
-            { const _sub = viewportManager.getSubRectDims();
-              APP.coastlineRenderer.setMeshScale(_sub.scaleX, _sub.scaleZ); }
-            // S8 sea-level datum: coastlines at sea level + 1 m for
-            // z-fighting headroom above the DEM surface.
-            APP.coastlineRenderer.setPlanarYOffset(APP.metersToWorldY(STACK_OFFSET_M.coast));
-            APP.coastlineRenderer.visible = false;
-
-            // Create Coastlines Dataset and add to ProjectManager
-            if (coastlinesLoaded) {
-                const coastlineDataset = new Dataset({
+        /**
+         * The bundled coastlines, each added once: the world overview file
+         * and the HD tile pyramid (hidden).
+         */
+        async function _addBundledCoastlines({ overviewVisible }) {
+            const has = (path) =>
+                projectManager
+                    .getAllDatasets()
+                    .some((d) => d.dataSpec === DataSpec.COASTLINES && d.dataSource?.path === path);
+            if (!has('data/coastlines.json')) {
+                const ds = new Dataset({
                     name: 'Coastlines',
                     dataSpec: DataSpec.COASTLINES,
-                    dataSource: {
-                        type: 'file',
-                        path: 'data/coastlines.json',
-                        format: 'json'
-                    },
-                    dataMetadata: {
-                        description: 'World coastlines overlay'
-                    },
-                    visualization: {
-                        visible: false, // Start hidden
-                        projection: 'planar',
-                        renderMode: 'lines',
-                        opacity: 0.8
-                    }
+                    dataSource: { type: 'file', path: 'data/coastlines.json', format: 'json' },
+                    dataMetadata: { description: 'World coastlines overlay' },
+                    visualization: { visible: overviewVisible, projection: 'planar', renderMode: 'lines', opacity: 0.8 },
                 });
-
-                projectManager.addDataset(coastlineDataset);
-                projectManager.coastlineDatasetId = coastlineDataset.id;
-                log.info('Coastlines Dataset created:', coastlineDataset.id);
+                if (await APP.layers.create(ds).ready) {
+                    projectManager.addDataset(ds);
+                    projectManager.coastlineDatasetId = ds.id;
+                } else {
+                    APP.layers.remove(ds.id);
+                    log.warn('Coastlines did not load');
+                }
             }
+            if (!has('data/CoastlinesHD/tiles')) {
+                const hd = new Dataset({
+                    name: 'Coastlines HD',
+                    dataSpec: DataSpec.COASTLINES,
+                    dataSource: { type: 'tiles', path: 'data/CoastlinesHD/tiles', format: 'json-tiles' },
+                    dataMetadata: {
+                        description: 'OpenStreetMap high-resolution coastlines (870K features, tiled z3-z9)',
+                    },
+                    visualization: { visible: false, projection: 'planar', renderMode: 'lines', opacity: 0.9 },
+                });
+                APP.layers.create(hd);
+                projectManager.addDataset(hd);
+                APP.coastlineHDDatasetId = hd.id;
+            }
+        }
 
-            // Initialize HD Coastline Tile Renderer
-            APP.coastlineTileRenderer = new CoastlineTileRenderer(APP.scene);
-            APP.coastlineTileRenderer.setCamera(APP.camera);
-            { const _sub = viewportManager.getSubRectDims();
-              APP.coastlineTileRenderer.setMeshScale(_sub.scaleX, _sub.scaleZ); }
-            // S8: sea level + 2 m (slightly above base coastlines for draw order).
-            APP.coastlineTileRenderer.setPlanarYOffset(APP.metersToWorldY(STACK_OFFSET_M.coastHD));
-            APP.coastlineTileRenderer.setVisible(false);
-
-            const coastlineHDDataset = new Dataset({
-                name: 'Coastlines HD',
-                dataSpec: DataSpec.COASTLINES,
-                dataSource: {
-                    type: 'tiles',
-                    path: 'data/CoastlinesHD/tiles',
-                    format: 'json-tiles'
-                },
-                dataMetadata: {
-                    description: 'OpenStreetMap high-resolution coastlines (870K features, tiled z3-z9)',
-                },
-                visualization: {
-                    visible: false,
-                    projection: 'planar',
-                    renderMode: 'lines',
-                    opacity: 0.9
-                }
-            });
-            projectManager.addDataset(coastlineHDDataset);
-            APP.coastlineHDDatasetId = coastlineHDDataset.id;
-            log.info('Coastlines HD Dataset created:', coastlineHDDataset.id);
-
-            // Tier 4: idle prefetch — after 500ms of no keyboard input,
-            // pre-cache coastline HD tiles (directional bias toward last pan)
-            viewportManager.onIdlePrefetch = (dx, dy) => {
-                if (APP.coastlineTileRenderer) {
-                    APP.coastlineTileRenderer.prefetchSurrounding(dx, dy);
-                }
-            };
+        /** The world overview coastline renderer (console debug helpers). */
+        function _overviewCoastline() {
+            return coastlineLayers(APP).find((l) => !l.tiled)?.renderer ?? null;
         }
 
         // Dataset layers (src/layers): one per dataset whose type registers
@@ -3887,15 +3832,17 @@
             status: (text, level) => APP.remoteDataPanel?._setStatus?.(text, level),
         });
 
+        // Idle after a pan: HD coastline tiles around the view, biased toward the pan
+        viewportManager.onIdlePrefetch = (dx, dy) => {
+            for (const layer of coastlineLayers(APP)) layer.prefetch(dx, dy);
+        };
+
         /** Layers of one dataset type, for host code that still knows types. */
         function* layersOfType(spec) {
             for (const [id, layer] of APP.layers) {
                 if (projectManager.getDataset(id)?.dataSpec === spec) yield layer;
             }
         }
-
-        // Coastline + DEM + Tracking sync — delegated to shared LayerSync
-        const updateCoastlines = () => layerSync.updateCoastlines();
 
         // Update mesh scale — delegated to ViewportManager
         const updateMeshScale = () => viewportManager.updateMeshScale();
@@ -4070,8 +4017,6 @@
                     // eye state across projection switches.
                     APP.volumeRenderer.setProjection(mode);
                 }
-                if (APP.coastlineRenderer) APP.coastlineRenderer.setProjection(mode);
-                if (APP.coastlineTileRenderer) APP.coastlineTileRenderer.setProjection(mode);
                 if (APP.demRendererGEBCO) APP.demRendererGEBCO.setProjection(mode);
                 if (APP.demRendererVGG) APP.demRendererVGG.setProjection(mode);
                 APP.layers.setProjection(mode);
@@ -5495,8 +5440,6 @@
                         }
                         if (APP.volumeRenderer.root) APP.volumeRenderer.root.visible = false;
                     }
-                    if (APP.coastlineRenderer) APP.coastlineRenderer.setVisible(false);
-                    if (APP.coastlineTileRenderer) APP.coastlineTileRenderer.setVisible(false);
                     if (APP.demRendererGEBCO) APP.demRendererGEBCO.setVisible(false);
                     if (APP.demRendererVGG) APP.demRendererVGG.setVisible(false);
                     if (APP.lassoTool) APP.lassoTool.clear();
@@ -5671,7 +5614,6 @@
                 ensureTrackingArrowToggle: _ensureTrackingArrowToggle,
                 ensureShockwaveToggle: _ensureShockwaveToggle,
                 ensureMantleDynamicsToggle: _ensureMantleDynamicsToggle,
-                updateCoastlines,
                 updateCornerLabels,
             });
             datasetEventRouter.bindEvents();
@@ -5946,8 +5888,6 @@
                         idToRoot[slot.id] = { _volumeSlot: slot };
                     }
                 }
-                if (projectManager.coastlineDatasetId && APP.coastlineRenderer?.root) idToRoot[projectManager.coastlineDatasetId] = APP.coastlineRenderer.root;
-                if (APP.coastlineHDDatasetId && APP.coastlineTileRenderer?.root) idToRoot[APP.coastlineHDDatasetId] = APP.coastlineTileRenderer.root;
                 if (projectManager.gebcoDatasetId && APP.demRendererGEBCO?.root) idToRoot[projectManager.gebcoDatasetId] = APP.demRendererGEBCO.root;
                 if (projectManager.vggDatasetId && APP.demRendererVGG?.root) idToRoot[projectManager.vggDatasetId] = APP.demRendererVGG.root;
                 // Top of tree = highest renderOrder (drawn on top).
@@ -6030,20 +5970,8 @@
                 // Make volume visible (setProjection controls mesh visibility)
                 APP.volumeRenderer.setProjection(APP.volumeRenderer.projection || 'planar');
 
-                // Make coastlines visible and sync dataset visibility
-                if (APP.coastlineRenderer) {
-                    APP.coastlineRenderer.setProjection(APP.volumeRenderer.projection || 'planar');
-                    APP.coastlineRenderer.setVisible(true);
-                }
-                if (APP.coastlineTileRenderer) {
-                    APP.coastlineTileRenderer.setProjection(APP.volumeRenderer.projection || 'planar');
-
-                    // Sync coastline Dataset visibility
-                    const coastlineDataset = projectManager.getDataset(projectManager.coastlineDatasetId);
-                    if (coastlineDataset) {
-                        coastlineDataset.visualization.visible = true;
-                    }
-                }
+                // Show the world coastlines with it
+                projectManager.getDataset(projectManager.coastlineDatasetId)?.setVisible(true);
 
                 document.getElementById('data-value').textContent =
                     `${file.name} (${dims.x}x${dims.y}x${dims.z})`;
@@ -6141,9 +6069,9 @@
             console.log('=== DEM-Coastline Alignment Diagnostics ===\n');
 
             // Get current viewport from coastline renderer
-            if (APP.coastlineRenderer) {
-                const vp = APP.coastlineRenderer.viewport;
-                const ms = APP.coastlineRenderer.meshScale;
+            if (_overviewCoastline()) {
+                const vp = _overviewCoastline().viewport;
+                const ms = _overviewCoastline().meshScale;
                 console.log('Coastline Viewport:', {
                     lonMin: vp.lonMin,
                     lonMax: vp.lonMax,
@@ -6238,8 +6166,8 @@
             ];
 
             // Get coastline coordinate system
-            const vp = APP.coastlineRenderer?.viewport || { lonMin: 29, lonMax: 37, latMin: 32, latMax: 37 };
-            const ms = APP.coastlineRenderer?.meshScale || { x: 0.5, z: 0.3125 };
+            const vp = _overviewCoastline()?.viewport || { lonMin: 29, lonMax: 37, latMin: 32, latMax: 37 };
+            const ms = _overviewCoastline()?.meshScale || { x: 0.5, z: 0.3125 };
 
             // Create markers using coastline coordinates (these should be correct)
             locations.forEach(loc => {
@@ -6252,7 +6180,7 @@
                 const geometry = new THREE.SphereGeometry(0.005, 16, 16);
                 const material = new THREE.MeshBasicMaterial({ color: loc.color });
                 const sphere = new THREE.Mesh(geometry, material);
-                sphere.position.set(worldX, APP.coastlineRenderer?.planarYOffset || LEGACY_PLANAR_Y.volumeTop, worldZ);
+                sphere.position.set(worldX, _overviewCoastline()?.planarYOffset || LEGACY_PLANAR_Y.volumeTop, worldZ);
                 sphere.name = `marker-coastline-${loc.name}`;
                 markersGroup.add(sphere);
 

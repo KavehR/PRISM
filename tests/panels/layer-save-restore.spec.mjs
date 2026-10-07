@@ -59,7 +59,12 @@ async function reopen(page, buffer) {
     const chooser = page.waitForEvent('filechooser');
     await page.keyboard.press('Control+o');
     await (await chooser).setFiles({ name: 'k04-ogc.prism', mimeType: 'application/zip', buffer });
-    await expect.poll(() => page.evaluate(() => APP.layers.size), { timeout: 60000 }).toBe(4);
+    // The four OGC layers (the boot's coastlines come back too)
+    const ogcLayers = () =>
+        page.evaluate(
+            () => [...APP.layers.keys()].filter((id) => projectManager.getDataset(id)?.dataSpec !== 'coastlines').length
+        );
+    await expect.poll(ogcLayers, { timeout: 60000 }).toBe(4);
 }
 
 /** Restored values, read from the live layers. */
