@@ -223,19 +223,6 @@ export class VolumeRenderer extends BaseRenderer {
             depthMax: 1.0,
         };
 
-        /**
-         * Camera reference for uniforms
-         * @type {THREE.Camera|null}
-         */
-        this.camera = null;
-
-        /** Pre-allocated scratch vectors for update() — avoids per-frame allocation */
-        this._scratchDir = new THREE.Vector3();
-        this._lastCamX = NaN;
-        this._lastCamY = NaN;
-        this._lastCamZ = NaN;
-        this._lastCamIsOrtho = false;
-
         /** Renderer-level flag for debug-voxel highlight */
         this._debugVoxelActive = false;
     }
@@ -245,13 +232,12 @@ export class VolumeRenderer extends BaseRenderer {
     // ========================================================================
 
     /**
-     * Initialize renderer resources
-     * @param {THREE.Camera} camera - Camera for raycasting
+     * Initialize renderer resources. Each slot mesh takes the camera uniforms
+     * of whichever camera draws it (setCameraUniforms).
      */
-    init(camera) {
+    init() {
         log.time('init');
 
-        this.camera = camera;
         this.initBase();
 
         // Create SHARED geometries — reused by every slot's mesh.
@@ -420,6 +406,8 @@ export class VolumeRenderer extends BaseRenderer {
      *   shared `this.gradientTexture` for a one-frame preview until the
      *   GradientManager attaches the dataset's own texture.
      * @param {boolean} [opts.visible=true]
+     * @param {string} [opts.projection] - The slot's projection (default: the renderer's)
+     * @param {THREE.Object3D} [opts.parent] - Holds the slot's meshes (default: the renderer's root)
      * @returns {Object} The created slot
      */
     registerDataset(datasetId, opts = {}) {
@@ -453,34 +441,17 @@ export class VolumeRenderer extends BaseRenderer {
             materialSpherical.uniforms.gradientMap.value = initialGradientTex;
         }
 
-        // Apply textures
-        if (opts.planarTex) {
-            materialPlanar.uniforms.map.value = opts.planarTex;
-            // Route to spherical too when no separate spherical texture —
-            // mirrors legacy setVolumeTexture behaviour.
-            if (!opts.sphericalTex) {
-                materialSpherical.uniforms.map.value = opts.planarTex;
-            }
-        }
-        if (opts.sphericalTex) {
-            if (this.projection === ProjectionMode.SPHERICAL) {
-                materialSpherical.uniforms.map.value = opts.sphericalTex;
-            } else {
-                // Park for projection switch; planar continues using planarTex
-                materialSpherical.uniforms.map.value = opts.sphericalTex;
-            }
-        }
-
         const meshPlanar = new THREE.Mesh(this._boxGeometry, materialPlanar);
         meshPlanar.name = `volume-planar-${datasetId}`;
         meshPlanar.scale.set(1.0, 0.5, 0.5);
         meshPlanar.rotation.x = Math.PI / 2.0;
-        meshPlanar.visible = opts.visible !== false && this.projection === ProjectionMode.PLANAR;
 
         const meshSpherical = new THREE.Mesh(this._sphereGeometry, materialSpherical);
         meshSpherical.name = `volume-spherical-${datasetId}`;
         meshSpherical.frustumCulled = false;
-        meshSpherical.visible = opts.visible !== false && this.projection === ProjectionMode.SPHERICAL;
+
+        meshPlanar.onBeforeRender = setCameraUniforms;
+        meshSpherical.onBeforeRender = setCameraUniforms;
 
         const slot = {
             id: datasetId,
@@ -493,6 +464,8 @@ export class VolumeRenderer extends BaseRenderer {
             gradientTex: opts.gradientTex || null,
             clipValues: clipValuesArray, // Session 11: per-slot clippingValues
             visible: opts.visible !== false,
+            // Shown in this projection only (each slot can follow its own)
+            projection: opts.projection || this.projection,
             altBounds: opts.altBounds || { topM: -5_000, bottomM: -2_815_000 },
             // Fixed geographic extent for regional/streamed volumes.
             // updateMeshScale positions the mesh within the viewport
@@ -500,11 +473,15 @@ export class VolumeRenderer extends BaseRenderer {
             viewportGeo: opts.viewportGeo || null,
         };
         this._datasetSlots.set(datasetId, slot);
+        this._bindSlotTextures(slot);
+        this._applySlotVisibility(slot);
 
-        this.addToScene(meshPlanar);
-        this.addToScene(meshSpherical);
-        this.trackDisposable(materialPlanar);
-        this.trackDisposable(materialSpherical);
+        if (opts.parent) {
+            opts.parent.add(meshPlanar, meshSpherical);
+        } else {
+            this.addToScene(meshPlanar);
+            this.addToScene(meshSpherical);
+        }
 
         // Apply depth-level remap if provided
         if (opts.depthLevels?.length > 1) {
@@ -623,11 +600,18 @@ export class VolumeRenderer extends BaseRenderer {
             if (this.root) this.root.remove(slot.meshSpherical);
             if (slot.meshSpherical.parent) slot.meshSpherical.parent.remove(slot.meshSpherical);
         }
-        slot.materialPlanar?.dispose?.();
-        slot.materialSpherical?.dispose?.();
+        for (const mat of [slot.materialPlanar, slot.materialSpherical]) {
+            mat?.uniforms?.quakeMap?.value?.dispose?.();
+            mat?.dispose?.();
+        }
         slot.depthRemapTex?.dispose?.();
 
         this._datasetSlots.delete(datasetId);
+        // The shared geometries leave the GPU with the last slot (uploaded again on next use)
+        if (this._datasetSlots.size === 0) {
+            this._boxGeometry?.dispose();
+            this._sphereGeometry?.dispose();
+        }
 
         // If this was the active slot, clear the top-level pointers so
         // nothing stale reads through them until the next setActiveDataset.
@@ -658,7 +642,6 @@ export class VolumeRenderer extends BaseRenderer {
             log.warn('setActiveDataset: no slot for', datasetId);
             return;
         }
-        const prevActive = this._activeDatasetId;
         this._activeDatasetId = datasetId;
         this.meshPlanar = slot.meshPlanar;
         this.meshSpherical = slot.meshSpherical;
@@ -670,20 +653,6 @@ export class VolumeRenderer extends BaseRenderer {
         // per-slot texture so callers reading APP.volumeRenderer.gradientTexture
         // see whichever gradient is currently in focus.
         if (slot.gradientTex) this.gradientTexture = slot.gradientTex;
-
-        // In spherical mode, only the active slot renders (full-world
-        // textures overlap). Re-compute spherical mesh visibility for
-        // BOTH the outgoing and incoming active slots.
-        if (this.projection === ProjectionMode.SPHERICAL) {
-            if (prevActive && prevActive !== datasetId) {
-                const prev = this._datasetSlots.get(prevActive);
-                if (prev?.meshSpherical) prev.meshSpherical.visible = false;
-            }
-            if (slot.meshSpherical) {
-                slot.meshSpherical.visible = this._shouldSlotSphericalRender(slot);
-            }
-        }
-        this._uniformsDirty = true;
     }
 
     /**
@@ -698,23 +667,9 @@ export class VolumeRenderer extends BaseRenderer {
         const slot = this._datasetSlots.get(datasetId);
         if (!slot) return;
 
-        if (planarTex !== undefined) {
-            slot.planarTex = planarTex;
-            if (slot.materialPlanar) slot.materialPlanar.uniforms.map.value = planarTex;
-            // Mirror the legacy `setVolumeTexture` side effect: when no
-            // separate spherical texture is stored, the spherical material
-            // also tracks the planar texture so both projections render
-            // the same data slab.
-            if (slot.materialSpherical && !slot.sphericalTex && this.projection === ProjectionMode.PLANAR) {
-                slot.materialSpherical.uniforms.map.value = planarTex;
-            }
-        }
-        if (sphericalTex !== undefined) {
-            slot.sphericalTex = sphericalTex;
-            if (slot.materialSpherical && this.projection === ProjectionMode.SPHERICAL) {
-                slot.materialSpherical.uniforms.map.value = sphericalTex;
-            }
-        }
+        if (planarTex !== undefined) slot.planarTex = planarTex;
+        if (sphericalTex !== undefined) slot.sphericalTex = sphericalTex;
+        this._bindSlotTextures(slot);
 
         if (datasetId === this._activeDatasetId) {
             if (planarTex !== undefined) this.volumeTexture = planarTex;
@@ -722,6 +677,29 @@ export class VolumeRenderer extends BaseRenderer {
         }
 
         eventBus.emit(VolumeRendererEvents.TEXTURE_UPDATE, { type: 'volume', datasetId });
+    }
+
+    /**
+     * Each slot material samples its own projection's texture; the globe
+     * falls back to the planar one when the slot has no spherical texture.
+     * @param {Object} slot
+     * @private
+     */
+    _bindSlotTextures(slot) {
+        if (slot.materialPlanar) slot.materialPlanar.uniforms.map.value = slot.planarTex;
+        if (slot.materialSpherical) slot.materialSpherical.uniforms.map.value = slot.sphericalTex || slot.planarTex;
+    }
+
+    /**
+     * A slot draws in its own projection while visible.
+     * @param {Object} slot
+     * @private
+     */
+    _applySlotVisibility(slot) {
+        if (slot.meshPlanar) slot.meshPlanar.visible = slot.visible && slot.projection === ProjectionMode.PLANAR;
+        if (slot.meshSpherical) {
+            slot.meshSpherical.visible = slot.visible && slot.projection === ProjectionMode.SPHERICAL;
+        }
     }
 
     /**
@@ -2466,55 +2444,6 @@ export class VolumeRenderer extends BaseRenderer {
     }
 
     /**
-     * Update per-frame uniforms
-     * @param {number} deltaTime - Time since last frame
-     */
-    update(deltaTime) {
-        if (!this.camera || !this.isReady()) return;
-
-        const cameraPos = this.camera.position;
-        const isOrtho = this.camera.isOrthographicCamera;
-
-        // Skip full uniform update when camera + meshes haven't changed.
-        const cx = cameraPos.x,
-            cy = cameraPos.y,
-            cz = cameraPos.z;
-        if (
-            cx === this._lastCamX &&
-            cy === this._lastCamY &&
-            cz === this._lastCamZ &&
-            isOrtho === this._lastCamIsOrtho &&
-            !this._uniformsDirty
-        ) {
-            return;
-        }
-        this._lastCamX = cx;
-        this._lastCamY = cy;
-        this._lastCamZ = cz;
-        this._lastCamIsOrtho = isOrtho;
-        this._uniformsDirty = false;
-
-        const cameraDir = this._scratchDir;
-        this.camera.getWorldDirection(cameraDir);
-
-        for (const { mesh, mat } of this._iterMaterials()) {
-            if (!mat || !mesh) continue;
-            mat.uniforms.cameraPos.value.copy(cameraPos);
-            mat.uniforms.cameraDirection.value.copy(cameraDir);
-            mat.uniforms.isOrthographic.value = isOrtho;
-            mat.side = isOrtho ? THREE.BackSide : THREE.DoubleSide;
-            mat.uniforms.sdfCameraPosition.value.copy(cameraPos);
-            mesh.updateMatrixWorld(true);
-            mat.uniforms.modelMatrix.value.copy(mesh.matrixWorld);
-        }
-    }
-
-    /** Force the next update() to re-upload uniforms (call after mesh repositioning). */
-    invalidateUniforms() {
-        this._uniformsDirty = true;
-    }
-
-    /**
      * Set the debug-highlight voxel (UVW in [0,1]³ texture space).
      * Pass null to clear.
      */
@@ -2688,30 +2617,6 @@ export class VolumeRenderer extends BaseRenderer {
         return tex;
     }
 
-    /**
-     * Re-point every slot's material `map` uniform to whichever stored
-     * texture (planar or spherical) matches the requested projection. No
-     * effect on slots missing the relevant texture.
-     * @param {string} mode - 'planar' or 'spherical'
-     */
-    applyProjectionTexture(mode) {
-        for (const slot of this._datasetSlots.values()) {
-            if (mode === 'spherical') {
-                const tex = slot.sphericalTex || slot.planarTex;
-                if (tex) {
-                    if (slot.materialPlanar) slot.materialPlanar.uniforms.map.value = tex;
-                    if (slot.materialSpherical) slot.materialSpherical.uniforms.map.value = tex;
-                }
-            } else {
-                // planar
-                if (slot.planarTex) {
-                    if (slot.materialPlanar) slot.materialPlanar.uniforms.map.value = slot.planarTex;
-                    if (slot.materialSpherical) slot.materialSpherical.uniforms.map.value = slot.planarTex;
-                }
-            }
-        }
-    }
-
     // ========================================================================
     // CONFIGURATION
     // ========================================================================
@@ -2737,23 +2642,6 @@ export class VolumeRenderer extends BaseRenderer {
     }
 
     /**
-     * Compute whether a slot's spherical mesh should currently be visible.
-     * Spherical textures cover the full world, so overlapping spherical
-     * meshes would self-z-fight. For S8.2, the spherical projection only
-     * renders the ACTIVE slot's spherical mesh; inactive slots are hidden
-     * in spherical mode regardless of their per-slot visibility flag.
-     *
-     * @param {Object} slot
-     * @returns {boolean}
-     * @private
-     */
-    _shouldSlotSphericalRender(slot) {
-        if (this.projection !== ProjectionMode.SPHERICAL) return false;
-        if (!slot.visible) return false;
-        return slot.id === this._activeDatasetId;
-    }
-
-    /**
      * Set per-slot visibility. S8.2: if `datasetId` is provided, affects
      * only that slot — multiple slots can coexist with independent eye
      * toggles. Called without an id, treats the ACTIVE slot (legacy
@@ -2775,33 +2663,21 @@ export class VolumeRenderer extends BaseRenderer {
         if (!slot) return;
 
         slot.visible = vis;
-        if (slot.meshPlanar) {
-            slot.meshPlanar.visible = vis && this.projection === ProjectionMode.PLANAR;
-        }
-        if (slot.meshSpherical) {
-            slot.meshSpherical.visible = this._shouldSlotSphericalRender(slot);
-        }
+        this._applySlotVisibility(slot);
     }
 
     /**
-     * Set projection mode. Every slot's planar mesh visibility follows
-     * its per-slot `visible` flag. Spherical mesh visibility is gated to
-     * the ACTIVE slot only (see `_shouldSlotSphericalRender` for the why).
+     * Set projection mode for every slot; each draws while its own
+     * `visible` flag is on.
      *
      * @param {ProjectionMode} mode
      */
     setProjection(mode) {
         this.projection = mode;
         for (const slot of this._datasetSlots.values()) {
-            if (slot.meshPlanar) {
-                slot.meshPlanar.visible = slot.visible && mode === ProjectionMode.PLANAR;
-            }
-            if (slot.meshSpherical) {
-                slot.meshSpherical.visible = this._shouldSlotSphericalRender(slot);
-            }
+            slot.projection = mode;
+            this._applySlotVisibility(slot);
         }
-        // Force uniform re-upload (modelMatrix differs between planar/spherical mesh)
-        this._uniformsDirty = true;
         eventBus.emit(VolumeRendererEvents.PROJECTION_CHANGE, { mode });
         log.info('Projection changed', { mode });
     }
@@ -3112,10 +2988,25 @@ export class VolumeRenderer extends BaseRenderer {
         this.meshSpherical = null;
         this.materialPlanar = null;
         this.materialSpherical = null;
-        this.camera = null;
         super.dispose();
         log.info('Volume renderer disposed');
     }
+}
+
+/**
+ * Camera uniforms of a volume mesh, set as it is drawn (Object3D
+ * onBeforeRender, `this` = the mesh): the ray-march starts from whichever
+ * camera draws it; orthographic views march from the back faces.
+ */
+function setCameraUniforms(renderer, scene, camera) {
+    const u = this.material.uniforms;
+    const ortho = camera.isOrthographicCamera === true;
+    u.cameraPos.value.setFromMatrixPosition(camera.matrixWorld);
+    camera.getWorldDirection(u.cameraDirection.value);
+    u.isOrthographic.value = ortho;
+    u.sdfCameraPosition.value.copy(u.cameraPos.value);
+    u.modelMatrix.value.copy(this.matrixWorld);
+    this.material.side = ortho ? THREE.BackSide : THREE.DoubleSide;
 }
 
 export default VolumeRenderer;

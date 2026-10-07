@@ -306,7 +306,7 @@
             "fflate": "./node_modules/fflate/esm/browser.js",
             "./src/ui/components/ControlPanel.js":        "./src/ui/components/ControlPanel.js?v=11",
             "./src/ui/components/PerformanceMonitor.js":  "./src/ui/components/PerformanceMonitor.js?v=7",
-            "./src/rendering/renderers/VolumeRenderer.js":"./src/rendering/renderers/VolumeRenderer.js?v=37",
+            "./src/rendering/renderers/VolumeRenderer.js":"./src/rendering/renderers/VolumeRenderer.js?v=38",
             "./src/ui/tools/LassoTool.js":                "./src/ui/tools/LassoTool.js?v=42",
             "./src/rendering/renderers/DEMTileRenderer.js":"./src/rendering/renderers/DEMTileRenderer.js?v=74",
             "./src/rendering/TileAtlas.js":                 "./src/rendering/TileAtlas.js?v=1",
@@ -325,7 +325,7 @@
             "./src/rendering/renderers/TrackingRenderer.js":"./src/rendering/renderers/TrackingRenderer.js?v=14",
             "./src/ui/panels/SpinoffPanel.js":              "./src/ui/panels/SpinoffPanel.js?v=24",
             "./src/ui/generators/SpinoffGenerator.js":      "./src/ui/generators/SpinoffGenerator.js?v=8",
-            "./src/app/ViewportManager.js":                 "./src/app/ViewportManager.js?v=20",
+            "./src/app/ViewportManager.js":                 "./src/app/ViewportManager.js?v=21",
             "./src/app/SceneFactory.js":                    "./src/app/SceneFactory.js?v=11",
             "./src/app/PrismOrbitControls.js":              "./src/app/PrismOrbitControls.js?v=11",
             "./src/app/ClippingManager.js":                 "./src/app/ClippingManager.js?v=12",
@@ -333,11 +333,11 @@
             "./src/ui/components/ContextMenu.js":           "./src/ui/components/ContextMenu.js?v=1",
             "./src/app/GradientManager.js":                 "./src/app/GradientManager.js?v=9",
             "./src/app/NavigationHelpers.js":               "./src/app/NavigationHelpers.js?v=10",
-            "./src/app/DatasetEventRouter.js":              "./src/app/DatasetEventRouter.js?v=15",
+            "./src/app/DatasetEventRouter.js":              "./src/app/DatasetEventRouter.js?v=16",
             "./src/app/AutoLoaders.js":                     "./src/app/AutoLoaders.js?v=7",
             "./src/simulation/MantleDynamics.js":           "./src/simulation/MantleDynamics.js?v=21",
             "./src/app/CornerLabels.js":                    "./src/app/CornerLabels.js?v=4",
-            "./src/app/AppInitializer.js":                  "./src/app/AppInitializer.js?v=17",
+            "./src/app/AppInitializer.js":                  "./src/app/AppInitializer.js?v=18",
             "./src/app/LayerSync.js":                       "./src/app/LayerSync.js?v=22",
             "./src/ui/panels/DataAnalysisPanel.js":          "./src/ui/panels/DataAnalysisPanel.js?v=18",
             "./src/data/loaders/TSLoader.js":               "./src/data/loaders/TSLoader.js?v=1",
@@ -3745,7 +3745,7 @@
                 projection: 'planar',
                 steps: 150
             });
-            APP.volumeRenderer.init(APP.camera);
+            APP.volumeRenderer.init();
             APP.volumeRenderer.setGradientTexture(APP.gradientTexture);
             APP.volumeRenderer.visible = false;
             log.info('VolumeRenderer initialized');
@@ -4006,17 +4006,8 @@
                     log.info('Auto-switched to perspective view for spherical projection');
                 }
 
-                if (APP.volumeRenderer) {
-                    // Switch texture: spherical uses full world, planar uses viewport subset
-                    APP.volumeRenderer.applyProjectionTexture(mode);
-                    log.info('Applied', mode, 'projection texture');
-
-                    // S8.2: setProjection iterates every registered slot
-                    // and respects each slot's own visibility flag, so
-                    // UU-P07 + streamed NCOM each retain their Outliner
-                    // eye state across projection switches.
-                    APP.volumeRenderer.setProjection(mode);
-                }
+                // Every volume slot follows, each within its own Outliner eye state
+                if (APP.volumeRenderer) APP.volumeRenderer.setProjection(mode);
                 if (APP.demRendererGEBCO) APP.demRendererGEBCO.setProjection(mode);
                 if (APP.demRendererVGG) APP.demRendererVGG.setProjection(mode);
                 APP.layers.setProjection(mode);
@@ -6389,9 +6380,8 @@
                 // Sting gizmo screen-space sizing
                 if (APP.dataAnalysisPanel) APP.dataAnalysisPanel.updateGizmoScale();
 
-                // Volume renderer camera uniforms
+                // Volume debug voxel, pinned voxels and voxel tooltip
                 if (APP.volumeRenderer) {
-                    APP.volumeRenderer.update(0);
                     APP.volumeRenderer.tickDebugVoxelTime(now * 0.001);
                     if (_pinnedMesh) _pinnedMesh.material.uniforms.uTime.value = now * 0.001;
                     _tickVoxelTooltip();

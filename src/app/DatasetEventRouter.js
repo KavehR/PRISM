@@ -144,10 +144,6 @@ export class DatasetEventRouter {
         if (Number.isFinite(vis.lighting)) APP.volumeRenderer.setLightingIntensity(vis.lighting);
         if (Number.isFinite(vis.raySteps)) APP.volumeRenderer.setSteps(vis.raySteps);
 
-        if (APP.volumeRenderer.applyProjectionTexture && APP.currentProjection) {
-            APP.volumeRenderer.applyProjectionTexture(APP.currentProjection);
-        }
-
         if (APP.volumeRenderer.setDatasetVisible) {
             APP.volumeRenderer.setDatasetVisible(dataset.id, dataset.visualization?.visible !== false);
         }

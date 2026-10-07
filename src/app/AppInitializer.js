@@ -856,7 +856,7 @@ export class AppInitializer {
             return;
         }
         APP.volumeRenderer = new VolumeRenderer(APP.scene, { projection: 'planar', steps: 150 });
-        APP.volumeRenderer.init(APP.camera);
+        APP.volumeRenderer.init();
         if (APP.gradientTexture) APP.volumeRenderer.setGradientTexture(APP.gradientTexture);
         APP.volumeRenderer.visible = false;
         log.info('VolumeRenderer initialized');
@@ -959,10 +959,7 @@ export class AppInitializer {
             projFolder.addDropdown('Projection', ['Planar', 'Spherical'], 'Planar', (val) => {
                 const mode = val.toLowerCase();
                 APP.currentProjection = mode;
-                if (APP.volumeRenderer) {
-                    APP.volumeRenderer.applyProjectionTexture(mode);
-                    APP.volumeRenderer.setProjection(mode);
-                }
+                if (APP.volumeRenderer) APP.volumeRenderer.setProjection(mode);
                 if (APP.coastlineRenderer) APP.coastlineRenderer.setProjection(mode);
                 if (APP.demRendererGEBCO) APP.demRendererGEBCO.setProjection(mode);
                 if (APP.trackingRenderer) APP.trackingRenderer.setProjection(mode);
@@ -1274,7 +1271,6 @@ export class AppInitializer {
             if (hasVolume) vm.processKeyboardInput();
             self._tickCameraAnimation();
             if (!self._cameraAnim) APP.controls.update();
-            if (hasVolume && APP.volumeRenderer) APP.volumeRenderer.update(0);
             if (APP.s111Renderer) APP.s111Renderer.updatePositions();
             if (APP.tsRenderer) APP.tsRenderer.updatePositions();
             APP.renderer.render(APP.scene, APP.camera);

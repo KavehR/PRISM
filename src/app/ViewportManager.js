@@ -683,7 +683,6 @@ export class ViewportManager {
                     }
                 }
             }
-            APP.volumeRenderer.invalidateUniforms?.();
             return;
         }
 
@@ -699,7 +698,6 @@ export class ViewportManager {
         const midWorldY = (topWorld + botWorld) / 2;
         APP.volumeRenderer.meshPlanar.scale.set(scaleX, scaleZ, depthScale || APP.VOLUME_SCALE.y);
         APP.volumeRenderer.meshPlanar.position.set(shiftX, midWorldY, shiftZ);
-        APP.volumeRenderer.invalidateUniforms?.();
     }
 
     /**
