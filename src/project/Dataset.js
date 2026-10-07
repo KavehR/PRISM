@@ -27,7 +27,6 @@ export const DataSpec = {
     S104_WATER_LEVEL: 's104',
     TS_WATER_COLUMN: 'ts-water-column', // module: tropical-signals
     WMS_OVERLAY: 'wms',
-    WFS_VECTOR: 'wfs',
     WCS_COVERAGE: 'wcs',
     SOS_STATIONS: 'sos',
     OVERLAY_2D: '2d-field',
@@ -208,8 +207,8 @@ export class Dataset {
             ...options.wmsMetadata,
         };
 
-        // WFS vector metadata (for WFS_VECTOR type). GeoJSON is fetched
-        // once at import-time by the renderer; `color` / `pointSize` are
+        // WFS feature type of a vector-features dataset. GeoJSON is fetched
+        // once by the dataset's layer; `color` / `pointSize` are
         // cosmetic only. `outputFormats` is a snapshot of the server's
         // advertised GetFeature outputFormat list.
         this.wfsMetadata = {

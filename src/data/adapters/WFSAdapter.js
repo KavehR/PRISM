@@ -141,8 +141,8 @@ export class WFSAdapter extends ProtocolAdapter {
 
     /**
      * Return a synthetic single-entry "parameter" list describing the
-     * selected feature type. The panel's WFS import path detects this
-     * shape via `param.spec === DataSpec.WFS_VECTOR`.
+     * selected feature type. The panel's WFS import path reads the
+     * `wfs*` extras below.
      */
     async fetchParameters(serverUrl, typeName) {
         const index = this._featureIndex.get(serverUrl);

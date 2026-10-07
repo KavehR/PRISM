@@ -95,3 +95,35 @@ test('an older file keeps recipe-restored datasets with their steps', async ({ p
     expect(r.entries).toEqual(['r1']);
     expect(r.datasets).toEqual(['g1']);
 });
+
+test('an entry saved as a WFS layer restores as vector features', async ({ page }) => {
+    const r = await page.evaluate(async () => {
+        await import('../../src/project/Dataset.js');
+        const { restoreEntry } = await import('../../src/project/DatasetEntries.js');
+        const added = [];
+        const entry = {
+            type: 'wfs',
+            id: 'w1',
+            name: 'WFS a',
+            source: {
+                dataSource: { type: 'wfs' },
+                dataMetadata: { bounds: { lon: [2, 12], lat: [40, 46] } },
+                wfsMetadata: { serverUrl: 'https://ogc.test/wfs', typeName: 'a', version: '2.0.0', outputFormats: [] },
+            },
+            state: { visible: true, opacity: 0.5, wfs_color: 0x33cc66 },
+        };
+        const ds = restoreEntry(entry, {
+            projectManager: { addDataset: (d) => added.push(d.id) },
+            layers: { create() {} },
+            bridgeFor: () => ({ applyValue() {} }),
+        });
+        return {
+            type: ds.dataSpec,
+            typeName: ds.wfsMetadata.typeName,
+            color: ds.wfsMetadata.color,
+            opacity: ds.visualization.opacity,
+            added,
+        };
+    });
+    expect(r).toEqual({ type: 'vector-features', typeName: 'a', color: 0x33cc66, opacity: 0.5, added: ['w1'] });
+});

@@ -51,7 +51,7 @@ test('an imported layer follows eye, projection and viewport, and removal frees 
         .toBeGreaterThan(0);
 
     const eye = await page.evaluate((id) => {
-        const group = APP.layers.get(id).renderer._group;
+        const group = APP.layers.get(id).renderer.groupPlanar;
         const ds = projectManager.getDataset(id);
         ds.setVisible(false);
         const hidden = group.visible;
@@ -62,21 +62,21 @@ test('an imported layer follows eye, projection and viewport, and removal frees 
 
     await page.evaluate((id) => projectManager.setActiveDataset(id), id);
     await setProjection(page, 'Spherical');
-    expect(await page.evaluate((id) => APP.layers.get(id).renderer.projection, id)).toBe('spherical');
+    expect(await page.evaluate((id) => APP.layers.get(id).renderer._projection, id)).toBe('spherical');
     await setProjection(page, 'Planar');
-    expect(await page.evaluate((id) => APP.layers.get(id).renderer.projection, id)).toBe('planar');
+    expect(await page.evaluate((id) => APP.layers.get(id).renderer._projection, id)).toBe('planar');
 
     const view = await page.evaluate((id) => {
         APP.viewportManager.setViewportFromGeo(0, 20, 35, 50);
         APP.viewportManager.recreateTexture();
-        const vp = APP.layers.get(id).renderer._vp;
+        const vp = APP.layers.get(id).renderer._viewport;
         const host = APP.viewportManager.getSubRectDims();
         return { layer: [vp.lonMin, vp.latMax], host: [host.lonMin, host.latMax] };
     }, id);
     expect(view.layer).toEqual(view.host);
 
     const removed = await page.evaluate((id) => {
-        const group = APP.layers.get(id).renderer._group;
+        const group = APP.layers.get(id).renderer.groupPlanar;
         projectManager.removeDataset(id);
         return { layer: APP.layers.has(id), inScene: group.parent !== null };
     }, id);
@@ -126,7 +126,10 @@ test('Outliner order reaches the layers (top drawn last)', async ({ page }) => {
     const orders = await page.evaluate(
         async ([wfs, wcs]) => {
             const { eventBus } = await import('./src/utils/EventBus.js');
-            const read = () => [APP.layers.get(wfs).renderer._group.renderOrder, APP.layers.get(wcs).root.renderOrder];
+            const read = () => [
+                APP.layers.get(wfs).renderer.groupPlanar.renderOrder,
+                APP.layers.get(wcs).root.renderOrder,
+            ];
             eventBus.emit('dataset:render-order', { orderedIds: [wcs, wfs] });
             const first = read();
             eventBus.emit('dataset:render-order', { orderedIds: [wfs, wcs] });

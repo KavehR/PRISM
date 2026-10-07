@@ -68,16 +68,20 @@ function readBack(page) {
         const byType = (t) => [...projectManager.datasets.values()].find((d) => d.dataSpec === t);
         const layer = (t) => APP.layers.get(byType(t).id);
         const wcs = layer('wcs').renderer;
+        // WFS feature types are vector features
+        const wfs = layer('vector-features');
         await new Promise((resolve) => {
             const t0 = performance.now();
             const tick = () =>
-                wcs._planarMaterial || performance.now() - t0 > 30000 ? resolve() : setTimeout(tick, 100);
+                (wcs._planarMaterial && wfs.style) || performance.now() - t0 > 30000
+                    ? resolve()
+                    : setTimeout(tick, 100);
             tick();
         });
         return {
-            names: ['wms', 'wfs', 'wcs', 'sos'].map((t) => byType(t).name),
+            names: ['wms', 'vector-features', 'wcs', 'sos'].map((t) => byType(t).name),
             wmsOpacity: layer('wms').renderer.planarMaterial.opacity,
-            wfs: [layer('wfs').renderer.color, layer('wfs').renderer.pointSize],
+            wfs: [wfs.style?.color, wfs.style?.pointSize],
             wcsRelief: wcs._planarMaterial?.uniforms.rescaleY.value,
             sos: [layer('sos').renderer.pointSize, byType('sos').visualization.visible],
             sosShown: layer('sos').renderer._group.visible,

@@ -3,15 +3,21 @@
  * lines, polygons): its own GeoTectonicRenderer drawing the dataset's
  * features. They come from the dataset (`_localData` of a local import:
  * {shp, dbf, prj} files or {geomType, features}; `_geoJsonFeatures` already
- * fetched) or from where it points: a REST query (dataMetadata.remoteQuery),
- * a GeoJSON on the user's disk (host.localGeoJson), a bundled GeoPackage
- * layer or shapefile. Colour-quantified layers (earthquakes) reveal their
- * points with the timeline.
+ * fetched) or from where it points: an OGC WFS feature type (wfsMetadata),
+ * a REST query (dataMetadata.remoteQuery), a GeoJSON on the user's disk
+ * (host.localGeoJson), a bundled GeoPackage layer or shapefile. WFS feature
+ * types keep their own look: flat at sea level, drawn on top. Colour-
+ * quantified layers (earthquakes) reveal their points with the timeline.
  */
+import { loadWfsFeatures } from '../data/loaders/WFSFeatureLoader.js';
+import { GLOBE_R } from '../utils/CoordinateTransforms.js';
 import { dataUrl } from '../utils/appUrls.js';
 import { createLogger } from '../utils/Logger.js';
+import { datasetBBox, datasetOpacity } from './common.js';
 
 const log = createLogger('VectorFeaturesLayer');
+
+const WFS_RENDER_ORDER = 1000; // above WMS planes (999)
 
 /**
  * @param {Object} dataset
@@ -40,10 +46,14 @@ class VectorFeaturesLayer {
         this.host = host;
         this.renderer = null; // GeoTectonicRenderer, made by _load (three/addons stay out of the core imports)
         this.layerName = dataset.dataMetadata?.geoTectonicLayer || dataset.name;
+        const wf = dataset.wfsMetadata;
+        this._wfs = wf?.serverUrl && wf.typeName ? wf : null;
+        this._abort = new AbortController();
         this._visible = true;
         this._mode = host.projection();
         this._view = null;
-        this._order = null;
+        this._order = this._wfs ? WFS_RENDER_ORDER : null;
+        this._opacity = null;
         this._exag = null;
         // Earthquake points are revealed by the timeline (declared by the type).
         if (dataset.dataMetadata?.colorQuantified) {
@@ -85,7 +95,7 @@ class VectorFeaturesLayer {
         if (color != null) this.setColor(color);
         // Metadata read from the data itself
         md.geoTectonicLayer = this.layerName;
-        md.description ||= `${layer.data.features.length} features — ${layer.data.geomType}`;
+        if (!this._wfs) md.description ||= `${layer.data.features.length} features — ${layer.data.geomType}`;
         md.bounds ||= layer.data.bbox || featureBounds(layer.data.features);
         md.layerColor ||= '#' + (layer.style.color || 0x888888).toString(16).padStart(6, '0');
         // A catalogue label names a layer still called after its file
@@ -114,7 +124,20 @@ class VectorFeaturesLayer {
         }
         const data = await this._readData();
         if (this._disposed || !data?.features?.length) return null;
-        return r.loadLayerFromData(name, { ...data, geomType: data.geomType || geomTypeOf(data.features) });
+        const geomType = data.geomType || geomTypeOf(data.features);
+        return r.loadLayerFromData(name, { ...data, geomType }, this._wfs ? this._wfsStyle() : null);
+    }
+
+    /** The look a WFS feature type keeps: flat at sea level, on top, outlines; its colour and point size. */
+    _wfsStyle() {
+        const wf = this._wfs;
+        return {
+            overlay: { y: 0, sphereR: GLOBE_R.wfs },
+            color: Number.isFinite(wf.color) ? wf.color : 0xffd95a,
+            pointSize: Number.isFinite(wf.pointSize) ? wf.pointSize : 6,
+            opacity: this._opacity ?? datasetOpacity(this.dataset, 1.0),
+            fill: null,
+        };
     }
 
     /**
@@ -126,6 +149,13 @@ class VectorFeaturesLayer {
         const ds = this.dataset;
         if (ds._localData?.features) return ds._localData;
         if (ds._geoJsonFeatures?.length) return { features: ds._geoJsonFeatures };
+        if (this._wfs) {
+            const { features, truncated } = await loadWfsFeatures(this._wfs, datasetBBox(ds), this._abort.signal);
+            // Totals for the Outliner's metadata rows
+            this._wfs.featureCount = features.length;
+            this._wfs.truncated = truncated;
+            return { features };
+        }
         const src = ds.dataSource || {};
         const query = ds.dataMetadata?.remoteQuery;
         if (src.type === 'remote' && query?.type === 'rest-api') {
@@ -168,8 +198,18 @@ class VectorFeaturesLayer {
         this.renderer.setSeismicityExaggeration(depth);
     }
 
-    // Colours and widths come from the style catalogue and the Color control.
-    setOpacity() {}
+    // Opacity is a control of WFS feature types only; the others keep the
+    // catalogue's per-mesh opacities.
+    setOpacity(opacity) {
+        if (!this._wfs) return;
+        this._opacity = opacity;
+        this.renderer?.setLayerOpacity(this.layerName, opacity);
+    }
+
+    /** Screen size of the points, in pixels (Point Size control). */
+    setPointSize(px) {
+        this.renderer?.setLayerPointSize(this.layerName, px);
+    }
 
     setRenderOrder(order) {
         this._order = order;
@@ -193,11 +233,13 @@ class VectorFeaturesLayer {
         if (b && [b.west, b.east, b.south, b.north].every(Number.isFinite)) {
             return { west: b.west, east: b.east, south: b.south, north: b.north };
         }
-        return { west: -180, east: 180, south: -90, north: 90 };
+        // {lon: [w, e], lat: [s, n]} as remote services give it, else the world
+        return datasetBBox(this.dataset);
     }
 
     dispose() {
         this._disposed = true;
+        this._abort.abort();
         if (this.setProgress) this.host.timeline?.unregister(this);
         const r = this.renderer;
         if (!r) return;

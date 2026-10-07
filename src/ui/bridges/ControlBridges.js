@@ -374,30 +374,6 @@ export function createWmsBridge(app, datasetId) {
 }
 
 /**
- * Create a bridge for WFS_VECTOR datasets. Routes schema control changes
- * (opacity, color, point size) to the dataset's layer (`app.layers`).
- */
-export function createWfsBridge(app, datasetId) {
-    return {
-        applyValue(controlId, value) {
-            const layer = app.layers?.get(datasetId);
-            if (!layer) return;
-            switch (controlId) {
-                case 'opacity':
-                    layer.setOpacity(value);
-                    break;
-                case 'wfs_color':
-                    layer.renderer.setColor(value);
-                    break;
-                case 'wfs_point_size':
-                    layer.renderer.setPointSize(value);
-                    break;
-            }
-        },
-    };
-}
-
-/**
  * Create a bridge for WCS_COVERAGE datasets. Routes opacity + elevation
  * exaggeration to the dataset's layer (`app.layers`).
  */
@@ -552,11 +528,27 @@ export function mergeGroupSchemas(childDatasets) {
     return Array.from(seen.values());
 }
 
-/** Create a bridge for vector-features datasets: the colour reaches the dataset's layer. */
+/**
+ * Create a bridge for vector-features datasets: colour (and, for a WFS
+ * feature type, opacity and point size) reach the dataset's layer.
+ */
 export function createGeoTectonicBridge(app, datasetId) {
     return {
         applyValue(controlId, value) {
-            if (controlId === 'layer_color') app.layers?.get(datasetId)?.setColor?.(value);
+            const layer = app.layers?.get(datasetId);
+            if (!layer) return;
+            switch (controlId) {
+                case 'layer_color':
+                case 'wfs_color':
+                    layer.setColor(value);
+                    break;
+                case 'opacity':
+                    layer.setOpacity(value);
+                    break;
+                case 'wfs_point_size':
+                    layer.setPointSize(value);
+                    break;
+            }
         },
     };
 }

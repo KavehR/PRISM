@@ -15,14 +15,15 @@ import { eventBus } from '../../utils/EventBus.js';
 import { projectManager, ProjectEvents } from '../../project/ProjectManager.js';
 import { DataSpec, DatasetEvents } from '../../project/Dataset.js';
 import { typeRegistry } from '../../types/TypeRegistry.js';
+import { outlinerIcon } from '../../types/common.js';
 import { createLogger } from '../../utils/Logger.js';
 import { ContextMenu } from '../components/ContextMenu.js';
 
 const log = createLogger('OutlinerPanel');
 
-/** Icon of a dataset type (registration outliner.icon), else a grey dot. */
-function typeIcon(dataSpec) {
-    return typeRegistry.get(dataSpec)?.outliner?.icon || { char: '●', color: '#888' };
+/** Icon of a dataset's type (registration outliner.icon), else a grey dot. */
+function typeIcon(dataSpec, dataset) {
+    return outlinerIcon(typeRegistry.get(dataSpec), dataset);
 }
 
 /**
@@ -513,7 +514,7 @@ export class OutlinerPanel {
                 // Sub-group / country folders: the icon their type's tree gave, else a folder
                 if ((d.isSubgroup || d.isCountryFolder) && !d.treeIcon) return 'dataspec-group';
                 // Child nodes carry their icon; dataset nodes show their type's.
-                const icon = d.treeIcon || typeIcon(d.dataSpec);
+                const icon = d.treeIcon || typeIcon(d.dataSpec, projectManager.getDataset(d.datasetId));
                 return { html: `<span style="color: ${icon.color}">${icon.char}</span>` };
             },
             activate: (event, data) => {
@@ -761,7 +762,7 @@ export class OutlinerPanel {
 
                 // Icon of the dataset's type
                 const icon = document.createElement('span');
-                const { char: iconChar, color: iconColor } = typeIcon(dataset.dataSpec);
+                const { char: iconChar, color: iconColor } = typeIcon(dataset.dataSpec, dataset);
 
                 icon.style.cssText = `
                     width: 16px;

@@ -5435,10 +5435,10 @@ export class RemoteDataPanel {
     }
 
     /**
-     * Import a WFS feature type as a vector overlay Dataset. Sibling to
-     * `_importWmsDataset` — bypasses the numeric stream path. The
-     * WFSVectorRenderer is spawned by prism-app.html's DATASET_IMPORTED
-     * handler and triggers the initial GetFeature fetch itself.
+     * Import a WFS feature type as a vector-features Dataset. Sibling to
+     * `_importWmsDataset` — bypasses the numeric stream path. Its layer
+     * (VectorFeaturesLayer, created by prism-app.html's DATASET_IMPORTED
+     * handler) runs the GetFeature fetch itself.
      * @private
      */
     _importWfsDataset() {
@@ -5452,7 +5452,7 @@ export class RemoteDataPanel {
 
         const dataset = new Dataset({
             name: ft.title || param.id,
-            dataSpec: DataSpec.WFS_VECTOR,
+            dataSpec: DataSpec.GEO_TECTONIC,
             dataSource: {
                 type: 'wfs',
                 path: param.wfsServerUrl || this._selectedServer || '',

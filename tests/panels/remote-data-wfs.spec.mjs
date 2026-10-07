@@ -4,7 +4,7 @@
  * WFS is a vector service — GetFeature returns a GeoJSON feature
  * collection (points, lines, polygons). The adapter parses
  * GetCapabilities into a flat feature-type list and the panel's WFS
- * import path creates a DataSpec.WFS_VECTOR Dataset without touching the
+ * import path creates a vector-features Dataset without touching the
  * numeric stream loaders. These tests exercise registry wiring, preset
  * list, the stubbed capabilities cascade, and the numeric-loader bypass.
  */
@@ -148,7 +148,7 @@ test.describe('Remote Data Stream — WFS adapter', () => {
         await page.evaluate(() => APP.remoteDataPanel.hide());
     });
 
-    test('importing a WFS feature type registers a WFS_VECTOR dataset', async ({ prismPage: page }) => {
+    test('importing a WFS feature type registers a vector-features dataset', async ({ prismPage: page }) => {
         const outcome = await page.evaluate(
             async ({ capsXml }) => {
                 const panel = APP.remoteDataPanel;
@@ -170,16 +170,12 @@ test.describe('Remote Data Stream — WFS adapter', () => {
                 panel._paramSection.select.value = 'topp:states';
                 panel._onParameterChanged();
 
-                const { DataSpec } = await import('./src/project/Dataset.js');
-                const preCount = [...APP.projectManager.datasets.values()].filter(
-                    (d) => d.dataSpec === DataSpec.WFS_VECTOR
-                ).length;
+                const isWfs = (d) => d.dataSpec === 'vector-features' && !!d.wfsMetadata?.typeName;
+                const preCount = [...APP.projectManager.datasets.values()].filter(isWfs).length;
 
                 panel._onActionClicked();
 
-                const postDatasets = [...APP.projectManager.datasets.values()].filter(
-                    (d) => d.dataSpec === DataSpec.WFS_VECTOR
-                );
+                const postDatasets = [...APP.projectManager.datasets.values()].filter(isWfs);
                 const last = postDatasets[postDatasets.length - 1];
                 return {
                     preCount,
@@ -188,7 +184,7 @@ test.describe('Remote Data Stream — WFS adapter', () => {
                     typeName: last?.wfsMetadata?.typeName,
                     bounds: last?.dataMetadata?.bounds,
                     rendererExists: APP.layers.has(last?.id),
-                    yPosition: APP.layers.get(last?.id)?.renderer.yPosition,
+                    yPosition: APP.layers.get(last?.id)?._wfsStyle().overlay.y,
                 };
             },
             { capsXml: BASIC_CAPS_XML }

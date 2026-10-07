@@ -16,6 +16,7 @@
 import { projectManager, ProjectEvents } from '../../project/ProjectManager.js';
 import { DataSpec } from '../../project/Dataset.js';
 import { typeRegistry } from '../../types/TypeRegistry.js';
+import { outlinerIcon } from '../../types/common.js';
 import { createBridgeForDataset } from '../bridges/ControlBridges.js';
 import { eventBus } from '../../utils/EventBus.js';
 import { createLogger } from '../../utils/Logger.js';
@@ -833,7 +834,7 @@ export class SpinoffPanel {
         // Same icon as the Outliner, same label as Data Info (type registration)
         const type = typeRegistry.get(dataset.dataSpec);
         const iconInfo = {
-            ...(type?.outliner?.icon || { char: '\u25CF', color: '#888' }),
+            ...outlinerIcon(type, dataset),
             label: type?.label || 'Unknown',
         };
         const icon = document.createElement('span');

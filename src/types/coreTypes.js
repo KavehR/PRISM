@@ -12,7 +12,6 @@ import './vector-features.js';
 import './2d-field.js';
 import './wms.js';
 import './sos.js';
-import './wfs.js';
 import './wcs.js';
 import './s102.js';
 import './s104.js';

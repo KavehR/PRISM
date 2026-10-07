@@ -84,6 +84,17 @@ export function setField(obj, path, value) {
     o[last] = value;
 }
 
+/**
+ * @param {Object} type - Registration
+ * @param {Object} [dataset]
+ * @returns {{char: string, color: string}} The type's Outliner icon for the
+ *   dataset (`outliner.icon` may be a function of it), else a grey dot
+ */
+export function outlinerIcon(type, dataset) {
+    const icon = type?.outliner?.icon;
+    return (typeof icon === 'function' ? icon(dataset) : icon) || { char: '●', color: '#888' };
+}
+
 /** @returns {Object} The listed fields of `obj` that are set */
 export function pick(obj, keys) {
     return Object.fromEntries(keys.filter((k) => obj?.[k] !== undefined).map((k) => [k, obj[k]]));

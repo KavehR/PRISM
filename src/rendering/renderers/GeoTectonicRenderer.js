@@ -246,6 +246,8 @@ const DEFAULT_POINT_STYLE = { color: 0xcccccc, pointSize: 3.0, label: null };
 const DEFAULT_POLYGON_STYLE = { color: 0x888888, fill: 0x888888, fillOpacity: 0.25, label: null };
 
 const PLANAR_Y = LEGACY_PLANAR_Y.geotectonic;
+const PLANAR_MESH_KEYS = ['meshLines', 'meshOutline', 'meshPoints', 'meshFill', 'meshDecor', 'meshDecorFill', 'meshDecorEdge'];
+const SPHERE_MESH_KEYS = ['sphereLines', 'spherePoints', 'sphereFill', 'sphereDecor'];
 const PLANAR_Y_FILL = LEGACY_PLANAR_Y.geotectonicFill; // fills sit just below outlines
 const SPHERE_R = GLOBE_R.geotectonic;
 
@@ -774,6 +776,7 @@ export class GeoTectonicRenderer {
         // Geometry is in lon/lat space (X=lon, Z=-lat).
         // Inverse: lon=X, lat=-Z.
         for (const layer of this.layers.values()) {
+            if (layer.style?.overlay) continue; // flat overlays keep their own height
             for (const meshKey of [
                 'meshLines',
                 'meshOutline',
@@ -853,8 +856,13 @@ export class GeoTectonicRenderer {
     /**
      * Add a pre-parsed layer (from GeoPackageLoader or other source).
      * Same as loadLayer but skips the shapefile fetch.
+     * @param {string} name
+     * @param {Object} data - {geomType, features, bbox?}
+     * @param {Object} [styleOverride] - Merged over the catalogue / default
+     *   style. `overlay: {y, sphereR}` draws a flat overlay: thin lines,
+     *   square points, no fill, never draped, always on top.
      */
-    async loadLayerFromData(name, data) {
+    async loadLayerFromData(name, data, styleOverride = null) {
         const styleKey = _normalizeStyleKey(name);
         const gt = (data.geomType || '').toUpperCase();
         const style = STYLE_CATALOG[styleKey]
@@ -865,6 +873,7 @@ export class GeoTectonicRenderer {
                 ? { ...DEFAULT_POLYGON_STYLE }
                 : { ...DEFAULT_LINE_STYLE };
         if (!style.label) style.label = name;
+        if (styleOverride) Object.assign(style, styleOverride);
 
         const layer = {
             name,
@@ -940,6 +949,28 @@ export class GeoTectonicRenderer {
         // Decorations
         for (const k of ['meshDecor', 'meshDecorFill', 'sphereDecor']) {
             if (layer[k]?.material) layer[k].material.color.copy(c);
+        }
+    }
+
+    /** Opacity of every mesh of a layer (flat overlays). */
+    setLayerOpacity(name, opacity) {
+        const layer = this.layers.get(name);
+        if (!layer) return;
+        layer.style.opacity = opacity;
+        for (const k of [...PLANAR_MESH_KEYS, ...SPHERE_MESH_KEYS]) {
+            if (layer[k]?.material) layer[k].material.opacity = opacity;
+        }
+    }
+
+    /** Screen size of a layer's points, in pixels. */
+    setLayerPointSize(name, px) {
+        const layer = this.layers.get(name);
+        if (!layer) return;
+        layer.style.pointSize = px;
+        for (const k of ['meshPoints', 'spherePoints']) {
+            const mat = layer[k]?.material;
+            if (mat?.uniforms?.uSize) mat.uniforms.uSize.value = px;
+            else if (mat?.isPointsMaterial) mat.size = px;
         }
     }
 
@@ -1065,6 +1096,8 @@ export class GeoTectonicRenderer {
             features.sort((a, b) => (a.properties?.time || 0) - (b.properties?.time || 0));
         }
         const seismicGeo = []; // per-layer catalog for volume ripple
+        const overlay = style.overlay; // flat overlay (see loadLayerFromData)
+        const baseY = overlay ? overlay.y : PLANAR_Y;
         const hasFill = style.fill != null;
         const decorType = style.decor || DECOR.NONE;
         const decorSpacing = style.decorSpacing || 0.5;
@@ -1100,7 +1133,7 @@ export class GeoTectonicRenderer {
                         seismicGeo.push({ lon: coord[0], lat: coord[1], depthKm: Math.abs(depth), mag });
                         pointTimes.push(f.properties?.time || 0);
                     } else {
-                        pointVerts.push(lonToX(coord[0]), PLANAR_Y, latToZ(coord[1]));
+                        pointVerts.push(lonToX(coord[0]), baseY, latToZ(coord[1]));
                     }
                     pointData.push(fi);
                 }
@@ -1122,10 +1155,10 @@ export class GeoTectonicRenderer {
                     for (let i = 0; i < coords.length - 1; i++) {
                         lineVerts.push(
                             lonToX(coords[i][0]),
-                            PLANAR_Y,
+                            baseY,
                             latToZ(coords[i][1]),
                             lonToX(coords[i + 1][0]),
-                            PLANAR_Y,
+                            baseY,
                             latToZ(coords[i + 1][1])
                         );
                         lineData.push(fi);
@@ -1133,7 +1166,7 @@ export class GeoTectonicRenderer {
 
                     // Decorations along polylines
                     if (decorType !== DECOR.NONE) {
-                        const dv = _buildDecorPlanar(coords, decorType, decorSpacing, lonToX, latToZ, PLANAR_Y);
+                        const dv = _buildDecorPlanar(coords, decorType, decorSpacing, lonToX, latToZ, baseY);
                         for (let j = 0; j < dv.lineVerts.length; j++) decorVerts.push(dv.lineVerts[j]);
                         for (let j = 0; j < dv.triVerts.length; j++) decorTriVerts.push(dv.triVerts[j]);
                     }
@@ -1150,7 +1183,7 @@ export class GeoTectonicRenderer {
         // Line mesh — with white outline for dark features
         if (lineVerts.length > 0) {
             const c = style.color || 0xaaaaaa;
-            const dark = _isDark(c);
+            const dark = !overlay && _isDark(c);
 
             if (dark) {
                 // Dark features: fat lines via LineSegments2 (real pixel width).
@@ -1200,8 +1233,8 @@ export class GeoTectonicRenderer {
                 const mat = new THREE.LineBasicMaterial({
                     color: c,
                     transparent: true,
-                    opacity: 0.9,
-                    depthTest: true,
+                    opacity: overlay ? (style.opacity ?? 1) : 0.9,
+                    depthTest: !overlay,
                     depthWrite: false,
                 });
                 const mesh = new THREE.LineSegments(geom, mat);
@@ -1368,6 +1401,16 @@ export class GeoTectonicRenderer {
                 });
                 this._seismicityMaterials.push(mat);
                 this._seismicityPointCounts.push(nPts);
+            } else if (overlay) {
+                mat = new THREE.PointsMaterial({
+                    color: style.color || 0xcccccc,
+                    size: style.pointSize || 3.0,
+                    sizeAttenuation: false,
+                    transparent: true,
+                    opacity: style.opacity ?? 1,
+                    depthTest: false,
+                    depthWrite: false,
+                });
             } else {
                 // Non-seismicity points: uniform color + white outline.
                 // clipping: true + Three.js includes so material.clippingPlanes
@@ -1470,6 +1513,8 @@ export class GeoTectonicRenderer {
         }
         const decorType = style.decor || DECOR.NONE;
         const decorSpacing = style.decorSpacing || 0.5;
+        const overlay = style.overlay;
+        const R = overlay?.sphereR ?? SPHERE_R;
 
         const lineVerts = [],
             pointVerts = [],
@@ -1502,7 +1547,7 @@ export class GeoTectonicRenderer {
                         pointSizes.push(_magnitudeToSize(mag));
                         pointTimes.push(f.properties?.time || 0);
                     } else {
-                        const [x, y, z] = toSphere(coord[0], coord[1], SPHERE_R);
+                        const [x, y, z] = toSphere(coord[0], coord[1], R);
                         pointVerts.push(x, y, z);
                     }
                     pointData.push(fi);
@@ -1517,14 +1562,14 @@ export class GeoTectonicRenderer {
 
                 for (const coords of coordSets) {
                     for (let i = 0; i < coords.length - 1; i++) {
-                        const [x1, y1, z1] = toSphere(coords[i][0], coords[i][1], SPHERE_R);
-                        const [x2, y2, z2] = toSphere(coords[i + 1][0], coords[i + 1][1], SPHERE_R);
+                        const [x1, y1, z1] = toSphere(coords[i][0], coords[i][1], R);
+                        const [x2, y2, z2] = toSphere(coords[i + 1][0], coords[i + 1][1], R);
                         lineVerts.push(x1, y1, z1, x2, y2, z2);
                         lineData.push(fi);
                     }
 
                     if (decorType !== DECOR.NONE) {
-                        const dv = _buildDecorSpherical(coords, decorType, decorSpacing, SPHERE_R);
+                        const dv = _buildDecorSpherical(coords, decorType, decorSpacing, R);
                         for (let j = 0; j < dv.length; j++) decorVerts.push(dv[j]);
                     }
                 }
@@ -1539,8 +1584,8 @@ export class GeoTectonicRenderer {
                 new THREE.LineBasicMaterial({
                     color: style.color || 0xaaaaaa,
                     transparent: true,
-                    opacity: 1.0,
-                    depthTest: true,
+                    opacity: overlay ? (style.opacity ?? 1) : 1.0,
+                    depthTest: !overlay,
                     depthWrite: false,
                 })
             );
@@ -1633,8 +1678,8 @@ export class GeoTectonicRenderer {
                     size: style.pointSize || 3.0,
                     sizeAttenuation: false,
                     transparent: true,
-                    opacity: 1.0,
-                    depthTest: true,
+                    opacity: overlay ? (style.opacity ?? 1) : 1.0,
+                    depthTest: !overlay,
                     depthWrite: false,
                 });
             }

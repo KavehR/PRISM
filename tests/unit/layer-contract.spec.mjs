@@ -20,7 +20,13 @@ const IMPORTS = {
 };
 
 /** Types that create layers → two sample datasets (a, b) and a view box holding both. */
-const FIXTURES = { ...OGC_DATASETS, ...TRACK_DATASETS, ...VECTOR_DATASETS };
+// WFS feature types are vector features: a from the fake WFS server, b a local import.
+const { wfs, ...OGC_LAYERS } = OGC_DATASETS;
+const FIXTURES = {
+    ...OGC_LAYERS,
+    ...TRACK_DATASETS,
+    'vector-features': { a: wfs.a, b: VECTOR_DATASETS['vector-features'].b },
+};
 
 test.beforeEach(async ({ page }) => {
     await page.route(HARNESS_URL, (route) =>

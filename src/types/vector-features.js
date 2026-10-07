@@ -1,16 +1,16 @@
 import { typeRegistry } from './TypeRegistry.js';
-import { PLANAR_SPHERICAL, pick } from './common.js';
+import { PLANAR_SPHERICAL, elevationEntries, opacityControl, pick } from './common.js';
 import { createGeoTectonicBridge } from '../ui/bridges/ControlBridges.js';
 import { createVectorFeaturesLayer, vectorFeaturesLayerOf } from '../layers/VectorFeaturesLayer.js';
 import { createLogger } from '../utils/Logger.js';
 
 const log = createLogger('VectorImport');
 
-/** Vector features: points, lines, polygons (shapefile, GeoPackage, GeoJSON, REST). */
+/** Vector features: points, lines, polygons (shapefile, GeoPackage, GeoJSON, REST, OGC WFS). */
 typeRegistry.register({
     id: 'vector-features',
     label: 'Vector Features',
-    aliases: ['Geo-Tectonic'],
+    aliases: ['Geo-Tectonic', 'wfs', 'WFS Vector'],
     projections: PLANAR_SPHERICAL,
     // Colour-quantified layers (seismicity) reveal over time.
     supportsTimeline: (ds) => !!ds.dataMetadata?.colorQuantified,
@@ -28,7 +28,15 @@ typeRegistry.register({
         return true;
     },
     rawData: vectorFeaturesRawData,
+    outliner: { icon: (ds) => (isWfs(ds) ? WFS_ICON : undefined) },
 });
+
+const WFS_ICON = { char: '□', color: '#ce93d8' };
+
+/** A dataset read from an OGC WFS feature type. */
+function isWfs(ds) {
+    return !!(ds?.wfsMetadata?.serverUrl && ds.wfsMetadata.typeName);
+}
 
 // What a project file embeds: an imported shapefile's own files, else the features.
 const SHP = 'layer.shp';
@@ -64,6 +72,9 @@ function saveVectorFeatures(ds, embed, { portable } = {}) {
     }
     return {
         dataSource: { ...ds.dataSource },
+        ...(isWfs(ds) && {
+            wfsMetadata: pick(ds.wfsMetadata, ['serverUrl', 'typeName', 'version', 'outputFormats']),
+        }),
         dataMetadata: pick(ds.dataMetadata, [
             'group',
             'subgroup',
@@ -95,6 +106,7 @@ function restoreVectorFeatures({ id, name, type, source, assets }) {
 }
 
 function vectorFeaturesControls(ds) {
+    if (isWfs(ds)) return wfsControls();
     const meta = ds.dataMetadata;
     // Color-quantified layers (seismicity) use per-vertex
     // coloring — a single color picker doesn't apply.
@@ -109,6 +121,34 @@ function vectorFeaturesControls(ds) {
             options: {},
             lockable: false,
             default: meta.layerColor || '#888888',
+        },
+    ];
+}
+
+/** A WFS feature type keeps the controls it had as its own type. */
+function wfsControls() {
+    return [
+        ...elevationEntries(),
+        opacityControl(1.0),
+        {
+            id: 'wfs_color',
+            label: 'Color',
+            type: 'color',
+            group: 'Rendering',
+            valueKey: 'wfsMetadata.color',
+            options: {},
+            lockable: true,
+            default: 0xffd95a,
+        },
+        {
+            id: 'wfs_point_size',
+            label: 'Point Size',
+            type: 'slider',
+            group: 'Rendering',
+            valueKey: 'wfsMetadata.pointSize',
+            options: { min: 1, max: 30, step: 1, unit: 'px' },
+            lockable: true,
+            default: 6,
         },
     ];
 }

@@ -82,6 +82,8 @@ export function resolveBundleKey(dataset) {
             return 'tropicalSignals';
 
         case DataSpec.GEO_TECTONIC: {
+            // A WFS feature type is read from its service, not a bundle
+            if (dataset.wfsMetadata?.typeName) return null;
             const grp = dataset.dataMetadata?.group || '';
             if (/USGS/i.test(grp)) return 'usgsEarthquakes';
             if (/Malo Rio/i.test(grp)) {

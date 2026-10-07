@@ -25,7 +25,8 @@ const OLD_TO_ID = {
     '2D Overlay': '2d-field',
     'WMS Overlay': 'wms',
     'SOS Stations': 'sos',
-    'WFS Vector': 'wfs',
+    'WFS Vector': 'vector-features',
+    wfs: 'vector-features',
     'WCS Coverage': 'wcs',
     'S-102 Bathymetry': 's102',
     'S-104 Water Level': 's104',
@@ -70,7 +71,7 @@ test('every type id has one registration; old strings are aliases', async ({ pag
         };
     }, OLD_TO_ID);
     expect(r.registered).toEqual(r.ids);
-    expect(r.ids).toEqual(Object.values(OLD_TO_ID).sort());
+    expect(r.ids).toEqual([...new Set(Object.values(OLD_TO_ID))].sort());
     expect(r.unlabelled).toBe(0);
     expect(r.resolved).toEqual(OLD_TO_ID);
     expect(r.unknown).toEqual(['No Such Type', null]);
@@ -146,7 +147,6 @@ const APTITUDES = {
     '2d-field': [[], PS, false, false, false],
     wms: [['overlay:Raster Overlay'], PS, false, false, false],
     sos: [['points:Station Points'], PS, false, false, true],
-    wfs: [['vector:Vector Overlay'], PS, false, false, false],
     wcs: [['coverage:Gridded Coverage'], PS, false, false, false],
     s102: [['surface:Surface'], PS, false, false, false],
     s104: [['surface:Surface'], PS, false, false, true],
@@ -236,7 +236,6 @@ const CONTROL_IDS = {
     '2d-field': [],
     wms: [...EXAG, 'opacity'],
     sos: [...EXAG, 'opacity', 'sos_point_size'],
-    wfs: [...EXAG, 'opacity', 'wfs_color', 'wfs_point_size'],
     wcs: [...EXAG, 'opacity', 'wcs_elevation_exaggeration'],
     s102: [...EXAG, 'color_ramp'],
     s104: [...EXAG, 'color_ramp'],
@@ -287,6 +286,7 @@ test('control schemas come from the registrations', async ({ page }) => {
             wms: ids(wms).slice(3),
             wmsElevation: byId(wms, 'wms_elevation').options.choices[0].label,
             quantified: schema({ dataSpec: 'vector-features', dataMetadata: { colorQuantified: true } }).length,
+            wfsFeatures: ids(schema({ dataSpec: 'wfs', wfsMetadata: { serverUrl: 'https://s', typeName: 't' } })),
             opacity: ['volume', 'wcs', 'sos'].map((t) => byId(schema({ dataSpec: t }), 'opacity').default),
             unknown: schema({ dataSpec: 'No Such Type' }),
         };
@@ -298,6 +298,7 @@ test('control schemas come from the registrations', async ({ page }) => {
     expect(r.wms).toEqual(['shading_model', 'diffuse_intensity', 'ambient', 'wms_style', 'wms_time', 'wms_elevation']);
     expect(r.wmsElevation).toBe('10 m');
     expect(r.quantified).toBe(0);
+    expect(r.wfsFeatures).toEqual([...EXAG, 'opacity', 'wfs_color', 'wfs_point_size']);
     expect(r.opacity).toEqual([0.8, 0.95, 0.92]);
     expect(r.unknown).toEqual([]);
 });
