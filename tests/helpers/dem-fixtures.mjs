@@ -1,35 +1,36 @@
 /**
- * Tiled DEM test data (Node side), served by a fake host (routeDems): two
- * world pyramids (metadata JSON + raw Float32 .bin tiles), each
- * one constant elevation, a high and b deep, so where both draw a hides b.
- * A DEM covers the world, so a view always holds some of it (`worldwide`).
+ * Tiled DEM test data (Node side), served by a fake host (routeDems): world
+ * pyramids (metadata JSON + raw Float32 .bin tiles up to their last level),
+ * each one constant elevation; a high and b deep, so where both draw a hides
+ * b. A DEM covers the world, so a view always holds some of it (`worldwide`).
  */
 export const DEM_HOST = 'https://dem.test';
 
-// a, b: whole world; c: ±45° of latitude, like SWOT VGGA (±80°) narrower than the world
+// a, b: whole world; c: ±45° of latitude, like SWOT VGGA (±80°) narrower than
+// the world; d: only 4 levels, like VGGA's 7 (GEBCO has 9)
 const PYRAMIDS = {
-    a: { elevation: 2000, latSpan: 180 },
-    b: { elevation: -2000, latSpan: 180 },
-    c: { elevation: 500, latSpan: 90 },
+    a: { elevation: 2000, latSpan: 180, maxZoom: 6 },
+    b: { elevation: -2000, latSpan: 180, maxZoom: 6 },
+    c: { elevation: 500, latSpan: 90, maxZoom: 6 },
+    d: { elevation: 800, latSpan: 180, maxZoom: 4 },
 };
 const TILE = 256;
 
-// As wide as the zoom-6 mosaic the test view asks for: below the renderer's
-// maxZoom a pyramid is never stretched to fill a larger mosaic. Square pixels.
-const metadata = ({ elevation: value, latSpan }) => ({
+// The last level's mosaic is the pyramid's width (square pixels).
+const metadata = ({ elevation: value, latSpan, maxZoom }) => ({
     minX: -180,
     maxX: 180,
     minY: -latSpan / 2,
     maxY: latSpan / 2,
-    resX: 360 / 16384,
-    resY: -360 / 16384,
-    width: 16384,
-    height: (16384 * latSpan) / 360,
+    resX: 360 / (TILE << maxZoom),
+    resY: -360 / (TILE << maxZoom),
+    width: TILE << maxZoom,
+    height: ((TILE << maxZoom) * latSpan) / 360,
     Minimum: value - 1,
     Maximum: value + 1,
     Mean: value,
     StdDev: 1,
-    maxZoom: 6,
+    maxZoom,
     normMin: -3000,
     normMax: 3000,
     stopColors: [
@@ -56,7 +57,8 @@ export async function routeDems(page) {
                 headers: { ...headers, 'Content-Type': 'application/json' },
             });
         }
-        if (part === 'tiles' && url.pathname.endsWith('.bin')) {
+        const z = Number(url.pathname.split('/')[3]);
+        if (part === 'tiles' && url.pathname.endsWith('.bin') && z <= PYRAMIDS[k].maxZoom) {
             return route.fulfill({
                 body: tile(PYRAMIDS[k].elevation),
                 headers: { ...headers, 'Content-Type': 'application/octet-stream' },
@@ -88,3 +90,6 @@ export const DEM_DATASETS = {
 
 /** A pyramid spanning ±45° of latitude (tests/unit/dem-layer.spec.mjs). */
 export const DEM_NARROW = options('c');
+
+/** A pyramid whose last level is zoom 4 (tests/unit/dem-layer.spec.mjs). */
+export const DEM_SHALLOW = options('d');

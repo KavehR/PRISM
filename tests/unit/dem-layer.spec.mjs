@@ -1,11 +1,13 @@
 /**
  * DEM layer placement: the plane covers the degrees its pyramid spans. A
  * pyramid narrower than ±90° in latitude (SWOT VGGA spans ±80°) keeps true
- * proportions: as many world units per degree north–south as east–west.
+ * proportions: as many world units per degree north–south as east–west. A
+ * pyramid with fewer levels (VGGA stops at zoom 7) fills narrower views with
+ * its last level instead of asking for levels it does not have.
  */
 import { test, expect } from '@playwright/test';
 import { APP_BASE } from '../helpers/app-base.mjs';
-import { DEM_NARROW, routeDems } from '../helpers/dem-fixtures.mjs';
+import { DEM_NARROW, DEM_SHALLOW, routeDems } from '../helpers/dem-fixtures.mjs';
 
 const HARNESS_URL = `${APP_BASE}/tests/unit/__dem-layer-harness.html`;
 const IMPORTS = {
@@ -48,4 +50,28 @@ test('a pyramid spanning ±45° of latitude keeps square degrees', async ({ page
     expect(r.rendered).toBe(true);
     // World units per plane pixel north–south over east–west
     expect(r.ratio).toBeCloseTo(1, 4);
+});
+
+test("a pyramid's last level fills views narrower than it covers", async ({ page }) => {
+    const r = await page.evaluate(async (options) => {
+        const { Dataset } = await import('../../src/project/Dataset.js');
+        const { LayerList } = await import('../../src/layers/LayerList.js');
+        const conf = await import('../helpers/layer-conformance.mjs');
+        const h = conf.createHarness();
+        // 10° wide: a zoom-6 view, two levels past this pyramid's last
+        h.state.view = conf.makeView([10, 20, 40, 45]);
+        const list = new LayerList(h.host);
+        const layer = list.create(new Dataset(structuredClone(options)));
+        await layer.ready;
+        const dem = layer.renderer;
+        const t0 = performance.now();
+        while (dem._renderedZoom == null && performance.now() - t0 < 20000) {
+            await new Promise((resolve) => setTimeout(resolve, 100));
+        }
+        const ps = dem.planeSize;
+        const centre = dem.snapshotRawData?.[(ps / 2) * ps + ps / 2];
+        list.clear();
+        return { zoom: dem._renderedZoom, centre };
+    }, DEM_SHALLOW);
+    expect(r).toEqual({ zoom: 4, centre: 800 });
 });

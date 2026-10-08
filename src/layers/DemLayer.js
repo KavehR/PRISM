@@ -161,6 +161,8 @@ class DemLayer {
         const ds = this.dataset;
         await r.loadMetadata(dataUrl(ds.dataSource?.metadataPath || ''));
         if (this._disposed) return false;
+        // The pyramid's last level: narrower views enlarge it, as at any maxZoom
+        if (Number.isInteger(r.metadata.maxZoom)) r.maxZoom = r.metadata.maxZoom;
         // Both projections on the same base: one exaggeration rule
         r.setBaseRescales(WORLD_Y_PER_METER, WORLD_Y_PER_METER);
         r._userZoom = null; // the zoom follows the view
