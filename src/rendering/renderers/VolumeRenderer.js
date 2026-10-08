@@ -2448,13 +2448,15 @@ export class VolumeRenderer extends BaseRenderer {
     }
 
     /**
-     * Update earthquake ripple data for volume deformation.
+     * Earthquake ripples of one slot, in its texture's coordinates.
+     * @param {string} datasetId
      * @param {Float32Array} data - Packed RGBA: u,v,w,amplitude (4 floats per quake)
      * @param {number} count - Number of active quakes
      */
-    setQuakeRipples(data, count) {
-        for (const { mat } of this._iterMaterials()) {
-            if (!mat) continue;
+    setSlotQuakeRipples(datasetId, data, count) {
+        const slot = this._datasetSlots.get(datasetId);
+        if (!slot) return;
+        for (const mat of [slot.materialPlanar, slot.materialSpherical]) {
             mat.uniforms.quakeCount.value = count;
             if (count > 0) {
                 let tex = mat.uniforms.quakeMap.value;

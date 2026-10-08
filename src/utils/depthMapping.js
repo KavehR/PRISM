@@ -73,7 +73,7 @@ export function volumeDepthKm(ds, w) {
  * (altitude in metres) tell which. Without levels the bounds give a linear
  * two-level table; without bounds the UU-P07 span.
  */
-function depthLevelsKm(ds) {
+export function depthLevelsKm(ds) {
     const bd = ds?.dataMetadata?.bounds?.depth;
     const boundsKm =
         Array.isArray(bd) && bd.length === 2 && bd.every(Number.isFinite) ? bd.map((m) => -m / 1000) : null;

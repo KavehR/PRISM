@@ -149,7 +149,6 @@ export class NavigationHelpers {
         if (APP.demRendererVGG) APP.demRendererVGG._lastResolutionChangeTime = 0;
         APP.viewportManager.recreateTexture();
         APP.layerSync.updateCoastlines();
-        if (APP._updateDepthRulerPositions) APP._updateDepthRulerPositions();
         setTimeout(() => {
             APP.tsRenderer.updatePositions();
             APP.layerSync.updateCoastlines();

@@ -994,22 +994,31 @@ export class GeoTectonicRenderer {
         const APP = this._APP;
         if (!APP || !APP.WORLD_Y_PER_METER) return PLANAR_Y;
 
-        // Try texture-fraction mapping through the volume's depth levels
-        const volId = APP.projectManager?.volumeDatasetId;
-        const ds = volId && APP.projectManager?.getDataset?.(volId);
-        const levels = ds?._depthLevels;
-        if (levels?.length > 1) {
-            const slot = APP.volumeRenderer?._datasetSlots?.get(volId);
-            if (slot?.altBounds) {
-                const texFrac = depthToTexFrac(depthKm, levels);
-                const topY = slot.altBounds.topM * APP.WORLD_Y_PER_METER;
-                const botY = slot.altBounds.bottomM * APP.WORLD_Y_PER_METER;
-                return topY + (botY - topY) * texFrac;
-            }
+        // Texture-fraction mapping through the reference volume's depth levels
+        const ref = APP.volumeDepthReference?.();
+        if (ref?.levelsKm?.length > 1) {
+            const texFrac = depthToTexFrac(depthKm, ref.levelsKm);
+            const topY = ref.topM * APP.WORLD_Y_PER_METER;
+            const botY = ref.bottomM * APP.WORLD_Y_PER_METER;
+            return topY + (botY - topY) * texFrac;
         }
 
         // Fallback: linear physical depth
         return -Math.abs(depthKm) * 1000 * APP.WORLD_Y_PER_METER;
+    }
+
+    /** Place the planar earthquake dots again, after the reference volume changed (APP.volumeDepthReference). */
+    refreshSeismicDepths() {
+        const exag = this._seismicityExag || 1;
+        for (const layer of this.layers.values()) {
+            const mesh = layer.meshPoints;
+            const depths = mesh?.userData.depthKm;
+            if (!depths) continue;
+            const pos = mesh.geometry.attributes.position.array;
+            for (let i = 0; i < depths.length; i++) pos[i * 3 + 1] = this._depthToWorldY(depths[i]) * exag;
+            mesh.geometry.attributes.position.needsUpdate = true;
+            mesh.geometry.computeBoundingSphere();
+        }
     }
 
     /** Read the live depth exaggeration from the Elevation folder. */
@@ -1096,6 +1105,7 @@ export class GeoTectonicRenderer {
             features.sort((a, b) => (a.properties?.time || 0) - (b.properties?.time || 0));
         }
         const seismicGeo = []; // per-layer catalog for volume ripple
+        const seismicDepthKm = []; // per point, to place the dots again (refreshSeismicDepths)
         const overlay = style.overlay; // flat overlay (see loadLayerFromData)
         const baseY = overlay ? overlay.y : PLANAR_Y;
         const hasFill = style.fill != null;
@@ -1126,6 +1136,7 @@ export class GeoTectonicRenderer {
                             this._depthToWorldY(depth) * (this._seismicityExag || 1),
                             latToZ(coord[1])
                         );
+                        seismicDepthKm.push(depth);
                         const [r, gg, b] = _magnitudeToColor(mag);
                         pointColors.push(r, gg, b);
                         pointSizes.push(_magnitudeToSize(mag));
@@ -1452,7 +1463,10 @@ export class GeoTectonicRenderer {
             const mesh = new THREE.Points(geom, mat);
             mesh.renderOrder = isSeismicity ? 500 : 101;
             mesh.userData = { layerName: layer.name, featureIndices: pointData, type: 'points' };
-            if (isSeismicity) mesh.userData.depths = new Float32Array(pointDepths);
+            if (isSeismicity) {
+                mesh.userData.depths = new Float32Array(pointDepths);
+                mesh.userData.depthKm = new Float32Array(seismicDepthKm);
+            }
             mesh.frustumCulled = false;
             mesh.visible = layer.visible;
             layer.meshPoints = mesh;

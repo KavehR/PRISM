@@ -14,6 +14,7 @@ import * as THREE from 'three';
 import { VolumeRenderer } from '../rendering/renderers/VolumeRenderer.js';
 import { EARTH_RADIUS_KM, VOLUME_SCALE, WORLD_Y_PER_METER } from '../utils/CoordinateTransforms.js';
 import { codeUrl, dataUrl } from '../utils/appUrls.js';
+import { depthLevelsKm, depthToTexFrac } from '../utils/depthMapping.js';
 import {
     DEFAULT_VOLUME_GRADIENT,
     gradientPixels,
@@ -30,6 +31,7 @@ const EARTH_R_M = EARTH_RADIUS_KM * 1000;
 const DEG = Math.PI / 180;
 const MIN_GAP = 0.008; // a volume below sea level starts at least this fraction of its height down
 const REVEAL_CHUNKS = 8; // a fresh stream fills in over this many frames
+const WORLD = Object.freeze({ west: -180, east: 180, south: -90, north: 90 });
 
 // Engines of hosts that bring none (tests): one per scene, in a scene of their own
 const engines = new WeakMap();
@@ -107,6 +109,7 @@ class VolumeLayer {
             parent: this.root,
         });
         this.applyVisualization();
+        if (dataset.visualization?.depthRuler) this.setDepthRuler(true);
 
         if (isTimed(dataset)) this.setProgress = (progress) => this._showTime(progress);
         /** Resolves true once the grid is drawn, false when it could not load. */
@@ -407,13 +410,20 @@ class VolumeLayer {
             );
             this._inView =
                 box.east > view.lonMin && box.west < view.lonMax && box.north > view.latMin && box.south < view.latMax;
+            if (this._ruler) {
+                // At the box's east edge (within the view), where the volume draws each depth
+                const levels = depthLevelsKm(this.dataset);
+                const x = ((Math.min(box.east, view.lonMax) - view.lonMin) / lonR - 0.5) * view.scaleX + 0.01;
+                const z = ((view.latMax - (box.south + box.north) / 2) / latR - 0.5) * view.scaleZ;
+                this._ruler.place(x, z, (km) => topY + (botY - topY) * depthToTexFrac(km, levels) - extra);
+            }
         }
 
         // The globe: true Earth proportions; a world grid spans the whole sphere
         const u = this.slot.materialSpherical.uniforms;
         u.outerRadius.value = 1 + topM / EARTH_R_M;
         u.innerRadius.value = 1 + bottomM / EARTH_R_M;
-        const b = this._grid?.world ? { west: -180, east: 180, south: -90, north: 90 } : this._bounds();
+        const b = this._grid?.world ? WORLD : this._bounds();
         u.geoLonMin.value = b.west * DEG;
         u.geoLonMax.value = b.east * DEG;
         u.geoLatMin.value = b.south * DEG;
@@ -470,8 +480,46 @@ class VolumeLayer {
     }
 
     _applyShown() {
-        this.engine.setDatasetVisible(this.dataset.id, this._shown());
-        if (this._shown() && this.setProgress && this._progress !== undefined) this._showTime(this._progress);
+        const shown = this._shown();
+        this.engine.setDatasetVisible(this.dataset.id, shown);
+        this._ruler?.setVisible(shown && this._mode === 'planar');
+        if (shown && this.setProgress && this._progress !== undefined) this._showTime(this._progress);
+    }
+
+    /** Depth ruler beside the volume (planar): its depths in km at the heights it draws them. */
+    async setDepthRuler(on) {
+        this._vis().depthRuler = !!on;
+        if (!on) {
+            this._ruler?.dispose();
+            this._ruler = null;
+            return;
+        }
+        if (this._ruler) return;
+        const { DepthRuler } = await import('./DepthRuler.js');
+        if (this._disposed || this._ruler || !this._vis().depthRuler) return;
+        this._ruler = new DepthRuler(this.root, [-this.alt.topM / 1000, -this.alt.bottomM / 1000]);
+        this._applyPlacement();
+    }
+
+    /**
+     * Frame earthquake ripples are placed in: the box the shown texture
+     * covers (degrees) and the depth levels (km down) of its depth axis.
+     * @returns {{lonMin: number, lonMax: number, latMin: number, latMax: number, levelsKm: number[]}}
+     */
+    quakeFrame() {
+        const b = this._mode === 'spherical' && this._grid?.world ? WORLD : this.textureBox;
+        return {
+            lonMin: b.west,
+            lonMax: b.east,
+            latMin: b.south,
+            latMax: b.north,
+            levelsKm: depthLevelsKm(this.dataset),
+        };
+    }
+
+    /** Earthquake ripples in this volume (quakeFrame coordinates; VolumeRenderer packing). */
+    setQuakeRipples(data, count) {
+        this.engine.setSlotQuakeRipples(this.dataset.id, data, count);
     }
 
     /** Render mode, interpolation, thresholds, lighting, ray steps and opacity from the dataset. */
@@ -680,6 +728,7 @@ class VolumeLayer {
         this._abort.abort();
         if (this.setProgress) this.host.timeline?.unregister(this);
         this._extractor?.terminate();
+        this._ruler?.dispose();
         this.engine.unregisterDataset(this.dataset.id);
         this.planarTex?.dispose();
         this.sphericalTex?.dispose();

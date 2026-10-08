@@ -306,12 +306,12 @@
             "fflate": "./node_modules/fflate/esm/browser.js",
             "./src/ui/components/ControlPanel.js":        "./src/ui/components/ControlPanel.js?v=11",
             "./src/ui/components/PerformanceMonitor.js":  "./src/ui/components/PerformanceMonitor.js?v=7",
-            "./src/rendering/renderers/VolumeRenderer.js":"./src/rendering/renderers/VolumeRenderer.js?v=40",
+            "./src/rendering/renderers/VolumeRenderer.js":"./src/rendering/renderers/VolumeRenderer.js?v=41",
             "./src/ui/tools/LassoTool.js":                "./src/ui/tools/LassoTool.js?v=42",
             "./src/rendering/renderers/DEMTileRenderer.js":"./src/rendering/renderers/DEMTileRenderer.js?v=74",
             "./src/rendering/TileAtlas.js":                 "./src/rendering/TileAtlas.js?v=1",
             "./src/workers/WorkerPool.js":                  "./src/workers/WorkerPool.js?v=1",
-            "./src/ui/bridges/ControlBridges.js":           "./src/ui/bridges/ControlBridges.js?v=38",
+            "./src/ui/bridges/ControlBridges.js":           "./src/ui/bridges/ControlBridges.js?v=39",
             "./src/data/loaders/TrackingDataLoader.js":     "./src/data/loaders/TrackingDataLoader.js?v=6",
             "./src/data/import/csvColumnDetect.js":         "./src/data/import/csvColumnDetect.js?v=2",
             "./src/ui/components/ColumnBindingDialog.js":    "./src/ui/components/ColumnBindingDialog.js?v=1",
@@ -332,9 +332,9 @@
             "./src/ui/components/PrismDialog.js":           "./src/ui/components/PrismDialog.js?v=4",
             "./src/ui/components/ContextMenu.js":           "./src/ui/components/ContextMenu.js?v=1",
             "./src/app/GradientManager.js":                 "./src/app/GradientManager.js?v=10",
-            "./src/app/NavigationHelpers.js":               "./src/app/NavigationHelpers.js?v=10",
+            "./src/app/NavigationHelpers.js":               "./src/app/NavigationHelpers.js?v=11",
             "./src/app/DatasetEventRouter.js":              "./src/app/DatasetEventRouter.js?v=18",
-            "./src/app/AutoLoaders.js":                     "./src/app/AutoLoaders.js?v=8",
+            "./src/app/AutoLoaders.js":                     "./src/app/AutoLoaders.js?v=9",
             "./src/simulation/MantleDynamics.js":           "./src/simulation/MantleDynamics.js?v=21",
             "./src/app/CornerLabels.js":                    "./src/app/CornerLabels.js?v=4",
             "./src/app/AppInitializer.js":                  "./src/app/AppInitializer.js?v=19",
@@ -348,7 +348,7 @@
             "./src/project/DatasetEntries.js":              "./src/project/DatasetEntries.js?v=3",
             "./src/project/Dataset.js":                     "./src/project/Dataset.js?v=28",
             "./src/data/loaders/ShapefileLoader.js":          "./src/data/loaders/ShapefileLoader.js?v=1",
-            "./src/rendering/renderers/GeoTectonicRenderer.js":"./src/rendering/renderers/GeoTectonicRenderer.js?v=25",
+            "./src/rendering/renderers/GeoTectonicRenderer.js":"./src/rendering/renderers/GeoTectonicRenderer.js?v=26",
             "./src/data/loaders/GeoPackageLoader.js":        "./src/data/loaders/GeoPackageLoader.js?v=2",
             "./src/ui/providers/GeoTectonicTooltipProvider.js":"./src/ui/providers/GeoTectonicTooltipProvider.js?v=7",
             "./src/ui/panels/LegendPanel.js":                "./src/ui/panels/LegendPanel.js?v=2",
@@ -357,7 +357,7 @@
             "./src/utils/GebcoDepth.js":                    "./src/utils/GebcoDepth.js?v=2",
             "./src/utils/altitude.js":                      "./src/utils/altitude.js?v=2",
             "./src/utils/CoordinateTransforms.js":          "./src/utils/CoordinateTransforms.js?v=6",
-            "./src/utils/depthMapping.js":                  "./src/utils/depthMapping.js?v=1",
+            "./src/utils/depthMapping.js":                  "./src/utils/depthMapping.js?v=2",
             "./src/utils/EngineConfig.js":                  "./src/utils/EngineConfig.js?v=2",
             "./src/utils/appUrls.js":                       "./src/utils/appUrls.js?v=1",
             "./src/utils/EventBus.js":                      "./src/utils/EventBus.js?v=1",
@@ -432,7 +432,8 @@
             "./src/layers/TrackLayer.js":                   "./src/layers/TrackLayer.js?v=1",
             "./src/layers/VectorFeaturesLayer.js":          "./src/layers/VectorFeaturesLayer.js?v=3",
             "./src/layers/FieldLayer.js":                   "./src/layers/FieldLayer.js?v=6",
-            "./src/layers/VolumeLayer.js":                  "./src/layers/VolumeLayer.js?v=2",
+            "./src/layers/VolumeLayer.js":                  "./src/layers/VolumeLayer.js?v=3",
+            "./src/layers/DepthRuler.js":                   "./src/layers/DepthRuler.js?v=1",
             "./src/utils/gradientRamp.js":                  "./src/utils/gradientRamp.js?v=1",
             "./src/modules/iho/index.js":                   "./src/modules/iho/index.js?v=5",
             "./src/modules/iho/S102Loader.js":              "./src/modules/iho/S102Loader.js?v=1",
@@ -453,7 +454,7 @@
         // ====================================================================
         import * as THREE from 'three';
         import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
-        import { CSS2DRenderer, CSS2DObject } from 'three/addons/renderers/CSS2DRenderer.js';
+        import { CSS2DRenderer } from 'three/addons/renderers/CSS2DRenderer.js';
 
         // PRISM Core
         import { createLogger, setLogLevel, LogLevel } from './src/utils/Logger.js';
@@ -480,7 +481,7 @@
         import { credentialManager } from './src/utils/CredentialManager.js';
         import { loadTSMetadata, loadTSPeriodBin } from './src/data/loaders/TSLoader.js';
         import { loadMEDSEAMetadata, MEDSEAFrameCache } from './src/data/loaders/MEDSEALoader.js';
-        import { depthToTexFrac, volumeDepthKm } from './src/utils/depthMapping.js';
+        import { depthLevelsKm, volumeDepthKm } from './src/utils/depthMapping.js';
         import { PLAYBACK_DURATION_S } from './src/utils/EngineConfig.js';
         import {
             WORLD_SIZE, DATA_EXTENTS, VOLUME_SCALE, SCENE_DEPTH_METERS, WORLD_Y_PER_METER, metersToWorldY, STACK_OFFSET_M,
@@ -532,7 +533,7 @@
         import { trackRendererOf } from './src/layers/TrackLayer.js';
         import { vectorFeatureLayers, vectorFeaturesLayerOf } from './src/layers/VectorFeaturesLayer.js';
         import { fieldLayers } from './src/layers/FieldLayer.js';
-        import { normalisedValues, volumeLayerOf } from './src/layers/VolumeLayer.js';
+        import { normalisedValues, volumeLayerOf, volumeLayers } from './src/layers/VolumeLayer.js';
         import { TooltipDispatcher } from './src/ui/TooltipDispatcher.js';
         import { createTrackingTooltipProvider } from './src/ui/providers/TrackingTooltipProvider.js';
         import { createS111TooltipProvider } from './src/ui/providers/S111TooltipProvider.js';
@@ -777,8 +778,6 @@
             APP.demRendererGEBCO?.setElevationExaggeration?.(s, d);
             APP.demRendererVGG?.setElevationExaggeration?.(s, d);
             APP.layers?.setExaggeration(s, d);
-            // After the volume layers placed themselves (its gap follows theirs)
-            APP._updateDepthRulerPositions?.();
         }
 
         APP.setSurfaceExaggeration = (mult) => {
@@ -817,82 +816,25 @@
 
 
         // ====================================================================
-        // DEPTH RULER (side scale bar showing km depths next to volume)
+        // EARTHQUAKE DOTS ↔ VOLUMES
         // ====================================================================
-        {
-            const RULER_DEPTHS_KM = [5, 50, 100, 200, 400, 660, 1000, 1500, 2000, 2815];
-            const _depthRulerLabels = [];
-            let _depthRulerVisible = false;
-
-            function _createDepthRuler() {
-                for (const lbl of _depthRulerLabels) APP.scene?.remove(lbl);
-                _depthRulerLabels.length = 0;
-                for (const depthKm of RULER_DEPTHS_KM) {
-                    const div = document.createElement('div');
-                    div.textContent = `- ${depthKm} km`;
-                    Object.assign(div.style, {
-                        color: '#fff', fontSize: '10px', fontFamily: 'monospace',
-                        textShadow: '1px 1px 3px rgba(0,0,0,0.9)',
-                        padding: '1px 4px', backgroundColor: 'rgba(0,0,0,0.55)',
-                        borderRadius: '3px', pointerEvents: 'none', whiteSpace: 'nowrap',
-                    });
-                    const label = new CSS2DObject(div);
-                    label.visible = _depthRulerVisible && (APP.currentProjection !== 'spherical');
-                    _depthRulerLabels.push(label);
-                    APP.scene?.add(label);
-                }
-                _updateDepthRulerPositions();
-            }
-
-            function _updateDepthRulerPositions() {
-                if (!_depthRulerLabels.length) return;
-                const vm = APP.viewportManager;
-                if (!vm) return;
-                const { scaleX } = vm.getSubRectDims();
-                const xPos = scaleX / 2 + 0.01; // right edge + small gap
-                const volId = APP.projectManager?.volumeDatasetId;
-                const slot = volId && APP.volumeRenderer?._datasetSlots?.get(volId);
-                const ds = volId && APP.projectManager?.getDataset?.(volId);
-                const levels = ds?._depthLevels;
-                const alt = slot?.altBounds;
-                const surfE = Number.isFinite(APP.elevationExaggerationSurface) ? APP.elevationExaggerationSurface : 1;
-                const depthE = Number.isFinite(APP.elevationExaggerationDepth) ? APP.elevationExaggerationDepth : 1;
-                for (let i = 0; i < RULER_DEPTHS_KM.length; i++) {
-                    const depthKm = RULER_DEPTHS_KM[i];
-                    let worldY;
-                    // Use texture-fraction mapping when depth levels are
-                    // available, matching the earthquake dot positions.
-                    if (levels?.length > 1 && alt) {
-                        const texFrac = depthToTexFrac(depthKm, levels);
-                        const WYPM = APP.WORLD_Y_PER_METER || 0;
-                        const topY = alt.topM * WYPM * (alt.topM >= 0 ? surfE : depthE);
-                        const botY = alt.bottomM * WYPM * (alt.bottomM >= 0 ? surfE : depthE);
-                        worldY = topY + (botY - topY) * texFrac;
-                    } else {
-                        const altM = -depthKm * 1000;
-                        worldY = (APP.WORLD_Y_PER_METER || 0) * altM * depthE;
-                    }
-                    // Apply same visual gap offset as the mesh so ruler
-                    // stays aligned with the volume (not with earthquakes)
-                    const gap = slot?._visualGapOffset || 0;
-                    _depthRulerLabels[i].position.set(xPos, worldY - gap, 0);
+        /**
+         * The volume earthquake dots line up with: the deepest visible one
+         * (its depth levels in km, altitude bounds in metres), else none (the
+         * dots sit at their physical depth).
+         * @returns {{id: string, levelsKm: number[], topM: number, bottomM: number}|null}
+         */
+        APP.volumeDepthReference = () => {
+            let ref = null;
+            for (const layer of volumeLayers(APP)) {
+                const ds = projectManager.getDataset(layer.dataset.id);
+                if (!ds || ds.visualization?.visible === false) continue;
+                if (!ref || layer.alt.bottomM < ref.bottomM) {
+                    ref = { id: ds.id, levelsKm: depthLevelsKm(ds), topM: layer.alt.topM, bottomM: layer.alt.bottomM };
                 }
             }
-
-            // depthToTexFrac imported from src/utils/depthMapping.js (single source of truth)
-
-            APP.setDepthRulerVisible = (visible) => {
-                _depthRulerVisible = visible;
-                const show = visible && (APP.currentProjection !== 'spherical');
-                for (const lbl of _depthRulerLabels) lbl.visible = show;
-            };
-            APP._refreshDepthRulerVisibility = () => {
-                const show = _depthRulerVisible && (APP.currentProjection !== 'spherical');
-                for (const lbl of _depthRulerLabels) lbl.visible = show;
-            };
-            APP._createDepthRuler = _createDepthRuler;
-            APP._updateDepthRulerPositions = _updateDepthRulerPositions;
-        }
+            return ref;
+        };
 
         // ====================================================================
         // SPLASH SCREEN
@@ -2190,7 +2132,7 @@
             cb.addEventListener('change', () => {
                 APP._quakeShockwavesEnabled = cb.checked;
                 optionsSpan.style.display = cb.checked ? 'flex' : 'none';
-                if (!cb.checked) APP.volumeRenderer?.setQuakeRipples(new Float32Array(64), 0);
+                if (!cb.checked) for (const layer of volumeLayers(APP)) layer.setQuakeRipples(null, 0);
             });
             container.querySelectorAll('input[name="quake-mode"]').forEach(r => {
                 r.addEventListener('change', () => {
@@ -2488,13 +2430,14 @@
         async function autoLoadGeoTectonic() { return APP.autoLoaders.loadGeoTectonic(); }
         /**
          * Volume shockwaves: while an earthquake dataset is active, its
-         * layer's recent quakes ripple through the volume. (Each earthquake
-         * layer reveals its own points with the timeline.)
+         * layer's recent quakes ripple through every volume that holds them,
+         * each in its own frame. (Each earthquake layer reveals its own
+         * points with the timeline.)
          */
         function _createQuakeShockwaveAdapter() {
             let rippling = true; // clear once, then only after ripples were set
             const none = () => {
-                if (rippling) APP.volumeRenderer?.setQuakeRipples(new Float32Array(64), 0);
+                if (rippling) for (const layer of volumeLayers(APP)) layer.setQuakeRipples(null, 0);
                 rippling = false;
             };
             return {
@@ -2502,26 +2445,12 @@
                     const aId = APP.projectManager?.activeDatasetId;
                     const aDs = aId && APP.projectManager.getDataset(aId);
                     const quakes = aDs?.dataMetadata?.colorQuantified && vectorFeaturesLayerOf(APP, aId)?.renderer;
-                    if (!quakes || !APP.volumeRenderer || !APP._quakeShockwavesEnabled) return none();
-                    const vm = APP.viewportManager;
-                    const sr = vm?.sourceRegion;
-                    const volId = APP.projectManager?.volumeDatasetId;
-                    const ds = volId && APP.projectManager?.getDataset?.(volId);
-                    const levels = ds?._depthLevels;
-                    if (!sr || !levels?.length) return none();
-                    // Edge-to-edge bounds (texture u=0/1 map to pixel edges, not centers)
-                    const de = APP.DATA_EXTENTS;
-                    const ws = APP.WORLD_SIZE;
-                    const cellLon = (de.lonMax - de.lonMin) / ws.x;
-                    const cellLat = (de.latMax - de.latMin) / ws.y;
-                    const vp = {
-                        lonMin: de.lonMin + sr.offsetX * cellLon,
-                        lonMax: de.lonMin + (sr.offsetX + sr.sizeX) * cellLon,
-                        latMax: de.latMax - sr.offsetY * cellLat,
-                        latMin: de.latMax - (sr.offsetY + sr.sizeY) * cellLat,
-                    };
-                    const { data, count } = quakes.getActiveQuakeUVWs(p, vp, levels);
-                    APP.volumeRenderer.setQuakeRipples(data, count);
+                    if (!quakes || !APP._quakeShockwavesEnabled) return none();
+                    for (const layer of volumeLayers(APP)) {
+                        const frame = layer.quakeFrame();
+                        const { data, count } = quakes.getActiveQuakeUVWs(p, frame, frame.levelsKm);
+                        layer.setQuakeRipples(data, count);
+                    }
                     rippling = true;
                 },
             };
@@ -4001,9 +3930,6 @@
 
                 // Update projection state (BEFORE redraw so layers read the new mode)
                 APP.currentProjection = mode;
-
-                // Depth ruler: refresh visibility (auto-hides in spherical)
-                if (APP._refreshDepthRulerVisibility) APP._refreshDepthRulerVisibility();
 
                 // TS Water Column: planar-only — hide all station meshes on spherical
                 for (const id in tsRenderer.stations) {
@@ -5548,6 +5474,18 @@
             eventBus.on(ProjectEvents.DATASET_REMOVED, ({ datasetId }) => {
                 if (APP.layers.remove(datasetId)) log.info(`Layer disposed: ${datasetId}`);
             });
+
+            // Earthquake dots follow the deepest visible volume's depth levels
+            let _quakeDepthRefId = null;
+            const _refreshQuakeDepths = () => {
+                const id = APP.volumeDepthReference()?.id ?? null;
+                if (id === _quakeDepthRefId) return;
+                _quakeDepthRefId = id;
+                for (const layer of vectorFeatureLayers(APP)) layer.renderer?.refreshSeismicDepths();
+            };
+            eventBus.on(ProjectEvents.DATASET_ADDED, _refreshQuakeDepths);
+            eventBus.on(ProjectEvents.DATASET_REMOVED, _refreshQuakeDepths);
+            eventBus.on(DatasetEvents.VISIBILITY_CHANGED, _refreshQuakeDepths);
 
             // ── Auth-failure retry ─────────────────────────────────────────
             // `credentials:auth-failed` fires from authenticated renderers

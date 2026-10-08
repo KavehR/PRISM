@@ -3,7 +3,8 @@
  * the view (at most the resolution controls' sizes), frames follow the
  * timeline by time, clipping is set in the texture's own frame within the
  * view, the globe keeps true Earth proportions, the probe samples the
- * volume along a ray, and the ramp comes from the dataset's stops.
+ * volume along a ray, the ramp comes from the dataset's stops, and each
+ * volume has its own depth ruler and earthquake ripples.
  */
 import { test, expect } from '@playwright/test';
 import { APP_BASE } from '../helpers/app-base.mjs';
@@ -232,4 +233,77 @@ test("the ramp comes from the dataset's stops", async ({ page }) => {
     // The default ramp starts deep blue; red stops start red
     expect(out.byDefault.first[2]).toBeGreaterThan(out.byDefault.first[0]);
     expect(out.red).toEqual({ first: [255, 0, 0], bound: true });
+});
+
+test('a deep volume shows its own depth ruler, planar only', async ({ page }) => {
+    await setup(page);
+    const out = await page.evaluate(async () => {
+        const { volume, view, until } = window.T;
+        const { layer } = await volume({
+            dataMetadata: {
+                dimensions: { x: 2, y: 2, z: 4 },
+                bounds: { lon: [10, 20], lat: [40, 50], depth: [-5000, -2815000] },
+            },
+            visualization: { depthRuler: true },
+            localData: { frames: [{ data: new Float32Array(16).fill(0.5) }] },
+        });
+        await until(() => layer._ruler);
+        layer.setViewport(view(0, 40, 30, 60));
+        const labels = layer._ruler.labels;
+        const at = (km) => labels.find((l) => l.userData.depthKm === km).position;
+        const mesh = layer.slot.meshPlanar;
+        const out = {
+            count: labels.length,
+            x: +at(660).x.toFixed(4),
+            ordered: at(5).y > at(660).y && at(660).y > at(2815).y,
+            bottomAtVolume: Math.abs(at(2815).y - (mesh.position.y - mesh.scale.z / 2)) < 1e-9,
+            shown: labels.every((l) => l.visible),
+        };
+        layer.setProjection('spherical');
+        out.globe = labels.some((l) => l.visible);
+        layer.setProjection('planar');
+        layer.setVisible(false);
+        out.hidden = labels.some((l) => l.visible);
+        await layer.setDepthRuler(false);
+        out.left = layer.root.children.filter((c) => c.isCSS2DObject).length;
+        return out;
+    });
+    // At the box's east edge (lon 20 of the view 0..40), the bottom label at the volume's bottom
+    expect(out).toEqual({
+        count: 10,
+        x: 0.01,
+        ordered: true,
+        bottomAtVolume: true,
+        shown: true,
+        globe: false,
+        hidden: false,
+        left: 0,
+    });
+});
+
+test('earthquake ripples belong to each volume, in its own frame', async ({ page }) => {
+    await setup(page);
+    const out = await page.evaluate(async () => {
+        const { volume } = window.T;
+        const options = (lon) => ({
+            dataMetadata: { dimensions: { x: 2, y: 2, z: 2 }, bounds: { lon, lat: [40, 50], depth: [0, -100000] } },
+            localData: { frames: [{ data: new Float32Array(8) }] },
+        });
+        const a = await volume(options([10, 20]));
+        const b = await volume(options([20, 30]));
+        const frame = a.layer.quakeFrame();
+        a.layer.setQuakeRipples(new Float32Array([0.5, 0.5, 0.5, 5.1]), 1);
+        const count = (l) => [
+            l.slot.materialPlanar.uniforms.quakeCount.value,
+            l.slot.materialSpherical.uniforms.quakeCount.value,
+        ];
+        return {
+            frame: { ...frame, levelsKm: frame.levelsKm.map((v) => v + 0) },
+            a: count(a.layer),
+            b: count(b.layer),
+        };
+    });
+    expect(out.frame).toEqual({ lonMin: 10, lonMax: 20, latMin: 40, latMax: 50, levelsKm: [0, 100] });
+    expect(out.a).toEqual([1, 1]);
+    expect(out.b).toEqual([0, 0]);
 });

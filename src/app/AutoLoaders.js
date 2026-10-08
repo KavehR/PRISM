@@ -207,7 +207,6 @@ export class AutoLoaders {
             log.info('Test data loaded successfully');
 
             APP.updateDEMTrackingPosition?.();
-            if (APP._createDepthRuler) APP._createDepthRuler();
         } catch (error) {
             log.error('Failed to load test data:', error);
             document.getElementById('data-value').textContent = 'Error: ' + error.message;

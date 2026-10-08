@@ -203,9 +203,8 @@ export function createVolumeBridge(app, datasetId) {
                     }
                     break;
                 case 'depth_ruler':
-                    if (typeof app.setDepthRulerVisible === 'function') {
-                        app.setDepthRulerVisible(value);
-                    }
+                    if (v) v.depthRuler = value;
+                    layer?.setDepthRuler(value);
                     break;
             }
         },
