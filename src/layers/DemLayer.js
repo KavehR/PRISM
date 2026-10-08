@@ -65,6 +65,19 @@ export function demLayers(app) {
     return app?.layers ? [...app.layers.values()].filter((l) => l instanceof DemLayer) : [];
 }
 
+/**
+ * Degrees a DEM's plane covers at its rendered zoom. The pyramid's width
+ * fills the mosaic (DEMTileRenderer.centerOnLatLon), so one mosaic pixel spans
+ * the pyramid's own longitude and latitude extents over that width.
+ * @param {Object} dem - DEMTileRenderer with metadata
+ * @returns {{lon: number, lat: number}}
+ */
+export function demCoverage(dem) {
+    const m = dem.metadata;
+    const perPx = dem.planeSize / (dem.tileSize * Math.pow(2, dem._renderedZoom ?? dem.zoom));
+    return { lon: perPx * (m.maxX - m.minX), lat: perPx * (m.maxY - m.minY) * (m.width / m.height) };
+}
+
 /** @returns {Object|null} The first DEM layer created, without building a list */
 export function firstDemLayer(app) {
     for (const layer of app?.layers?.values() ?? []) if (layer instanceof DemLayer) return layer;
@@ -267,10 +280,7 @@ class DemLayer {
 
         // Scale from the RENDERED zoom so the displayed tiles keep their size
         // until the new ones arrive; vertical scale stays 1 (shared metres rule).
-        const ar = r.metadata.width / r.metadata.height;
-        const mosaicSize = r.tileSize * Math.pow(2, r._renderedZoom ?? r.zoom);
-        const covLon = (r.planeSize / mosaicSize) * 360;
-        const covLat = (r.planeSize / mosaicSize) * 180 * ar;
+        const { lon: covLon, lat: covLat } = demCoverage(r);
         const scaleX = view.scaleX * (covLon / lonRange);
         const scaleZ = view.scaleZ * (covLat / latRange);
         const geoSize = r._geoPhysSize ?? r.planeSize;

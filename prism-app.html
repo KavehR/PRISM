@@ -533,7 +533,7 @@
             vectorFieldGrids, vectorFieldLayerOf, DEFAULT_DISPLAY as DEFAULT_VECTOR_DISPLAY,
         } from './src/layers/VectorFieldLayer.js';
         import { coastlineLayers } from './src/layers/CoastlineLayer.js';
-        import { demLayerOf, demLayers, firstDemLayer } from './src/layers/DemLayer.js';
+        import { demCoverage, demLayerOf, demLayers, firstDemLayer } from './src/layers/DemLayer.js';
         import { LayerList } from './src/layers/LayerList.js';
         import { trackRendererOf } from './src/layers/TrackLayer.js';
         import { vectorFeatureLayers, vectorFeaturesLayerOf } from './src/layers/VectorFeaturesLayer.js';
@@ -4707,11 +4707,7 @@
         function _computeDemGeoBounds(dem) {
             if (!dem?.metadata) return null;
             const center = viewportManager.getStableGeoCenter();
-            const rz = dem._renderedZoom ?? dem.zoom;
-            const ms = dem.tileSize * Math.pow(2, rz);
-            const ar = dem.metadata.width / dem.metadata.height;
-            const lonCov = (dem.planeSize / ms) * 360;
-            const latCov = (dem.planeSize / ms) * 180 * ar;
+            const { lon: lonCov, lat: latCov } = demCoverage(dem);
             return {
                 west: center.lon - lonCov / 2,
                 east: center.lon + lonCov / 2,

@@ -6,20 +6,25 @@
  */
 export const DEM_HOST = 'https://dem.test';
 
-const ELEVATION = { a: 2000, b: -2000 };
+// a, b: whole world; c: ±45° of latitude, like SWOT VGGA (±80°) narrower than the world
+const PYRAMIDS = {
+    a: { elevation: 2000, latSpan: 180 },
+    b: { elevation: -2000, latSpan: 180 },
+    c: { elevation: 500, latSpan: 90 },
+};
 const TILE = 256;
 
 // As wide as the zoom-6 mosaic the test view asks for: below the renderer's
-// maxZoom a pyramid is never stretched to fill a larger mosaic.
-const metadata = (value) => ({
+// maxZoom a pyramid is never stretched to fill a larger mosaic. Square pixels.
+const metadata = ({ elevation: value, latSpan }) => ({
     minX: -180,
     maxX: 180,
-    minY: -90,
-    maxY: 90,
+    minY: -latSpan / 2,
+    maxY: latSpan / 2,
     resX: 360 / 16384,
-    resY: -180 / 8192,
+    resY: -360 / 16384,
     width: 16384,
-    height: 8192,
+    height: (16384 * latSpan) / 360,
     Minimum: value - 1,
     Maximum: value + 1,
     Mean: value,
@@ -38,22 +43,22 @@ function tile(value) {
     return Buffer.from(data.buffer);
 }
 
-/** Serve both pyramids: <host>/<k>/metadata.json and <host>/<k>/tiles/z/x/y.bin. */
+/** Serve the pyramids: <host>/<k>/metadata.json and <host>/<k>/tiles/z/x/y.bin. */
 export async function routeDems(page) {
     await page.route(`${DEM_HOST}/**`, (route) => {
         const url = new URL(route.request().url());
         const [k, part] = url.pathname.split('/').slice(1, 3);
         const headers = { 'Access-Control-Allow-Origin': '*' };
-        if (!(k in ELEVATION)) return route.fulfill({ status: 404, body: '' });
+        if (!(k in PYRAMIDS)) return route.fulfill({ status: 404, body: '' });
         if (part === 'metadata.json') {
             return route.fulfill({
-                body: JSON.stringify(metadata(ELEVATION[k])),
+                body: JSON.stringify(metadata(PYRAMIDS[k])),
                 headers: { ...headers, 'Content-Type': 'application/json' },
             });
         }
         if (part === 'tiles' && url.pathname.endsWith('.bin')) {
             return route.fulfill({
-                body: tile(ELEVATION[k]),
+                body: tile(PYRAMIDS[k].elevation),
                 headers: { ...headers, 'Content-Type': 'application/octet-stream' },
             });
         }
@@ -80,3 +85,6 @@ export const DEM_DATASETS = {
         settleMs: 30000,
     },
 };
+
+/** A pyramid spanning ±45° of latitude (tests/unit/dem-layer.spec.mjs). */
+export const DEM_NARROW = options('c');
