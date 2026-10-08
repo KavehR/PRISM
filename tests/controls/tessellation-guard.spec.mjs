@@ -34,8 +34,10 @@ test.describe('R19 — Tessellation Guard', () => {
     });
 
     test('setSphereTessellation success returns true and commits new geometry', async ({ prismPage: page }) => {
+        // The DEM layers come once autoload has settled
+        await page.waitForFunction(() => !!APP.terrainDem?.(), null, { timeout: 60000 });
         const result = await page.evaluate(() => {
-            const r = APP.demRendererGEBCO;
+            const r = APP.terrainDem();
             const before = r._sphereTessellation;
             // Pick a level different from current (init default is 3)
             const target = before === 5 ? 4 : 5;
@@ -51,8 +53,9 @@ test.describe('R19 — Tessellation Guard', () => {
     });
 
     test('setSphereTessellation failure returns false and preserves prior state', async ({ prismPage: page }) => {
+        await page.waitForFunction(() => !!APP.terrainDem?.(), null, { timeout: 60000 });
         const result = await page.evaluate(() => {
-            const r = APP.demRendererGEBCO;
+            const r = APP.terrainDem();
             // Establish a known starting state
             r.setSphereTessellation(4);
             const pre = {

@@ -149,6 +149,8 @@ test('spherical layers sit on their globe radii', async ({ prismPage: page }) =>
 });
 
 test('prism-app facades and layers read the frame module', async ({ prismPage: page }) => {
+    // The DEM layers come once autoload has settled
+    await page.waitForFunction(() => !!APP.terrainDem?.(), null, { timeout: 60000 });
     const r = await page.evaluate(async () => {
         const f = await import('./src/utils/CoordinateTransforms.js');
         return {
@@ -157,7 +159,7 @@ test('prism-app facades and layers read the frame module', async ({ prismPage: p
             coast: APP.layers.get(projectManager.coastlineDatasetId).renderer.planarYOffset === f.metersToWorldY(1),
             coastHD: APP.layers.get(APP.coastlineHDDatasetId).renderer.planarYOffset === f.metersToWorldY(2),
             tracking: APP.layers.get(projectManager.trackingDatasetId).renderer.yOffset === f.metersToWorldY(3),
-            demR: APP.demRendererGEBCO.sphereRadius,
+            demR: APP.terrainDem().sphereRadius,
             grid: APP.WORLD_SIZE,
             ext: APP.DATA_EXTENTS,
             sceneDepth: APP.SCENE_DEPTH_METERS,

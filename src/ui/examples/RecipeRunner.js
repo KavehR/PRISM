@@ -153,12 +153,15 @@ async function dispatchStep(APP, step) {
             return panelSetTimeRange(APP, step);
         case 'panel.setStatus':
             return panelSetStatus(APP, step);
-        case 'gebco.setOpacity':
-            if (APP.demRendererGEBCO) {
-                APP.demRendererGEBCO.settings.opacity = step.value ?? 1;
-                APP.demRendererGEBCO.renderTiles?.();
+        case 'gebco.setOpacity': {
+            // The bundled GEBCO's opacity, through its dataset
+            const ds = APP.projectManager?.getDataset(APP.projectManager.gebcoDatasetId);
+            if (ds) {
+                ds.visualization.opacity = step.value ?? 1;
+                APP.layers?.get(ds.id)?.setOpacity(ds.visualization.opacity);
             }
             return;
+        }
         case 'dataset.setVisibility':
             return datasetSetVisibility(APP, step);
         case 'viewport.setGeo':
@@ -406,7 +409,6 @@ function viewportSetGeo(APP, step) {
     vm.setViewportFromGeo(lon.min ?? -180, lon.max ?? 180, lat.min ?? -90, lat.max ?? 90);
     // Layers follow the new view
     if (vm.onViewportChanged) vm.onViewportChanged();
-    APP.updateDEMTrackingPosition?.();
 }
 
 // ────────────────────────────────────────────────────────────────────

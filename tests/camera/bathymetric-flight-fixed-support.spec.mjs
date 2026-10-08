@@ -415,19 +415,19 @@ test.describe('Fixed Support — Clip Uniform State', () => {
 
 test.describe('Fixed Support — Main PRISM Default Disabled', () => {
 
-    test('circular clip disabled on APP.demRendererGEBCO', async ({ page }) => {
+    test('circular clip disabled on the terrain DEM', async ({ page }) => {
         await page.goto(PRISM_URL, { waitUntil: 'domcontentloaded', timeout: 30000 });
         await page.waitForFunction(
             () => typeof APP !== 'undefined' &&
                   APP.controlPanel != null &&
-                  APP.demRendererGEBCO != null,
+                  APP.terrainDem() != null,
             null,
             { timeout: 30000 },
         );
         await page.waitForTimeout(1500);
 
         const result = await page.evaluate(() => {
-            const dem = APP.demRendererGEBCO;
+            const dem = APP.terrainDem();
             const mat = dem.planeMaterial;
             return {
                 hasDem: !!dem,
@@ -436,7 +436,7 @@ test.describe('Fixed Support — Main PRISM Default Disabled', () => {
                 circularClipEnabled: mat?.uniforms?.circularClipEnabled?.value,
             };
         });
-        expect(result.hasDem, 'APP.demRendererGEBCO must exist').toBe(true);
+        expect(result.hasDem, 'a terrain DEM must exist').toBe(true);
         expect(result.hasMaterial, 'planeMaterial must exist').toBe(true);
         expect(result.hasUniform, 'circularClipEnabled uniform must exist').toBe(true);
         expect(result.circularClipEnabled, 'circular clip must default to disabled').toBe(0);

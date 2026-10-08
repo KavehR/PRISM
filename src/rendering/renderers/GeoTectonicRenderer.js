@@ -540,7 +540,7 @@ function _triangulatePlanar(ring, lonToX, latToZ) {
 
 export class GeoTectonicRenderer {
     /**
-     * @param {Object} [APP] - Global APP object (needed for DEM draping: demRendererGEBCO, WORLD_Y_PER_METER, exaggeration)
+     * @param {Object} [APP] - Global APP object (needed for DEM draping: terrainDem, WORLD_Y_PER_METER, exaggeration)
      */
     constructor(APP) {
         this._APP = APP || null;
@@ -770,7 +770,7 @@ export class GeoTectonicRenderer {
      */
     drapeOnDEM() {
         const APP = this._APP;
-        if (!APP || !APP.demRendererGEBCO) return;
+        if (!APP?.terrainDem?.()) return;
         if (!this._viewport) return;
 
         // Geometry is in lon/lat space (X=lon, Z=-lat).

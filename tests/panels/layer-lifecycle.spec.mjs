@@ -96,7 +96,7 @@ test('one view change pushes one view to each layer; other syncs push none', asy
         APP.viewportManager.setViewportFromGeo(15, 35, 35, 50);
         APP.viewportManager.recreateTexture();
         const onChange = views.length;
-        APP.updateDEMTrackingPosition();
+        window.recenterDEM(); // DEM layers re-sync under the same view
         const host = APP.viewportManager.getSubRectDims();
         return { onChange, afterDemSync: views.length, lonMin: views[0]?.lonMin, hostLonMin: host.lonMin };
     }, id);

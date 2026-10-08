@@ -13,114 +13,72 @@ import { createLogger } from '../../utils/Logger.js';
 
 const log = createLogger('ControlBridges');
 
+/** DEM shading controls → DEMTileRenderer setters. */
+const DEM_SHADING = {
+    shading_model: 'setShadingModel',
+    ambient: 'setAmbient',
+    diffuse_intensity: 'setDiffuseIntensity',
+    specular_intensity: 'setSpecularIntensity',
+    specular_color: 'setSpecularColor',
+    shininess: 'setShininess',
+    glossiness: 'setGlossiness',
+    fresnel_boost: 'setFresnelBoost',
+    roughness: 'setRoughness',
+    anisotropy: 'setAnisotropy',
+    aniso_rotation: 'setAnisoRotation',
+    ao_intensity: 'setAoIntensity',
+    light_azimuth: 'setLightAzimuth',
+    light_elevation: 'setLightElevation',
+};
+
 /**
- * Create a bridge for DEM_TILED datasets (GEBCO / VGG).
+ * Create a bridge for tiled DEM datasets: controls reach the dataset's own
+ * DEM layer (`app.layers`).
  * @param {Object} app - APP global object
  * @param {string} datasetId
  * @returns {{ applyValue(controlId: string, value: any): void }}
  */
 export function createDEMBridge(app, datasetId) {
+    const _layer = () => app.layers?.get(datasetId) ?? null;
     return {
         applyValue(controlId, value) {
-            const pm = app.projectManager;
-            const dem = datasetId === pm?.gebcoDatasetId ? app.demRendererGEBCO : app.demRendererVGG;
-            if (!dem) return;
-
+            const layer = _layer();
+            if (!layer) return;
+            const dem = layer.renderer;
+            if (DEM_SHADING[controlId]) {
+                dem[DEM_SHADING[controlId]](value);
+                return;
+            }
             switch (controlId) {
-                case 'render_mode': {
-                    const wire = value === 'wireframe';
-                    if (dem.planeMaterial) dem.planeMaterial.wireframe = wire;
-                    if (dem._cpuMaterial) dem._cpuMaterial.wireframe = wire;
-                    if (dem._atlasMaterial) dem._atlasMaterial.wireframe = wire;
-                    dem.settings.wireframe = wire;
+                case 'render_mode':
+                    layer.setWireframe(value === 'wireframe');
                     break;
-                }
                 case 'opacity':
-                    if (dem.setOpacity) dem.setOpacity(value);
-                    // Coupled opacity: if a WMS drape is visible on this DEM,
-                    // sync the overlay opacity to match.
-                    for (const layer of app.layers?.values() ?? []) {
-                        if (layer.drapeTerrain && layer.shown) {
+                    layer.setOpacity(value);
+                    // A WMS overlay draped on this DEM fades with it
+                    for (const other of app.layers.values()) {
+                        if (other.drapeTerrain === dem && other.shown) {
                             dem.setOverlayTexture(dem.planeMaterial?.uniforms?.overlayTexture?.value, value);
                             break;
                         }
                     }
                     break;
-                case 'exaggeration_surface':
-                    if (app._elevationAllSync && typeof app.setSurfaceExaggeration === 'function') {
-                        app.setSurfaceExaggeration(value);
-                    } else {
-                        dem.setElevationExaggeration(value, dem._depthExaggeration || 1);
-                    }
-                    break;
-                case 'exaggeration_depth':
-                    if (app._elevationAllSync && typeof app.setDepthExaggeration === 'function') {
-                        app.setDepthExaggeration(value);
-                    } else {
-                        dem.setElevationExaggeration(dem._surfaceExaggeration || 1, value);
-                    }
-                    break;
-                case 'shading_model':
-                    if (dem.setShadingModel) dem.setShadingModel(value);
-                    break;
-                case 'ambient':
-                    if (dem.setAmbient) dem.setAmbient(value);
-                    break;
-                case 'diffuse_intensity':
-                    if (dem.setDiffuseIntensity) dem.setDiffuseIntensity(value);
-                    break;
-                case 'specular_intensity':
-                    if (dem.setSpecularIntensity) dem.setSpecularIntensity(value);
-                    break;
-                case 'specular_color':
-                    if (dem.setSpecularColor) dem.setSpecularColor(value);
-                    break;
-                case 'shininess':
-                    if (dem.setShininess) dem.setShininess(value);
-                    break;
-                case 'glossiness':
-                    if (dem.setGlossiness) dem.setGlossiness(value);
-                    break;
-                case 'fresnel_boost':
-                    if (dem.setFresnelBoost) dem.setFresnelBoost(value);
-                    break;
-                case 'roughness':
-                    if (dem.setRoughness) dem.setRoughness(value);
-                    break;
-                case 'anisotropy':
-                    if (dem.setAnisotropy) dem.setAnisotropy(value);
-                    break;
-                case 'aniso_rotation':
-                    if (dem.setAnisoRotation) dem.setAnisoRotation(value);
-                    break;
-                case 'ao_intensity':
-                    if (dem.setAoIntensity) dem.setAoIntensity(value);
-                    break;
-                case 'light_azimuth':
-                    if (dem.setLightAzimuth) dem.setLightAzimuth(value);
-                    break;
-                case 'light_elevation':
-                    if (dem.setLightElevation) dem.setLightElevation(value);
-                    break;
                 case 'sampling_mode':
-                    if (dem.setSamplingMode) dem.setSamplingMode(parseInt(value));
+                    dem.setSamplingMode(parseInt(value));
                     break;
                 case 'color_ramp':
-                    if (typeof app.loadGradientForDEM === 'function') {
-                        app.loadGradientForDEM(dem);
-                    }
+                    if (typeof app.loadGradientForDEM === 'function') app.loadGradientForDEM(layer.gradient);
                     break;
             }
         },
         getInitialValue(controlId) {
-            const pm = app.projectManager;
-            const dem = datasetId === pm?.gebcoDatasetId ? app.demRendererGEBCO : app.demRendererVGG;
+            const dem = _layer()?.renderer;
             if (!dem) return undefined;
             switch (controlId) {
                 case 'opacity':
                     return dem.settings?.opacity;
                 case 'render_mode':
-                    return dem.settings?.wireframe ? 'wireframe' : 'solid';
+                    return dem.settings?.wireframe ? 'wireframe' : 'surface';
                 default:
                     return undefined;
             }

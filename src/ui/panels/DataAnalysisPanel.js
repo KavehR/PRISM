@@ -608,7 +608,7 @@ export class DataAnalysisPanel {
 
     _sampleDEMAtMouse() {
         const APP = this.APP;
-        const dem = APP.demRendererGEBCO || APP.demRendererVGG;
+        const dem = APP.terrainDem?.();
         if (!dem) return null;
 
         const isSph = APP.currentProjection === 'spherical';

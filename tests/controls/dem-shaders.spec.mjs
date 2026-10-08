@@ -6,11 +6,12 @@
 import { test, expect } from '../fixtures/prism-app.fixture.mjs';
 
 test('planar DEM shaders link without the legacy curtain uniforms', async ({ prismPage: page }) => {
-    await page.waitForFunction(() => APP.demRendererGEBCO?._atlasMaterial && APP.demRendererGEBCO.planeMesh, null, {
-        timeout: 30000,
+    // The DEM layers come once autoload has settled
+    await page.waitForFunction(() => APP.terrainDem()?._atlasMaterial && APP.terrainDem().planeMesh, null, {
+        timeout: 60000,
     });
     const r = await page.evaluate(() => {
-        const dem = APP.demRendererGEBCO;
+        const dem = APP.terrainDem();
         const gl = APP.renderer.getContext();
         const base = dem.planeMesh.isMesh ? dem.planeMesh : dem.planeMesh.children.find((c) => c.isMesh);
         return {

@@ -15,6 +15,7 @@ import { CURRENTS } from '../helpers/currents-fixtures.mjs';
 import { COASTLINE_DATASETS, routeCoastlines } from '../helpers/coastline-fixtures.mjs';
 import { VOLUME_DATASETS } from '../helpers/volume-fixtures.mjs';
 import { TS_DATASETS, routeStations } from '../helpers/ts-fixtures.mjs';
+import { DEM_DATASETS, routeDems } from '../helpers/dem-fixtures.mjs';
 
 const HARNESS_URL = `${APP_BASE}/tests/unit/__layer-contract-harness.html`;
 const IMPORTS = {
@@ -27,7 +28,9 @@ const IMPORTS = {
 /**
  * Types that create layers → two sample datasets (a, b) and a view box
  * holding both (`frame`: the checks' camera, for data too small for the
- * default one; `exaggeration`: the host's, for data too thin at 1×).
+ * default one; `exaggeration`: the host's, for data too thin at 1×;
+ * `worldwide`: the data covers the world, no view misses it; `settleMs`:
+ * how long frames may take to settle, for heavy geometry).
  */
 // WFS feature types are vector features, WCS coverages 2-D fields: a from
 // the fake OGC server, b a local import.
@@ -41,6 +44,7 @@ const FIXTURES = {
     'vector-field': CURRENTS,
     ...VOLUME_DATASETS,
     ...TS_DATASETS,
+    ...DEM_DATASETS,
 };
 
 test.beforeEach(async ({ page }) => {
@@ -259,6 +263,7 @@ for (const [typeId, fx] of Object.entries(FIXTURES)) {
         await routeTracks(page);
         await routeCoastlines(page);
         await routeStations(page);
+        await routeDems(page);
         const r = await page.evaluate(
             async ({ fx, box }) => {
                 const { Dataset } = await import('../../src/project/Dataset.js');
@@ -268,12 +273,13 @@ for (const [typeId, fx] of Object.entries(FIXTURES)) {
                 const h = conf.createHarness();
                 if (fx.frame) h.frame = fx.frame;
                 if (fx.exaggeration) h.host.exaggeration = () => fx.exaggeration;
+                if (fx.settleMs) h.settleMs = fx.settleMs;
                 const ds = (o) => new Dataset(structuredClone(o));
                 return {
                     methods: [...conf.checkMethods(h, ds(fx.a)), ...conf.checkMethods(h, ds(fx.b))],
                     pair: await conf.checkPair(h, ds(fx.a), ds(fx.b), box),
                     addRemove: await conf.checkAddRemove(h, ds(fx.a), box),
-                    outOfView: await conf.checkOutOfView(h, ds(fx.a), box),
+                    outOfView: await conf.checkOutOfView(h, ds(fx.a), box, { worldwide: fx.worldwide }),
                     saveRestore: await conf.checkSaveRestore(h, ds(fx.b), box),
                 };
             },

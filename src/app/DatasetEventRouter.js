@@ -419,34 +419,6 @@ export class DatasetEventRouter {
 
         const volDs = projectManager.getDataset(datasetId);
 
-        // GEBCO_2024 DEM
-        if (datasetId === projectManager.gebcoDatasetId && APP.demRendererGEBCO) {
-            APP.demRendererGEBCO.setVisible(visible);
-            if (visible && APP.currentProjection !== 'spherical') APP.demRendererGEBCO.renderTiles();
-            // If a WMS drape is visible, restore overlay at stored opacity
-            if (visible) {
-                for (const [wmsId, layer] of APP.layers ?? []) {
-                    if (layer.drapeTerrain && layer.shown) {
-                        const wmsDs = projectManager.getDataset(wmsId);
-                        const storedOpacity = wmsDs?.visualization?.opacity ?? 1.0;
-                        APP.demRendererGEBCO.setOverlayTexture(
-                            APP.demRendererGEBCO.planeMaterial?.uniforms?.overlayTexture?.value,
-                            storedOpacity
-                        );
-                        break;
-                    }
-                }
-            }
-            log.info('GEBCO_2024 visibility changed:', visible);
-        }
-
-        // vgg_smooth_Oct16 DEM
-        if (datasetId === projectManager.vggDatasetId && APP.demRendererVGG) {
-            APP.demRendererVGG.setVisible(visible);
-            if (visible && APP.currentProjection !== 'spherical') APP.demRendererVGG.renderTiles();
-            log.info('vgg_smooth_Oct16 visibility changed:', visible);
-        }
-
         // Tracks: the eye also shows or hides the timeline
         if (volDs?.dataSpec === DataSpec.TRACKING_DATA && APP.timelinePanel) {
             if (visible) {
@@ -460,6 +432,15 @@ export class DatasetEventRouter {
         // Dataset layers
         if (APP.layers?.setVisible(datasetId, visible)) {
             log.info(`Layer visibility changed (${datasetId}):`, visible);
+            // A terrain shown again: the WMS overlay draped on it at that overlay's opacity
+            const terrain = visible ? APP.layers.get(datasetId).renderer : null;
+            for (const [wmsId, layer] of terrain ? APP.layers : []) {
+                if (layer.drapeTerrain === terrain && layer.shown) {
+                    const opacity = projectManager.getDataset(wmsId)?.visualization?.opacity ?? 1.0;
+                    terrain.setOverlayTexture(terrain.planeMaterial?.uniforms?.overlayTexture?.value, opacity);
+                    break;
+                }
+            }
         }
 
         // Vector fields: the eye also shows or hides the timeline

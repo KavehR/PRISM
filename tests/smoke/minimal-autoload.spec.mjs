@@ -20,6 +20,8 @@ test('minimal mode: GEBCO registered in projectManager + present in Outliner', a
         () => typeof APP !== 'undefined' && APP.controlPanel != null && projectManager.gebcoDatasetId != null,
         { timeout: 30000 }
     );
+    // Its layer comes once autoload has settled
+    await page.waitForFunction(() => !!APP.terrainDem?.(), null, { timeout: 60000 });
 
     const info = await page.evaluate(() => {
         const ds = projectManager.getDataset(projectManager.gebcoDatasetId);
@@ -27,7 +29,7 @@ test('minimal mode: GEBCO registered in projectManager + present in Outliner', a
             idSet: !!projectManager.gebcoDatasetId,
             name: ds?.name,
             visible: ds?.visualization?.visible,
-            rendererExists: !!APP.demRendererGEBCO,
+            rendererExists: !!APP.terrainDem(),
         };
     });
     expect(info.idSet).toBe(true);

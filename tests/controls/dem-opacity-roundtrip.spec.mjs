@@ -11,7 +11,7 @@ test('DEM opacity survives save and reopen', async ({ page }) => {
     test.setTimeout(120000);
     await page.goto(`${APP_BASE}/prism-app.html?autoload=minimal`, { waitUntil: 'domcontentloaded' });
     await page.waitForFunction(
-        () => typeof APP !== 'undefined' && APP.controlPanel != null && !!projectManager.gebcoDatasetId,
+        () => typeof APP !== 'undefined' && APP.controlPanel != null && !!APP.terrainDem?.(),
         null,
         { timeout: 30000 }
     );
@@ -20,7 +20,7 @@ test('DEM opacity survives save and reopen', async ({ page }) => {
     const downloaded = page.waitForEvent('download');
     await page.evaluate(() => {
         projectManager.getDataset(projectManager.gebcoDatasetId).updateVisualization({ opacity: 0.4 });
-        APP.demRendererGEBCO.setOpacity(0.4);
+        APP.terrainDem().setOpacity(0.4);
         window.showSaveFilePicker = undefined;
         return projectManager.saveProject('f05-dem-opacity');
     });
@@ -29,7 +29,7 @@ test('DEM opacity survives save and reopen', async ({ page }) => {
     // Back to the default so only the reopen can bring 0.4 back.
     await page.evaluate(() => {
         projectManager.getDataset(projectManager.gebcoDatasetId).visualization.opacity = 1;
-        APP.demRendererGEBCO.setOpacity(1);
+        APP.terrainDem().setOpacity(1);
         projectManager.isDirty = false;
     });
 
@@ -37,5 +37,5 @@ test('DEM opacity survives save and reopen', async ({ page }) => {
     await page.keyboard.press('Control+o');
     await (await chooser).setFiles({ name: 'f05-dem-opacity.prism', mimeType: 'application/zip', buffer });
 
-    await expect.poll(() => page.evaluate(() => APP.demRendererGEBCO?.settings.opacity), { timeout: 60000 }).toBe(0.4);
+    await expect.poll(() => page.evaluate(() => APP.terrainDem()?.settings.opacity), { timeout: 60000 }).toBe(0.4);
 });

@@ -1,6 +1,7 @@
 import { typeRegistry } from './TypeRegistry.js';
 import { PLANAR_SPHERICAL, elevationEntries, opacityControl, colorRampControl } from './common.js';
 import { createDEMBridge } from '../ui/bridges/ControlBridges.js';
+import { createDemLayer, demLayerOf } from '../layers/DemLayer.js';
 
 const RENDER_MODES = [
     { value: 'surface', label: 'Surface' },
@@ -19,18 +20,13 @@ typeRegistry.register({
     supportsClipping: true,
     controls: demControls,
     bridge: createDEMBridge,
+    createLayer: createDemLayer,
     globalControls: ['Data Resolution', 'Planar Detail', 'Sphere Detail', 'GPU Atlas'],
-    // GEBCO and VGG renderer slots each carry their own ramp.
+    // Each DEM layer carries its own ramp
     loadGradient(app, ds) {
-        const pm = app.projectManager;
-        const dem =
-            ds.id === pm?.gebcoDatasetId
-                ? app.demRendererGEBCO
-                : ds.id === pm?.vggDatasetId
-                  ? app.demRendererVGG
-                  : null;
-        if (!dem) return false;
-        if (typeof app.loadGradientForDEM === 'function') app.loadGradientForDEM(dem);
+        const gradient = app.layers?.get(ds.id)?.gradient;
+        if (!gradient || typeof app.loadGradientForDEM !== 'function') return false;
+        app.loadGradientForDEM(gradient);
         return true;
     },
     outliner: { order: 1, icon: { char: '☰', color: '#00d4ff' } },
@@ -47,17 +43,9 @@ typeRegistry.register({
     rawData: demRawData,
 });
 
-/** Renderer slot of this DEM (GEBCO or VGG), else any DEM renderer. */
-function demRenderer(APP, ds) {
-    const pm = APP.projectManager;
-    if (ds.id === pm?.gebcoDatasetId) return APP.demRendererGEBCO;
-    if (ds.id === pm?.vggDatasetId) return APP.demRendererVGG;
-    return APP.demRendererGEBCO || APP.demRendererVGG || null;
-}
-
 /** Raw Data table: elevation grid of the current viewport. */
 function demRawData(APP, ds) {
-    const dem = demRenderer(APP, ds);
+    const dem = demLayerOf(APP, ds.id)?.renderer;
     if (!dem) return null;
 
     // Geo bounds from viewport source region

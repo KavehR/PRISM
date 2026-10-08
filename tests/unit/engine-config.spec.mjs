@@ -29,13 +29,15 @@ test('engine budgets keep their values', () => {
 });
 
 test('the live app reads the engine budgets', async ({ prismPage: page }) => {
+    // The DEM layers come once autoload has settled
+    await page.waitForFunction(() => !!APP.terrainDem?.(), null, { timeout: 60000 });
     const r = await page.evaluate(async () => {
         const c = await import('./src/utils/EngineConfig.js');
         return {
             animator: APP.timelineAnimator.duration,
             panel: APP.timelinePanel.duration,
             tracking: APP.layers.get(projectManager.trackingDatasetId).renderer.animationDuration,
-            workers: APP.demRendererGEBCO.workerPool.size,
+            workers: APP.terrainDem().workerPool.size,
             expectedWorkers: Math.min(16, navigator.hardwareConcurrency || 4),
             workerCount: c.workerCount(),
         };

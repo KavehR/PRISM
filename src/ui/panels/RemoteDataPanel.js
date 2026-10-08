@@ -4546,7 +4546,7 @@ export class RemoteDataPanel {
         const bbox = layer.bbox || { west: -180, east: 180, south: -90, north: 90 };
 
         // Ask the user how to render the WMS overlay.
-        const hasDEM = !!(window.APP?.demRendererGEBCO || window.APP?.demRendererVGG);
+        const hasDEM = !!window.APP?.terrainDem?.();
         let drapeOnTerrain = false;
         if (hasDEM) {
             const choice = await PrismDialog.show({

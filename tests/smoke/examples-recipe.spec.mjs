@@ -82,7 +82,7 @@ test('Examples → All dataset types: bundle.* recipe hydrates VGG + Yelkouan (f
             progress: APP._exampleProgress,
             handleExists: typeof APP.handleExampleLoad === 'function',
             bundleKeys: APP.bundleLoaders ? Object.keys(APP.bundleLoaders) : null,
-            vggMetadata: !!APP.demRendererVGG?.metadata,
+            vggMetadata: !!APP.layers.get(projectManager.vggDatasetId)?.renderer?.metadata,
             trackingRenderer: !!APP.trackingRenderer,
         }));
         console.error('Diag:', JSON.stringify(state, null, 2));
@@ -142,7 +142,7 @@ test('Examples: bundleLoaders surface + vggDem idempotent', async ({ page }) => 
     });
     const after = await page.evaluate(() => ({
         vgg: !!projectManager.vggDatasetId,
-        rendererReady: !!APP.demRendererVGG?.metadata,
+        rendererReady: !!APP.layers.get(projectManager.vggDatasetId)?.renderer?.metadata,
     }));
     expect(after.vgg).toBe(true);
     expect(after.rendererReady).toBe(true);

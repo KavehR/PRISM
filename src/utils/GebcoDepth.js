@@ -24,7 +24,7 @@
  *
  * Convention: the pure math is shape-only. The APP-bound wrapper in
  * prism-app.html adds the `seabedMaskingEnabled` kill-switch + injects
- * `APP.demRendererGEBCO`.
+ * the terrain DEM (APP.terrainDem()).
  */
 
 /**

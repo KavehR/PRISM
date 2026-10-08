@@ -116,13 +116,18 @@ export class AutoLoaders {
             APP.navigationHelpers?.frameCameraOnTarget(new THREE.Vector3(0, 0, 0), Math.max(scaleX, scaleZ) * 0.4);
         }, 300);
 
-        if (APP.demRendererGEBCO) {
-            APP.demRendererGEBCO.setShadingModel('blinn-phong');
-            APP.demRendererGEBCO.setDiffuseIntensity(1.0);
-            APP.demRendererGEBCO.setAmbient(0.0);
-            APP.demRendererGEBCO.setSpecularIntensity(0.66);
-            APP.demRendererGEBCO.setGlossiness(0.19);
-            APP.demRendererGEBCO.setFresnelBoost(0.25);
+        // Mascle's terrain look on the bundled GEBCO, through its dataset
+        const gebco = APP.projectManager.getDataset(APP.projectManager.gebcoDatasetId);
+        if (gebco) {
+            Object.assign(gebco.visualization, {
+                shadingModel: 'blinn-phong',
+                diffuseIntensity: 1.0,
+                ambient: 0.0,
+                specularIntensity: 0.66,
+                glossiness: 0.19,
+                fresnelBoost: 0.25,
+            });
+            APP.layers.get(gebco.id)?.applyVisualization();
         }
 
         APP.setSurfaceExaggeration(103);
@@ -205,8 +210,6 @@ export class AutoLoaders {
 
             log.info('Volume Dataset created:', volumeDataset.name, 'id:', volumeDataset.id);
             log.info('Test data loaded successfully');
-
-            APP.updateDEMTrackingPosition?.();
         } catch (error) {
             log.error('Failed to load test data:', error);
             document.getElementById('data-value').textContent = 'Error: ' + error.message;
@@ -348,7 +351,6 @@ export class AutoLoaders {
             if (cfg.setViewport !== false) this._setMediterraneanViewport(gb);
             projectManager.addDataset(ds);
             projectManager.setActiveDataset(ds.id);
-            if (cfg.setViewport !== false) APP.updateDEMTrackingPosition?.();
 
             log.info(`${cfg.name} loaded:`, ds.id);
         } catch (err) {

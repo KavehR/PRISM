@@ -321,44 +321,6 @@ export class ClippingManager {
         for (const [datasetId, layer] of this.APP.layers?.declaring('clipping') || []) {
             layer.setClipping(this._bucketForDataset(pm?.getDataset?.(datasetId) || null));
         }
-
-        // DEM renderers — absolute geographic bounds, per-dataset bucket.
-        // When a DEM's allSync flag is false, it follows its own
-        // dataset.clipping.geo window (independent of volumes).
-        this._pushDEMClipping();
-    }
-
-    /**
-     * Push per-DEM geographic clipping bounds. Uses the DEM's per-dataset
-     * bucket when allSync is false, else the shared APP.clipping bucket.
-     * Called from updateUniforms (synced/independent path) and restoreFromState.
-     * @private
-     */
-    _pushDEMClipping() {
-        const APP = this.APP;
-        const pm = APP.projectManager;
-        const push = (datasetId, renderer) => {
-            if (!renderer) return;
-            const ds = pm?.getDataset?.(datasetId);
-            const allSync = !ds || ds.clipping?.allSync !== false;
-            const bucket = allSync
-                ? {
-                      west: APP.clipping.userWest,
-                      east: APP.clipping.userEast,
-                      south: APP.clipping.userSouth,
-                      north: APP.clipping.userNorth,
-                  }
-                : (this._ensureBucketInitialized(ds),
-                  {
-                      west: ds.clipping.geo.west,
-                      east: ds.clipping.geo.east,
-                      south: ds.clipping.geo.south,
-                      north: ds.clipping.geo.north,
-                  });
-            renderer.setGeoClipping(bucket);
-        };
-        push(pm?.gebcoDatasetId, APP.demRendererGEBCO);
-        push(pm?.vggDatasetId, APP.demRendererVGG);
     }
 
     // ====================================================================
@@ -535,28 +497,6 @@ export class ClippingManager {
             }
             layer.setClipping(bucket);
         }
-
-        // DEMs: participants clip to their curtain bucket's geographic
-        // rectangle; non-participants read preSnapshot (or own bucket when
-        // independent) via _bucketForDataset.
-        const pushDEM = (datasetId, renderer) => {
-            if (!renderer) return;
-            const ds = pm?.getDataset?.(datasetId) || null;
-            let geo;
-            if (datasetId === c.referenceId) {
-                const b = this._buildCurtainBucket('A', ds);
-                geo = { west: b.userWest, east: b.userEast, south: b.userSouth, north: b.userNorth };
-            } else if (datasetId === c.followerId) {
-                const b = this._buildCurtainBucket('B', ds);
-                geo = { west: b.userWest, east: b.userEast, south: b.userSouth, north: b.userNorth };
-            } else {
-                const b = this._bucketForDataset(ds);
-                geo = { west: b.west, east: b.east, south: b.south, north: b.north };
-            }
-            renderer.setGeoClipping(geo);
-        };
-        pushDEM(pm?.gebcoDatasetId, APP.demRendererGEBCO);
-        pushDEM(pm?.vggDatasetId, APP.demRendererVGG);
     }
 
     /** Get the dataset name for display in dialogs */

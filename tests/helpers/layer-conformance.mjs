@@ -7,7 +7,8 @@
  *   checkPair       (K01) two layers of one type stay independent
  *   checkAddRemove  (K03) add then remove, also mid-load, restores the scene,
  *                   renderer.info.memory and the host's timeline adapters
- *   checkOutOfView  (K06) nothing is drawn outside the data viewport
+ *   checkOutOfView  (K06) nothing is drawn outside the data viewport, nor
+ *                   in a view missing the data (unless it covers the world)
  *   checkSaveRestore (K04) a saved entry, restored, draws what the dataset
  *                   drew, its control values replayed through the bridge
  * Each check resolves to a list of problems; empty means the layer conforms.
@@ -72,6 +73,8 @@ export function createHarness() {
         state,
         /** The checks' camera (a fixture may zoom it onto small data). */
         frame: FRAME_CAMERA,
+        /** How long a check waits for frames to settle (a fixture may need longer). */
+        settleMs: SETTLE_MS,
         /** Render one frame seen from `cam`; RGBA pixels, row 0 = bottom. */
         render(cam = this.frame) {
             camera.left = camera.bottom = -cam.extent;
@@ -124,7 +127,7 @@ function same(a, b) {
  * (and differ from `differentFrom`); null when that never happens.
  */
 async function settled(h, { needLit = true, differentFrom = null } = {}) {
-    const end = performance.now() + SETTLE_MS;
+    const end = performance.now() + h.settleMs;
     let prev = null;
     let stableSince = 0;
     while (performance.now() < end) {
@@ -245,8 +248,11 @@ export async function checkAddRemove(h, dataset, box) {
     return problems;
 }
 
-/** K06: nothing drawn outside the frame; a view missing the data draws nothing. */
-export async function checkOutOfView(h, dataset, box) {
+/**
+ * K06: nothing drawn outside the frame; a view missing the data draws nothing.
+ * @param {{worldwide?: boolean}} [options] - The data covers the world: no view misses it
+ */
+export async function checkOutOfView(h, dataset, box, { worldwide = false } = {}) {
     h.state.view = makeView(box);
     const list = new LayerList(h.host);
     const layer = list.create(dataset);
@@ -267,6 +273,10 @@ export async function checkOutOfView(h, dataset, box) {
         if (n) problems.push(`view over half the data: ${n} px drawn outside the frame`);
     }
 
+    if (worldwide) {
+        list.clear();
+        return problems;
+    }
     const lon = midLon > 0 ? -170 : 160;
     const lat = midLat > 0 ? -80 : 70;
     const away = makeView([lon, lon + 10, lat, lat + 10]);

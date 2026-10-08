@@ -25,8 +25,12 @@ function initialCacheSize(tileSize) {
 }
 
 export class DEMEngine {
-    /** @param {{tileSize?: number}} [options] */
-    constructor({ tileSize = 256 } = {}) {
+    /**
+     * @param {{renderer?: THREE.WebGLRenderer, tileSize?: number}} [options] - The
+     *   renderer the atlas lives in (none: renderers assemble on the CPU)
+     */
+    constructor({ renderer = null, tileSize = 256 } = {}) {
+        this.webgl = renderer;
         this.tileSize = tileSize;
         this._maxTiles = initialCacheSize(tileSize);
         this.tileCache = new LRUCache(this._maxTiles, {

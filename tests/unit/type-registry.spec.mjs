@@ -359,8 +359,11 @@ test('global rows and gradient editor follow the registrations', async ({ page }
         const gradients = [];
         const app = {
             controlPanel: { controls, _updateDropdownOptions() {}, getFolder: () => null, setValue() {} },
-            projectManager: { gebcoDatasetId: 'gebco', vggDatasetId: 'vgg' },
-            demRendererGEBCO: 'GEBCO',
+            // Each DEM layer carries its own ramp
+            layers: new Map([
+                ['gebco', { gradient: 'GEBCO' }],
+                ['dem-3', { gradient: 'DEM 3' }],
+            ]),
             seismicityGradientAdapter: 'SEISMIC',
             loadGradientForDEM: (g) => gradients.push(g),
             switchVolumeGradient: (ds) => gradients.push(`volume:${ds.id}`),
@@ -400,8 +403,8 @@ test('global rows and gradient editor follow the registrations', async ({ page }
     expect(r.demSphere.rows).toEqual(['Data Resolution', 'Sphere Detail', 'GPU Atlas']);
     expect(r.otherDem).toEqual({
         rows: ['Data Resolution', 'Sphere Detail', 'GPU Atlas'],
-        gradients: [],
-        editor: 'none',
+        gradients: ['DEM 3'],
+        editor: 'flex',
     });
 });
 

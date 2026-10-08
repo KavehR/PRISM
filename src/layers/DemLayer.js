@@ -1,0 +1,350 @@
+/**
+ * DemLayer.js - Layer of a tiled DEM dataset: the elevation pyramid in
+ * dataSource.tileFolder (z/x/y tiles) described by the JSON at
+ * dataSource.metadataPath, drawn by a DEMTileRenderer on the host's shared
+ * DEM engine (one worker pool, tile cache and GPU atlas for every DEM).
+ * Planar: the tiles under the view at the zoom that covers it, cut to the
+ * view, heights on the shared vertical rule (metres × WORLD_Y_PER_METER ×
+ * surface or depth exaggeration). Globe: one whole-world texture.
+ * DEMs draw before every other layer (the scene clears depth after them),
+ * so the Outliner order leaves them where they are.
+ */
+import * as THREE from 'three';
+import { DEMTileRenderer } from '../rendering/renderers/DEMTileRenderer.js';
+import { DEMEngine } from '../rendering/renderers/DEMEngine.js';
+import {
+    DATA_EXTENTS,
+    STACK_OFFSET_M,
+    WORLD_SIZE,
+    WORLD_Y_PER_METER,
+    metersToWorldY,
+} from '../utils/CoordinateTransforms.js';
+import { dataUrl } from '../utils/appUrls.js';
+import { createLogger } from '../utils/Logger.js';
+import { datasetOpacity } from './common.js';
+
+const log = createLogger('DemLayer');
+
+const RENDER_THROTTLE_MS = 500; // tiles re-render at most this often while the view moves
+// A centre shift under about one viewport grid cell is zoom rounding, not a pan (H04 grid)
+const CELL_LON = (DATA_EXTENTS.lonMax - DATA_EXTENTS.lonMin) / WORLD_SIZE.x;
+const CELL_LAT = (DATA_EXTENTS.latMax - DATA_EXTENTS.latMin) / WORLD_SIZE.y;
+
+/** Shading controls → renderer setters (DEMTileRenderer). */
+const SHADING = {
+    shadingModel: 'setShadingModel',
+    ambient: 'setAmbient',
+    diffuseIntensity: 'setDiffuseIntensity',
+    specularIntensity: 'setSpecularIntensity',
+    specularColor: 'setSpecularColor',
+    shininess: 'setShininess',
+    glossiness: 'setGlossiness',
+    fresnelBoost: 'setFresnelBoost',
+    roughness: 'setRoughness',
+    anisotropy: 'setAnisotropy',
+    anisoRotation: 'setAnisoRotation',
+    aoIntensity: 'setAoIntensity',
+    lightAzimuth: 'setLightAzimuth',
+    lightElevation: 'setLightElevation',
+};
+
+// Engines of hosts that bring none (tests): one per scene
+const engines = new WeakMap();
+
+/**
+ * @param {Object} dataset
+ * @param {Object} host - LayerList host; `dems`: the shared DEMEngine (else one
+ *   per scene); `terrainRendered(datasetId)` after each tile commit
+ */
+export function createDemLayer(dataset, host) {
+    return new DemLayer(dataset, host);
+}
+
+/** @returns {Object[]} The DEM layers among the app's layers, in creation order */
+export function demLayers(app) {
+    return app?.layers ? [...app.layers.values()].filter((l) => l instanceof DemLayer) : [];
+}
+
+/** @returns {Object|null} The first DEM layer created, without building a list */
+export function firstDemLayer(app) {
+    for (const layer of app?.layers?.values() ?? []) if (layer instanceof DemLayer) return layer;
+    return null;
+}
+
+/** @returns {Object|null} The DEM layer of that dataset */
+export function demLayerOf(app, datasetId) {
+    const layer = app?.layers?.get(datasetId);
+    return layer instanceof DemLayer ? layer : null;
+}
+
+function engineOf(host) {
+    if (host.dems) return host.dems;
+    let engine = engines.get(host.scene);
+    if (!engine) {
+        engine = new DEMEngine();
+        engines.set(host.scene, engine);
+    }
+    return engine;
+}
+
+class DemLayer {
+    constructor(dataset, host) {
+        this.dataset = dataset;
+        this.host = host;
+        this.engine = engineOf(host);
+        this.root = new THREE.Group();
+        this.root.name = `dem-layer:${dataset.id}`;
+        // Shown with its first tiles: a new plane would draw flat until then
+        this.root.visible = false;
+        host.scene.add(this.root);
+        this._visible = false;
+        this._mode = host.projection();
+        this._view = null;
+        this._exag = { surface: 1, depth: 1 };
+        this._clip = null;
+        this._center = null; // view centre of the last tile render
+        this._lonRange = 0;
+        this._lastRender = 0;
+
+        const src = dataset.dataSource || {};
+        const r = new DEMTileRenderer(this.root, {
+            planeSize: 1024,
+            tileSize: 256,
+            initialZoom: 3,
+            folder: dataUrl(src.tileFolder || ''),
+            coordinateScale: 1 / 1024,
+            engine: this.engine,
+        });
+        r.init();
+        r.onTilesRendered = () => this._tilesRendered();
+        r.onRenderComplete = () => host.terrainRendered?.(dataset.id);
+        r._datasetVisible = false;
+        r.setVisible(false);
+        this.renderer = r;
+
+        // The gradient editor edits this ramp; the stops stay on the dataset.
+        this.gradient = {
+            get gradientStops() {
+                return r.gradientStops;
+            },
+            get settings() {
+                return r.settings;
+            },
+            setGradientStops: (stops) => {
+                r.setGradientStops(stops);
+                dataset.tileMetadata.gradientStops = stops.map((s) => ({ ...s }));
+            },
+        };
+
+        /** Resolves true once the pyramid's description is read, false when it could not load. */
+        this.ready = this._load().catch((err) => {
+            if (!this._disposed) log.warn(`${dataset.name} did not load: ${err?.message || err}`);
+            return false;
+        });
+    }
+
+    async _load() {
+        const r = this.renderer;
+        const ds = this.dataset;
+        await r.loadMetadata(dataUrl(ds.dataSource?.metadataPath || ''));
+        if (this._disposed) return false;
+        // Both projections on the same base: one exaggeration rule
+        r.setBaseRescales(WORLD_Y_PER_METER, WORLD_Y_PER_METER);
+        r._userZoom = null; // the zoom follows the view
+        // Source pixels the tiles are shifted by (pixel-area registration)
+        const align = ds.tileMetadata?.alignment;
+        r.alignmentOffset = { x: align?.x ?? 0, y: align?.y ?? 0 };
+        if (r.planeMesh) r.planeMesh.frustumCulled = false;
+        const webgl = this.engine.webgl;
+        if (webgl) r.setGLContext(webgl.getContext(), webgl);
+
+        if (ds.tileMetadata?.gradientStops?.length) r.setGradientStops(ds.tileMetadata.gradientStops);
+        else ds.tileMetadata.gradientStops = r.gradientStops.map((s) => ({ ...s }));
+        this.applyVisualization();
+        r.setElevationExaggeration(this._exag.surface, this._exag.depth);
+        if (this._clip) r.setGeoClipping(this._clip);
+        this._loaded = true;
+        r.setProjection(this._mode);
+        this._applyVisible(true);
+        if (this._view) this._sync(true);
+        return true;
+    }
+
+    /** Re-apply the dataset's look: render mode, shading and opacity. */
+    applyVisualization() {
+        const v = this.dataset.visualization || {};
+        const r = this.renderer;
+        this.setWireframe(v.renderMode === 'wireframe');
+        for (const [key, setter] of Object.entries(SHADING)) if (v[key] != null) r[setter](v[key]);
+        r.setOpacity(datasetOpacity(this.dataset, 1));
+    }
+
+    setWireframe(on) {
+        const r = this.renderer;
+        for (const m of [r.planeMaterial, r._cpuMaterial, r._atlasMaterial]) if (m) m.wireframe = !!on;
+        r.settings.wireframe = !!on;
+    }
+
+    setVisible(visible) {
+        this._visible = !!visible;
+        if (this._loaded) this._applyVisible();
+    }
+
+    _applyVisible(initial = false) {
+        const r = this.renderer;
+        const was = r._datasetVisible;
+        r.setVisible(this._visible);
+        // Tiles were not kept current while hidden
+        if (this._visible && (!was || initial) && this._mode === 'planar') r.renderTiles();
+    }
+
+    setProjection(mode) {
+        this._mode = mode;
+        if (!this._loaded) return;
+        this.renderer.setProjection(mode);
+        if (mode === 'planar' && this._view) this._sync(true);
+    }
+
+    /** One view per change ({lonMin…latMax, scaleX, scaleZ}); the tiles follow it. */
+    setViewport(view) {
+        this._view = view;
+        if (this._loaded) this._sync(false);
+    }
+
+    /**
+     * Place the plane under the view: zoom covering it, offset on its centre,
+     * scale from the rendered coverage, cut at the frame (LayerSync rule).
+     * @param {boolean} force - Render the tiles even if the centre barely moved
+     */
+    _sync(force) {
+        const r = this.renderer;
+        const view = this._view;
+        if (!r.planeMesh || !r.metadata || !view || r.projection === 'spherical') return;
+        const lonRange = view.lonMax - view.lonMin;
+        const latRange = view.latMax - view.latMin;
+        const centerLon = (view.lonMin + view.lonMax) / 2;
+        const centerLat = (view.latMin + view.latMax) / 2;
+
+        const prev = this._center;
+        const moved =
+            !prev || Math.abs(centerLon - prev.lon) > CELL_LON * 0.9 || Math.abs(centerLat - prev.lat) > CELL_LAT * 0.9;
+        const resized = Math.abs(lonRange - this._lonRange) > 1;
+        // A jump (Go to layer), not a pan: no hysteresis on the new resolution
+        if (prev && (Math.abs(centerLon - prev.lon) > lonRange || Math.abs(centerLat - prev.lat) > latRange)) {
+            r._lastResolutionChangeTime = 0;
+        }
+
+        const zoom = r._userZoom != null ? r._userZoom : r.getMaxZoomForCoverage(lonRange);
+        const zoomChanged = zoom !== r.zoom;
+        // setZoomForProjection re-centres, which renders: a hidden DEM fetches nothing
+        if (zoomChanged) {
+            r._lastResolutionChangeTime = 0;
+            r._skipNextRender = !r._datasetVisible;
+            r.setZoomForProjection(zoom);
+        } else if (r._userZoom != null && r._computeOptimalSnapshotSize() !== r.planeSize) {
+            // A fixed zoom over a wider view needs a larger plane
+            r._lastResolutionChangeTime = 0;
+            r._skipNextRender = !r._datasetVisible;
+            r.setZoomForProjection(r.zoom);
+        }
+
+        r.setViewportRange(lonRange, latRange);
+        r._skipNextRender = true; // renders are scheduled below
+        r.centerOnLatLon(centerLat, centerLon);
+        if (force || moved || resized) {
+            const now = performance.now();
+            // A hidden DEM fetches nothing; it renders when shown
+            if (r._datasetVisible && (force || now - this._lastRender >= RENDER_THROTTLE_MS)) {
+                this._lastRender = now;
+                r.renderTiles();
+            }
+            this._center = { lon: centerLon, lat: centerLat };
+            this._lonRange = lonRange;
+        }
+        // setZoomForProjection centred on its own centre: no cross-zoom offset delta
+        if (zoomChanged) r._renderedOffset = { x: r.offset.x, y: r.offset.y };
+
+        // Scale from the RENDERED zoom so the displayed tiles keep their size
+        // until the new ones arrive; vertical scale stays 1 (shared metres rule).
+        const ar = r.metadata.width / r.metadata.height;
+        const mosaicSize = r.tileSize * Math.pow(2, r._renderedZoom ?? r.zoom);
+        const covLon = (r.planeSize / mosaicSize) * 360;
+        const covLat = (r.planeSize / mosaicSize) * 180 * ar;
+        const scaleX = view.scaleX * (covLon / lonRange);
+        const scaleZ = view.scaleZ * (covLat / latRange);
+        const geoSize = r._geoPhysSize ?? r.planeSize;
+        r.planeMesh.scale.set(scaleX / geoSize, scaleZ / geoSize, 1.0);
+        r.setMeshGeoBounds?.({
+            west: centerLon - covLon / 2,
+            east: centerLon + covLon / 2,
+            south: centerLat - covLat / 2,
+            north: centerLat + covLat / 2,
+        });
+        const delta = r.getOffsetDelta();
+        r.planeMesh.position.set(
+            delta.dx * (scaleX / r.planeSize),
+            metersToWorldY(STACK_OFFSET_M.dem),
+            delta.dy * (scaleZ / r.planeSize)
+        );
+        r.setViewportClipping(true, -view.scaleX / 2, view.scaleX / 2, -view.scaleZ / 2, view.scaleZ / 2);
+    }
+
+    /** Pan released: the next view change renders the tiles at once. */
+    settle() {
+        this._lastRender = 0;
+    }
+
+    /** Re-place and re-render under the current view (after a zoom or detail change). */
+    resync() {
+        if (this._loaded && this._view) this._sync(true);
+    }
+
+    _tilesRendered() {
+        const r = this.renderer;
+        this.root.visible = true;
+        if (!r.planeMesh) return;
+        // Settled: the mesh offset folds back into the new tiles
+        if (r._isSettled) {
+            r.planeMesh.position.x = 0;
+            r.planeMesh.position.z = 0;
+            if (this._view) this._sync(false);
+        }
+        if (!r.planeMesh.visible && r._datasetVisible && r.projection === 'planar') r.planeMesh.visible = true;
+    }
+
+    setExaggeration(surface, depth) {
+        this._exag = { surface, depth };
+        if (this._loaded) this.renderer.setElevationExaggeration(surface, depth);
+    }
+
+    setOpacity(opacity) {
+        this.renderer.setOpacity(opacity);
+    }
+
+    // DEMs draw first, before the depth clear; their place in the Outliner order is fixed.
+    setRenderOrder() {}
+
+    /** Geographic clipping box (degrees); the DEM shader cuts in its own UV space. */
+    setClipping(box) {
+        this._clip = { west: box.west, east: box.east, south: box.south, north: box.north };
+        if (this._loaded) this.renderer.setGeoClipping(this._clip);
+    }
+
+    /** The pyramid's extent and elevation range (metres). */
+    getBounds() {
+        const m = this.renderer.metadata;
+        if (!m) return { west: -180, east: 180, south: -90, north: 90 };
+        const bounds = { west: m.minX, east: m.maxX, south: m.minY, north: m.maxY };
+        if (Number.isFinite(m.Maximum) && Number.isFinite(m.Minimum)) {
+            bounds.topM = Math.max(0, m.Maximum);
+            bounds.bottomM = Math.min(0, m.Minimum);
+        }
+        return bounds;
+    }
+
+    dispose() {
+        this._disposed = true;
+        this.renderer.dispose();
+        this.host.scene.remove(this.root);
+    }
+}

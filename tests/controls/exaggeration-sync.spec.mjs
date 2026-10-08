@@ -38,6 +38,8 @@ test.describe('Unified elevation exaggeration', () => {
     });
 
     test('Dragging global → DEM renderer + DEM slider UI match', async ({ prismPage: page }) => {
+        // The DEM layers come once autoload has settled
+        await page.waitForFunction(() => !!APP.terrainDem?.(), null, { timeout: 60000 });
         await activateDataset(page, 'gebcoDatasetId');
         await page.waitForTimeout(600);
 
@@ -48,9 +50,9 @@ test.describe('Unified elevation exaggeration', () => {
                 depthExag: APP.elevationExaggerationDepth,
                 surfSlider: APP.controlPanel.values['Exaggeration (surface)'],
                 depthSlider: APP.controlPanel.values['Exaggeration (depth)'],
-                gebcoSurf: APP.demRendererGEBCO?.planeMaterial?.uniforms?.rescaleYSurface?.value,
-                gebcoDepth: APP.demRendererGEBCO?.planeMaterial?.uniforms?.rescaleYDepth?.value,
-                gebcoBase: APP.demRendererGEBCO?._baseRescaleY,
+                gebcoSurf: APP.terrainDem()?.planeMaterial?.uniforms?.rescaleYSurface?.value,
+                gebcoDepth: APP.terrainDem()?.planeMaterial?.uniforms?.rescaleYDepth?.value,
+                gebcoBase: APP.terrainDem()?._baseRescaleY,
             };
         });
         expect(result.surfExag).toBe(5);
@@ -100,6 +102,7 @@ test.describe('Unified elevation exaggeration', () => {
     test('Depth-Glue invariant: DEM metres→worldY matches volume metres→worldY at every exag', async ({
         prismPage: page,
     }) => {
+        await page.waitForFunction(() => !!APP.terrainDem?.(), null, { timeout: 60000 });
         await activateDataset(page, 'gebcoDatasetId');
         await page.waitForTimeout(600);
 
@@ -112,7 +115,7 @@ test.describe('Unified elevation exaggeration', () => {
                 for (const exag of values) {
                     APP.setElevationExaggeration(exag);
                     const volumeWorldYPerM = layer.slot.meshPlanar.scale.z / 5000;
-                    const gebco = APP.demRendererGEBCO;
+                    const gebco = APP.terrainDem();
                     const demWorldYPerM = gebco.planeMaterial.uniforms.rescaleYDepth.value * gebco.planeMesh.scale.z;
                     out.push({
                         exag,

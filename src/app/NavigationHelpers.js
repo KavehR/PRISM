@@ -125,8 +125,6 @@ export class NavigationHelpers {
             Math.min(90, cLat + halfLat)
         );
 
-        if (APP.demRendererGEBCO) APP.demRendererGEBCO._lastResolutionChangeTime = 0;
-        if (APP.demRendererVGG) APP.demRendererVGG._lastResolutionChangeTime = 0;
         APP.viewportManager.recreateTexture();
         APP.layerSync.updateCoastlines();
         setTimeout(() => APP.layerSync.updateCoastlines(), 150);
