@@ -13,6 +13,43 @@ export function datasetBBox(dataset) {
     };
 }
 
+/**
+ * Place a layer again when the reference terrain changes (another DEM,
+ * finer tiles): after `delayMs` while it shows, else once shown again.
+ * @param {Object|null} terrain - host.terrain (Terrain.js)
+ * @param {Function} place - Places the layer on the current ground
+ * @param {Function} shown - Whether the layer shows
+ * @returns {{show(): void, placed(): void, dispose(): void}} show() when the
+ *   layer is shown again; placed() after placing it for another reason
+ */
+export function followTerrain(terrain, place, shown, delayMs = 200) {
+    let stale = false;
+    let timer = null;
+    const changed = () => {
+        stale = true;
+        if (timer || !shown()) return;
+        timer = setTimeout(() => {
+            timer = null;
+            if (!stale) return;
+            stale = false;
+            place();
+        }, delayMs);
+    };
+    const off = terrain?.onChange(changed);
+    return {
+        show() {
+            if (stale) changed();
+        },
+        placed() {
+            stale = false;
+        },
+        dispose() {
+            off?.();
+            clearTimeout(timer);
+        },
+    };
+}
+
 /** @returns {number} The dataset's opacity, or the type's default */
 export function datasetOpacity(dataset, fallback) {
     const v = dataset.visualization?.opacity;

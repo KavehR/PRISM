@@ -1,7 +1,7 @@
 import { typeRegistry } from './TypeRegistry.js';
-import { PLANAR_SPHERICAL, elevationEntries, opacityControl, pick } from './common.js';
+import { PLANAR_SPHERICAL, elevationEntries, opacityControl, pick, placementControl } from './common.js';
 import { createGeoTectonicBridge } from '../ui/bridges/ControlBridges.js';
-import { createVectorFeaturesLayer, vectorFeaturesLayerOf } from '../layers/VectorFeaturesLayer.js';
+import { createVectorFeaturesLayer, featuresPlacement, vectorFeaturesLayerOf } from '../layers/VectorFeaturesLayer.js';
 import { createLogger } from '../utils/Logger.js';
 
 const log = createLogger('VectorImport');
@@ -106,12 +106,15 @@ function restoreVectorFeatures({ id, name, type, source, assets }) {
 }
 
 function vectorFeaturesControls(ds) {
-    if (isWfs(ds)) return wfsControls();
+    // Earthquakes carry their own depths
+    const placement = placementControl(featuresPlacement(ds), !!ds.dataMetadata?.colorQuantified);
+    if (isWfs(ds)) return wfsControls(placement);
     const meta = ds.dataMetadata;
     // Color-quantified layers (seismicity) use per-vertex
     // coloring — a single color picker doesn't apply.
-    if (meta.colorQuantified) return [];
+    if (meta.colorQuantified) return [placement];
     return [
+        placement,
         {
             id: 'layer_color',
             label: 'Color',
@@ -125,10 +128,11 @@ function vectorFeaturesControls(ds) {
     ];
 }
 
-/** A WFS feature type keeps the controls it had as its own type. */
-function wfsControls() {
+/** A WFS feature type keeps the controls it had as its own type, with its placement. */
+function wfsControls(placement) {
     return [
         ...elevationEntries(),
+        placement,
         opacityControl(1.0),
         {
             id: 'wfs_color',

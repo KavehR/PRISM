@@ -1,14 +1,17 @@
 /**
  * The reference terrain in the app (H06): GEBCO (metres) holds the role at
  * boot, SWOT VGGA (a gravity gradient) never does; the Mascle geology
- * drapes on the terrain once its tiles arrive, instead of floating at the
- * old fixed height (0.2515 world units ≈ 3,000 km).
+ * stands on the seabed placement (H06.a): on the sea floor and on the land
+ * relief once the terrain's tiles arrive, instead of floating at the old
+ * fixed height (0.2515 world units ≈ 3,000 km); its earthquakes at their depth.
  */
 import { test, expect } from '../fixtures/prism-app.fixture.mjs';
 
-test.setTimeout(180000);
+test.setTimeout(240000);
 
 const POLL = { timeout: 90000 };
+// The full autoload reaches the Mascle geology last; busy runs take minutes
+const LOADED = { timeout: 150000 };
 
 test('GEBCO holds the role; VGGA never does', async ({ prismPage: page }) => {
     await expect
@@ -26,7 +29,7 @@ test('GEBCO holds the role; VGGA never does', async ({ prismPage: page }) => {
     expect(await page.evaluate(() => APP.layers.terrain.datasetId)).toBeNull();
 });
 
-test('the geology drapes on the terrain once its tiles arrive', async ({ prismPage: page }) => {
+test('the geology stands on the terrain once its tiles arrive', async ({ prismPage: page }) => {
     // Height range of the Mascle line layers (earthquakes sit at their depth)
     const heights = () =>
         page.evaluate(() => {
@@ -47,8 +50,23 @@ test('the geology drapes on the terrain once its tiles arrive', async ({ prismPa
                     }
                 }
             }
-            return { layers, onSeaFloor: min < 0, belowOldHeight: max < 0.01 };
+            return { layers, onSeaFloor: min < 0, onLand: max > 0.002, belowOldHeight: max < 0.2 };
         });
-    await expect.poll(async () => (await heights()).layers, POLL).toBeGreaterThan(20);
-    await expect.poll(heights, POLL).toMatchObject({ onSeaFloor: true, belowOldHeight: true });
+    await expect.poll(async () => (await heights()).layers, LOADED).toBeGreaterThan(20);
+    await expect.poll(heights, POLL).toMatchObject({ onSeaFloor: true, onLand: true, belowOldHeight: true });
+
+    // Placement control values: the geology on the seabed, its earthquakes at their depth
+    const placements = await page.evaluate(async () => {
+        const { typeRegistry } = await import('./src/types/TypeRegistry.js');
+        const value = (id) => {
+            const ds = projectManager.getDataset(id);
+            const control = typeRegistry
+                .get(ds.dataSpec)
+                .controls(ds)
+                .find((c) => c.id === 'placement');
+            return ds.visualization.placement ?? control.default;
+        };
+        return { faults: value('mascle-ta-failles-normales'), quakes: value('mascle-seismes-m5-m9-74-2011') };
+    });
+    expect(placements).toEqual({ faults: 'seabed', quakes: 'data' });
 });

@@ -17,13 +17,8 @@ import { LineSegmentsGeometry } from 'three/addons/lines/LineSegmentsGeometry.js
 import { LineMaterial } from 'three/addons/lines/LineMaterial.js';
 import { createLogger } from '../../utils/Logger.js';
 import { depthToTexFrac } from '../../utils/depthMapping.js';
-import {
-    GLOBE_R,
-    LEGACY_PLANAR_Y,
-    EARTH_RADIUS_KM,
-    lonLatToSphere,
-    metersToWorldY,
-} from '../../utils/CoordinateTransforms.js';
+import { GLOBE_R, LEGACY_PLANAR_Y, EARTH_RADIUS_KM, lonLatToSphere } from '../../utils/CoordinateTransforms.js';
+import { placedR, placedY, placementMetres } from '../../utils/placement.js';
 import { loadShapefile } from '../../data/loaders/ShapefileLoader.js';
 
 const log = createLogger('GeoTectonicRenderer');
@@ -256,6 +251,10 @@ const PLANAR_MESH_KEYS = ['meshLines', 'meshOutline', 'meshPoints', 'meshFill', 
 const SPHERE_MESH_KEYS = ['sphereLines', 'spherePoints', 'sphereFill', 'sphereDecor'];
 const PLANAR_Y_FILL = LEGACY_PLANAR_Y.geotectonicFill; // fills sit just below outlines
 const SPHERE_R = GLOBE_R.geotectonic;
+const PLANAR_LIFT = 0.0001; // placed lines and points sit just above the ground they follow
+const PLANAR_FILL_LIFT = -0.00005; // fills just below the outlines
+const GLOBE_LIFT = 0.002; // over the coarser globe relief
+const RAD2DEG = 180 / Math.PI;
 
 // Seismicity magnitude→color ramp (Richter scale):
 // small(green) → moderate(yellow) → strong(orange) → major(red) → great(dark red)
@@ -550,7 +549,8 @@ export class GeoTectonicRenderer {
      */
     constructor(APP) {
         this._APP = APP || null;
-        this.terrain = null; // the reference terrain the features drape on ({elevationAt}), set by the layer
+        this.terrain = null; // the reference terrain features are placed on ({elevationAt}), set by the layer
+        this.exaggeration = null; // {surface, depth}, set by the layer (else the app's)
         this.layers = new Map();
         this.groupPlanar = new THREE.Group();
         this.groupPlanar.name = 'geotectonic-planar';
@@ -652,22 +652,10 @@ export class GeoTectonicRenderer {
     /** Update seismicity Y exaggeration (matches depth exag from Elevation folder). */
     setSeismicityExaggeration(exag) {
         const newE = Number(exag) || 1;
-        const oldE = this._seismicityExag || 1;
-        if (newE === oldE) return;
-        const ratio = newE / oldE;
+        if (newE === (this._seismicityExag || 1)) return;
         this._seismicityExag = newE;
         // Update GEOMETRY positions (not just shader) so raycasting stays in sync
-        for (const layer of this.layers.values()) {
-            if (!layer.style?.seismicity) continue;
-            for (const k of ['meshPoints', 'spherePoints']) {
-                const mesh = layer[k];
-                if (!mesh) continue;
-                const pos = mesh.geometry.attributes.position.array;
-                for (let i = 1; i < pos.length; i += 3) pos[i] *= ratio;
-                mesh.geometry.attributes.position.needsUpdate = true;
-                mesh.geometry.computeBoundingSphere();
-            }
-        }
+        this.refreshSeismicDepths();
     }
 
     /**
@@ -750,65 +738,113 @@ export class GeoTectonicRenderer {
         this.groupPlanar.updateMatrixWorld(true);
     }
 
-    /**
-     * World Y of the ground at (lon, lat): the sea floor at the reference
-     * terrain's depth; land and unknown ground at sea level.
-     */
-    _elevToWorldY(lon, lat) {
-        const elevation = this.terrain?.elevationAt(lon, lat);
-        const elevM = Number.isFinite(elevation) ? Math.min(0, elevation) : 0;
+    /** Surface and depth exaggeration: the layer's, else the app's. */
+    _exaggeration() {
+        if (this.exaggeration) return this.exaggeration;
         const APP = this._APP;
-        const exag = (elevM >= 0 ? APP?.elevationExaggerationSurface : APP?.elevationExaggerationDepth) || 1;
-        // Offset slightly above DEM surface to avoid z-fighting
-        return metersToWorldY(elevM) * exag + 0.0001;
+        return { surface: APP?.elevationExaggerationSurface || 1, depth: APP?.elevationExaggerationDepth || 1 };
     }
 
     /**
-     * Re-drape all planar meshes onto the reference terrain.
-     * Called after exaggeration or terrain changes.
-     * Uses inverse coordinate mapping: scene (X,Z) → (lon,lat) → terrain elevation → Y.
+     * Altitude (metres) a placement stands at over (lon, lat): the reference
+     * terrain's ground for surface / seabed, else sea level (placement.js).
      */
-    drapeOnDEM() {
-        if (!this._viewport) return;
+    _placedMetres(lon, lat, placement) {
+        return placementMetres(placement, this.terrain?.elevationAt(lon, lat));
+    }
 
-        // Geometry is in lon/lat space (X=lon, Z=-lat).
-        // Inverse: lon=X, lat=-Z.
-        for (const layer of this.layers.values()) {
-            if (layer.style?.overlay) continue; // flat overlays keep their own height
-            for (const meshKey of [
-                'meshLines',
-                'meshOutline',
-                'meshDecor',
-                'meshDecorFill',
-                'meshDecorEdge',
-                'meshPoints',
-                'meshFill',
-            ]) {
-                const mesh = layer[meshKey];
-                if (!mesh) continue;
-                // Seismicity points use depth-based Y — don't overwrite with DEM elevation
-                if (meshKey === 'meshPoints' && layer.style?.seismicity) continue;
-                const yOff = meshKey === 'meshFill' ? -0.00005 : 0.0001;
+    /**
+     * Where a layer's features stand: 'sea-level', 'surface', 'seabed' or
+     * 'data' (earthquakes at their own depth). Placed at once.
+     */
+    setLayerPlacement(name, placement) {
+        const layer = this.layers.get(name);
+        if (!layer) return;
+        layer.placement = placement;
+        this._placeLayer(layer);
+    }
 
-                // LineSegments2 uses instanceStart/instanceEnd (interleaved)
-                const isLSG = mesh.geometry?.attributes?.instanceStart != null;
-                if (isLSG) {
-                    const start = mesh.geometry.attributes.instanceStart;
-                    const sd = start.data.array;
-                    for (let i = 0; i < sd.length; i += 3) {
-                        sd[i + 1] = this._elevToWorldY(sd[i], -sd[i + 2]) + yOff;
-                    }
-                    start.data.needsUpdate = true;
-                    mesh.computeLineDistances();
-                } else {
-                    const pos = mesh.geometry.attributes.position.array;
-                    for (let i = 0; i < pos.length; i += 3) {
-                        pos[i + 1] = this._elevToWorldY(pos[i], -pos[i + 2]) + yOff;
-                    }
-                    mesh.geometry.attributes.position.needsUpdate = true;
-                }
+    /** Place every layer again, on both projections (terrain or exaggeration changed). */
+    place() {
+        for (const layer of this.layers.values()) this._placeLayer(layer);
+    }
+
+    _placeLayer(layer) {
+        const placement = layer.placement;
+        // Earthquakes at their own depth
+        const quakesAtDepth = !!layer.style?.seismicity && placement === 'data';
+        const ownDepth = (key) => quakesAtDepth && key.endsWith('Points');
+        if (quakesAtDepth) {
+            if (layer.meshPoints) this._placeQuakesPlanar(layer.meshPoints);
+            if (layer.spherePoints) this._placeQuakesGlobe(layer.spherePoints);
+        }
+        const exag = this._exaggeration();
+
+        // Planar geometry is in lon/lat space (X=lon, Z=-lat)
+        for (const key of this._viewport ? PLANAR_MESH_KEYS : []) {
+            const mesh = layer[key];
+            if (!mesh || ownDepth(key)) continue;
+            const lift = key === 'meshFill' ? PLANAR_FILL_LIFT : PLANAR_LIFT;
+            const y = (lon, lat) => placedY(this._placedMetres(lon, lat, placement), exag) + lift;
+            // LineSegments2 uses instanceStart/instanceEnd (interleaved)
+            const start = mesh.geometry?.attributes?.instanceStart;
+            const pos = start ? start.data.array : mesh.geometry.attributes.position.array;
+            for (let i = 0; i < pos.length; i += 3) pos[i + 1] = y(pos[i], -pos[i + 2]);
+            if (start) {
+                start.data.needsUpdate = true;
+                mesh.computeLineDistances();
+            } else {
+                mesh.geometry.attributes.position.needsUpdate = true;
             }
         }
+
+        // Globe: each vertex moved along its radius
+        for (const key of SPHERE_MESH_KEYS) {
+            const mesh = layer[key];
+            if (!mesh || ownDepth(key)) continue;
+            const pos = mesh.geometry.attributes.position.array;
+            for (let i = 0; i < pos.length; i += 3) {
+                const r = Math.hypot(pos[i], pos[i + 1], pos[i + 2]);
+                if (!(r > 0)) continue;
+                const lat = Math.asin(pos[i + 1] / r) * RAD2DEG;
+                const lon = Math.atan2(pos[i], pos[i + 2]) * RAD2DEG;
+                const s = (placedR(this._placedMetres(lon, lat, placement), exag) + GLOBE_LIFT) / r;
+                pos[i] *= s;
+                pos[i + 1] *= s;
+                pos[i + 2] *= s;
+            }
+            mesh.geometry.attributes.position.needsUpdate = true;
+            mesh.geometry.computeBoundingSphere();
+        }
+    }
+
+    /** Planar earthquake dots at their depth in the reference volume's frame, × the depth exaggeration. */
+    _placeQuakesPlanar(mesh) {
+        const depths = mesh.userData.depthKm;
+        if (!depths) return;
+        const exag = this._seismicityExag || 1;
+        const pos = mesh.geometry.attributes.position.array;
+        for (let i = 0; i < depths.length; i++) pos[i * 3 + 1] = this._depthToWorldY(depths[i]) * exag;
+        mesh.geometry.attributes.position.needsUpdate = true;
+        mesh.geometry.computeBoundingSphere();
+    }
+
+    /** Globe earthquake dots at their depth inside the globe (true proportions). */
+    _placeQuakesGlobe(mesh) {
+        const depths = mesh.userData.depthKm;
+        if (!depths) return;
+        const pos = mesh.geometry.attributes.position.array;
+        for (let i = 0; i < depths.length; i++) {
+            const k = i * 3;
+            const r = Math.hypot(pos[k], pos[k + 1], pos[k + 2]);
+            if (!(r > 0)) continue;
+            const s = (SPHERE_R * (1.0 - Math.abs(depths[i]) / EARTH_RADIUS_KM)) / r;
+            pos[k] *= s;
+            pos[k + 1] *= s;
+            pos[k + 2] *= s;
+        }
+        mesh.geometry.attributes.position.needsUpdate = true;
+        mesh.geometry.computeBoundingSphere();
     }
 
     _updateGroupVisibility() {
@@ -835,6 +871,7 @@ export class GeoTectonicRenderer {
             data,
             style,
             visible: true,
+            placement: defaultPlacement(style),
             meshLines: null,
             meshPoints: null,
             meshFill: null,
@@ -858,7 +895,7 @@ export class GeoTectonicRenderer {
      * @param {Object} data - {geomType, features, bbox?}
      * @param {Object} [styleOverride] - Merged over the catalogue / default
      *   style. `overlay: {y, sphereR}` draws a flat overlay: thin lines,
-     *   square points, no fill, never draped, always on top.
+     *   square points, no fill, always on top.
      */
     async loadLayerFromData(name, data, styleOverride = null) {
         const styleKey = _normalizeStyleKey(name);
@@ -878,6 +915,7 @@ export class GeoTectonicRenderer {
             data,
             style,
             visible: true,
+            placement: defaultPlacement(style),
             meshLines: null,
             meshOutline: null,
             meshPoints: null,
@@ -1007,15 +1045,8 @@ export class GeoTectonicRenderer {
 
     /** Place the planar earthquake dots again, after the reference volume changed (APP.volumeDepthReference). */
     refreshSeismicDepths() {
-        const exag = this._seismicityExag || 1;
         for (const layer of this.layers.values()) {
-            const mesh = layer.meshPoints;
-            const depths = mesh?.userData.depthKm;
-            if (!depths) continue;
-            const pos = mesh.geometry.attributes.position.array;
-            for (let i = 0; i < depths.length; i++) pos[i * 3 + 1] = this._depthToWorldY(depths[i]) * exag;
-            mesh.geometry.attributes.position.needsUpdate = true;
-            mesh.geometry.computeBoundingSphere();
+            if (layer.meshPoints && layer.placement === 'data') this._placeQuakesPlanar(layer.meshPoints);
         }
     }
 
@@ -1058,7 +1089,7 @@ export class GeoTectonicRenderer {
     _rebuildAllPlanar() {
         for (const layer of this.layers.values()) this._buildLayerPlanar(layer);
         this._updatePlanarTransform();
-        this.drapeOnDEM();
+        this.place();
     }
 
     _buildLayerPlanar(layer) {
@@ -1536,6 +1567,7 @@ export class GeoTectonicRenderer {
         const pointData = [],
             lineData = [],
             decorVerts = [];
+        const quakeDepthKm = []; // per seismicity point, to place it at its depth again
 
         const toSphere = (lon, lat, R) => lonLatToSphere(lon, lat, R);
 
@@ -1554,6 +1586,7 @@ export class GeoTectonicRenderer {
                         const depthR = SPHERE_R * (1.0 - Math.abs(depth) / EARTH_RADIUS_KM);
                         const [x, y, z] = toSphere(coord[0], coord[1], depthR);
                         pointVerts.push(x, y, z);
+                        quakeDepthKm.push(depth);
                         const [r, gg, b] = _magnitudeToColor(mag);
                         pointColors.push(r, gg, b);
                         pointSizes.push(_magnitudeToSize(mag));
@@ -1698,6 +1731,7 @@ export class GeoTectonicRenderer {
             const mesh = new THREE.Points(geom, mat);
             mesh.renderOrder = isSeismicity ? 500 : 101;
             mesh.userData = { layerName: layer.name, featureIndices: pointData, type: 'points' };
+            if (isSeismicity) mesh.userData.depthKm = new Float32Array(quakeDepthKm);
             mesh.frustumCulled = false;
             mesh.visible = layer.visible;
             layer.spherePoints = mesh;
@@ -1766,6 +1800,12 @@ export class GeoTectonicRenderer {
 // ============================================================================
 // Helpers
 // ============================================================================
+
+/** Placement of a layer whose own layer sets none: quakes at their depth, overlays at sea level, others on the seabed. */
+function defaultPlacement(style) {
+    if (style.seismicity) return 'data';
+    return style.overlay ? 'sea-level' : 'seabed';
+}
 
 function _disposeMesh(mesh, group) {
     if (!mesh) return;

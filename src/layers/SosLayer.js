@@ -2,12 +2,15 @@
  * SosLayer.js - Layer of an OGC SOS stations dataset. At creation it fetches
  * one GetObservation per station (3 at a time), writes the series and the
  * time / value ranges back to the dataset, and joins the timeline, which
- * recolours stations by their value at the scrubbed time.
+ * recolours stations by their value at the scrubbed time. Stations stand
+ * where the dataset's Placement says (default: the surface), on the
+ * reference terrain (host.terrain).
  */
 import { SOSStationRenderer } from '../rendering/renderers/SOSStationRenderer.js';
 import { parseObservations } from '../data/parsers/sos/OmObservationParser.js';
 import { createLogger } from '../utils/Logger.js';
-import { datasetBBox, datasetOpacity, progressIn, shownDate } from './common.js';
+import { placementMetres } from '../utils/placement.js';
+import { datasetBBox, datasetOpacity, followTerrain, progressIn, shownDate } from './common.js';
 
 const log = createLogger('SosLayer');
 
@@ -16,10 +19,15 @@ const MAX_CONCURRENCY = 3; // same cap as the stream loaders
 /**
  * @param {Object} dataset
  * @param {Object} host - LayerList host; `timeline` {register, unregister,
- *   setTimeRange} and `status(text, level)`
+ *   setTimeRange}, `status(text, level)` and `terrain` the stations stand on
  */
 export function createSosLayer(dataset, host) {
     return new SosLayer(dataset, host);
+}
+
+/** @returns {string} Where a dataset's stations stand (Placement control; placement.js) */
+export function stationsPlacement(dataset) {
+    return dataset.visualization?.placement ?? 'surface';
 }
 
 function getObservationUrl(sm, stationId) {
@@ -39,13 +47,23 @@ function getObservationUrl(sm, stationId) {
 
 class SosLayer {
     constructor(dataset, host) {
+        this.dataset = dataset;
         this.host = host;
         this.bbox = datasetBBox(dataset);
+        this._visible = true;
+        this._exag = { surface: 1, depth: 1 };
+        this._placement = stationsPlacement(dataset);
         this.renderer = new SOSStationRenderer(host.scene, {
             datasetId: dataset.id,
             opacity: datasetOpacity(dataset, 0.92),
             projection: host.projection(),
         });
+        this._follow = followTerrain(
+            host.terrain,
+            () => this._place(),
+            () => this._visible
+        );
+        this._place();
         const stations = Array.isArray(dataset.sosMetadata?.stations) ? dataset.sosMetadata.stations : [];
         this.renderer.setStations(stations);
         this._abort = new AbortController();
@@ -147,7 +165,25 @@ class SosLayer {
     }
 
     setVisible(visible) {
+        this._visible = !!visible;
         this.renderer.setVisible(visible);
+        if (this._visible) this._follow.show();
+    }
+
+    /** Stations at their placement over the reference terrain's ground. */
+    _place() {
+        const terrain = this.host.terrain;
+        const placement = this._placement;
+        this.renderer.setPlacement((lon, lat) => placementMetres(placement, terrain?.elevationAt(lon, lat)), {
+            ...this._exag,
+        });
+        this._follow?.placed();
+    }
+
+    /** Where the stations stand (Placement control): 'sea-level' | 'surface' | 'seabed'. */
+    setPlacement(placement) {
+        this._placement = placement;
+        this._place();
     }
 
     setProjection(mode) {
@@ -158,7 +194,10 @@ class SosLayer {
         this.renderer.setViewport(view.scaleX, view.scaleZ, view.lonMin, view.lonMax, view.latMin, view.latMax);
     }
 
-    setExaggeration() {}
+    setExaggeration(surface, depth) {
+        this._exag = { surface, depth };
+        this._place();
+    }
 
     setOpacity(opacity) {
         this.renderer.setOpacity(opacity);
@@ -175,6 +214,7 @@ class SosLayer {
     dispose() {
         this._disposed = true;
         this._abort.abort();
+        this._follow.dispose();
         this.host.timeline?.unregister(this);
         this.renderer.dispose();
     }

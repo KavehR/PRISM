@@ -9,7 +9,8 @@
  *
  * Planar mode applies the same (lon, lat) → (normX, normY) → scene
  * convention as CoastlineRenderer / WFSVectorRenderer. Spherical mode
- * bakes absolute sphere coords at `_SPHERE_R`.
+ * bakes absolute sphere coords at `_SPHERE_R`, or where `setPlacement`
+ * puts the stations (heights on both projections).
  *
  * The renderer's state lives entirely within this class — no dependency
  * on prism-app.html-scoped helpers. Callers:
@@ -26,6 +27,7 @@
 import * as THREE from 'three';
 import { createLogger } from '../../utils/Logger.js';
 import { GLOBE_R, lonLatToSphere } from '../../utils/CoordinateTransforms.js';
+import { placedR, placedY } from '../../utils/placement.js';
 
 const log = createLogger('SOSStationRenderer');
 
@@ -35,6 +37,7 @@ const DEFAULT_Y_SLOT = 0;
 
 // Sphere radius — above WCS.
 const _SPHERE_R = GLOBE_R.sos;
+const GLOBE_LIFT = 0.002; // placed stations sit this far over the ground radius
 
 const DEFAULT_POINT_SIZE = 10;
 const IN_VIEW_EPS = 1e-4; // normalized viewport units, as WFS
@@ -124,6 +127,8 @@ export class SOSStationRenderer {
         this._planarIndex = []; // planar vertex → station index (stations in view)
         this._vp = null; // { scaleX, scaleZ, lonMin, lonMax, latMin, latMax }
         this._datasetVisible = true;
+        this._altitudeAt = null; // (lon, lat) → metres the stations stand at (setPlacement); null: sea level
+        this._exag = { surface: 1, depth: 1 };
 
         this._timeMin = 0;
         this._timeMax = 0;
@@ -176,6 +181,18 @@ export class SOSStationRenderer {
             this._stationColors[i * 3 + 2] = MISSING_GREY.b;
         }
         this._rebuild();
+    }
+
+    /**
+     * Where the stations stand: altitude in metres at (lon, lat), heights
+     * under surface / depth exaggeration (K07). Rebuilds both meshes.
+     * @param {(lon: number, lat: number) => number} altitudeAt
+     * @param {{surface: number, depth: number}} exaggeration
+     */
+    setPlacement(altitudeAt, exaggeration) {
+        this._altitudeAt = altitudeAt;
+        this._exag = exaggeration;
+        if (this._stations.length > 0) this._rebuild();
     }
 
     /**
@@ -324,7 +341,8 @@ export class SOSStationRenderer {
                 continue;
             }
             this._planarIndex.push(i);
-            positions.push((normX - 0.5) * vp.scaleX, 0, (normY - 0.5) * vp.scaleZ);
+            const y = this._altitudeAt ? placedY(this._altitudeAt(st.lon, st.lat), this._exag) : 0;
+            positions.push((normX - 0.5) * vp.scaleX, y, (normY - 0.5) * vp.scaleZ);
         }
         const n = this._planarIndex.length;
         if (n === 0) return;
@@ -347,7 +365,8 @@ export class SOSStationRenderer {
         const colors = new Float32Array(this._stationColors);
         for (let i = 0; i < n; i++) {
             const st = this._stations[i];
-            lonLatToSphere(st.lon, st.lat, _SPHERE_R, positions, i * 3);
+            const r = this._altitudeAt ? placedR(this._altitudeAt(st.lon, st.lat), this._exag) + GLOBE_LIFT : _SPHERE_R;
+            lonLatToSphere(st.lon, st.lat, r, positions, i * 3);
         }
         const geom = new THREE.BufferGeometry();
         geom.setAttribute('position', new THREE.BufferAttribute(positions, 3));

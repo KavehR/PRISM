@@ -6,30 +6,35 @@
  * fetched) or from where it points: an OGC WFS feature type (wfsMetadata),
  * a REST query (dataMetadata.remoteQuery), a GeoJSON on the user's disk
  * (host.localGeoJson), a bundled GeoPackage layer or shapefile. WFS feature
- * types keep their own look: flat at sea level, drawn on top; the others
- * drape on the reference terrain (host.terrain) and follow its changes.
- * Colour-quantified layers (earthquakes) reveal their points with the timeline.
+ * types keep their own look: thin lines, square points, drawn on top. The
+ * features stand where the dataset's Placement says (default: the surface;
+ * earthquakes at their depth), on the reference terrain (host.terrain),
+ * following its changes. Colour-quantified layers (earthquakes) reveal their
+ * points with the timeline.
  */
 import { loadWfsFeatures } from '../data/loaders/WFSFeatureLoader.js';
 import { GLOBE_R } from '../utils/CoordinateTransforms.js';
 import { dataUrl } from '../utils/appUrls.js';
 import { createLogger } from '../utils/Logger.js';
-import { datasetBBox, datasetOpacity, progressIn, shownDate } from './common.js';
+import { datasetBBox, datasetOpacity, followTerrain, progressIn, shownDate } from './common.js';
 
 const log = createLogger('VectorFeaturesLayer');
 
 const WFS_RENDER_ORDER = 1000; // above WMS planes (999)
-const DRAPE_DELAY_MS = 200; // terrain changes within this time drape once
 
 /**
  * @param {Object} dataset
- * @param {Object} host - LayerList host; `terrain` the features drape on,
- *   `app` for exaggeration and quake depths, `timeline` {register,
- *   unregister, progress}, `localGeoJson(datasetId, filename)` → features of
- *   a file on the user's disk
+ * @param {Object} host - LayerList host; `terrain` the features stand on,
+ *   `app` for quake depths, `timeline` {register, unregister, progress},
+ *   `localGeoJson(datasetId, filename)` → features of a file on the user's disk
  */
 export function createVectorFeaturesLayer(dataset, host) {
     return new VectorFeaturesLayer(dataset, host);
+}
+
+/** @returns {string} Where a dataset's features stand (Placement control; placement.js) */
+export function featuresPlacement(dataset) {
+    return dataset.visualization?.placement ?? (dataset.dataMetadata?.colorQuantified ? 'data' : 'surface');
 }
 
 /** @returns {Object[]} The vector-features layers among the app's layers */
@@ -58,9 +63,12 @@ class VectorFeaturesLayer {
         this._order = this._wfs ? WFS_RENDER_ORDER : null;
         this._opacity = null;
         this._exag = null;
-        this._drapeStale = false; // the terrain changed since the last drape
-        this._drapeTimer = null;
-        if (!this._wfs) this._offTerrain = host.terrain?.onChange(() => this._terrainChanged());
+        this._placement = featuresPlacement(dataset);
+        this._follow = followTerrain(
+            host.terrain,
+            () => this.renderer?.place(),
+            () => this._visible
+        );
         // Earthquake points are revealed by the timeline (declared by the type).
         if (dataset.dataMetadata?.colorQuantified) {
             this.setProgress = (progress) => this.renderer?.setTimeProgress(this.revealAt(progress));
@@ -114,8 +122,10 @@ class VectorFeaturesLayer {
         // A catalogue label names a layer still called after its file
         if (layer.style.label && ds.name === this.layerName) ds.name = layer.style.label;
 
-        if (this._exag) this.setExaggeration(this._exag.surface, this._exag.depth);
-        else r.drapeOnDEM();
+        if (this._exag) r.exaggeration = { ...this._exag };
+        r.setLayerPlacement(this.layerName, this._placement);
+        this._follow.placed();
+        if (this._exag) r.setSeismicityExaggeration(this._exag.depth);
         if (this.setProgress) {
             md.timeRange ||= featureTimeRange(layer.data.features);
             this.setProgress(this.host.timeline?.progress?.() ?? 0);
@@ -187,19 +197,13 @@ class VectorFeaturesLayer {
     setVisible(visible) {
         this._visible = !!visible;
         this.renderer?.setVisible(this._visible);
-        if (this._visible && this._drapeStale) this._terrainChanged();
+        if (this._visible) this._follow.show();
     }
 
-    /** The terrain changed (another DEM, new tiles): drape again soon, or once shown. */
-    _terrainChanged() {
-        this._drapeStale = true;
-        if (!this._visible || this._drapeTimer) return;
-        this._drapeTimer = setTimeout(() => {
-            this._drapeTimer = null;
-            if (!this._drapeStale || !this.renderer) return;
-            this._drapeStale = false;
-            this.renderer.drapeOnDEM();
-        }, DRAPE_DELAY_MS);
+    /** Where the features stand (Placement control): 'sea-level' | 'surface' | 'seabed' | 'data'. */
+    setPlacement(placement) {
+        this._placement = placement;
+        this.renderer?.setLayerPlacement(this.layerName, placement);
     }
 
     setProjection(mode) {
@@ -216,12 +220,13 @@ class VectorFeaturesLayer {
         });
     }
 
-    // Features follow the terrain (draped); earthquakes sit at their depth.
+    // Heights of the placed features; earthquakes at their depth follow the depth exaggeration.
     setExaggeration(surface, depth) {
         this._exag = { surface, depth };
         if (!this.renderer) return;
-        this._drapeStale = false;
-        this.renderer.drapeOnDEM();
+        this.renderer.exaggeration = { surface, depth };
+        this.renderer.place();
+        this._follow.placed();
         this.renderer.setSeismicityExaggeration(depth);
     }
 
@@ -267,8 +272,7 @@ class VectorFeaturesLayer {
     dispose() {
         this._disposed = true;
         this._abort.abort();
-        this._offTerrain?.();
-        clearTimeout(this._drapeTimer);
+        this._follow.dispose();
         if (this.setProgress) this.host.timeline?.unregister(this);
         const r = this.renderer;
         if (!r) return;

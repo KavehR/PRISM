@@ -97,6 +97,8 @@ export class AutoLoaders {
                         // Earthquake catalogues: magnitude colours, revealed over time
                         colorQuantified: category === 'Seismicity',
                     },
+                    // Geology lies on the terrain, sea floor included; earthquakes at their depth
+                    ...(category !== 'Seismicity' && { visualization: { placement: 'seabed' } }),
                 });
                 if (!(await APP.layers.create(ds).ready)) {
                     APP.layers.remove(ds.id);

@@ -1,7 +1,7 @@
 import { typeRegistry } from './TypeRegistry.js';
-import { PLANAR_SPHERICAL, elevationEntries, opacityControl, serviceEntry } from './common.js';
+import { PLANAR_SPHERICAL, elevationEntries, opacityControl, placementControl, serviceEntry } from './common.js';
 import { createSosBridge } from '../ui/bridges/ControlBridges.js';
-import { createSosLayer } from '../layers/SosLayer.js';
+import { createSosLayer, stationsPlacement } from '../layers/SosLayer.js';
 
 /** OGC SOS sensor stations with per-station time series. */
 typeRegistry.register({
@@ -11,8 +11,9 @@ typeRegistry.register({
     renderModes: [{ value: 'points', label: 'Station Points' }],
     projections: PLANAR_SPHERICAL,
     supportsTimeline: true,
-    controls: () => [
+    controls: (ds) => [
         ...elevationEntries(),
+        placementControl(stationsPlacement(ds)),
         opacityControl(0.92),
         {
             id: 'sos_point_size',

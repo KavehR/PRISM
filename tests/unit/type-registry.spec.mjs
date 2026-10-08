@@ -231,10 +231,10 @@ const CONTROL_IDS = {
     tracks: [...EXAG, 'render_mode', 'opacity', 'time_range'],
     coastlines: [...EXAG, 'opacity'],
     'vector-field': [...EXAG, 'color_ramp', 'opacity'],
-    'vector-features': ['layer_color'],
+    'vector-features': ['placement', 'layer_color'],
     '2d-field': [...EXAG, 'opacity', 'relief', 'color_ramp'],
     wms: [...EXAG, 'opacity'],
-    sos: [...EXAG, 'opacity', 'sos_point_size'],
+    sos: [...EXAG, 'placement', 'opacity', 'sos_point_size'],
     'ts-water-column': [...EXAG, 'ts_render_mode', 'ts_opacity'],
     'kegg-network': ['compound_opacity', 'pipe_opacity', 'grid_opacity', 'scale_x', 'scale_y', 'scale_z'],
     metagenome: [
@@ -281,7 +281,7 @@ test('control schemas come from the registrations', async ({ page }) => {
             thresholdUnit: byId(deepVolume, 'threshold_min').options.unit,
             wms: ids(wms).slice(3),
             wmsElevation: byId(wms, 'wms_elevation').options.choices[0].label,
-            quantified: schema({ dataSpec: 'vector-features', dataMetadata: { colorQuantified: true } }).length,
+            quantified: ids(schema({ dataSpec: 'vector-features', dataMetadata: { colorQuantified: true } })),
             wfsFeatures: ids(schema({ dataSpec: 'wfs', wfsMetadata: { serverUrl: 'https://s', typeName: 't' } })),
             opacity: ['volume', 'wcs', 'sos'].map((t) => byId(schema({ dataSpec: t }), 'opacity').default),
             unknown: schema({ dataSpec: 'No Such Type' }),
@@ -293,8 +293,8 @@ test('control schemas come from the registrations', async ({ page }) => {
     expect(r.thresholdUnit).toBe('degC');
     expect(r.wms).toEqual(['shading_model', 'diffuse_intensity', 'ambient', 'wms_style', 'wms_time', 'wms_elevation']);
     expect(r.wmsElevation).toBe('10 m');
-    expect(r.quantified).toBe(0);
-    expect(r.wfsFeatures).toEqual([...EXAG, 'opacity', 'wfs_color', 'wfs_point_size']);
+    expect(r.quantified).toEqual(['placement']);
+    expect(r.wfsFeatures).toEqual([...EXAG, 'placement', 'opacity', 'wfs_color', 'wfs_point_size']);
     expect(r.opacity).toEqual([0.8, 1, 0.92]);
     expect(r.unknown).toEqual([]);
 });

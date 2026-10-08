@@ -1,6 +1,7 @@
 /**
  * common.js - Values and control entries shared by the type registrations.
  */
+import { PLACEMENTS } from '../utils/placement.js';
 
 /** Projection choices. */
 export const PLANAR = [{ value: 'planar', label: 'Planar' }];
@@ -30,6 +31,24 @@ export function elevationEntries() {
             default: 1.0,
         },
     ];
+}
+
+/**
+ * Placement dropdown (H06.a): where a layer's features or stations stand.
+ * @param {string} defaultValue - The layer's placement when the dataset sets none
+ * @param {boolean} [ownHeights] - The data carries heights: 'Data' is offered
+ */
+export function placementControl(defaultValue, ownHeights = false) {
+    return {
+        id: 'placement',
+        label: 'Placement',
+        type: 'dropdown',
+        group: 'Elevation',
+        valueKey: 'visualization.placement',
+        options: { choices: PLACEMENTS.filter((p) => ownHeights || p.value !== 'data').map((p) => ({ ...p })) },
+        lockable: false,
+        default: defaultValue,
+    };
 }
 
 /** Layer opacity slider. */

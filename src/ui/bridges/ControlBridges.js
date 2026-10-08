@@ -316,6 +316,9 @@ export function createSosBridge(app, datasetId) {
             const layer = app.layers?.get(datasetId);
             if (!layer) return;
             switch (controlId) {
+                case 'placement':
+                    layer.setPlacement(value);
+                    break;
                 case 'opacity':
                     layer.setOpacity(value);
                     break;
@@ -415,6 +418,9 @@ export function createGeoTectonicBridge(app, datasetId) {
             const layer = app.layers?.get(datasetId);
             if (!layer) return;
             switch (controlId) {
+                case 'placement':
+                    layer.setPlacement(value);
+                    break;
                 case 'layer_color':
                 case 'wfs_color':
                     layer.setColor(value);
