@@ -70,8 +70,10 @@ export function createHarness() {
         scene,
         host,
         state,
+        /** The checks' camera (a fixture may zoom it onto small data). */
+        frame: FRAME_CAMERA,
         /** Render one frame seen from `cam`; RGBA pixels, row 0 = bottom. */
-        render(cam = FRAME_CAMERA) {
+        render(cam = this.frame) {
             camera.left = camera.bottom = -cam.extent;
             camera.right = camera.top = cam.extent;
             camera.position.set(cam.x, 100, cam.z);
@@ -260,7 +262,7 @@ export async function checkOutOfView(h, dataset, box) {
     const westHalf = makeView([b.west - 1, midLon, b.south - 1, b.north + 1]);
     layer.setViewport(westHalf);
     await sleep(LATE_WORK_MS);
-    for (const cam of [FRAME_CAMERA, cameraOver(b, westHalf)]) {
+    for (const cam of [h.frame, cameraOver(b, westHalf)]) {
         const n = litOutsideFrame(h.render(cam), cam, westHalf);
         if (n) problems.push(`view over half the data: ${n} px drawn outside the frame`);
     }
@@ -270,7 +272,7 @@ export async function checkOutOfView(h, dataset, box) {
     const away = makeView([lon, lon + 10, lat, lat + 10]);
     layer.setViewport(away);
     await sleep(LATE_WORK_MS);
-    const cams = [FRAME_CAMERA, cameraOver(b, away)];
+    const cams = [h.frame, cameraOver(b, away)];
     for (const cam of cams) {
         const n = litCount(h.render(cam));
         if (n) problems.push(`view missing the data: ${n} px drawn`);

@@ -149,22 +149,11 @@ export class DatasetEventRouter {
             return;
         }
 
-        // Tropical Signals Water Column
-        const tsRenderer = APP.tsRenderer;
-        if (tsRenderer.stations[dataset.id]) {
-            tsRenderer.switchStation(dataset.id);
-            const pm = tsRenderer.periods[tsRenderer.activePeriodIdx]?.meta;
-            if (pm) {
-                APP.timelinePanel.setTimeRange(
-                    { min: pm.firstEpoch * 1000, max: pm.lastEpoch * 1000 },
-                    { snapToHour: true }
-                );
-                APP.timelinePanel.setTitle(`Timeline: TS \u2013 ${pm.label}`);
-            } else {
-                const tr = dataset.tsMetadata?.timeRange;
-                if (tr?.max > 0) APP.timelinePanel.setTimeRange(tr, { snapToHour: true });
-                APP.timelinePanel.setTitle(`Timeline: TS \u2013 ${dataset.name}`);
-            }
+        // Tropical Signals station: the timeline shows all its periods
+        if (dataset.dataSpec === DataSpec.TS_WATER_COLUMN) {
+            const tr = dataset.tsMetadata?.timeRange;
+            if (tr?.max > tr?.min) APP.timelinePanel.setTimeRange(tr, { snapToHour: true });
+            APP.timelinePanel.setTitle(`Timeline: TS \u2013 ${dataset.name}`);
             APP.timelinePanel.show();
             if (APP.dataAnalysisPanel) APP.dataAnalysisPanel.updateMHW();
             return;
@@ -226,10 +215,8 @@ export class DatasetEventRouter {
 
     syncTimelineForGroup(groupKey, childIds) {
         const APP = this.APP;
-        const tsRenderer = APP.tsRenderer;
 
         if (!APP.timelinePanel || !childIds || childIds.length === 0) {
-            tsRenderer.deactivateCompositeTimeline();
             if (APP.timelinePanel) APP.timelinePanel.hide();
             return;
         }
@@ -254,49 +241,38 @@ export class DatasetEventRouter {
 
         const firstChild = APP.projectManager.getDataset(childIds[0]);
         if (!firstChild) {
-            tsRenderer.deactivateCompositeTimeline();
             APP.timelinePanel.hide();
             return;
         }
         const apt = firstChild.getVisualizationAptitudes();
         if (!apt.supportsTimeline) {
-            tsRenderer.deactivateCompositeTimeline();
             APP.timelinePanel.hide();
             return;
         }
 
         // Single-child group — delegate to per-dataset sync
         if (childIds.length === 1) {
-            tsRenderer.deactivateCompositeTimeline();
             this.syncTimelineForDataset(firstChild);
             return;
         }
 
-        // Multi-child TS group — composite timeline
+        // Multi-child TS group — the timeline spans all its stations
         if (firstChild.dataSpec === DataSpec.TS_WATER_COLUMN) {
-            let globalMinSec = Infinity,
-                globalMaxSec = -Infinity;
-            for (const id of childIds) {
-                const st = tsRenderer.stations[id];
-                if (!st) continue;
-                for (const period of st.periods) {
-                    if (period.meta.firstEpoch < globalMinSec) globalMinSec = period.meta.firstEpoch;
-                    if (period.meta.lastEpoch > globalMaxSec) globalMaxSec = period.meta.lastEpoch;
-                }
+            let min = Infinity,
+                max = -Infinity;
+            for (const ds of childDatasets) {
+                const tr = ds.tsMetadata?.timeRange;
+                if (!(tr?.max > tr?.min)) continue;
+                min = Math.min(min, tr.min);
+                max = Math.max(max, tr.max);
             }
 
-            if (globalMinSec >= globalMaxSec) {
-                tsRenderer.deactivateCompositeTimeline();
+            if (!(max > min)) {
                 APP.timelinePanel.hide();
                 return;
             }
 
-            tsRenderer.activateCompositeTimeline(childIds, globalMinSec, globalMaxSec);
-
-            APP.timelinePanel.setTimeRange(
-                { min: globalMinSec * 1000, max: globalMaxSec * 1000 },
-                { snapToHour: true }
-            );
+            APP.timelinePanel.setTimeRange({ min, max }, { snapToHour: true });
             APP.timelinePanel.setTitle(`Timeline: ${groupKey} \u2014 ${childIds.length} stations`);
 
             if (APP.timelinePanel.showAllCampaigns) {
@@ -341,7 +317,6 @@ export class DatasetEventRouter {
         }
 
         // Other multi-child groups — delegate to first child
-        tsRenderer.deactivateCompositeTimeline();
         this.syncTimelineForDataset(firstChild);
     }
 
@@ -421,12 +396,16 @@ export class DatasetEventRouter {
         // MHW analysis for multi-child TS groups
         if (APP.dataAnalysisPanel) {
             const firstChild = childDatasets[0];
-            const tsRenderer = APP.tsRenderer;
             if (childDatasets.length > 1 && firstChild?.dataSpec === DataSpec.TS_WATER_COLUMN) {
+                // Each station's layer holds its file and periods
                 const stationsData = childIds
-                    .map((id) => tsRenderer.stations[id])
-                    .filter(Boolean)
-                    .map((st) => ({ meta: st.meta, periods: st.periods, name: st.meta?.stationName || '' }));
+                    .map((id) => APP.layers?.get(id))
+                    .filter((layer) => layer?.periods?.length)
+                    .map((layer) => ({
+                        meta: layer.meta,
+                        periods: layer.periods,
+                        name: layer.meta?.stationName || '',
+                    }));
                 APP.dataAnalysisPanel.setMHWGroupMode(stationsData);
             } else {
                 APP.dataAnalysisPanel.clearMHWGroupMode();
@@ -502,30 +481,17 @@ export class DatasetEventRouter {
             else APP.timelinePanel?.hide();
         }
 
-        // TS Water Column (any station)
-        const tsRenderer = APP.tsRenderer;
-        if (tsRenderer.stations[datasetId]?.mesh) {
-            const st = tsRenderer.stations[datasetId];
-            st.mesh.visible = visible && APP.currentProjection !== 'spherical';
-            if (!tsRenderer.compositeActive) {
-                if (visible) {
-                    tsRenderer.switchStation(datasetId);
-                    if (APP.timelinePanel) {
-                        const pm = st.periods[st.activePeriodIdx]?.meta;
-                        if (pm) {
-                            APP.timelinePanel.setTimeRange(
-                                { min: pm.firstEpoch * 1000, max: pm.lastEpoch * 1000 },
-                                { snapToHour: true }
-                            );
-                            APP.timelinePanel.setTitle(`Timeline: TS \u2014 ${pm.label}`);
-                        }
-                        APP.timelinePanel.show();
-                    }
-                } else if (APP.timelinePanel) {
-                    APP.timelinePanel.hide();
-                }
+        // Tropical Signals station outside a selected group: the eye also
+        // shows the timeline over its periods, or hides it
+        if (volDs?.dataSpec === DataSpec.TS_WATER_COLUMN && APP.timelinePanel && !projectManager.activeGroupId) {
+            if (visible) {
+                const tr = volDs.tsMetadata?.timeRange;
+                if (tr?.max > tr?.min) APP.timelinePanel.setTimeRange(tr, { snapToHour: true });
+                APP.timelinePanel.setTitle(`Timeline: TS \u2013 ${volDs.name}`);
+                APP.timelinePanel.show();
+            } else {
+                APP.timelinePanel.hide();
             }
-            log.info(`TS ${st.meta.station.name} visibility:`, visible);
         }
         APP.requestRender?.();
     }

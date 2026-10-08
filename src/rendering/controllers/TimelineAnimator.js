@@ -97,6 +97,9 @@ export class TimelineAnimator {
             this.setProgress(0, true);
         });
 
+        // A new shown range: layers that follow the shown date place it again
+        eventBus.on(TimelineEvents.RANGE_CHANGE, () => this._updateRenderers(true));
+
         eventBus.on('timeline:loopChange', ({ loop }) => {
             this.loop = loop;
             log.info(`Loop mode: ${loop ? 'ON' : 'OFF'}`);

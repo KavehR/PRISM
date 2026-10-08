@@ -68,7 +68,6 @@ test.describe('Data Analysis Context Awareness (R4)', () => {
         const deadline = Date.now() + 20000;
         while (Date.now() < deadline) {
             tsId = await page.evaluate(() => {
-                if (APP.tsDatasetId) return APP.tsDatasetId;
                 const all = projectManager.getAllDatasets();
                 const ts = all.find((d) => d.dataSpec === 'ts-water-column');
                 return ts?.id || null;

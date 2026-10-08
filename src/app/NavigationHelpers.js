@@ -61,9 +61,6 @@ export class NavigationHelpers {
         const APP = this.APP;
         const layer = APP.layers?.get(datasetId);
         if (layer) return this.boundsFrame(layer.getBounds()).center;
-        if (APP.tsRenderer.stations[datasetId]?.mesh) {
-            return APP.tsRenderer.stations[datasetId].mesh.position.clone();
-        }
         return null;
     }
 
@@ -71,10 +68,6 @@ export class NavigationHelpers {
         const APP = this.APP;
         const layer = APP.layers?.get(datasetId);
         if (layer) return this.boundsFrame(layer.getBounds()).radius;
-        if (APP.tsRenderer.stations[datasetId]?.mesh) {
-            const m = APP.tsRenderer.stations[datasetId].mesh;
-            return Math.max(m.scale.x, m.scale.y, m.scale.z) * 0.6;
-        }
         return 0.5;
     }
 
@@ -136,10 +129,7 @@ export class NavigationHelpers {
         if (APP.demRendererVGG) APP.demRendererVGG._lastResolutionChangeTime = 0;
         APP.viewportManager.recreateTexture();
         APP.layerSync.updateCoastlines();
-        setTimeout(() => {
-            APP.tsRenderer.updatePositions();
-            APP.layerSync.updateCoastlines();
-        }, 150);
+        setTimeout(() => APP.layerSync.updateCoastlines(), 150);
 
         // The lasso takes the selected volume's new extents
         const mesh = APP.layers?.get(APP.projectManager.activeDatasetId)?.slot?.meshPlanar;
@@ -158,12 +148,6 @@ export class NavigationHelpers {
         const layer = APP.layers?.get(datasetId);
         if (layer) {
             return { label: APP.projectManager.getDataset(datasetId)?.name ?? '', bounds: layer.getBounds() };
-        }
-        if (APP.tsRenderer.stations[datasetId]?.meta) {
-            const sm = APP.tsRenderer.stations[datasetId].meta;
-            const lon = sm.station.lon,
-                lat = sm.station.lat;
-            return { label: sm.station.name, bounds: { west: lon - 1, east: lon + 1, south: lat - 1, north: lat + 1 } };
         }
         return null;
     }
@@ -326,7 +310,6 @@ export class NavigationHelpers {
 
     clearGroupState() {
         this.clearGroupPlaceholder();
-        this.APP.tsRenderer.deactivateCompositeTimeline();
         if (this.APP.dataAnalysisPanel) this.APP.dataAnalysisPanel.clearMHWGroupMode();
     }
 

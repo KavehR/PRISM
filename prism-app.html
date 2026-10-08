@@ -318,10 +318,9 @@
             "./src/ui/panels/DataImportPanel.js":            "./src/ui/panels/DataImportPanel.js?v=9",
             "./src/ui/DockManager.js":                       "./src/ui/DockManager.js?v=9",
             "./src/ui/mixins/DockablePanelMixin.js":        "./src/ui/mixins/DockablePanelMixin.js?v=11",
-            "./src/ui/panels/TimelinePanel.js":             "./src/ui/panels/TimelinePanel.js?v=7",
-            "./src/rendering/controllers/TimelineAnimator.js":"./src/rendering/controllers/TimelineAnimator.js?v=1",
+            "./src/ui/panels/TimelinePanel.js":             "./src/ui/panels/TimelinePanel.js?v=8",
+            "./src/rendering/controllers/TimelineAnimator.js":"./src/rendering/controllers/TimelineAnimator.js?v=2",
             "./src/ui/panels/OutlinerPanel.js":             "./src/ui/panels/OutlinerPanel.js?v=38",
-            "./src/rendering/renderers/TSRenderer.js":      "./src/rendering/renderers/TSRenderer.js?v=14",
             "./src/rendering/renderers/TrackingRenderer.js":"./src/rendering/renderers/TrackingRenderer.js?v=14",
             "./src/ui/panels/SpinoffPanel.js":              "./src/ui/panels/SpinoffPanel.js?v=24",
             "./src/ui/generators/SpinoffGenerator.js":      "./src/ui/generators/SpinoffGenerator.js?v=8",
@@ -332,14 +331,14 @@
             "./src/ui/components/PrismDialog.js":           "./src/ui/components/PrismDialog.js?v=4",
             "./src/ui/components/ContextMenu.js":           "./src/ui/components/ContextMenu.js?v=1",
             "./src/app/GradientManager.js":                 "./src/app/GradientManager.js?v=11",
-            "./src/app/NavigationHelpers.js":               "./src/app/NavigationHelpers.js?v=12",
-            "./src/app/DatasetEventRouter.js":              "./src/app/DatasetEventRouter.js?v=19",
+            "./src/app/NavigationHelpers.js":               "./src/app/NavigationHelpers.js?v=13",
+            "./src/app/DatasetEventRouter.js":              "./src/app/DatasetEventRouter.js?v=20",
             "./src/app/AutoLoaders.js":                     "./src/app/AutoLoaders.js?v=11",
             "./src/simulation/MantleDynamics.js":           "./src/simulation/MantleDynamics.js?v=21",
             "./src/app/CornerLabels.js":                    "./src/app/CornerLabels.js?v=5",
             "./src/app/AppInitializer.js":                  "./src/app/AppInitializer.js?v=19",
             "./src/app/LayerSync.js":                       "./src/app/LayerSync.js?v=22",
-            "./src/ui/panels/DataAnalysisPanel.js":          "./src/ui/panels/DataAnalysisPanel.js?v=20",
+            "./src/ui/panels/DataAnalysisPanel.js":          "./src/ui/panels/DataAnalysisPanel.js?v=21",
             "./src/data/loaders/TSLoader.js":               "./src/data/loaders/TSLoader.js?v=1",
             "./src/data/loaders/MEDSEALoader.js":           "./src/data/loaders/MEDSEALoader.js?v=1",
             "./src/ui/components/ControlFactory.js":         "./src/ui/components/ControlFactory.js?v=5",
@@ -444,7 +443,9 @@
             "./src/modules/iho/ramps.js":                   "./src/modules/iho/ramps.js?v=3",
             "./src/modules/iho/autoload.js":                "./src/modules/iho/autoload.js?v=4",
             "./src/modules/iho/surfaces.js":                "./src/modules/iho/surfaces.js?v=2",
-            "./src/modules/tropical-signals/index.js":      "./src/modules/tropical-signals/index.js?v=7"
+            "./src/modules/tropical-signals/index.js":      "./src/modules/tropical-signals/index.js?v=8",
+            "./src/modules/tropical-signals/TSLayer.js":    "./src/modules/tropical-signals/TSLayer.js?v=1",
+            "./src/modules/tropical-signals/stations.js":   "./src/modules/tropical-signals/stations.js?v=1"
         }
     }
     </script>
@@ -515,6 +516,7 @@
         import './src/modules/iho/index.js';
         import { loadIHO } from './src/modules/iho/autoload.js';
         import './src/modules/tropical-signals/index.js';
+        import { loadStations } from './src/modules/tropical-signals/stations.js';
 
         // PRISM Data
         import { VolumetricDataLoader, KNOWN_DATASETS } from './src/data/loaders/VolumetricDataLoader.js';
@@ -525,7 +527,6 @@
 
         // Yelkouan Tracking Features
         import { DEMTileRenderer } from './src/rendering/renderers/DEMTileRenderer.js';
-        import { TSRenderer } from './src/rendering/renderers/TSRenderer.js';
         import {
             vectorFieldGrids, vectorFieldLayerOf, DEFAULT_DISPLAY as DEFAULT_VECTOR_DISPLAY,
         } from './src/layers/VectorFieldLayer.js';
@@ -779,6 +780,8 @@
             APP.demRendererGEBCO?.setElevationExaggeration?.(s, d);
             APP.demRendererVGG?.setElevationExaggeration?.(s, d);
             APP.layers?.setExaggeration(s, d);
+            // Station stings follow their columns' heights
+            APP.dataAnalysisPanel?.rebuildTSStings();
         }
 
         APP.setSurfaceExaggeration = (mult) => {
@@ -1080,7 +1083,7 @@
                             await autoLoadIHO(_autoloadCfg.iho);
                         }
                         if (_autoloadCfg.tropicalSignals?.enabled !== false) {
-                            await tsRenderer.autoLoad(_autoloadCfg.tropicalSignals);
+                            await _loadTropicalSignals(_autoloadCfg.tropicalSignals);
                         }
                         // Mascle Geo-Tectonic Map
                         try { await autoLoadGeoTectonic(); } catch (e) { log.warn('GeoTectonic autoload failed:', e.message); }
@@ -1368,7 +1371,7 @@
                     tropicalSignals: async () => {
                         if (APP._tsAutoLoaded) return;
                         const cfg = APP._autoloadCfg || {};
-                        await tsRenderer.autoLoad(cfg.tropicalSignals || {});
+                        await _loadTropicalSignals(cfg.tropicalSignals);
                         APP._tsAutoLoaded = true;
                     },
                     medsea: async () => {
@@ -2465,18 +2468,14 @@
         async function _loadMEDSEADailyCurrents() { return APP.autoLoaders.loadMEDSEADailyCurrents(); }
 
         // ====================================================================
-        // TROPICAL SIGNALS RENDERER (extracted to TSRenderer.js — Phase 5 H9)
+        // TROPICAL SIGNALS (module: a layer per station)
         // ====================================================================
-        const tsRenderer = new TSRenderer(APP);
-        APP.tsRenderer = tsRenderer;
-
-        // Backward-compatibility delegates on APP object (consumed by ControlBridges, DataAnalysisPanel)
-        APP.tsDatasetId = null;
-        APP.setTSHeightExaggeration = (f) => tsRenderer.setHeightExaggeration(f);
-        APP.setTSInterpolation = (m) => tsRenderer.setInterpolation(m);
-        APP.applyTSValueAll = (childIds, controlId, value) => tsRenderer.applyValueAll(childIds, controlId, value);
-        APP._getTSActiveData = () => tsRenderer.getActiveData();
-        APP.setTSActivePeriod = (datasetId, periodIdx) => tsRenderer.setActivePeriod(datasetId, periodIdx);
+        /** The bundled stations, then the MHW graph of the selected one. */
+        async function _loadTropicalSignals(tsConfig) {
+            await loadStations(APP, tsConfig || {});
+            APP.dataAnalysisPanel?.updateMHW();
+            APP._tsLoadComplete = true;
+        }
 
         // autoLoadTestData → AutoLoaders.js
         async function autoLoadTestData(volumePath) {  // thin delegator
@@ -2544,18 +2543,11 @@
 
         // Wire the post-viewport-change sync callback.
         // Corner labels + coastline/DEM scale are cheap (transform only).
-        // IHO + TS position updates are debounced to avoid 60×/sec overhead.
-        let _ihoSyncTimer = null;
         viewportManager.onViewportChanged = () => {
             updateCornerLabels();
             updateDEMTrackingPosition();
             // One view per change, the same for every layer (getSubRectDims rule).
             if (APP.layers?.size > 0) APP.layers.setViewport(viewportManager.getSubRectDims());
-            // Debounce heavier TS position updates (don't need 60fps)
-            clearTimeout(_ihoSyncTimer);
-            _ihoSyncTimer = setTimeout(() => {
-                tsRenderer.updatePositions();
-            }, 50);
             // Notify listeners (e.g. RemoteDataPanel "Snap to viewport")
             eventBus.emit('viewport:changed');
         };
@@ -3617,6 +3609,8 @@
                 unregister: (adapter) => APP.timelineAnimator?.unregisterRenderer(adapter),
                 setTimeRange: (range) => APP.timelinePanel?.setTimeRange(range),
                 progress: () => APP.timelineAnimator?.progress ?? 0,
+                // The range the timeline shows ({min, max} epoch ms)
+                range: () => APP.timelinePanel?.timeRange ?? null,
             },
             // The shared volume engine (volume layers each own a slot)
             get volumes() {
@@ -3796,15 +3790,6 @@
 
                 // Update projection state (BEFORE redraw so layers read the new mode)
                 APP.currentProjection = mode;
-
-                // TS Water Column: planar-only — hide all station meshes on spherical
-                for (const id in tsRenderer.stations) {
-                    const st = tsRenderer.stations[id];
-                    if (st?.mesh) {
-                        const ds = projectManager.getDataset(id);
-                        st.mesh.visible = mode === 'planar' && !!ds && ds.visualization.visible;
-                    }
-                }
 
                 // Update lasso tool projection and reproject vertices if any exist
                 if (APP.lassoTool) {
@@ -5081,7 +5066,11 @@
             if (APP.dataAnalysisPanel) {
                 APP.timelineAnimator.registerRenderer({
                     id: 'mhw-playhead',
-                    setProgress(p) { APP.dataAnalysisPanel.setMHWPlayhead(p); }
+                    setProgress(p) {
+                        APP.dataAnalysisPanel.setMHWPlayhead(p);
+                        // Station stings read the frames the layers show for this date
+                        queueMicrotask(() => APP.dataAnalysisPanel.resampleStings('TS Water Column'));
+                    }
                 });
             }
 
@@ -5187,15 +5176,6 @@
                     if (APP.demRendererVGG) APP.demRendererVGG.setVisible(false);
                     if (APP.lassoTool) APP.lassoTool.clear();
                     if (APP.timelinePanel) APP.timelinePanel.hide();
-
-                    // ── Tropical Signals ─────────────────────────────
-                    for (const [, st] of Object.entries(tsRenderer.stations)) {
-                        if (st.mesh) { st.mesh.visible = false; APP.scene.remove(st.mesh); }
-                    }
-                    tsRenderer._stations = {};
-                    tsRenderer._activeId = null;
-                    tsRenderer._meta = null;
-                    tsRenderer._periods = [];
 
                     // ── Dataset layers ────────────────────────────────
                     APP.layers.clear();
@@ -6097,9 +6077,6 @@
                 if (APP._debugTargetMarker?.visible) {
                     APP._debugTargetMarker.position.copy(APP.controls.target);
                 }
-
-                // TS station position sync
-                tsRenderer.updatePositions();
 
                 // Per-frame layer work (screen-space arrows, particle and smoke flow)
                 APP.layers.tick();

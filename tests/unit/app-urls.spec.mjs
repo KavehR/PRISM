@@ -99,8 +99,9 @@ test('spin-off boot reads data under _basePath or the data root, shaders from th
 });
 
 test('Tropical Signals stations load from the data root', async ({ prismPage: page }) => {
-    await page.waitForFunction(() => APP.tsRenderer, null, { timeout: 60000 });
+    await page.waitForFunction(() => APP.layers, null, { timeout: 60000 });
     const r = await page.evaluate(async () => {
+        const { loadStation } = await import('./src/modules/tropical-signals/stations.js');
         const fetched = [];
         const realFetch = window.fetch;
         window.fetch = (url, opts) => {
@@ -108,7 +109,7 @@ test('Tropical Signals stations load from the data root', async ({ prismPage: pa
             return realFetch(url, opts);
         };
         try {
-            await APP.tsRenderer.loadStation('h01-missing-station.json');
+            await loadStation(APP, 'h01-missing-station.json');
         } finally {
             window.fetch = realFetch;
         }

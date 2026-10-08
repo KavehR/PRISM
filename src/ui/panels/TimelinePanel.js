@@ -26,6 +26,7 @@ export const TimelineEvents = {
     DURATION_CHANGE: 'timeline:durationChange',
     SPEED_CHANGE: 'timeline:speedChange',
     MODE_CHANGE: 'timeline:modeChange',
+    RANGE_CHANGE: 'timeline:rangeChange',
 };
 
 /**
@@ -551,6 +552,7 @@ export class TimelinePanel {
         this.timeRange = range;
         this.snapToHour = !!(opts && opts.snapToHour);
         this._updateTimeDisplay();
+        eventBus.emit(TimelineEvents.RANGE_CHANGE, { range });
     }
 
     /**

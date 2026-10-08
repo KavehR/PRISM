@@ -1,0 +1,141 @@
+/**
+ * Tropical Signals stations are layers (D2): every shown station plays the
+ * timeline's shown date — the period holding it (else the last one started,
+ * else the first), its frame for the date; a selected station sets the
+ * timeline to all its periods, a group to the span of its stations; columns
+ * stand at the shared depth exaggeration (K07); the probe reads a station's
+ * column before the volume around it.
+ */
+import { test, expect } from '@playwright/test';
+import { APP_BASE } from '../helpers/app-base.mjs';
+import { TS_HOST, periodValues, routeStations, stationFile } from '../helpers/ts-fixtures.mjs';
+
+test.setTimeout(180000);
+
+const DAY = 86400000;
+const START = (k, i) => stationFile(k).periods[i].firstEpoch * 1000;
+
+/** Frame f of period p of station k, as its column texture holds it. */
+const frame = (k, p, f) => Array.from(periodValues(k, p).slice(f * 4, f * 4 + 4));
+
+test.beforeEach(async ({ page }) => {
+    await routeStations(page);
+    await page.goto(`${APP_BASE}/prism-app.html?autoload=minimal`, { waitUntil: 'domcontentloaded' });
+    await page.waitForFunction(() => typeof APP !== 'undefined' && APP.datasetEventRouter != null, null, {
+        timeout: 60000,
+    });
+});
+
+/** Stations a and c from the fake host, shown; their dataset ids. */
+function addStations(page) {
+    return page.evaluate(async (host) => {
+        const { loadStation } = await import('./src/modules/tropical-signals/stations.js');
+        const ids = {};
+        for (const k of ['a', 'c']) {
+            ids[k] = await loadStation(APP, `${k}_wc.json`, 'Testland', host);
+            projectManager.getDataset(ids[k]).setVisible(true);
+        }
+        return ids;
+    }, TS_HOST);
+}
+
+/** In the page: move the slider to each date; both columns' values there. */
+function playAt(page, ids, dates) {
+    return page.evaluate(
+        ({ ids, dates }) => {
+            const range = { ...APP.timelinePanel.timeRange };
+            const values = (id) => Array.from(APP.layers.get(id).texture.image.data);
+            const at = {};
+            for (const [name, t] of Object.entries(dates)) {
+                APP.timelineAnimator.setProgress((t - range.min) / (range.max - range.min));
+                at[name] = { a: values(ids.a), c: values(ids.c) };
+            }
+            return { range, at };
+        },
+        { ids, dates }
+    );
+}
+
+test('a selected station sets the timeline to its periods; every shown station plays that date', async ({ page }) => {
+    const ids = await addStations(page);
+    await page.evaluate((id) => projectManager.setActiveDataset(id), ids.c);
+    const r = await playAt(page, ids, {
+        janEnd: START('c', 0) + DAY,
+        march: Date.UTC(2024, 2, 1),
+        junEnd: START('c', 1) + DAY,
+    });
+    expect(r.range).toEqual({ min: START('c', 0), max: START('c', 1) + DAY });
+    // Station a (July) has not started: its first frame; c in its winter period
+    expect(r.at.janEnd).toEqual({ a: frame('a', 0, 0), c: frame('c', 0, 1) });
+    // Between c's periods: the winter period's last frame
+    expect(r.at.march).toEqual({ a: frame('a', 0, 0), c: frame('c', 0, 1) });
+    expect(r.at.junEnd).toEqual({ a: frame('a', 0, 0), c: frame('c', 1, 1) });
+});
+
+test('a group of stations sets the timeline to their span', async ({ page }) => {
+    const ids = await addStations(page);
+    await page.evaluate((ids) => projectManager.setActiveGroup('Testland', [ids.a, ids.c]), ids);
+    const r = await playAt(page, ids, { julEnd: START('a', 0) + DAY });
+    expect(r.range).toEqual({ min: START('c', 0), max: START('a', 0) + DAY });
+    // After c's last period ends: its last frame
+    expect(r.at.julEnd).toEqual({ a: frame('a', 0, 1), c: frame('c', 1, 1) });
+});
+
+test('columns stand at the shared depth exaggeration (K07)', async ({ page }) => {
+    const ids = await addStations(page);
+    const r = await page.evaluate(async (id) => {
+        const { WORLD_Y_PER_METER } = await import('./src/utils/CoordinateTransforms.js');
+        const mesh = APP.layers.get(id).mesh;
+        const read = () => ({ height: mesh.scale.z / WORLD_Y_PER_METER, centre: mesh.position.y / WORLD_Y_PER_METER });
+        const before = { exag: APP.elevationExaggerationDepth, ...read() };
+        APP.setDepthExaggeration(500);
+        return { before, after: read() };
+    }, ids.c);
+    // 20 m of water, sea level down, × the depth exaggeration
+    expect(r.before.exag).toBe(250);
+    expect(r.before.height).toBeCloseTo(20 * 250, 3);
+    expect(r.before.centre).toBeCloseTo(-10 * 250, 3);
+    expect(r.after.height).toBeCloseTo(20 * 500, 3);
+    expect(r.after.centre).toBeCloseTo(-10 * 500, 3);
+});
+
+test('the probe reads a station column before the volume around it', async ({ page }) => {
+    const ids = await addStations(page);
+    const r = await page.evaluate(async (id) => {
+        const THREE = await import('three');
+        const { Dataset, DataSpec } = await import('./src/project/Dataset.js');
+        // A volume holding station c's column (11°E 44°N), 100 m above sea level down to 1 km
+        const volume = new Dataset({
+            name: 'volume around the station',
+            dataSpec: DataSpec.VOLUMETRIC_3D,
+            dataMetadata: {
+                dimensions: { x: 2, y: 2, z: 2 },
+                bounds: { lon: [10.5, 11.5], lat: [43.5, 44.5], depth: [100, -1000] },
+                valueRange: { min: 0, max: 1 },
+                unit: 'x',
+            },
+            visualization: { thresholdMin: 0, thresholdMax: 1 },
+            localData: { frames: [{ data: new Float32Array(8).fill(0.5) }] },
+        });
+        await APP.layers.create(volume).ready;
+        projectManager.addDataset(volume);
+        APP.viewportManager.setViewportFromGeo(9, 13, 42, 46);
+        // Straight down the column's axis, from above the volume
+        const { top } = APP.layers.get(id).columnEnds();
+        const panel = APP.dataAnalysisPanel;
+        panel._raycaster.set(top.clone().add(new THREE.Vector3(0, 1, 0)), new THREE.Vector3(0, -1, 0));
+        const volumeHit = !!APP.layers.get(volume.id).sampleAt(panel._raycaster);
+        const hit = panel._raycastProbeLayers(APP);
+        return {
+            volumeHit,
+            dataset: hit?.datasetId,
+            type: hit?.dataType,
+            norms: [...new Set(hit?.samples.map((s) => s.norm))],
+        };
+    }, ids.c);
+    expect(r.volumeHit).toBe(true);
+    expect(r.dataset).toBe(ids.c);
+    expect(r.type).toBe('TS Water Column');
+    // Its four depths, top down, at the shown frame
+    expect(r.norms).toEqual(frame('c', 0, 0));
+});

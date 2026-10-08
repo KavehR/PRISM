@@ -9,14 +9,18 @@ test.describe('Viewport readers (F02)', () => {
     test('TS station follows the viewport on pan', async ({ prismPage: page }) => {
         test.setTimeout(120000);
         await page.waitForFunction(() => APP._tsLoadComplete === true, null, { timeout: 90000 });
-        const stationX = () => page.evaluate(() => APP.tsRenderer.stations[APP.tsRenderer.activeId].mesh.position.x);
+        // The first station (La Spezia)'s column
+        const stationX = () =>
+            page.evaluate(() => {
+                const ds = projectManager.getAllDatasets().find((d) => d.dataSpec === 'ts-water-column');
+                return APP.layers.get(ds.id).mesh.position.x;
+            });
         const before = await page.evaluate(() => {
             document.activeElement?.blur();
             APP.viewportManager.setViewportFromGeo(0, 40, 25, 50);
-            const ts = APP.tsRenderer;
-            ts.stations[ts.activeId].mesh.visible = true;
-            ts.updatePositions();
-            return { x: ts.stations[ts.activeId].mesh.position.x, offsetX: APP.viewportManager.sourceRegion.offsetX };
+            const ds = projectManager.getAllDatasets().find((d) => d.dataSpec === 'ts-water-column');
+            ds.setVisible(true);
+            return { x: APP.layers.get(ds.id).mesh.position.x, offsetX: APP.viewportManager.sourceRegion.offsetX };
         });
 
         // Pan east with the keyboard, as a user would.

@@ -235,7 +235,7 @@ const CONTROL_IDS = {
     '2d-field': [...EXAG, 'opacity', 'relief', 'color_ramp'],
     wms: [...EXAG, 'opacity'],
     sos: [...EXAG, 'opacity', 'sos_point_size'],
-    'ts-water-column': [...EXAG, 'ts_render_mode', 'ts_opacity', 'ts_height_exag'],
+    'ts-water-column': [...EXAG, 'ts_render_mode', 'ts_opacity'],
     'kegg-network': ['compound_opacity', 'pipe_opacity', 'grid_opacity', 'scale_x', 'scale_y', 'scale_z'],
     metagenome: [
         'reactions_opacity',
@@ -312,20 +312,22 @@ test('bridges dispatch through the registrations', async ({ page }) => {
             label: 'Probe',
             bridge: (app, id) => ({ applyValue: (c, v) => calls.push([id, c, v]) }),
         });
+        const ts = [new Dataset({ dataSpec: 'ts-water-column' }), new Dataset({ dataSpec: 'ts-water-column' })];
         const app = {
             setSurfaceExaggeration: (v) => calls.push(['surface', v]),
-            applyTSValueAll: (ids, c, v) => calls.push([ids.length, c, v]),
             coastlineRenderer: { setOpacity: (v) => calls.push(['coast', v]) },
+            projectManager: { getDataset: (id) => ts.find((d) => d.id === id) },
         };
         const probe = new Dataset({ id: 'p1', dataSpec: 'probe-bridge' });
         createBridgeForDataset(app, probe).applyValue('foo', 1);
         createBridgeForDataset(app, probe).applyValue('exaggeration_surface', 3);
         createBridgeForDataset(app, new Dataset({ dataSpec: 'No Such Type' })).applyValue('foo', 2);
         createBridgeForDataset(app, new Dataset({ dataSpec: 'coastlines' })).applyValue('opacity', 0.4);
-        const ts = [new Dataset({ dataSpec: 'ts-water-column' }), new Dataset({ dataSpec: 'ts-water-column' })];
         createMergedBridge(app, ts).applyValue('ts_opacity', 0.5);
         return {
             calls,
+            // A group's value reaches each station
+            tsOpacity: ts.map((d) => d.visualization.opacity),
             withoutBridge: typeRegistry
                 .all()
                 .filter((t) => typeof t.bridge !== 'function')
@@ -336,8 +338,8 @@ test('bridges dispatch through the registrations', async ({ page }) => {
         ['p1', 'foo', 1],
         ['surface', 3],
         ['coast', 0.4],
-        [2, 'ts_opacity', 0.5],
     ]);
+    expect(r.tsOpacity).toEqual([0.5, 0.5]);
     expect(r.withoutBridge).toEqual([]);
 });
 

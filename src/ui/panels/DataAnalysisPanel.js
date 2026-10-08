@@ -102,12 +102,9 @@ export class DataAnalysisPanel {
         this._stingColorIdx = 0;
         this._stingColors = ['#ff5252', '#448aff', '#69f0ae', '#ffd740', '#e040fb', '#18ffff', '#ff6e40', '#b388ff'];
 
-        // Raycaster + reusable math objects (avoid allocation in hot path)
+        // Raycaster + pointer (reused)
         this._raycaster = new THREE.Raycaster();
         this._mouse = new THREE.Vector2();
-        this._invMatrix = new THREE.Matrix4();
-        this._tmpEntry = new THREE.Vector3();
-        this._tmpExit = new THREE.Vector3();
         this._graphPending = false; // rAF throttle flag
 
         // Sting selection + translation gizmo
@@ -353,11 +350,8 @@ export class DataAnalysisPanel {
 
         interpCb.addEventListener('change', () => {
             this._tsLinearInterp = interpCb.checked;
-            const mode = interpCb.checked ? 'linear' : 'nearest';
-            // Sync volume texture filter
-            if (this.APP.setTSInterpolation) this.APP.setTSInterpolation(mode);
-            // Sync Visualization Controls dropdown
-            this._syncTSInterpolationDropdown(mode);
+            // The selected station's column and its Interpolation control follow
+            this._syncTSInterpolationDropdown(interpCb.checked ? 'linear' : 'nearest');
             this._drawGraph();
         });
 
@@ -570,107 +564,41 @@ export class DataAnalysisPanel {
      * Returns {samples, unit, dataType} with physical values.
      * ================================================================ */
 
-    /** Find the best volume mesh + texture to sample at the current mouse position */
+    /** The probe hit under the mouse (station columns before volumes), else null */
     _findVolumeMeshAtMouse() {
-        const APP = this.APP;
-        this._raycaster.setFromCamera(this._mouse, APP.camera);
-
-        // Try TS water column mesh first (smaller, more specific)
-        const tsMesh = APP._tsMesh;
-        if (tsMesh?.visible && APP._tsTexture?.image?.data) {
-            const tsHits = this._raycaster.intersectObject(tsMesh, false);
-            if (tsHits.length >= 2) {
-                return {
-                    mesh: tsMesh,
-                    tex: APP._tsTexture,
-                    hits: tsHits,
-                    dataType: 'TS Water Column',
-                    unitInfo: {
-                        unit: APP._tsMeta?.temperature?.unit || '°C',
-                        min: APP._tsMeta?.temperature?.normMin ?? 0,
-                        max: APP._tsMeta?.temperature?.normMax ?? 1,
-                    },
-                    datasetId: null,
-                };
-            }
-        }
-
-        // The volume hit first, so clicking NCOM's thin slab at sea level
-        // selects NCOM (not the Spakman mantle below)
-        return this._raycastVolumeSlots(APP);
+        this._raycaster.setFromCamera(this._mouse, this.APP.camera);
+        return this._raycastProbeLayers(this.APP);
     }
 
     /**
-     * The volume layer whose shown volume the ray hits first, with the
-     * values along the ray (its sampleAt). Null when none is hit.
+     * The layer whose shown data the ray hits first, with the values along
+     * the ray (its sampleAt): lower `priority` first (station columns stand
+     * inside volumes), then the nearest, so clicking NCOM's thin slab at sea
+     * level selects NCOM (not the Spakman mantle below). Null when none is hit.
      * @param {Object} APP
      * @returns {Object|null}
      * @private
      */
-    _raycastVolumeSlots(APP) {
+    _raycastProbeLayers(APP) {
         let best = null;
         for (const [datasetId, layer] of APP.layers?.declaring('sampleAt') || []) {
             const hit = layer.sampleAt(this._raycaster);
-            if (hit && (!best || hit.distance < best.distance)) best = { ...hit, dataType: 'Volume', datasetId };
+            if (!hit) continue;
+            const rank = hit.priority ?? 1;
+            if (!best || rank < best.rank || (rank === best.rank && hit.distance < best.distance)) {
+                best = { dataType: 'Volume', ...hit, rank, datasetId };
+            }
         }
         return best;
     }
 
+    /** Values along the ray through the probed layer (0..1 over its value range → its unit). */
     _sampleVolumeAtMouse() {
-        const APP = this.APP;
         const found = this._findVolumeMeshAtMouse();
-        if (!found) return null;
-
-        // A volume layer sampled itself (values 0..1 over its value range)
-        if (found.samples) {
-            const vr = volumeUnitInfo(APP.projectManager?.getDataset?.(found.datasetId));
-            if (!found.samples.length) return null;
-            const samples = found.samples.map((smp) => ({ ...smp, value: normToPhysical(smp.norm, vr) }));
-            return { samples, unit: vr.unit, dataType: found.dataType };
-        }
-
-        // The TS water column (planar): march its texture along the ray
-        const { mesh, tex, hits, dataType, unitInfo: vr } = found;
-        const data = tex.image.data; // Float32Array (normalized 0-1)
-        const W = tex.image.width;
-        const H = tex.image.height;
-        const D = tex.image.depth;
-
-        // Entry/exit already found by _findVolumeMeshAtMouse
-        const entry = this._tmpEntry.copy(hits[0].point);
-        const exit = this._tmpExit.copy(hits[hits.length - 1].point);
-        const numSamples = Math.max(D, 32);
-        const samples = [];
-
-        // World pos → local pos → texture UVW; BoxGeometry(1,1,1) → local [-0.5, 0.5]
-        this._invMatrix.copy(mesh.matrixWorld).invert();
-        entry.applyMatrix4(this._invMatrix);
-        exit.applyMatrix4(this._invMatrix);
-        const uvEx = entry.x + 0.5,
-            uvEy = entry.y + 0.5,
-            uvEz = entry.z + 0.5;
-        const uvXx = exit.x + 0.5,
-            uvXy = exit.y + 0.5,
-            uvXz = exit.z + 0.5;
-
-        for (let i = 0; i < numSamples; i++) {
-            const t = i / (numSamples - 1);
-            const u = uvEx + (uvXx - uvEx) * t;
-            const v = uvEy + (uvXy - uvEy) * t;
-            const w = uvEz + (uvXz - uvEz) * t;
-
-            if (u < 0 || u > 1 || v < 0 || v > 1 || w < 0 || w > 1) continue;
-
-            const ix = Math.min(Math.floor(u * W), W - 1);
-            const iy = Math.min(Math.floor(v * H), H - 1);
-            const iz = Math.min(Math.floor(w * D), D - 1);
-            const norm = data[iz * W * H + iy * W + ix];
-
-            samples.push({ depth: t, value: normToPhysical(norm, vr), norm, u, v, w });
-        }
-
-        if (samples.length === 0) return null;
-        return { samples, unit: vr.unit, dataType };
+        if (!found?.samples?.length) return null;
+        const vr = volumeUnitInfo(this.APP.projectManager?.getDataset?.(found.datasetId));
+        const samples = found.samples.map((smp) => ({ ...smp, value: normToPhysical(smp.norm, vr) }));
+        return { samples, unit: vr.unit, dataType: found.dataType };
     }
 
     /* ================================================================
@@ -877,38 +805,17 @@ export class DataAnalysisPanel {
      * ================================================================ */
 
     _createStingVisuals(sting) {
-        const APP = this.APP;
-        this._raycaster.setFromCamera(this._mouse, APP.camera);
-
-        // Try TS water column mesh first (smaller, higher priority)
-        const tsMesh = APP._tsMesh;
-        if (tsMesh?.visible && APP._tsTexture?.image?.data) {
-            const tsHits = this._raycaster.intersectObject(tsMesh, false);
-            if (tsHits.length >= 2) {
-                sting.entry = tsHits[0].point.clone();
-                sting.exit = tsHits[tsHits.length - 1].point.clone();
-                sting.rayDir = new THREE.Vector3().subVectors(sting.exit, sting.entry).normalize();
-                // Store physical depth range for graph axis labels
-                const depths = APP._tsMeta?.depths;
-                if (depths)
-                    sting.depthRange = { surfaceDepth: -depths[0], bottomDepth: -depths[depths.length - 1], unit: 'm' };
-                this._buildStingMeshes(sting);
-                return;
-            }
-        }
-
-        // S8.2: raycast every volumetric slot and pick the closest hit
-        // so the sting pins to the correct slab (NCOM vs Spakman). The
-        // winning slot's id is saved on the sting so re-sampling
-        // (_sampleVolumeAtRay) and coordinate conversion (_posToGeo) can
-        // walk its specific mesh + texture.
-        const found = this._raycastVolumeSlots(APP);
+        // The layer probed under the mouse: re-sampling (_sampleVolumeAtRay)
+        // and the label's coordinates (_posToGeo) walk its own data
+        const found = this._findVolumeMeshAtMouse();
         if (!found) return;
 
         sting.entry = found.entry.clone();
         sting.exit = found.exit.clone();
         sting.rayDir = new THREE.Vector3().subVectors(sting.exit, sting.entry).normalize();
-        sting.volumeDatasetId = found.datasetId || null;
+        sting.datasetId = found.datasetId || null;
+        // A station column's level depths label the graph axis
+        if (found.depthRange) sting.depthRange = found.depthRange;
 
         this._buildStingMeshes(sting);
     }
@@ -1163,11 +1070,10 @@ export class DataAnalysisPanel {
         const pos = worldPos || this._gizmoGroup?.position || this._selectedSting?.entry;
         if (!pos) return { lon: 0, lat: 0, depthKm: 0 };
 
-        // The selected sting's own volume (else the selected volume) gives the
+        // The selected sting's own layer (else the selected dataset's) gives the
         // frame and depth levels of the label
         const layer =
-            APP.layers?.get(this._selectedSting?.volumeDatasetId) ||
-            APP.layers?.get(APP.projectManager?.activeDatasetId);
+            APP.layers?.get(this._selectedSting?.datasetId) || APP.layers?.get(APP.projectManager?.activeDatasetId);
         return layer?.geoAt ? layer.geoAt(pos) : { lon: 0, lat: 0, depthKm: 0 };
     }
 
@@ -1466,64 +1372,16 @@ export class DataAnalysisPanel {
      * Re-sample Volume at Explicit World-Space Ray
      * ================================================================ */
 
+    /** Values along entry → exit through the layer the sting was pinned on. */
     _sampleVolumeAtRay(entry, exit, sting) {
         const APP = this.APP;
-        // Use TS mesh/texture if the sting was created on the TS volume
-        const isTS = sting?.dataType === 'TS Water Column';
-
-        // A volume sting re-samples the layer it was pinned on
-        if (!isTS) {
-            const layer = APP.layers?.get(sting?.volumeDatasetId);
-            if (!layer?.samplesBetween) return null;
-            const vr = volumeUnitInfo(APP.projectManager?.getDataset?.(sting.volumeDatasetId));
-            const samples = layer
-                .samplesBetween(entry, exit)
-                .map((smp) => ({ ...smp, value: normToPhysical(smp.norm, vr) }));
-            return samples.length ? { samples, unit: vr.unit, dataType: 'Volume' } : null;
-        }
-
-        const tex = APP._tsTexture;
-        const targetMesh = APP._tsMesh;
-        if (!tex?.image?.data) return null;
-
-        const data = tex.image.data;
-        const W = tex.image.width,
-            H = tex.image.height,
-            D = tex.image.depth;
-        // The TS water column (planar)
-        const vr = {
-            unit: APP._tsMeta?.temperature?.unit || '°C',
-            min: APP._tsMeta?.temperature?.normMin ?? 0,
-            max: APP._tsMeta?.temperature?.normMax ?? 1,
-        };
-        const numSamples = Math.max(D, 32);
-        const samples = [];
-        const mesh = targetMesh;
-        if (!mesh) return null;
-        const inv = this._invMatrix.copy(mesh.matrixWorld).invert();
-        const le = this._tmpEntry.copy(entry).applyMatrix4(inv);
-        const lx = this._tmpExit.copy(exit).applyMatrix4(inv);
-        const uvEx = le.x + 0.5,
-            uvEy = le.y + 0.5,
-            uvEz = le.z + 0.5;
-        const uvXx = lx.x + 0.5,
-            uvXy = lx.y + 0.5,
-            uvXz = lx.z + 0.5;
-        for (let i = 0; i < numSamples; i++) {
-            const t = i / (numSamples - 1);
-            const u = uvEx + (uvXx - uvEx) * t;
-            const v = uvEy + (uvXy - uvEy) * t;
-            const w = uvEz + (uvXz - uvEz) * t;
-            if (u < 0 || u > 1 || v < 0 || v > 1 || w < 0 || w > 1) continue;
-            const ix = Math.min(Math.floor(u * W), W - 1);
-            const iy = Math.min(Math.floor(v * H), H - 1);
-            const iz = Math.min(Math.floor(w * D), D - 1);
-            const norm = data[iz * W * H + iy * W + ix];
-            samples.push({ depth: t, value: normToPhysical(norm, vr), norm, u, v, w });
-        }
-
-        if (samples.length === 0) return null;
-        return { samples, unit: vr.unit, dataType: 'TS Water Column' };
+        const layer = APP.layers?.get(sting?.datasetId);
+        if (!layer?.samplesBetween) return null;
+        const vr = volumeUnitInfo(APP.projectManager?.getDataset?.(sting.datasetId));
+        const samples = layer
+            .samplesBetween(entry, exit)
+            .map((smp) => ({ ...smp, value: normToPhysical(smp.norm, vr) }));
+        return samples.length ? { samples, unit: vr.unit, dataType: sting.dataType || 'Volume' } : null;
     }
 
     /* ================================================================
@@ -1546,24 +1404,16 @@ export class DataAnalysisPanel {
         if (changed) this._drawGraph();
     }
 
-    /** Rebuild TS sting visuals when the mesh transform changes (e.g., height exaggeration).
-     *  Recalculates entry/exit from the mesh's current bounding box. */
+    /** Station stings follow their column when its height changes (depth exaggeration). */
     rebuildTSStings() {
-        const mesh = this.APP._tsMesh;
-        if (!mesh) return;
-        mesh.updateWorldMatrix(true, false);
-        // Compute world-space top and bottom center of the box
-        const topLocal = new THREE.Vector3(0, 0, -0.5); // box top in local (before rotation)
-        const botLocal = new THREE.Vector3(0, 0, 0.5); // box bottom in local
-        const topWorld = topLocal.applyMatrix4(mesh.matrixWorld);
-        const botWorld = botLocal.applyMatrix4(mesh.matrixWorld);
-
         let changed = false;
         for (const sting of this._stings) {
             if (sting.dataType !== 'TS Water Column') continue;
-            sting.entry.copy(topWorld);
-            sting.exit.copy(botWorld);
-            sting.rayDir.subVectors(botWorld, topWorld).normalize();
+            const ends = this.APP.layers?.get(sting.datasetId)?.columnEnds?.();
+            if (!ends) continue;
+            sting.entry.copy(ends.top);
+            sting.exit.copy(ends.bottom);
+            sting.rayDir.subVectors(ends.bottom, ends.top).normalize();
             this._buildStingMeshes(sting);
             const result = this._sampleVolumeAtRay(sting.entry, sting.exit, sting);
             if (result) {
@@ -1579,14 +1429,30 @@ export class DataAnalysisPanel {
         if (changed) this._drawGraph();
     }
 
-    /** Sync the Visualization Controls Interpolation dropdown to match the probe checkbox */
+    /** The selected station's column and its Interpolation control follow the probe's checkbox. */
     _syncTSInterpolationDropdown(mode) {
         const APP = this.APP;
-        const ds = APP.tsDatasetId ? APP.projectManager?.getDataset(APP.tsDatasetId) : null;
-        if (ds) ds.visualization.renderMode = mode;
+        const ds = APP.projectManager?.getDataset(APP.projectManager.activeDatasetId);
+        if (ds?.dataSpec !== DataSpec.TS_WATER_COLUMN) return;
+        ds.visualization.renderMode = mode;
+        APP.layers?.get(ds.id)?.setInterpolation(mode);
         // Update the dropdown via ControlPanel's control registry
         const ctrl = APP.controlPanel?.controls?.get('Interpolation');
         if (ctrl?.update) ctrl.update(mode);
+    }
+
+    /** A station's Interpolation control: the graph steps between depths unless linear. */
+    setStationInterpolation(mode) {
+        if (!this._interpCheckbox) return;
+        this._interpCheckbox.checked = mode === 'linear';
+        this._tsLinearInterp = mode === 'linear';
+        this._drawGraph();
+    }
+
+    /** A station's layer (its file `meta` and loaded `periods`), else null. */
+    _stationEntry(datasetId) {
+        const layer = datasetId ? this.APP.layers?.get(datasetId) : null;
+        return layer?.periods?.length ? layer : null;
     }
 
     /* ================================================================
@@ -2010,7 +1876,7 @@ export class DataAnalysisPanel {
         // Legacy TS_WATER_COLUMN without marineHeatwave metadata
         if (!mhwMeta) {
             if (ds.dataSpec === DataSpec.TS_WATER_COLUMN) {
-                const st = this.APP.tsRenderer?.stations[dsId] || null;
+                const st = this._stationEntry(dsId);
                 return {
                     applicable: true,
                     eligible: true,
@@ -2029,7 +1895,7 @@ export class DataAnalysisPanel {
 
         // TS station: require ts-station adapter + temperature variable
         if (ds.dataSource?.type === 'ts-station') {
-            const st = this.APP.tsRenderer?.stations[dsId] || null;
+            const st = this._stationEntry(dsId);
             return {
                 applicable: true,
                 eligible: true,
@@ -2434,7 +2300,7 @@ export class DataAnalysisPanel {
 
         // TS station: get meta/periods from registry at call time
         if (ds.dataSource?.type === 'ts-station') {
-            const st = this.APP.tsRenderer?.stations[dsId];
+            const st = this._stationEntry(dsId);
             if (!st) return [];
             return this._extractStationSeries(st.meta, st.periods, depthIdx);
         }
@@ -2687,7 +2553,7 @@ export class DataAnalysisPanel {
         // ── Period gap markers (resolved owner, not APP globals) ──
         const eligibility = this._resolveMHWEligibility();
         if (eligibility.datasetId) {
-            const ownerSt = this.APP.tsRenderer?.stations[eligibility.datasetId];
+            const ownerSt = this._stationEntry(eligibility.datasetId);
             const periods = ownerSt?.periods;
             if (periods) {
                 ctx.strokeStyle = 'rgba(255,255,255,0.1)';
@@ -2710,7 +2576,7 @@ export class DataAnalysisPanel {
 
         // ── Stats readout: MHW PENDING status ──
         if (this._mhwStats) {
-            const ownerSt = eligibility.datasetId ? this.APP.tsRenderer?.stations[eligibility.datasetId] : null;
+            const ownerSt = this._stationEntry(eligibility.datasetId);
             const depths = ownerSt?.meta?.depths;
             const depthStr = depthVal === 'avg' ? 'all depths' : (depths?.[depthIdx] != null ? depths[depthIdx] + ' m' : '?');
             const reason = eligibility.reason || 'MHW detection NOT_ESTABLISHED';

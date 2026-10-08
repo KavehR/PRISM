@@ -4,19 +4,23 @@
  */
 import { test, expect } from '../fixtures/prism-app.fixture.mjs';
 
+/** In the page: whether a Tropical Signals station has loaded. */
+const STATION_LOADED = () => projectManager.getAllDatasets().some((d) => d.dataSpec === 'ts-water-column');
+
 test('dataset and child-node icons render from the registrations', async ({ prismPage: page }) => {
-    await page.waitForFunction(() => !!window.APP?.tsDatasetId, null, { timeout: 60000 });
+    await page.waitForFunction(STATION_LOADED, null, { timeout: 60000 });
     const icons = await page.evaluate(async () => {
         const tree = APP.outlinerPanel.fancytree;
         const pm = projectManager;
-        const ts = pm.getDataset(APP.tsDatasetId);
+        const tsId = pm.getAllDatasets().find((d) => d.dataSpec === 'ts-water-column').id;
+        const ts = pm.getDataset(tsId);
         const period = Object.keys(ts.tsMetadata.hierarchy)[0];
         const keys = {
             dem: pm.gebcoDatasetId,
             volume: pm.volumeDatasetId,
             tracking: pm.trackingDatasetId,
-            ts: APP.tsDatasetId,
-            tsPeriod: `${APP.tsDatasetId}_ts_period_${period}`,
+            ts: tsId,
+            tsPeriod: `${tsId}_ts_period_${period}`,
         };
         for (const key of Object.values(keys)) {
             await tree.getNodeByKey(key)?.makeVisible({ noAnimation: true, noEvents: true });
@@ -38,38 +42,37 @@ test('dataset and child-node icons render from the registrations', async ({ pris
     });
 });
 
-test('clicks: dataset node selects it, TS period switches period, other child nodes select nothing', async ({
+test('clicks: dataset node selects it, TS period shows on the timeline, other child nodes select nothing', async ({
     prismPage: page,
 }) => {
-    await page.waitForFunction(() => !!window.APP?.tsDatasetId, null, { timeout: 60000 });
+    await page.waitForFunction(STATION_LOADED, null, { timeout: 60000 });
     const r = await page.evaluate(async () => {
         const tree = APP.outlinerPanel.fancytree;
         const pm = projectManager;
-        const periods = [];
-        const realSet = APP.setTSActivePeriod;
-        APP.setTSActivePeriod = (id, idx) => periods.push([id === APP.tsDatasetId, idx]);
+        const tsId = pm.getAllDatasets().find((d) => d.dataSpec === 'ts-water-column').id;
         const click = async (key) => {
             const node = tree.getNodeByKey(key);
             await node.makeVisible({ noAnimation: true, noEvents: true });
             node.setActive(false);
             node.setActive(true);
         };
-        try {
-            pm.setActiveDataset(pm.gebcoDatasetId);
-            await click(pm.volumeDatasetId);
-            const afterDataset = pm.activeDatasetId === pm.volumeDatasetId;
-            const ts = pm.getDataset(APP.tsDatasetId);
-            const code = Object.keys(ts.tsMetadata.hierarchy)[0];
-            await click(`${APP.tsDatasetId}_ts_period_${code}`);
-            const country = Object.keys(pm.getDataset(pm.trackingDatasetId).trackingMetadata.hierarchy)[0];
-            await click(`${pm.trackingDatasetId}_country_${country}`);
-            return { afterDataset, periods, stillVolume: pm.activeDatasetId === pm.volumeDatasetId };
-        } finally {
-            APP.setTSActivePeriod = realSet;
-        }
+        pm.setActiveDataset(pm.gebcoDatasetId);
+        await click(pm.volumeDatasetId);
+        const afterDataset = pm.activeDatasetId === pm.volumeDatasetId;
+        const [code, period] = Object.entries(pm.getDataset(tsId).tsMetadata.hierarchy)[1];
+        await click(`${tsId}_ts_period_${code}`);
+        const timeline = { ...APP.timelinePanel.timeRange };
+        const country = Object.keys(pm.getDataset(pm.trackingDatasetId).trackingMetadata.hierarchy)[0];
+        await click(`${pm.trackingDatasetId}_country_${country}`);
+        return {
+            afterDataset,
+            timeline,
+            period: { min: period.firstEpoch * 1000, max: period.lastEpoch * 1000 },
+            stillVolume: pm.activeDatasetId === pm.volumeDatasetId,
+        };
     });
     expect(r.afterDataset).toBe(true);
-    expect(r.periods.length).toBe(1);
-    expect(r.periods[0][0]).toBe(true);
+    // The timeline narrows to the clicked period
+    expect(r.timeline).toEqual(r.period);
     expect(r.stillVolume).toBe(true);
 });
