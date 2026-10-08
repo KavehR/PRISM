@@ -1,5 +1,5 @@
 import { typeRegistry } from './TypeRegistry.js';
-import { PLANAR_SPHERICAL, elevationEntries, opacityControl, colorRampControl } from './common.js';
+import { PLANAR_SPHERICAL, elevationEntries, opacityControl, colorRampControl, pick } from './common.js';
 import { createDEMBridge } from '../ui/bridges/ControlBridges.js';
 import { createDemLayer, demLayerOf } from '../layers/DemLayer.js';
 
@@ -21,6 +21,13 @@ typeRegistry.register({
     controls: demControls,
     bridge: createDEMBridge,
     createLayer: createDemLayer,
+    // The pyramid it is read from; its look travels in the entry's state, its ramp here
+    save: (ds) => ({
+        dataSource: { ...ds.dataSource },
+        dataMetadata: pick(ds.dataMetadata, ['description', 'group']),
+        tileMetadata: pick(ds.tileMetadata, ['alignment', 'gradientStops']),
+    }),
+    restore: ({ id, name, type, source }) => ({ id, name, dataSpec: type, ...source }),
     globalControls: ['Data Resolution', 'Planar Detail', 'Sphere Detail', 'GPU Atlas'],
     // Each DEM layer carries its own ramp
     loadGradient(app, ds) {
@@ -166,6 +173,7 @@ function demControls() {
             label: 'Sampling',
             type: 'dropdown',
             group: 'Rendering',
+            valueKey: 'visualization.samplingMode',
             options: {
                 choices: [
                     { value: '0', label: 'Per vertex (Gouraud)' },
@@ -319,7 +327,7 @@ function demControls() {
         opacityControl(1.0),
         // --- Elevation (global, split surface/depth) ---
         ...elevationEntries(),
-        // --- Appearance ---
-        colorRampControl('tileMetadata.gradientStops'),
+        // --- Appearance (the ramp travels with the dataset, not as a control value) ---
+        colorRampControl(null),
     ];
 }

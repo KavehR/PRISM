@@ -29,7 +29,6 @@ test('engine budgets keep their values', () => {
 });
 
 test('the live app reads the engine budgets', async ({ prismPage: page }) => {
-    // The DEM layers come once autoload has settled
     await page.waitForFunction(() => !!APP.terrainDem?.(), null, { timeout: 60000 });
     const r = await page.evaluate(async () => {
         const c = await import('./src/utils/EngineConfig.js');

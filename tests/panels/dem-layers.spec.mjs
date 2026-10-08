@@ -19,8 +19,9 @@ test('three DEMs share one engine and stay independent', async ({ page }) => {
     });
     await routeDems(page);
     await page.goto(`${APP_BASE}/prism-app.html?autoload=minimal`, { waitUntil: 'domcontentloaded' });
-    // GEBCO's layer comes once autoload has settled
-    await page.waitForFunction(() => typeof APP !== 'undefined' && !!APP.terrainDem?.(), null, { timeout: 60000 });
+    await page.waitForFunction(() => typeof APP !== 'undefined' && !!APP.bundleLoaders && !!APP.terrainDem?.(), null, {
+        timeout: 60000,
+    });
     await page.evaluate(() => APP.bundleLoaders.vggDem());
 
     // A third DEM, hidden at first

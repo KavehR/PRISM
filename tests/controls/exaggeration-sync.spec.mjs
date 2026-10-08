@@ -38,7 +38,6 @@ test.describe('Unified elevation exaggeration', () => {
     });
 
     test('Dragging global → DEM renderer + DEM slider UI match', async ({ prismPage: page }) => {
-        // The DEM layers come once autoload has settled
         await page.waitForFunction(() => !!APP.terrainDem?.(), null, { timeout: 60000 });
         await activateDataset(page, 'gebcoDatasetId');
         await page.waitForTimeout(600);

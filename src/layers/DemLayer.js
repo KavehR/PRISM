@@ -176,6 +176,7 @@ class DemLayer {
         const r = this.renderer;
         this.setWireframe(v.renderMode === 'wireframe');
         for (const [key, setter] of Object.entries(SHADING)) if (v[key] != null) r[setter](v[key]);
+        if (v.samplingMode != null) r.setSamplingMode(parseInt(v.samplingMode));
         r.setOpacity(datasetOpacity(this.dataset, 1));
     }
 

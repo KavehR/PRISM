@@ -1010,8 +1010,8 @@
 
                 splash.setProgress(96, 'Wiring DEM helpers...');
                 initDEMHelpers();
-                // The bundled DEMs in the Outliner now; their layers once autoload has settled
-                _addBundledDems({ gebco: true, vgg: AUTOLOAD_MODE === 'full', layers: false });
+                // The bundled DEMs now; their tiles once autoload has settled
+                _addBundledDems({ gebco: true, vgg: AUTOLOAD_MODE === 'full', show: false });
 
                 // M9: Unified tooltip dispatcher — single mousemove, single raycaster
                 // Register regardless of AUTOLOAD_MODE so the dispatcher is
@@ -1213,11 +1213,11 @@
                     },
                     coastlinesGebco: async () => {
                         await _addBundledCoastlines({ overviewVisible: true });
-                        _addBundledDems({ gebco: true });
+                        await _addBundledDems({ gebco: true });
                     },
-                    // GEBCO alone: project files save their coastlines by type
+                    // GEBCO alone: older project files saved it as this step
                     gebco: async () => {
-                        _addBundledDems({ gebco: true });
+                        await _addBundledDems({ gebco: true });
                     },
                     medseaCurrents3mo: async () => {
                         if (APP._medseaCurrents3moLoaded) return;
@@ -1242,8 +1242,8 @@
                     },
                 };
 
-                // The bundled DEMs' layers once autoload has settled: earlier,
-                // GEBCO's tile fetches would race the rest of the boot.
+                // The bundled DEMs show as their eyes say once autoload has
+                // settled: earlier, GEBCO's tile fetches would race the boot.
                 _addBundledDems({ gebco: true, vgg: AUTOLOAD_MODE === 'full' });
                 // Push stored exaggeration values so every layer matches the
                 // UI sliders at load, without a slider nudge.
@@ -1310,13 +1310,13 @@
                 Object.assign(APP.bundleLoaders, {
                     vggDem: async () => {
                         if (projectManager.vggDatasetId) return;
-                        _addBundledDems({ gebco: true, vgg: true });
+                        await _addBundledDems({ gebco: true, vgg: true });
                         const ds = projectManager.getDataset(projectManager.vggDatasetId);
                         if (ds && !ds.visualization.visible) ds.setVisible(true);
                     },
                     tracking: async () => {
                         if (projectManager.trackingDatasetId) return;
-                        _addBundledDems({ gebco: true });
+                        await _addBundledDems({ gebco: true });
                         await loadYelkouanTracks();
                         const ds = projectManager.getDataset(projectManager.trackingDatasetId);
                         if (ds && !ds.visualization.visible) ds.setVisible(true);
@@ -4230,6 +4230,9 @@
                     if (dataset.dataSpec === DataSpec.VOLUMETRIC_3D && src.format === 'binary' && !dataset._localData) {
                         projectManager.volumeDatasetId = dataset.id;
                     }
+                    // The bundled DEMs: the bundle guards know them
+                    if (src.metadataPath === GEBCO_METADATA) projectManager.gebcoDatasetId = dataset.id;
+                    if (src.metadataPath === VGG_METADATA) projectManager.vggDatasetId = dataset.id;
                 } catch (e) {
                     log.warn(`Could not restore ${entry?.name || entry?.id}: ${e.message}`);
                 }
@@ -4896,6 +4899,9 @@
             log.info('Timeline components initialized');
         }
 
+        const GEBCO_METADATA = 'data/GEBCO_2024_metadata.json';
+        const VGG_METADATA = 'data/vgg_smooth_Oct16_metadata.json';
+
         /** GEBCO_2024's tuned look (Blinn-Phong). */
         const GEBCO_LOOK = Object.freeze({
             shadingModel: 'blinn-phong',
@@ -4909,13 +4915,15 @@
         /**
          * The bundled DEMs, each added once: GEBCO_2024 (shown) and, when
          * asked, SWOT - VGGA 2025 (hidden). Both pyramids are pixel-area
-         * registered: tiles shift one source pixel. With `layers` false the
-         * datasets come without layers (boot); a later call adds them.
+         * registered: tiles shift one source pixel. With `show` false their
+         * layers stay hidden (boot: no tile fetches yet); a later call shows
+         * them as their eyes say.
+         * @returns {Promise} Settles once their layers have read their pyramids
          */
-        function _addBundledDems({ gebco = true, vgg = false, layers = true } = {}) {
+        function _addBundledDems({ gebco = true, vgg = false, show = true } = {}) {
             const add = (options) => {
                 const ds = new Dataset({ dataSpec: DataSpec.DEM_TILED, ...options });
-                if (layers) APP.layers.create(ds);
+                APP.layers.create(ds);
                 projectManager.addDataset(ds);
                 return ds.id;
             };
@@ -4924,7 +4932,7 @@
                     name: 'GEBCO_2024',
                     dataSource: {
                         type: 'tiled',
-                        metadataPath: 'data/GEBCO_2024_metadata.json',
+                        metadataPath: GEBCO_METADATA,
                         tileFolder: 'data/GEBCO_2024_tile_lz4',
                     },
                     dataMetadata: { description: 'GEBCO 2024 bathymetry and elevation data' },
@@ -4937,7 +4945,7 @@
                     name: 'SWOT - VGGA 2025',
                     dataSource: {
                         type: 'tiled',
-                        metadataPath: 'data/vgg_smooth_Oct16_metadata.json',
+                        metadataPath: VGG_METADATA,
                         tileFolder: 'data/vgg_smooth_Oct16_tile_lz4',
                     },
                     dataMetadata: {
@@ -4949,10 +4957,16 @@
                     visualization: { visible: false, projection: 'planar', opacity: 1 },
                 });
             }
-            for (const id of layers ? [projectManager.gebcoDatasetId, projectManager.vggDatasetId] : []) {
+            const ready = [];
+            for (const id of [projectManager.gebcoDatasetId, projectManager.vggDatasetId]) {
                 const ds = id && projectManager.getDataset(id);
-                if (ds && !APP.layers.has(id)) APP.layers.create(ds);
+                if (!ds) continue;
+                if (!APP.layers.has(id)) APP.layers.create(ds);
+                if (show) APP.layers.setVisible(id, ds.visualization.visible);
+                else APP.layers.get(id).setVisible(false);
+                ready.push(APP.layers.get(id).ready);
             }
+            return Promise.all(ready);
         }
 
         // ====================================================================

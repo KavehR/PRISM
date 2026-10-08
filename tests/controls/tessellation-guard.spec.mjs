@@ -34,7 +34,6 @@ test.describe('R19 — Tessellation Guard', () => {
     });
 
     test('setSphereTessellation success returns true and commits new geometry', async ({ prismPage: page }) => {
-        // The DEM layers come once autoload has settled
         await page.waitForFunction(() => !!APP.terrainDem?.(), null, { timeout: 60000 });
         const result = await page.evaluate(() => {
             const r = APP.terrainDem();

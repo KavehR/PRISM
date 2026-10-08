@@ -149,7 +149,6 @@ test('spherical layers sit on their globe radii', async ({ prismPage: page }) =>
 });
 
 test('prism-app facades and layers read the frame module', async ({ prismPage: page }) => {
-    // The DEM layers come once autoload has settled
     await page.waitForFunction(() => !!APP.terrainDem?.(), null, { timeout: 60000 });
     const r = await page.evaluate(async () => {
         const f = await import('./src/utils/CoordinateTransforms.js');

@@ -59,10 +59,13 @@ async function reopen(page, buffer) {
     const chooser = page.waitForEvent('filechooser');
     await page.keyboard.press('Control+o');
     await (await chooser).setFiles({ name: 'k04-ogc.prism', mimeType: 'application/zip', buffer });
-    // The four OGC layers (the boot's coastlines come back too)
+    // The four OGC layers (the boot's coastlines and GEBCO come back too)
     const ogcLayers = () =>
         page.evaluate(
-            () => [...APP.layers.keys()].filter((id) => projectManager.getDataset(id)?.dataSpec !== 'coastlines').length
+            () =>
+                [...APP.layers.keys()].filter(
+                    (id) => !['coastlines', 'dem'].includes(projectManager.getDataset(id)?.dataSpec)
+                ).length
         );
     await expect.poll(ogcLayers, { timeout: 60000 }).toBe(4);
 }

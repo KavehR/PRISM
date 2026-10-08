@@ -6,7 +6,6 @@
 import { test, expect } from '../fixtures/prism-app.fixture.mjs';
 
 test('planar DEM shaders link without the legacy curtain uniforms', async ({ prismPage: page }) => {
-    // The DEM layers come once autoload has settled
     await page.waitForFunction(() => APP.terrainDem()?._atlasMaterial && APP.terrainDem().planeMesh, null, {
         timeout: 60000,
     });
