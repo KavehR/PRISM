@@ -15,7 +15,7 @@ import { GLOBE_R, GLOBE_Y_PER_METER, metersToWorldY } from '../utils/CoordinateT
 import { MEMORY_CAPS } from '../utils/EngineConfig.js';
 import { dataUrl } from '../utils/appUrls.js';
 import { createLogger } from '../utils/Logger.js';
-import { currentTiles, datasetBBox, datasetOpacity, parseTime, rampColour, stepAt } from './common.js';
+import { currentTiles, datasetBBox, datasetOpacity, parseTime, rampColour, shownDate, stepAt } from './common.js';
 
 const log = createLogger('VectorFieldLayer');
 
@@ -227,7 +227,7 @@ class VectorFieldLayer {
     _showTime() {
         const tr = this.dataset.s111Metadata.timeRange;
         const p = Math.min(1, Math.max(0, this._progress));
-        const t = tr ? tr.min + p * (tr.max - tr.min) : NaN;
+        const t = tr ? shownDate(this.host.timeline?.range?.(), p, tr) : NaN;
         const current = currentTiles(this._grids, t);
         for (const g of this._grids) {
             g.onNow = current.has(g);

@@ -18,7 +18,7 @@ import {
     gradientTexture,
     parseGradientCss,
 } from '../../utils/gradientRamp.js';
-import { datasetOpacity, stepAt } from '../../layers/common.js';
+import { datasetOpacity, shownDate, stepAt } from '../../layers/common.js';
 
 const log = createLogger('TSLayer');
 
@@ -190,20 +190,12 @@ class TSLayer {
     setProgress(progress) {
         this._progress = progress;
         if (!this.periods.length || !this._shown()) return;
-        const t = this._dateAt(progress);
+        const t = shownDate(this.host.timeline?.range?.(), progress, this.timeSpan());
         let period = null;
         for (const p of this.periods) if (p.startMs <= t && (!period || p.startMs > period.startMs)) period = p;
         period ??= this.periods[0];
         const frame = stepAt({ steps: period.meta.frameCount, startMs: period.startMs, endMs: period.endMs }, t);
         this._setFrame(period, frame);
-    }
-
-    /** Epoch ms at `progress` of the timeline's shown range (else of the station's own span). */
-    _dateAt(progress) {
-        const p = Math.min(1, Math.max(0, progress));
-        const shown = this.host.timeline?.range?.();
-        const { min, max } = shown?.max > shown?.min ? shown : this.timeSpan();
-        return min + p * (max - min);
     }
 
     _setFrame(period, frame) {

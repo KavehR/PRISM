@@ -9,7 +9,7 @@
 import { STACK_OFFSET_M, metersToWorldY } from '../utils/CoordinateTransforms.js';
 import { dataUrl } from '../utils/appUrls.js';
 import { createLogger } from '../utils/Logger.js';
-import { datasetBBox } from './common.js';
+import { datasetBBox, progressIn, shownDate } from './common.js';
 
 const log = createLogger('TrackLayer');
 
@@ -97,16 +97,24 @@ class TrackLayer {
         if (this._opacity !== null) r.setOpacity(this._opacity);
         // Join the timeline where it stands; the first frame is drawn whole.
         r.skipSmoothing = true;
-        r.setProgress(this.host.timeline?.progress?.() ?? 0);
+        this.setProgress(this.host.timeline?.progress?.() ?? 0);
         r.skipSmoothing = false;
         this.host.timeline?.register(this);
         if (tm.timeRange.max > tm.timeRange.min) this.host.timeline?.setTimeRange(tm.timeRange);
         return true;
     }
 
-    /** Timeline: each track drawn up to `progress` (0..1). */
+    /**
+     * Timeline: in Sync mode each track drawn up to `progress` of its own
+     * campaign (every bird from its start); in Chrono mode up to the shown date.
+     */
     setProgress(progress) {
-        this.renderer?.setProgress(progress);
+        const r = this.renderer;
+        if (!r) return;
+        r.showAllCampaigns = this.host.timeline?.mode?.() !== 'chrono';
+        const own = r.dataLoader?.getTimeRange?.();
+        const chrono = !r.showAllCampaigns && own?.max > own?.min;
+        r.setProgress(chrono ? progressIn(own, shownDate(this.host.timeline?.range?.(), progress, own)) : progress);
     }
 
     // The animator sets this around scrubs so the whole step is drawn at once.

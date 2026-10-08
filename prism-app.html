@@ -422,17 +422,17 @@
             "./src/types/sos.js":                           "./src/types/sos.js?v=6",
             "./src/layers/LayerList.js":                    "./src/layers/LayerList.js?v=7",
             "./src/layers/LayerContract.js":                "./src/layers/LayerContract.js?v=1",
-            "./src/layers/VectorFieldLayer.js":             "./src/layers/VectorFieldLayer.js?v=2",
+            "./src/layers/VectorFieldLayer.js":             "./src/layers/VectorFieldLayer.js?v=3",
             "./src/data/loaders/RemoteCurrentsLoader.js":   "./src/data/loaders/RemoteCurrentsLoader.js?v=1",
             "./src/data/loaders/RemoteVolumeLoader.js":     "./src/data/loaders/RemoteVolumeLoader.js?v=1",
             "./src/layers/CoastlineLayer.js":               "./src/layers/CoastlineLayer.js?v=1",
-            "./src/layers/common.js":                       "./src/layers/common.js?v=2",
+            "./src/layers/common.js":                       "./src/layers/common.js?v=3",
             "./src/layers/WmsLayer.js":                     "./src/layers/WmsLayer.js?v=1",
-            "./src/layers/SosLayer.js":                     "./src/layers/SosLayer.js?v=1",
-            "./src/layers/TrackLayer.js":                   "./src/layers/TrackLayer.js?v=1",
-            "./src/layers/VectorFeaturesLayer.js":          "./src/layers/VectorFeaturesLayer.js?v=3",
-            "./src/layers/FieldLayer.js":                   "./src/layers/FieldLayer.js?v=6",
-            "./src/layers/VolumeLayer.js":                  "./src/layers/VolumeLayer.js?v=5",
+            "./src/layers/SosLayer.js":                     "./src/layers/SosLayer.js?v=2",
+            "./src/layers/TrackLayer.js":                   "./src/layers/TrackLayer.js?v=2",
+            "./src/layers/VectorFeaturesLayer.js":          "./src/layers/VectorFeaturesLayer.js?v=4",
+            "./src/layers/FieldLayer.js":                   "./src/layers/FieldLayer.js?v=7",
+            "./src/layers/VolumeLayer.js":                  "./src/layers/VolumeLayer.js?v=6",
             "./src/layers/DepthRuler.js":                   "./src/layers/DepthRuler.js?v=1",
             "./src/utils/gradientRamp.js":                  "./src/utils/gradientRamp.js?v=1",
             "./src/modules/iho/index.js":                   "./src/modules/iho/index.js?v=5",
@@ -444,7 +444,7 @@
             "./src/modules/iho/autoload.js":                "./src/modules/iho/autoload.js?v=4",
             "./src/modules/iho/surfaces.js":                "./src/modules/iho/surfaces.js?v=2",
             "./src/modules/tropical-signals/index.js":      "./src/modules/tropical-signals/index.js?v=9",
-            "./src/modules/tropical-signals/TSLayer.js":    "./src/modules/tropical-signals/TSLayer.js?v=1",
+            "./src/modules/tropical-signals/TSLayer.js":    "./src/modules/tropical-signals/TSLayer.js?v=2",
             "./src/modules/tropical-signals/stations.js":   "./src/modules/tropical-signals/stations.js?v=1"
         }
     }
@@ -2451,11 +2451,14 @@
                 setProgress(p) {
                     const aId = APP.projectManager?.activeDatasetId;
                     const aDs = aId && APP.projectManager.getDataset(aId);
-                    const quakes = aDs?.dataMetadata?.colorQuantified && vectorFeaturesLayerOf(APP, aId)?.renderer;
+                    const quakeLayer = aDs?.dataMetadata?.colorQuantified && vectorFeaturesLayerOf(APP, aId);
+                    const quakes = quakeLayer?.renderer;
                     if (!quakes || !APP._quakeShockwavesEnabled) return none();
+                    // The quakes revealed by the shown date ripple
+                    const revealed = quakeLayer.revealAt(p);
                     for (const layer of volumeLayers(APP)) {
                         const frame = layer.quakeFrame();
-                        const { data, count } = quakes.getActiveQuakeUVWs(p, frame, frame.levelsKm);
+                        const { data, count } = quakes.getActiveQuakeUVWs(revealed, frame, frame.levelsKm);
                         layer.setQuakeRipples(data, count);
                     }
                     rippling = true;
@@ -3611,6 +3614,8 @@
                 progress: () => APP.timelineAnimator?.progress ?? 0,
                 // The range the timeline shows ({min, max} epoch ms)
                 range: () => APP.timelinePanel?.timeRange ?? null,
+                // 'sync' (each track's campaign from its start) or 'chrono' (dates)
+                mode: () => (APP.timelinePanel?.showAllCampaigns === false ? 'chrono' : 'sync'),
             },
             // The shared volume engine (volume layers each own a slot)
             get volumes() {

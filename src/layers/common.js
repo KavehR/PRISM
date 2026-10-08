@@ -28,6 +28,25 @@ export function parseTime(t) {
 }
 
 /**
+ * Epoch ms the timeline shows at `progress`: over the range it shows (every
+ * timed layer plays that date), else over `own` (the layer's first → last time).
+ * @param {{min: number, max: number}|null} shown - The timeline's range (host.timeline.range())
+ * @param {number} progress - 0..1
+ * @param {{min: number, max: number}} own
+ */
+export function shownDate(shown, progress, own) {
+    const p = Math.min(1, Math.max(0, progress));
+    const { min, max } = shown?.max > shown?.min ? shown : own;
+    return min + p * (max - min);
+}
+
+/** Time `t` as progress over `span`: 0 before it starts, 1 after it ends. */
+export function progressIn(span, t) {
+    if (!(span?.max > span?.min)) return 1;
+    return Math.min(1, Math.max(0, (t - span.min) / (span.max - span.min)));
+}
+
+/**
  * Step of a timed grid at time t: the last frame that started by t.
  * @param {{steps: number, startMs: number, endMs: number, times?: number[]|null}} tile - Frame
  *   times listed, or evenly spaced from startMs to endMs

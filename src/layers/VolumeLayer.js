@@ -25,7 +25,7 @@ import {
     parseGradientCss,
 } from '../utils/gradientRamp.js';
 import { createLogger } from '../utils/Logger.js';
-import { datasetBBox, datasetOpacity, stepAt } from './common.js';
+import { datasetBBox, datasetOpacity, shownDate, stepAt } from './common.js';
 
 const log = createLogger('VolumeLayer');
 
@@ -240,13 +240,12 @@ class VolumeLayer {
 
     // ── Time ────────────────────────────────────────────────────────────
 
-    /** Timeline: the frame that started last by the time; hidden layers catch up when shown. */
+    /** Timeline: the frame that started last by the shown date; hidden layers catch up when shown. */
     _showTime(progress) {
         this._progress = progress;
         const g = this._grid;
         if (!g || !this._shown()) return;
-        const tr = this.dataset.dataMetadata.timeRange;
-        const t = tr.min + Math.min(1, Math.max(0, progress)) * (tr.max - tr.min);
+        const t = shownDate(this.host.timeline?.range?.(), progress, this.dataset.dataMetadata.timeRange);
         const n = g.times.length;
         const i = stepAt({ steps: n, times: g.times, startMs: g.times[0], endMs: g.times[n - 1] }, t);
         if (i === this._frame) return;

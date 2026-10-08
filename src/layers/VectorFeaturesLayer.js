@@ -13,7 +13,7 @@ import { loadWfsFeatures } from '../data/loaders/WFSFeatureLoader.js';
 import { GLOBE_R } from '../utils/CoordinateTransforms.js';
 import { dataUrl } from '../utils/appUrls.js';
 import { createLogger } from '../utils/Logger.js';
-import { datasetBBox, datasetOpacity } from './common.js';
+import { datasetBBox, datasetOpacity, progressIn, shownDate } from './common.js';
 
 const log = createLogger('VectorFeaturesLayer');
 
@@ -57,13 +57,19 @@ class VectorFeaturesLayer {
         this._exag = null;
         // Earthquake points are revealed by the timeline (declared by the type).
         if (dataset.dataMetadata?.colorQuantified) {
-            this.setProgress = (progress) => this.renderer?.setTimeProgress(progress);
+            this.setProgress = (progress) => this.renderer?.setTimeProgress(this.revealAt(progress));
         }
         /** Resolves true once the features are drawn, false when they could not load. */
         this.ready = this._load().catch((err) => {
             if (!this._disposed) log.warn(`Features of ${dataset.name} did not load: ${err?.message || err}`);
             return false;
         });
+    }
+
+    /** Reveal threshold (0..1 over the features' own times) at the shown date of `progress`. */
+    revealAt(progress) {
+        const tr = this.dataset.dataMetadata?.timeRange;
+        return tr?.max > tr?.min ? progressIn(tr, shownDate(this.host.timeline?.range?.(), progress, tr)) : progress;
     }
 
     /** The loaded layer's style (label, color, …), or null before load. */

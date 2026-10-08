@@ -7,7 +7,7 @@
 import { SOSStationRenderer } from '../rendering/renderers/SOSStationRenderer.js';
 import { parseObservations } from '../data/parsers/sos/OmObservationParser.js';
 import { createLogger } from '../utils/Logger.js';
-import { datasetBBox, datasetOpacity } from './common.js';
+import { datasetBBox, datasetOpacity, progressIn, shownDate } from './common.js';
 
 const log = createLogger('SosLayer');
 
@@ -139,9 +139,11 @@ class SosLayer {
         );
     }
 
-    /** Timeline: recolour stations by their value at `progress` (0..1). */
+    /** Timeline: recolour stations by their value at the shown date. */
     setProgress(progress) {
-        this.renderer.setProgress(progress);
+        const tr = this.dataset.sosMetadata?.timeRange;
+        const shown = this.host.timeline?.range?.();
+        this.renderer.setProgress(tr?.max > tr?.min ? progressIn(tr, shownDate(shown, progress, tr)) : progress);
     }
 
     setVisible(visible) {

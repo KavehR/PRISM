@@ -17,7 +17,7 @@ import { FieldSurface, loadFieldShaders, noDataFloor } from '../rendering/render
 import { GLOBE_Y_PER_METER, WORLD_Y_PER_METER } from '../utils/CoordinateTransforms.js';
 import { dataUrl } from '../utils/appUrls.js';
 import { createLogger } from '../utils/Logger.js';
-import { currentTiles, datasetBBox, datasetOpacity, parseTime, rampColour, stepAt } from './common.js';
+import { currentTiles, datasetBBox, datasetOpacity, parseTime, rampColour, shownDate, stepAt } from './common.js';
 
 const log = createLogger('FieldLayer');
 
@@ -156,8 +156,7 @@ class FieldLayer {
 
     /** Timeline: each area shows the tile whose period holds the time, at that frame. */
     _showTime(progress) {
-        const tr = this.dataset.fieldMetadata.timeRange;
-        const t = tr.min + Math.min(1, Math.max(0, progress)) * (tr.max - tr.min);
+        const t = shownDate(this.host.timeline?.range?.(), progress, this.dataset.fieldMetadata.timeRange);
         const current = currentTiles(this.tiles, t);
         for (const x of this.tiles) {
             x.onNow = current.has(x);
