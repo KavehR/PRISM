@@ -20,10 +20,11 @@ import { WCSAdapter } from '../../data/adapters/WCSAdapter.js';
 import { SOSAdapter } from '../../data/adapters/SOSAdapter.js';
 import { CMEMSAdapter } from '../../data/adapters/CMEMSAdapter.js';
 import { RESTAdapter } from '../../data/adapters/RESTAdapter.js';
-import { ERDDAPStreamLoader, runWithConcurrency } from '../../data/loaders/ERDDAPStreamLoader.js';
+import { ERDDAPStreamLoader } from '../../data/loaders/ERDDAPStreamLoader.js';
 import { OPeNDAPStreamLoader } from '../../data/loaders/OPeNDAPStreamLoader.js';
 import { fetchRemoteGrid } from '../../data/loaders/RemoteGridLoader.js';
 import { fetchRemoteCurrents } from '../../data/loaders/RemoteCurrentsLoader.js';
+import { fetchRemoteVolume } from '../../data/loaders/RemoteVolumeLoader.js';
 import { parseTime } from '../../layers/common.js';
 import { Dataset, DataSpec } from '../../project/Dataset.js';
 import { PrismDialog } from '../components/PrismDialog.js';
@@ -2757,8 +2758,9 @@ export class RemoteDataPanel {
 
     /**
      * Stream the full 3D volume into Float32Arrays, one per time frame
-     * (single-instant picks: one frame; ranges: up to MAX_TIME_FRAMES), then
-     * hand them to a new dataset whose layer draws them (_finalizeStream).
+     * (single-instant picks: one frame; ranges: up to MAX_TIME_FRAMES),
+     * through the request a dataset keeps (RemoteVolumeLoader), then hand
+     * them to a new dataset whose layer draws them (_finalizeStream).
      */
     async _streamVolumeDataset() {
         const APP = (typeof window !== 'undefined' && window.APP) || null;
@@ -2798,16 +2800,20 @@ export class RemoteDataPanel {
         const lon = ev.lon || this._extents.lon;
         const depth = ev.depth || this._extents.depth;
 
-        const loader = _createStreamLoader(this._adapter, this._loaderOptions());
-        this._streamLoader = loader;
+        const controller = new AbortController();
+        this._streamLoader = { abort: () => controller.abort() };
 
         try {
+            // The server's depth and time coordinates
+            const coords = _createStreamLoader(this._adapter, this._loaderOptions());
+            controller.signal.addEventListener('abort', () => coords.abort(), { once: true });
+
             // ── Discovery: get the actual depth values for this dataset ──
             // Hits the panel-owned depth-coord cache when a prior probe on
             // this dataset has already resolved it; otherwise the cache is
             // populated on this path for the next consumer.
             this._setStatus('Discovering depth coordinate...', 'info');
-            const depthValues = await this._getDepthCoord(datasetId, loader);
+            const depthValues = await this._getDepthCoord(datasetId, coords);
             log.info(
                 `Depth dimension has ${depthValues.length} levels: [${depthValues[0]}..${depthValues[depthValues.length - 1]}]`
             );
@@ -2826,86 +2832,54 @@ export class RemoteDataPanel {
             // Single-instant picks → 1 frame. Ranges → walk the dataset's
             // native time axis and pick all timestamps in [start, end],
             // capped at MAX_TIME_FRAMES (subsampled evenly when too many).
-            const timeFrames = await this._resolveTimeFrameList(loader, serverUrl, datasetId);
+            const timeFrames = await this._resolveTimeFrameList(coords, serverUrl, datasetId);
             const frameCount = timeFrames.length;
             this._setStatus(`Streaming ${frameCount} frame(s)...`, 'info');
 
             // Axis storage ordering from canonical .das (defaults to ascending).
             const axes = this._canonicalInfo?.axes || {};
-            const latAscending = axes.lat ? axes.lat.ascending : true;
-            const lonAscending = axes.lon ? axes.lon.ascending : true;
-            const depthAscending = axes.depth ? axes.depth.ascending : true;
-
-            // ── Per-frame stream — runs 2-4 concurrent fetches ────────────
-            // S9 commit 2: wraps the per-frame loop in runWithConcurrency so
-            // up to `_concurrentFrameRequests` frames stream in parallel.
-            // Throttling interaction: the per-instance ~1.1 s sleep inside
-            // `loader.stream()` is the only cadence clock — 3 concurrent
-            // runners each post-throttle, giving ~1.7-2 req/s sustained
-            // plus overlap of CPU parsing with sibling network fetches.
-            let sharedProgress = 0;
-            const updateProgress = () => {
-                const pct = Math.round((sharedProgress / Math.max(1, frameCount)) * 100);
-                this._progressBar.style.width = `${pct}%`;
-                this._setStatus(`Streaming ${sharedProgress}/${frameCount} frames...`, 'info');
+            const timeAxis = this._loaderOptions().timeAxis;
+            const request = {
+                loader: _streamLoaderKind(this._adapter),
+                serverUrl,
+                datasetId,
+                variable: param.id,
+                times: timeFrames.map((tf) => tf.iso),
+                depthValues: [...depthValues],
+                depthIndices,
+                depthStride: this._strides.depth,
+                lat: { min: lat.min, max: lat.max },
+                lon: { min: lon.min, max: lon.max },
+                strides: { lat: this._strides.lat, lon: this._strides.lon },
+                ascending: {
+                    lat: axes.lat ? axes.lat.ascending : true,
+                    lon: axes.lon ? axes.lon.ascending : true,
+                    depth: axes.depth ? axes.depth.ascending : true,
+                },
+                // Values scaled 0..1 over this range
+                range: { min: actualRange.min, max: actualRange.max },
+                ...(timeAxis && { timeAxis }),
             };
-            const tasks = timeFrames.map(
-                (tf, f) => () =>
-                    this._streamOneFrame({
-                        loader,
-                        serverUrl,
-                        datasetId,
-                        param,
-                        tf,
-                        depthValues,
-                        depthIndices,
-                        depthStride: this._strides.depth,
-                        latMin: lat.min,
-                        latMax: lat.max,
-                        lonMin: lon.min,
-                        lonMax: lon.max,
-                        latStride: this._strides.lat,
-                        lonStride: this._strides.lon,
-                        latAscending,
-                        lonAscending,
-                        depthAscending,
-                        frameIndex: f,
-                        frameCount,
-                        normMin: actualRange.min,
-                        normMax: actualRange.max,
-                    }).then((frame) => {
-                        sharedProgress++;
-                        updateProgress();
-                        return frame;
-                    })
-            );
-            const concurrency = this._concurrentFrameRequests || 3;
-            // Pre-seed the loader's shared controller so runWithConcurrency's
-            // outer `signal?.aborted` gate reacts to Cancel before a runner
-            // fires a yet-to-start task's fetch.
-            const sharedSignal = loader._ensureController().signal;
-            const results = await runWithConcurrency(tasks, concurrency, sharedSignal);
-            // Unwrap — results may contain {error} tokens for individual
-            // frame failures; surface the first real error so the UX matches
-            // the pre-concurrent behaviour (one failure cancels the stream).
-            const completedFrames = [];
-            for (const r of results) {
-                if (!r) continue;
-                if (r.error) throw r.error;
-                completedFrames.push(r);
-            }
-            // Preserve time-order (runWithConcurrency fills results positionally
-            // so it's already time-ordered; guard against any missing slots).
-            completedFrames.sort((a, b) => (a.timeMs || 0) - (b.timeMs || 0));
 
-            if (!completedFrames.length) {
-                // Aborted before any frame completed
-                this._setStatus('Stream cancelled', 'info');
-                return;
-            }
+            // One GET per frame, 2-4 at a time; the loader's ~1.1 s throttle
+            // keeps the cadence.
+            const volume = await fetchRemoteVolume(request, {
+                signal: controller.signal,
+                concurrency: this._concurrentFrameRequests || 3,
+                loaderOptions: this._loaderOptions(),
+                onProgress: (f, done, total, msg) => {
+                    const pct = Math.round(((f + done / Math.max(1, total)) / Math.max(1, frameCount)) * 100);
+                    this._progressBar.style.width = `${pct}%`;
+                    this._setStatus((frameCount > 1 ? `Frame ${f + 1}/${frameCount} — ` : '') + msg, 'info');
+                },
+                onFrame: (done, total) => {
+                    this._progressBar.style.width = `${Math.round((done / total) * 100)}%`;
+                    this._setStatus(`Streaming ${done}/${total} frames...`, 'info');
+                },
+            });
 
             // ── Finalize: register dataset in ProjectManager ──
-            this._finalizeStream(param, completedFrames);
+            this._finalizeStream(param, volume, request);
             this._setStatus(`Stream complete: ${this._selectedDataset.title}`, 'success');
         } catch (err) {
             if (err.name === 'AbortError') {
@@ -2929,100 +2903,6 @@ export class RemoteDataPanel {
             this._streamLoader = null;
             this._showStreamingUI(false);
         }
-    }
-
-    /**
-     * Stream one time-frame's whole volume in a single request (S9). Returns
-     * a frame record whose `planarArray` holds the fully-processed (lat-flipped
-     * + value-normalised) voxel data.
-     *
-     * Returns `null` if the stream aborted before the volume arrived.
-     *
-     * @private
-     */
-    async _streamOneFrame({
-        loader,
-        serverUrl,
-        datasetId,
-        param,
-        tf,
-        depthValues,
-        depthIndices,
-        depthStride,
-        latMin,
-        latMax,
-        lonMin,
-        lonMax,
-        latStride,
-        lonStride,
-        latAscending,
-        lonAscending,
-        depthAscending,
-        frameIndex,
-        frameCount,
-        normMin,
-        normMax,
-    }) {
-        // Physical-value → [0,1] normalisation bounds, passed explicitly
-        // by the caller. The panel resolves them from param.range (ERDDAP
-        // actual_range) or from user-entered min/max when metadata is
-        // absent; either way, Import is gated on finite bounds.
-        const lo = normMin;
-        const hi = normMax;
-        const span = hi - lo > 1e-9 ? hi - lo : 1;
-
-        let processedArray = null;
-        let volumeInfo = null;
-
-        await loader.stream({
-            serverUrl,
-            datasetId,
-            variable: param.id,
-            timeISO: tf.iso,
-            depthValues,
-            depthIndices,
-            depthStride,
-            latMin,
-            latMax,
-            lonMin,
-            lonMax,
-            latStride,
-            lonStride,
-            latAscending,
-            lonAscending,
-            depthAscending,
-            onVolumeReady: (values, info) => {
-                processedArray = this._processVolumeData(values, info, lo, span, latAscending);
-                volumeInfo = info;
-            },
-            onProgress: (completed, total, msg) => {
-                const frameFrac = completed / Math.max(1, total);
-                const pct = Math.round(((frameIndex + frameFrac) / Math.max(1, frameCount)) * 100);
-                this._progressBar.style.width = `${pct}%`;
-                const prefix = frameCount > 1 ? `Frame ${frameIndex + 1}/${frameCount} — ` : '';
-                this._setStatus(prefix + msg, 'info');
-            },
-        });
-
-        if (!processedArray || !volumeInfo) {
-            // Stream aborted before onVolumeReady fired
-            return null;
-        }
-
-        const { nLon, nLat, nDepth, lats, lons, depths } = volumeInfo;
-
-        return {
-            planarArray: processedArray,
-            lats,
-            lons,
-            depths,
-            nLon,
-            nLat,
-            nDepth,
-            latAscending,
-            timeMs: tf.ms,
-            timeISO: tf.iso,
-        };
     }
 
     // ───────────────────────────────────────────────────────────────────
@@ -3546,63 +3426,20 @@ export class RemoteDataPanel {
     }
 
     /**
-     * Normalise a whole-volume buffer to shader [0,1] space and apply the
-     * row-flip rule so `output[row=0]` is always the northernmost row,
-     * regardless of the source server's storage order. Returns a fresh
-     * `Float32Array` of the same length — does not mutate `values`.
-     *
-     * Row orientation: ERDDAP ascending-lat datasets (NCOM, HYCOM) return
-     * row 0 = min lat (south). The PRISM volume mesh convention places
-     * texture v=0 at the mesh's north edge (matches the `normY = (latMax -
-     * lat) / latRange` inversion used by the planar coastline + S-111
-     * renderers). Flip rows on write to align. Descending sources already
-     * start with row 0 = north; write linearly.
-     *
-     * @private
-     */
-    _processVolumeData(values, info, lo, span, latAscending) {
-        const { nLon, nLat, nDepth } = info;
-        const total = nLon * nLat * nDepth;
-        const out = new Float32Array(total);
-        const sliceSize = nLon * nLat;
-        const flipRows = !!latAscending;
-
-        if (flipRows) {
-            for (let z = 0; z < nDepth; z++) {
-                const sliceOff = z * sliceSize;
-                for (let row = 0; row < nLat; row++) {
-                    const srcBase = sliceOff + (nLat - 1 - row) * nLon;
-                    const dstBase = sliceOff + row * nLon;
-                    for (let col = 0; col < nLon; col++) {
-                        const v = values[srcBase + col];
-                        const t = (v - lo) / span;
-                        out[dstBase + col] = t < 0 ? 0 : t > 1 ? 1 : t;
-                    }
-                }
-            }
-        } else {
-            for (let i = 0; i < total; i++) {
-                const v = values[i];
-                const t = (v - lo) / span;
-                out[i] = t < 0 ? 0 : t > 1 ? 1 : t;
-            }
-        }
-        return out;
-    }
-
-    /**
      * After streaming completes: a new dataset holds the frames (values
-     * 0..1 over the selected value range) and their times; its layer draws
-     * them, filling the first frame in over a few frames. The DATASET_IMPORTED
-     * handler makes the layer; onImport adds and selects the dataset.
+     * 0..1 over the selected value range), their times and the request that
+     * read them (a project saves the request; portable: the frames); its
+     * layer draws them, filling the first frame in over a few frames. The
+     * DATASET_IMPORTED handler makes the layer; onImport adds and selects
+     * the dataset.
      *
      * @param {Object} param  — selected ERDDAP parameter descriptor
-     * @param {Array<Object>} frames — output of _streamOneFrame, length ≥ 1
+     * @param {Object} volume — fetchRemoteVolume result, ≥ 1 frame
+     * @param {Object} [request] — the request that read it
      */
-    _finalizeStream(param, frames) {
+    _finalizeStream(param, volume, request) {
+        const frames = volume?.frames;
         if (!frames?.length) return;
-        const frame0 = frames[0];
-        if (!frame0?.planarArray) return;
 
         const ds = this._selectedDataset;
         const actualRange = this._resolveActualRange();
@@ -3646,9 +3483,10 @@ export class RemoteDataPanel {
                 parameter: param.id,
                 extents: this._extentValues || {},
                 strides: { ...this._strides },
+                ...(request && { request }),
             },
             dataMetadata: {
-                dimensions: { x: frame0.nLon, y: frame0.nLat, z: frame0.nDepth },
+                dimensions: { x: volume.nLon, y: volume.nLat, z: volume.nDepth },
                 bounds: {
                     lon: [lonMin, lonMax],
                     lat: [latMin, latMax],
@@ -3656,6 +3494,8 @@ export class RemoteDataPanel {
                     // For NCOM's 0..5 km depth: [0, -5000]. S8 convention.
                     depth: [topAltM, bottomAltM],
                 },
+                // Depth of each level (the source's units)
+                ...(volume.depths?.length > 1 && { depthLevels: [...volume.depths] }),
                 actualRange: { min: actualRange.min, max: actualRange.max },
                 valueRange: { min: selectedMin, max: selectedMax },
                 unit: param.units || '',
@@ -3678,12 +3518,11 @@ export class RemoteDataPanel {
                 raySteps: 300,
             },
             localData: {
-                frames: frames.map((f) => ({ data: f.planarArray, timeMs: f.timeMs })),
+                frames: frames.map((f) => ({ data: f.data, timeMs: f.timeMs })),
                 // The first frame fills in over a few frames
                 reveal: true,
             },
         });
-        if (frame0.depths?.length > 1) dataset._depthLevels = frame0.depths;
         if (timeRange) {
             log.info(
                 `Streamed timeline ready: ${frames.length} frames, ` +
@@ -4457,6 +4296,13 @@ export class RemoteDataPanel {
                 const keep = frames.filter((f) => f.timeMs >= nStart && f.timeMs <= nEnd);
                 if (keep.length && keep.length !== frames.length) {
                     dataset._localData = { frames: keep };
+                    // A saved project reads only these frames again
+                    const req = dataset.dataSource?.request;
+                    if (req) {
+                        const kept = new Set(keep.map((f) => f.timeMs));
+                        const times = req.times.filter((iso) => kept.has(Date.parse(iso)));
+                        dataset.dataSource = { ...dataset.dataSource, request: { ...req, times } };
+                    }
                     if (keep.length > 1) md.timeRange = { min: keep[0].timeMs, max: keep[keep.length - 1].timeMs };
                     else delete md.timeRange;
                     eventBus.emit(RemoteDataEvents.DATASET_IMPORTED, { dataset, schema: null });

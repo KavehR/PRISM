@@ -3,9 +3,11 @@
  * values normalised to 0..1, possibly a series of frames over time, ray-
  * marched in its own slot of the shared volume engine (VolumeRenderer). The
  * grid is the dataset's own (`_localData.frames`: a stream or a local import),
- * the MEDSEA frame files it points to, or the binary world grid it points to
- * (UU-P07). A grid covering the whole world uploads only the cells under the
- * view (its window); any other grid is placed by its bounds.
+ * read through the service request it keeps (dataSource.request, see
+ * RemoteVolumeLoader: a saved stream), the MEDSEA frame files it points to, or
+ * the binary world grid it points to (UU-P07). A grid covering the whole world
+ * uploads only the cells under the view (its window); any other grid is placed
+ * by its bounds.
  * Planar heights follow the shared vertical rule (metres × WORLD_Y_PER_METER ×
  * surface or depth exaggeration); on the globe the shell keeps true Earth
  * proportions.
@@ -160,9 +162,18 @@ class VolumeLayer {
         return true;
     }
 
-    /** @returns {Promise<Object|null>} The grid, from the dataset or the files it points to */
+    /** @returns {Promise<Object|null>} The grid, from the dataset, its service or the files it points to */
     async _readGrid() {
         const ds = this.dataset;
+        const src = ds.dataSource || {};
+        if (!ds._localData?.frames?.length && src.request) {
+            const { fetchRemoteVolume } = await import('../data/loaders/RemoteVolumeLoader.js');
+            const volume = await fetchRemoteVolume(src.request, { signal: this._abort.signal });
+            if (this._disposed) return null;
+            ds.dataMetadata.dimensions = { x: volume.nLon, y: volume.nLat, z: volume.nDepth };
+            // Kept for a portable save
+            ds._localData = { frames: volume.frames };
+        }
         const dims = ds.dataMetadata?.dimensions || {};
         const local = ds._localData;
         if (local?.frames?.length) {
@@ -172,7 +183,6 @@ class VolumeLayer {
             if (isWorld(ds) && !isTimed(ds)) grid.world = frames[0];
             return grid;
         }
-        const src = ds.dataSource || {};
         if (src.format === 'medsea-converted') return this._readMedsea(src);
         if (src.path && /\.bin$/i.test(src.path)) {
             const res = await fetch(dataUrl(src.path), { signal: this._abort.signal });

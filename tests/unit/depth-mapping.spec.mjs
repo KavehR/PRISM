@@ -21,18 +21,18 @@ test('texFracToDepth inverts depthToTexFrac at and between the levels', () => {
 });
 
 test('volumeDepthKm reads each volume in its own units', () => {
-    const uu = { _depthLevels: UUP07, dataMetadata: { bounds: { depth: [-5000, -2815000] } } };
+    const uu = { dataMetadata: { depthLevels: UUP07, bounds: { depth: [-5000, -2815000] } } };
     // Mid-volume is the 627.5 km layer (the old linear readout said 1402.75).
     expect(volumeDepthKm(uu, 0.5)).toBe(627.5);
     expect(volumeDepthKm(uu, 0)).toBe(5);
     expect(volumeDepthKm(uu, 1)).toBe(2815.5);
     expect(volumeDepthKm(uu, -0.1)).toBeCloseTo(5 - 0.1 * 2810.5, 9);
 
-    const metres = { _depthLevels: [1, 10, 100, 1000, 5000], dataMetadata: { bounds: { depth: [-1, -5000] } } };
+    const metres = { dataMetadata: { depthLevels: [1, 10, 100, 1000, 5000], bounds: { depth: [-1, -5000] } } };
     expect(volumeDepthKm(metres, 0.5)).toBeCloseTo(0.1, 12);
     expect(volumeDepthKm(metres, 1)).toBeCloseTo(5, 12);
 
-    const km = { _depthLevels: [0, 1, 5], dataMetadata: { bounds: { depth: [0, -5000] } } };
+    const km = { dataMetadata: { depthLevels: [0, 1, 5], bounds: { depth: [0, -5000] } } };
     expect(volumeDepthKm(km, 1)).toBe(5);
 
     const boundsOnly = { dataMetadata: { bounds: { depth: [0, -5000] } } };

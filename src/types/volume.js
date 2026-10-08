@@ -1,5 +1,5 @@
 import { typeRegistry } from './TypeRegistry.js';
-import { PLANAR_SPHERICAL, elevationEntries, opacityControl, colorRampControl } from './common.js';
+import { PLANAR_SPHERICAL, elevationEntries, opacityControl, colorRampControl, pick } from './common.js';
 import { createVolumeBridge } from '../ui/bridges/ControlBridges.js';
 import { createVolumeLayer, isTimed, volumeLayerOf } from '../layers/VolumeLayer.js';
 import { formatDepthRange } from '../utils/altitude.js';
@@ -26,6 +26,8 @@ typeRegistry.register({
     controls: volumeControls,
     bridge: createVolumeBridge,
     createLayer: createVolumeLayer,
+    save: saveVolume,
+    restore: restoreVolume,
     // The gradient editor shows this volume's own ramp.
     loadGradient(app, ds) {
         if (typeof app.switchVolumeGradient === 'function') app.switchVolumeGradient(ds);
@@ -37,6 +39,60 @@ typeRegistry.register({
     // Sting Ray-Probe depth profiles
     probe: true,
 });
+
+// What a project file embeds: each frame's values and the frames' times
+const FRAME_TIMES = 'frames.json';
+const frameValues = (i) => `frame-${i}.bin`;
+
+/**
+ * Whether the frames travel in the project file: a local import's always,
+ * a stream's in a portable save; files and service requests are read again.
+ */
+function embedsFrames(ds, portable) {
+    if (!ds._localData?.frames?.length) return false;
+    return !ds.dataSource?.request || portable;
+}
+
+/** Saved source: where the grid comes from (files, a service request) or its embedded frames; its metadata and ramp. */
+function saveVolume(ds, embed, { portable } = {}) {
+    if (embedsFrames(ds, portable)) {
+        const frames = ds._localData.frames;
+        embed(FRAME_TIMES, new TextEncoder().encode(JSON.stringify(frames.map((f) => f.timeMs ?? null))));
+        frames.forEach((f, i) =>
+            embed(frameValues(i), new Uint8Array(f.data.buffer, f.data.byteOffset, f.data.byteLength))
+        );
+    }
+    return {
+        dataSource: { ...ds.dataSource },
+        dataMetadata: pick(ds.dataMetadata, [
+            'dimensions',
+            'bounds',
+            'depthLevels',
+            'valueRange',
+            'actualRange',
+            'unit',
+            'description',
+            'group',
+            'timeRange',
+            'remoteQuery',
+            'marineHeatwave',
+        ]),
+        gradientCss: ds.getGradientStopsCss() || null,
+    };
+}
+
+function restoreVolume({ id, name, type, source, assets }) {
+    const options = { id, name, dataSpec: type, ...source };
+    const times = assets?.[FRAME_TIMES] ? JSON.parse(new TextDecoder().decode(assets[FRAME_TIMES])) : [];
+    const frames = [];
+    for (let i = 0; i < times.length && assets[frameValues(i)]; i++) {
+        const bytes = assets[frameValues(i)];
+        const data = new Float32Array(bytes.buffer.slice(bytes.byteOffset, bytes.byteOffset + bytes.byteLength));
+        frames.push(Number.isFinite(times[i]) ? { data, timeMs: times[i] } : { data });
+    }
+    if (frames.length && frames.length === times.length) options.localData = { frames };
+    return options;
+}
 
 function volumeRows(ds) {
     const meta = ds.dataMetadata;
@@ -224,7 +280,8 @@ function volumeControls(ds) {
             visibleWhen: { render_mode: ['iso', 'mip_lit', 'mip_ao', 'mida'] },
         },
         // --- Appearance ---
-        colorRampControl('visualization.gradientStops'),
+        // The ramp's stops travel with the dataset's source (gradientCss).
+        colorRampControl(null),
     ];
 
     // Deep-Earth volumes show a depth ruler toggle

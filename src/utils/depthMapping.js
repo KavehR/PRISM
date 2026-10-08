@@ -55,7 +55,7 @@ export function texFracToDepth(texFrac, levels) {
  * and last level. The volume readouts (status bar, voxel tooltip, Sting
  * label) use it so they agree with the ruler and the earthquake dots.
  *
- * @param {Object} [ds] — volume Dataset (`_depthLevels`, `dataMetadata.bounds.depth`)
+ * @param {Object} [ds] — volume Dataset (`dataMetadata.depthLevels`, `dataMetadata.bounds.depth`)
  * @param {number} w    — texture-Z fraction (0 = shallowest level)
  * @returns {number} depth in km, positive down
  */
@@ -68,16 +68,16 @@ export function volumeDepthKm(ds, w) {
 }
 
 /**
- * A volume's depth levels in km. `_depthLevels` is km for UU-P07 but in the
- * source's units (metres) for MEDSEA and streamed volumes; the S8 bounds
- * (altitude in metres) tell which. Without levels the bounds give a linear
+ * A volume's depth levels in km. `dataMetadata.depthLevels` is km for UU-P07
+ * but in the source's units (metres) for MEDSEA and streamed volumes; the S8
+ * bounds (altitude in metres) tell which. Without levels the bounds give a linear
  * two-level table; without bounds the UU-P07 span.
  */
 export function depthLevelsKm(ds) {
     const bd = ds?.dataMetadata?.bounds?.depth;
     const boundsKm =
         Array.isArray(bd) && bd.length === 2 && bd.every(Number.isFinite) ? bd.map((m) => -m / 1000) : null;
-    const levels = ds?._depthLevels;
+    const levels = ds?.dataMetadata?.depthLevels;
     if (levels?.length > 1) {
         if (!boundsKm) return levels;
         const deepest = Math.max(...levels.map(Math.abs));

@@ -264,7 +264,7 @@ export class Dataset {
         this._localData = options.localData ?? null;
 
         // Gradient editor stops of a volume (grapick CSS), restored when it is selected again
-        this._gradientStopsCss = null;
+        this._gradientStopsCss = options.gradientCss ?? null;
 
         log.info(`Dataset created: ${this.name} (${this.id})`);
     }
@@ -581,12 +581,9 @@ export class Dataset {
             fieldMetadata: data.fieldMetadata,
             sosMetadata: data.sosMetadata,
             comparison: data.comparison,
+            // Gradient CSS stops (persisted since prism-project/v1)
+            gradientCss: data.gradientCss || null,
         });
-
-        // Restore gradient CSS stops (persisted since prism-project/v1)
-        if (data.gradientCss) {
-            dataset._gradientStopsCss = data.gradientCss;
-        }
 
         // Older files: a volume's values embedded in the dataset record
         const ed = data.embeddedData;

@@ -163,6 +163,8 @@ export class AutoLoaders {
                         lat: [APP.DATA_EXTENTS.latMin, APP.DATA_EXTENTS.latMax],
                         depth: [-5_000, -2_815_000],
                     },
+                    // Depth of each texture slice, km
+                    depthLevels: [...DEPTH_VALUES_KM],
                     valueRange: { min: -400, max: 400 },
                     unit: 'K',
                     description:
@@ -184,8 +186,6 @@ export class AutoLoaders {
             if (APP.defaultVolumeGradient) {
                 volumeDataset.setGradientStopsCss(APP.defaultVolumeGradient);
             }
-
-            volumeDataset._depthLevels = [...DEPTH_VALUES_KM];
 
             const layer = APP.layers.create(volumeDataset);
             if (!(await layer.ready)) {
@@ -321,6 +321,7 @@ export class AutoLoaders {
                         lat: [gb.latMin, gb.latMax],
                         depth: [100, -Math.round(gb.depthMax)],
                     },
+                    ...(meta.depthLevels?.length > 1 && { depthLevels: meta.depthLevels }),
                     valueRange: meta.valueRange,
                     unit: meta.units || 'degC',
                     description: `CMEMS ${meta.product} ${meta.variableLong || meta.variable || ''} (${first} to ${last})`,
@@ -337,8 +338,6 @@ export class AutoLoaders {
                     opacity: 0.8,
                 },
             });
-
-            if (meta.depthLevels?.length > 1) ds._depthLevels = meta.depthLevels;
 
             if (!(await APP.layers.create(ds).ready)) {
                 APP.layers.remove(ds.id);

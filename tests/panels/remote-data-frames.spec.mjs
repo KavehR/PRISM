@@ -93,19 +93,12 @@ test.describe('Remote Data Stream — streamed frames (F15)', () => {
             panel._buildRemoteQuery = () => ({ test: true });
             panel._selectedDataset = { id: 'f15Stream', title: 'F15 stream' };
             panel._extentValues = { lon: { min: 0, max: 10 }, lat: { min: 30, max: 40 }, depth: { min: 0, max: 500 } };
-            const frame = (v, i) => ({
-                planarArray: new Float32Array(8).fill(v),
-                nLon: 2,
-                nLat: 2,
-                nDepth: 2,
-                depths: [0, 500],
-                timeMs: days[i],
-            });
+            const frame = (v, i) => ({ data: new Float32Array(8).fill(v), timeMs: days[i] });
             try {
-                panel._finalizeStream({ id: 'thetao', longName: 'Temperature', units: 'degC' }, [
-                    frame(0.4, 0),
-                    frame(0.6, 1),
-                ]);
+                panel._finalizeStream(
+                    { id: 'thetao', longName: 'Temperature', units: 'degC' },
+                    { frames: [frame(0.4, 0), frame(0.6, 1)], nLon: 2, nLat: 2, nDepth: 2, depths: [0, 500] }
+                );
             } finally {
                 Object.assign(panel, {
                     _resolveActualRange: saved.range,
@@ -126,6 +119,7 @@ test.describe('Remote Data Stream — streamed frames (F15)', () => {
                 frames: layer.frameCount,
                 timeline: ds.getVisualizationAptitudes().supportsTimeline,
                 depth: ds.dataMetadata.bounds.depth,
+                levels: ds.dataMetadata.depthLevels,
                 filled: +layer.planarTex.image.data[7].toFixed(3),
                 globeTexture: layer.sphericalTex,
                 globeBox: [
@@ -141,6 +135,7 @@ test.describe('Remote Data Stream — streamed frames (F15)', () => {
             frames: 2,
             timeline: true,
             depth: [-0, -500],
+            levels: [0, 500],
             filled: 0.4,
             globeTexture: null,
             globeBox: [10, 30],
