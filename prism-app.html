@@ -321,7 +321,7 @@
             "./src/ui/mixins/DockablePanelMixin.js":        "./src/ui/mixins/DockablePanelMixin.js?v=11",
             "./src/ui/panels/TimelinePanel.js":             "./src/ui/panels/TimelinePanel.js?v=8",
             "./src/rendering/controllers/TimelineAnimator.js":"./src/rendering/controllers/TimelineAnimator.js?v=2",
-            "./src/ui/panels/OutlinerPanel.js":             "./src/ui/panels/OutlinerPanel.js?v=38",
+            "./src/ui/panels/OutlinerPanel.js":             "./src/ui/panels/OutlinerPanel.js?v=39",
             "./src/rendering/renderers/TrackingRenderer.js":"./src/rendering/renderers/TrackingRenderer.js?v=14",
             "./src/ui/panels/SpinoffPanel.js":              "./src/ui/panels/SpinoffPanel.js?v=24",
             "./src/ui/generators/SpinoffGenerator.js":      "./src/ui/generators/SpinoffGenerator.js?v=8",
@@ -3585,6 +3585,12 @@
             status: (text, level) => APP.remoteDataPanel?._setStatus?.(text, level),
         });
 
+        // The reference terrain travels with .prism files
+        projectManager.registerExtension('terrain', {
+            serialize: () => APP.layers.terrain.datasetId ?? undefined,
+            deserialize: (datasetId) => APP.layers.terrain.use(datasetId),
+        });
+
         // Idle after a pan: HD coastline tiles around the view, biased toward the pan
         viewportManager.onIdlePrefetch = (dx, dy) => {
             for (const layer of coastlineLayers(APP)) layer.prefetch(dx, dy);
@@ -4485,6 +4491,7 @@
         // ====================================================================
         function initOutlinerPanel() {
             APP.outlinerPanel = new OutlinerPanel(document.body);
+            APP.outlinerPanel.terrain = APP.layers.terrain;
             log.info('OutlinerPanel initialized (press 1 or Windows > Outliner to show)');
 
             // Add keyboard shortcuts for project operations

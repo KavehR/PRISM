@@ -47,6 +47,8 @@ export class OutlinerPanel {
         this.minHeight = 150;
 
         this._contextMenu = new ContextMenu();
+        /** The reference terrain (Terrain.js) its DEM menu picks; set by the host */
+        this.terrain = null;
 
         this._createPanel();
         this._injectStyles();
@@ -1412,6 +1414,17 @@ export class OutlinerPanel {
             icon: '\uD83D\uDD04',
             visible: !isCurrentlyRemote && hasQuery,
             action: () => eventBus.emit('dataset:switch-to-remote', { dataset }),
+        });
+
+        // The reference terrain: the elevation DEM drapes, seabed culling and placement read
+        const terrain = this.terrain;
+        const holds = terrain?.datasetId === dataset.id;
+        items.push({
+            label: holds ? 'Reference terrain' : 'Use as reference terrain',
+            icon: holds ? '\u2713' : '\u26F0',
+            visible: !!terrain?.accepts(dataset.id),
+            enabled: !holds,
+            action: () => terrain.use(dataset.id),
         });
 
         // Only show if there are visible items
