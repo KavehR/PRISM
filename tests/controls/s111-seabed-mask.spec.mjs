@@ -1,16 +1,16 @@
 /**
- * S-111 seabed mask — arrows below the GEBCO bathymetry must be culled
- * (positions zeroed), arrows above must carry real geometry.
+ * S-111 seabed mask — arrows below the reference terrain's sea floor must
+ * be culled (positions zeroed), arrows above must carry real geometry.
  *
- * Exercises the two-tier cull in S111Renderer._redrawArrows: the GEBCO
- * mask (new, preventive) takes precedence; the sub-threshold 0.1 mm/s
- * floor stays as a fallback when GEBCO isn't in coverage or is opted
+ * Exercises the two-tier cull in S111Renderer._redrawArrows: the terrain
+ * mask (preventive) takes precedence; the sub-threshold 0.1 mm/s floor
+ * stays as a fallback where the terrain is unknown or masking is opted
  * out via APP.seabedMaskingEnabled.
  *
  * We synthesise a vector-field dataset (its layer draws the grid)
  * — no ERDDAP round-trip, no auto-loaded fixture — so the test stays
- * fast and hermetic. The GEBCO renderer is stubbed via APP.sampleGebcoDepthAt
- * so we control exactly what seabed depth the cull sees.
+ * fast and hermetic. The terrain is stubbed (APP.layers.terrain.elevationAt,
+ * signed metres) so we control exactly what seabed depth the cull sees.
  */
 import { test, expect } from '../fixtures/prism-app.fixture.mjs';
 
@@ -86,10 +86,10 @@ function buildLayerInPage(page, { depthAxis }) {
     }, depthAxis);
 }
 
-test.describe('S-111 seabed mask — arrows culled below GEBCO bathymetry', () => {
-    test('GEBCO stub @ 100 m: shallow slices keep arrows, deep slices zeroed', async ({ prismPage: page }) => {
+test.describe('S-111 seabed mask — arrows culled below the terrain', () => {
+    test('terrain stub @ −100 m: shallow slices keep arrows, deep slices zeroed', async ({ prismPage: page }) => {
         await page.evaluate(() => {
-            APP.sampleGebcoDepthAt = () => 100; // flat seabed at 100 m below sea level
+            APP.layers.terrain.elevationAt = () => -100; // flat seabed at 100 m below sea level
         });
 
         const cells = await buildLayerInPage(page, { depthAxis: [0, 50, 200] });
@@ -111,35 +111,29 @@ test.describe('S-111 seabed mask — arrows culled below GEBCO bathymetry', () =
         }
     });
 
-    test('GEBCO no-coverage (Infinity): legacy sub-threshold floor still runs, cells with real speed survive', async ({
+    test('terrain unknown (NaN): legacy sub-threshold floor still runs, cells with real speed survive', async ({
         prismPage: page,
     }) => {
         await page.evaluate(() => {
-            APP.sampleGebcoDepthAt = () => Infinity; // no GEBCO tiles in area
+            APP.layers.terrain.elevationAt = () => NaN; // no terrain tiles in area
         });
 
-        // With Infinity everywhere, the seabed check becomes a no-op and
-        // the legacy sub-threshold floor is the only cull. Every cell has
-        // speed 0.5 m/s, far above the 1e-4 floor, so all survive.
+        // With the ground unknown everywhere, the seabed check becomes a
+        // no-op and the legacy sub-threshold floor is the only cull. Every
+        // cell has speed 0.5 m/s, far above the 1e-4 floor, so all survive.
         const cells = await buildLayerInPage(page, { depthAxis: [0, 50, 200] });
         for (const cell of cells) {
-            expect(cell.allZero, `cell z=${cell.z} should survive when GEBCO is out of coverage`).toBe(false);
+            expect(cell.allZero, `cell z=${cell.z} should survive where the terrain is unknown`).toBe(false);
         }
     });
 
-    test('kill-switch: APP.seabedMaskingEnabled=false forces the APP helper to return Infinity', async ({
-        prismPage: page,
-    }) => {
-        // Flip the flag WITHOUT stubbing the helper — we're exercising the
-        // `seabedMaskingEnabled === false` short-circuit inside the real
-        // APP.sampleGebcoDepthAt binding. The helper must return Infinity
-        // regardless of GEBCO state, and the renderer must therefore leave
-        // deep-slice arrows un-culled.
-        const killSwitchReturnsInfinity = await page.evaluate(() => {
+    test('kill-switch: APP.seabedMaskingEnabled=false leaves arrows below the seabed', async ({ prismPage: page }) => {
+        // The terrain says 100 m deep, but masking is off: the deep slice
+        // keeps its arrows.
+        await page.evaluate(() => {
+            APP.layers.terrain.elevationAt = () => -100;
             APP.seabedMaskingEnabled = false;
-            return APP.sampleGebcoDepthAt(33.5, 35.0) === Infinity;
         });
-        expect(killSwitchReturnsInfinity).toBe(true);
 
         const cells = await buildLayerInPage(page, { depthAxis: [0, 50, 200] });
         for (const cell of cells) {

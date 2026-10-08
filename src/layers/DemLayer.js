@@ -7,7 +7,8 @@
  * view, heights on the shared vertical rule (metres × WORLD_Y_PER_METER ×
  * surface or depth exaggeration). Globe: one whole-world texture.
  * DEMs draw before every other layer (the scene clears depth after them),
- * so the Outliner order leaves them where they are.
+ * so the Outliner order leaves them where they are. A DEM of metres may hold
+ * the reference-terrain role (host.terrain, Terrain.js).
  */
 import * as THREE from 'three';
 import { DEMTileRenderer } from '../rendering/renderers/DEMTileRenderer.js';
@@ -20,6 +21,7 @@ import {
     metersToWorldY,
 } from '../utils/CoordinateTransforms.js';
 import { dataUrl } from '../utils/appUrls.js';
+import { demValueAt } from '../utils/DemSample.js';
 import { createLogger } from '../utils/Logger.js';
 import { datasetOpacity } from './common.js';
 
@@ -51,10 +53,18 @@ const SHADING = {
 // Engines of hosts that bring none (tests): one per scene
 const engines = new WeakMap();
 
+const METRES = new Set(['m', 'metre', 'metres', 'meter', 'meters']);
+
+/** @returns {boolean} Whether a pyramid's values are metres (its band's units) */
+function inMetres(metadata) {
+    const units = String(metadata?.units ?? metadata?.band_metadata?.units ?? '');
+    return METRES.has(units.trim().toLowerCase());
+}
+
 /**
  * @param {Object} dataset
  * @param {Object} host - LayerList host; `dems`: the shared DEMEngine (else one
- *   per scene); `terrainRendered(datasetId)` after each tile commit
+ *   per scene); `terrain`: told when the pyramid is read and after each tile commit
  */
 export function createDemLayer(dataset, host) {
     return new DemLayer(dataset, host);
@@ -130,7 +140,7 @@ class DemLayer {
         });
         r.init();
         r.onTilesRendered = () => this._tilesRendered();
-        r.onRenderComplete = () => host.terrainRendered?.(dataset.id);
+        r.onRenderComplete = () => host.terrain?.rendered(this);
         r._datasetVisible = false;
         r.setVisible(false);
         this.renderer = r;
@@ -182,7 +192,38 @@ class DemLayer {
         r.setProjection(this._mode);
         this._applyVisible(true);
         if (this._view) this._sync(true);
+        this.host.terrain?.update();
         return true;
+    }
+
+    /** Whether its values are elevations in metres; null until its pyramid is read. */
+    get isElevation() {
+        return this._loaded ? inMetres(this.renderer.metadata) : null;
+    }
+
+    /**
+     * @param {number} lon - Degrees
+     * @param {number} lat - Degrees
+     * @returns {number} The pyramid's value there from its loaded tiles (signed
+     *   metres for an elevation DEM), NaN where unknown
+     */
+    elevationAt(lon, lat) {
+        return this._loaded ? demValueAt(this.renderer, lon, lat) : NaN;
+    }
+
+    /** @returns {{west, east, south, north}|null} The plane under the view, in degrees */
+    planeBounds() {
+        const view = this._view;
+        if (!this._loaded || !view) return null;
+        const { lon, lat } = demCoverage(this.renderer);
+        const centerLon = (view.lonMin + view.lonMax) / 2;
+        const centerLat = (view.latMin + view.latMax) / 2;
+        return {
+            west: centerLon - lon / 2,
+            east: centerLon + lon / 2,
+            south: centerLat - lat / 2,
+            north: centerLat + lat / 2,
+        };
     }
 
     /** Re-apply the dataset's look: render mode, shading and opacity. */
@@ -287,12 +328,7 @@ class DemLayer {
         const scaleZ = view.scaleZ * (covLat / latRange);
         const geoSize = r._geoPhysSize ?? r.planeSize;
         r.planeMesh.scale.set(scaleX / geoSize, scaleZ / geoSize, 1.0);
-        r.setMeshGeoBounds?.({
-            west: centerLon - covLon / 2,
-            east: centerLon + covLon / 2,
-            south: centerLat - covLat / 2,
-            north: centerLat + covLat / 2,
-        });
+        r.setMeshGeoBounds?.(this.planeBounds());
         const delta = r.getOffsetDelta();
         r.planeMesh.position.set(
             delta.dx * (scaleX / r.planeSize),

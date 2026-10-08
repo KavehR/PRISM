@@ -1,7 +1,8 @@
 /**
  * WmsLayer.js - Layer of an OGC WMS overlay dataset. Server-rendered map
  * tiles go on the renderer's own plane / sphere segment or, draped, into the
- * host terrain's overlay texture (no geometry of its own).
+ * reference terrain's overlay texture (no geometry of its own), following
+ * the role to whichever DEM holds it.
  */
 import * as THREE from 'three';
 import { WMSOverlayRenderer } from '../rendering/renderers/WMSOverlayRenderer.js';
@@ -9,7 +10,7 @@ import { datasetBBox, datasetOpacity } from './common.js';
 
 /**
  * @param {Object} dataset
- * @param {Object} host - LayerList host; `terrain()` → {renderer, bounds()} | null
+ * @param {Object} host - LayerList host; `terrain` (Terrain.js) a draped overlay paints on
  */
 export function createWmsLayer(dataset, host) {
     return new WmsLayer(dataset, host);
@@ -42,7 +43,8 @@ class WmsLayer {
         });
 
         this.draped = !!wm.drapeOnTerrain;
-        this.terrain = this.draped ? host.terrain?.() || null : null;
+        this._dem = null; // the terrain renderer the overlay is painted on
+        this._view = null;
         if (this.draped) {
             const r = this.renderer;
             r.planarMesh.visible = false;
@@ -50,18 +52,48 @@ class WmsLayer {
             this.root.remove(r.planarMesh);
             this.root.remove(r.sphereMesh);
             r.isDrapeMode = true;
-            if (this.terrain) {
-                const dem = this.terrain.renderer;
-                r.onTileComposite = (tex, bounds) => dem.setOverlayTexture(tex, this._drapeOpacity(), bounds);
-                // Live: the terrain's rendered coverage at composite time.
-                r._getDrapeGeoBounds = () => host.terrain?.()?.bounds() ?? null;
-            }
+            this.terrain = host.terrain ?? null;
+            // Live: the terrain's plane under the view at composite time.
+            r._getDrapeGeoBounds = () => this.terrain?.bounds() ?? null;
+            this._offTerrain = this.terrain?.onChange((what) => this._terrainChanged(what));
+            this._paintOn(this.terrain?.layer()?.renderer ?? null);
         }
     }
 
     /** The terrain renderer this overlay is draped on, or null. */
     get drapeTerrain() {
-        return this.renderer.onTileComposite ? this.terrain.renderer : null;
+        return this._dem;
+    }
+
+    /** Paint on another terrain renderer (null: none), leaving the previous one bare. */
+    _paintOn(dem) {
+        if (dem === this._dem) return;
+        this._dem?.setOverlayTexture(null);
+        this._dem = dem;
+        this._composited = false;
+        this.renderer.onTileComposite = dem
+            ? (tex, bounds) => dem.setOverlayTexture(tex, this._drapeOpacity(), bounds)
+            : null;
+        if (dem && this._view) this._firstComposite();
+    }
+
+    /** The role moved: paint on the new holder. The holder drew tiles: composite on its new plane. */
+    _terrainChanged(what) {
+        if (what === 'holder') {
+            this._paintOn(this.terrain.layer()?.renderer ?? null);
+            return;
+        }
+        const bounds = this._dem && this.terrain.bounds();
+        if (bounds) this.renderer.refreshFromDEM(bounds, !!this._dem._isSettled);
+    }
+
+    /** First composite now rather than on the terrain's next render. */
+    _firstComposite() {
+        const bounds = this.terrain.bounds();
+        if (!bounds) return;
+        this._composited = true;
+        this._dem.setMeshGeoBounds(bounds);
+        this.renderer.refreshFromDEM(bounds);
     }
 
     _drapeOpacity() {
@@ -97,16 +129,9 @@ class WmsLayer {
     }
 
     setViewport(view) {
+        this._view = view;
         this.renderer.setViewport(view.scaleX, view.scaleZ, view.lonMin, view.lonMax, view.latMin, view.latMax);
-        if (this.drapeTerrain && !this._composited) {
-            // First composite now rather than on the terrain's next render.
-            this._composited = true;
-            const bounds = this.terrain.bounds();
-            if (bounds) {
-                this.terrain.renderer.setMeshGeoBounds(bounds);
-                this.renderer.refreshFromDEM(bounds);
-            }
-        }
+        if (this._dem && !this._composited) this._firstComposite();
     }
 
     setExaggeration() {}
@@ -125,7 +150,8 @@ class WmsLayer {
     }
 
     dispose() {
-        this.drapeTerrain?.setOverlayTexture(null);
+        this._offTerrain?.();
+        this._dem?.setOverlayTexture(null);
         this.renderer.dispose();
         this.scene.remove(this.root);
     }

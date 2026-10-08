@@ -135,7 +135,11 @@ class VectorFieldLayer {
             globeR: (m) => GLOBE_R.dem + m * GLOBE_Y_PER_METER * exagAt(m),
             camera: () => host.camera?.(),
             canvas: () => host.canvas?.(),
-            seabedAt: host.app?.sampleGebcoDepthAt ? (lon, lat) => host.app.sampleGebcoDepthAt(lon, lat) : undefined,
+            seabedAt: (lon, lat) => this._seabedAt(lon, lat),
+        });
+        // Another terrain: the arrows below its sea floor go
+        this._offTerrain = host.terrain?.onChange((what) => {
+            if (what === 'holder') this.renderer.updatePositions();
         });
         this.gradient = this._speedRamp();
         /** Resolves true once the grids are drawn, false when they could not load. */
@@ -401,9 +405,21 @@ class VectorFieldLayer {
         };
     }
 
+    /**
+     * Seabed depth under (lon, lat) in positive metres from the reference
+     * terrain (land: 0); Infinity where unknown or masking is off (APP
+     * seabedMaskingEnabled), where nothing is culled.
+     */
+    _seabedAt(lon, lat) {
+        if (this.host.app?.seabedMaskingEnabled === false) return Infinity;
+        const elevation = this.host.terrain?.elevationAt(lon, lat);
+        return Number.isFinite(elevation) ? Math.max(0, -elevation) : Infinity;
+    }
+
     dispose() {
         this._disposed = true;
         this._abort.abort();
+        this._offTerrain?.();
         this.host.timeline?.unregister(this);
         this.renderer.clearLayers();
         this._grids = [];

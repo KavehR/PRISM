@@ -17,7 +17,13 @@ import { LineSegmentsGeometry } from 'three/addons/lines/LineSegmentsGeometry.js
 import { LineMaterial } from 'three/addons/lines/LineMaterial.js';
 import { createLogger } from '../../utils/Logger.js';
 import { depthToTexFrac } from '../../utils/depthMapping.js';
-import { GLOBE_R, LEGACY_PLANAR_Y, EARTH_RADIUS_KM, lonLatToSphere } from '../../utils/CoordinateTransforms.js';
+import {
+    GLOBE_R,
+    LEGACY_PLANAR_Y,
+    EARTH_RADIUS_KM,
+    lonLatToSphere,
+    metersToWorldY,
+} from '../../utils/CoordinateTransforms.js';
 import { loadShapefile } from '../../data/loaders/ShapefileLoader.js';
 
 const log = createLogger('GeoTectonicRenderer');
@@ -540,10 +546,11 @@ function _triangulatePlanar(ring, lonToX, latToZ) {
 
 export class GeoTectonicRenderer {
     /**
-     * @param {Object} [APP] - Global APP object (needed for DEM draping: terrainDem, WORLD_Y_PER_METER, exaggeration)
+     * @param {Object} [APP] - Global APP object (exaggeration, quake depths)
      */
     constructor(APP) {
         this._APP = APP || null;
+        this.terrain = null; // the reference terrain the features drape on ({elevationAt}), set by the layer
         this.layers = new Map();
         this.groupPlanar = new THREE.Group();
         this.groupPlanar.name = 'geotectonic-planar';
@@ -744,33 +751,24 @@ export class GeoTectonicRenderer {
     }
 
     /**
-     * Sample GEBCO elevation at (lon, lat) and convert to world-Y.
-     * Returns PLANAR_Y as fallback when DEM is unavailable.
+     * World Y of the ground at (lon, lat): the sea floor at the reference
+     * terrain's depth; land and unknown ground at sea level.
      */
     _elevToWorldY(lon, lat) {
+        const elevation = this.terrain?.elevationAt(lon, lat);
+        const elevM = Number.isFinite(elevation) ? Math.min(0, elevation) : 0;
         const APP = this._APP;
-        if (!APP || !APP.sampleGebcoDepthAt) return PLANAR_Y;
-
-        const depthBelow = APP.sampleGebcoDepthAt(lon, lat);
-        if (!Number.isFinite(depthBelow)) return PLANAR_Y;
-
-        // depthBelow is positive metres below sea level → elevation = -depthBelow
-        const elevM = -depthBelow;
-        const wypm = APP.WORLD_Y_PER_METER || 0;
-        const exag = elevM >= 0 ? APP.elevationExaggerationSurface || 1 : APP.elevationExaggerationDepth || 1;
-        const y = elevM * wypm * exag;
+        const exag = (elevM >= 0 ? APP?.elevationExaggerationSurface : APP?.elevationExaggerationDepth) || 1;
         // Offset slightly above DEM surface to avoid z-fighting
-        return y + 0.0001;
+        return metersToWorldY(elevM) * exag + 0.0001;
     }
 
     /**
-     * Re-drape all planar meshes onto the current GEBCO DEM surface.
-     * Called after exaggeration changes or DEM tile updates.
-     * Uses inverse coordinate mapping: scene (X,Z) → (lon,lat) → GEBCO elevation → Y.
+     * Re-drape all planar meshes onto the reference terrain.
+     * Called after exaggeration or terrain changes.
+     * Uses inverse coordinate mapping: scene (X,Z) → (lon,lat) → terrain elevation → Y.
      */
     drapeOnDEM() {
-        const APP = this._APP;
-        if (!APP?.terrainDem?.()) return;
         if (!this._viewport) return;
 
         // Geometry is in lon/lat space (X=lon, Z=-lat).

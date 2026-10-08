@@ -602,13 +602,13 @@ export class DataAnalysisPanel {
     }
 
     /* ================================================================
-     * DEM Sampling (CPU-side, from DEMTileRenderer.currentAssembledData)
+     * DEM Sampling (CPU-side, the reference terrain's tiles)
      * Returns {samples, unit, dataType} with elevation in meters.
      * ================================================================ */
 
     _sampleDEMAtMouse() {
         const APP = this.APP;
-        const dem = APP.terrainDem?.();
+        const dem = APP.layers?.terrain.layer()?.renderer;
         if (!dem) return null;
 
         const isSph = APP.currentProjection === 'spherical';

@@ -1,7 +1,7 @@
 /**
- * Unit tests for src/utils/GebcoDepth.js — the pure bilinear seabed sampler
- * shared by S111Renderer (arrow mask) + S111ParticleLayer3D (respawn clamp
- * and drift-phase early-exit).
+ * Unit tests for src/utils/DemSample.js — the pure bilinear (lon, lat)
+ * sampler of a DEM's tiles behind the reference terrain's elevationAt
+ * (signed metres, NaN where unknown).
  *
  * Runs in-browser via Playwright's page.evaluate so the ES module loads
  * through the same baseURL the app uses (no Node ESM gymnastics).
@@ -9,7 +9,7 @@
 import { test, expect } from '@playwright/test';
 import { APP_BASE } from '../helpers/app-base.mjs';
 
-const HELPER_URL = '../../src/utils/GebcoDepth.js?v=test';
+const HELPER_URL = '../../src/utils/DemSample.js?v=test';
 
 // Build a dem-like stub whose math lines up 1:1 with real DEMTileRenderer
 // shape: tileSize × 2^zoom = mosaicSize, scale = mosaicSize / width, etc.
@@ -35,7 +35,7 @@ function buildDem(values2x2, { assemblyOriginX = 0, assemblyOriginY = 0 } = {}) 
     };
 }
 
-test.describe('sampleGebcoDepthFromDem — bilinear (lon, lat) seabed sampling', () => {
+test.describe('demValueAt — bilinear (lon, lat) DEM sampling', () => {
     test.beforeEach(async ({ page }) => {
         await page.goto(`${APP_BASE}/tests/unit/harness.html`);
     });
@@ -54,12 +54,12 @@ test.describe('sampleGebcoDepthFromDem — bilinear (lon, lat) seabed sampling',
                     metadata: { minX: 0, maxY: 0, resX: 1, resY: -1, width: 2, height: 2 },
                 };
                 // (lon=0.5, lat=-0.5) sits at fx=fy=0.5 between all 4 corners.
-                return m.sampleGebcoDepthFromDem(dem, 0.5, -0.5);
+                return m.demValueAt(dem, 0.5, -0.5);
             },
             { url: HELPER_URL, values: [-100, -200, -300, -400] }
         );
-        // Mean elevation -250 m → positive depth 250 m.
-        expect(depth).toBeCloseTo(250, 3);
+        // Mean elevation of the 4 corners.
+        expect(depth).toBeCloseTo(-250, 3);
     });
 
     test('NW corner: reads v00 exactly', async ({ page }) => {
@@ -75,11 +75,11 @@ test.describe('sampleGebcoDepthFromDem — bilinear (lon, lat) seabed sampling',
                     zoom: 0,
                     metadata: { minX: 0, maxY: 0, resX: 1, resY: -1, width: 2, height: 2 },
                 };
-                return m.sampleGebcoDepthFromDem(dem, 0, 0);
+                return m.demValueAt(dem, 0, 0);
             },
             { url: HELPER_URL, values: [-100, -200, -300, -400] }
         );
-        expect(depth).toBeCloseTo(100, 3);
+        expect(depth).toBeCloseTo(-100, 3);
     });
 
     test('NaN corner: falls back to nearest valid neighbour', async ({ page }) => {
@@ -100,16 +100,16 @@ test.describe('sampleGebcoDepthFromDem — bilinear (lon, lat) seabed sampling',
                     zoom: 0,
                     metadata: { minX: 0, maxY: 0, resX: 1, resY: -1, width: 2, height: 2 },
                 };
-                return m.sampleGebcoDepthFromDem(dem, 0.25, -0.25);
+                return m.demValueAt(dem, 0.25, -0.25);
             },
             { url: HELPER_URL }
         );
         // Should pick a valid corner (not NaN-propagate through bilinear).
-        // Nearest valid is v10 (-200) → depth 200.
-        expect(depth).toBeCloseTo(200, 3);
+        // Nearest valid is v10 (-200).
+        expect(depth).toBeCloseTo(-200, 3);
     });
 
-    test('all 4 corners NaN: returns Infinity (no coverage)', async ({ page }) => {
+    test('all 4 corners NaN: returns NaN (no coverage)', async ({ page }) => {
         const depth = await page.evaluate(
             async ({ url }) => {
                 const m = await import(url);
@@ -123,20 +123,18 @@ test.describe('sampleGebcoDepthFromDem — bilinear (lon, lat) seabed sampling',
                     zoom: 0,
                     metadata: { minX: 0, maxY: 0, resX: 1, resY: -1, width: 2, height: 2 },
                 };
-                return m.sampleGebcoDepthFromDem(dem, 0.5, -0.5);
+                return m.demValueAt(dem, 0.5, -0.5);
             },
             { url: HELPER_URL }
         );
-        expect(depth).toBe(Infinity);
+        expect(depth).toBeNaN();
     });
 
-    test('land (elev ≥ 0) returns 0 depth, not negative', async ({ page }) => {
+    test('land keeps its height (signed, not clamped)', async ({ page }) => {
         const depth = await page.evaluate(
             async ({ url }) => {
                 const m = await import(url);
-                // All 4 corners at +50 m (mountain) → depth must clamp to 0,
-                // not return a positive number (which would cull arrows
-                // above sea level — backwards).
+                // All 4 corners at +50 m (land above sea level).
                 const data = new Float32Array([50, 50, 50, 50]);
                 const dem = {
                     currentAssembledData: data,
@@ -147,20 +145,20 @@ test.describe('sampleGebcoDepthFromDem — bilinear (lon, lat) seabed sampling',
                     zoom: 0,
                     metadata: { minX: 0, maxY: 0, resX: 1, resY: -1, width: 2, height: 2 },
                 };
-                return m.sampleGebcoDepthFromDem(dem, 0.5, -0.5);
+                return m.demValueAt(dem, 0.5, -0.5);
             },
             { url: HELPER_URL }
         );
-        expect(depth).toBe(0);
+        expect(depth).toBe(50);
     });
 
-    test('assembly origin shifted out of probe range: returns Infinity', async ({ page }) => {
+    test('assembly origin shifted out of probe range: returns NaN', async ({ page }) => {
         const depth = await page.evaluate(
             async ({ url }) => {
                 const m = await import(url);
                 // The assembled 2×2 starts at mosaic pixel (100, 100). The
                 // probe at (lon=0.5, lat=-0.5) maps to mosaic pixel (0.5,
-                // 0.5) — way outside lx/ly ∈ [0, size-1]. Must return Infinity.
+                // 0.5) — way outside lx/ly ∈ [0, size-1]. Must return NaN.
                 const dem = {
                     currentAssembledData: new Float32Array([-100, -200, -300, -400]),
                     currentAssembledSize: 2,
@@ -170,30 +168,26 @@ test.describe('sampleGebcoDepthFromDem — bilinear (lon, lat) seabed sampling',
                     zoom: 0,
                     metadata: { minX: 0, maxY: 0, resX: 1, resY: -1, width: 2, height: 2 },
                 };
-                return m.sampleGebcoDepthFromDem(dem, 0.5, -0.5);
+                return m.demValueAt(dem, 0.5, -0.5);
             },
             { url: HELPER_URL }
         );
-        expect(depth).toBe(Infinity);
+        expect(depth).toBeNaN();
     });
 
-    test('missing dem / data / metadata all return Infinity (graceful)', async ({ page }) => {
+    test('missing dem / data / metadata all return NaN (graceful)', async ({ page }) => {
         const results = await page.evaluate(
             async ({ url }) => {
                 const m = await import(url);
                 return {
-                    nullDem: m.sampleGebcoDepthFromDem(null, 0, 0),
-                    noData: m.sampleGebcoDepthFromDem(
-                        { currentAssembledData: null, currentAssembledSize: 2, metadata: {} },
-                        0,
-                        0
-                    ),
-                    noMeta: m.sampleGebcoDepthFromDem(
+                    nullDem: m.demValueAt(null, 0, 0),
+                    noData: m.demValueAt({ currentAssembledData: null, currentAssembledSize: 2, metadata: {} }, 0, 0),
+                    noMeta: m.demValueAt(
                         { currentAssembledData: new Float32Array(4), currentAssembledSize: 2, metadata: null },
                         0,
                         0
                     ),
-                    nanLon: m.sampleGebcoDepthFromDem(
+                    nanLon: m.demValueAt(
                         {
                             currentAssembledData: new Float32Array([-100, -100, -100, -100]),
                             currentAssembledSize: 2,
@@ -210,13 +204,13 @@ test.describe('sampleGebcoDepthFromDem — bilinear (lon, lat) seabed sampling',
             },
             { url: HELPER_URL }
         );
-        expect(results.nullDem).toBe(Infinity);
-        expect(results.noData).toBe(Infinity);
-        expect(results.noMeta).toBe(Infinity);
-        expect(results.nanLon).toBe(Infinity);
+        expect(results.nullDem).toBeNaN();
+        expect(results.noData).toBeNaN();
+        expect(results.noMeta).toBeNaN();
+        expect(results.nanLon).toBeNaN();
     });
 
-    test('GEBCO-shaped metadata (global 15-arcsec): Mediterranean probe returns plausible depth', async ({ page }) => {
+    test('GEBCO-shaped metadata (global 15-arcsec): probe returns the elevation', async ({ page }) => {
         // Build a grid that imitates a pair of GEBCO tiles near Cyprus. We
         // stash known elevations at 4 known (row, col) positions in the
         // assembled buffer, then probe at a (lon, lat) that maps to the
@@ -231,7 +225,7 @@ test.describe('sampleGebcoDepthFromDem — bilinear (lon, lat) seabed sampling',
                 const height = 43200;
                 // One-tile assembled buffer starting at mosaic origin (0,0).
                 // Elevations: all -2000 m. Any (lon, lat) that lands in this
-                // assembled region should return depth 2000. We pick (-180,
+                // assembled region should return -2000. We pick (-180,
                 // 90) = NW corner of the whole world → mosaic (0, offsetY)
                 // where offsetY = (mosaicSize - height*scale)/2. Must be
                 // inside our assembled buffer (size=tileSize).
@@ -255,10 +249,10 @@ test.describe('sampleGebcoDepthFromDem — bilinear (lon, lat) seabed sampling',
                         height,
                     },
                 };
-                return m.sampleGebcoDepthFromDem(dem, -179.9, 89.9);
+                return m.demValueAt(dem, -179.9, 89.9);
             },
             { url: HELPER_URL }
         );
-        expect(depth).toBeCloseTo(2000, 1);
+        expect(depth).toBeCloseTo(-2000, 1);
     });
 });

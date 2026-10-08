@@ -7,17 +7,19 @@
 export const DEM_HOST = 'https://dem.test';
 
 // a, b: whole world; c: ±45° of latitude, like SWOT VGGA (±80°) narrower than
-// the world; d: only 4 levels, like VGGA's 7 (GEBCO has 9)
+// the world; d: only 4 levels, like VGGA's 7 (GEBCO has 9); g: values that
+// are not metres (no unit), like VGGA's gravity gradient
 const PYRAMIDS = {
     a: { elevation: 2000, latSpan: 180, maxZoom: 6 },
     b: { elevation: -2000, latSpan: 180, maxZoom: 6 },
     c: { elevation: 500, latSpan: 90, maxZoom: 6 },
     d: { elevation: 800, latSpan: 180, maxZoom: 4 },
+    g: { elevation: 30, latSpan: 180, maxZoom: 6, units: null },
 };
 const TILE = 256;
 
 // The last level's mosaic is the pyramid's width (square pixels).
-const metadata = ({ elevation: value, latSpan, maxZoom }) => ({
+const metadata = ({ elevation: value, latSpan, maxZoom, units = 'm' }) => ({
     minX: -180,
     maxX: 180,
     minY: -latSpan / 2,
@@ -37,6 +39,7 @@ const metadata = ({ elevation: value, latSpan, maxZoom }) => ({
         { position: 0, color: '#0000ff' },
         { position: 100, color: '#ff0000' },
     ],
+    band_metadata: units ? { units } : { long_name: 'z' },
 });
 
 function tile(value) {
@@ -93,3 +96,6 @@ export const DEM_NARROW = options('c');
 
 /** A pyramid whose last level is zoom 4 (tests/unit/dem-layer.spec.mjs). */
 export const DEM_SHALLOW = options('d');
+
+/** A pyramid of values that are not metres (tests/unit/terrain.spec.mjs). */
+export const DEM_GRAVITY = options('g');

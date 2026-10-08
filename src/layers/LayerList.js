@@ -5,9 +5,12 @@
  * A new layer starts from the host's current projection, view, exaggeration
  * and the dataset's visibility. A layer shows only while its dataset's eye is
  * on and its type registers the current projection. Removal disposes it.
+ * The list keeps the reference terrain (Terrain.js); layers reach it as
+ * `host.terrain`.
  */
 import { typeRegistry } from '../types/TypeRegistry.js';
 import { declares } from './LayerContract.js';
+import { Terrain } from './Terrain.js';
 
 export class LayerList {
     /**
@@ -16,7 +19,10 @@ export class LayerList {
      *   types document.
      */
     constructor(host) {
-        this.host = host;
+        /** The reference terrain: the elevation DEM the other layers read the ground from */
+        this.terrain = new Terrain(this);
+        // What the layers get: the host's services and this list's terrain
+        this.host = Object.create(host, { terrain: { value: this.terrain } });
         this._layers = new Map(); // datasetId → layer
         this._datasets = new Map(); // datasetId → dataset
         this._ticking = new Set(); // layers whose type declares `tick`
@@ -41,6 +47,7 @@ export class LayerList {
         layer.setViewport(this.host.view());
         layer.setExaggeration(surface, depth);
         this._show(dataset.id, dataset.visualization?.visible !== false, mode);
+        this.terrain.update();
         return layer;
     }
 
@@ -134,6 +141,7 @@ export class LayerList {
         this._datasets.delete(datasetId);
         this._ticking.delete(layer);
         layer.dispose();
+        this.terrain.update();
         return true;
     }
 

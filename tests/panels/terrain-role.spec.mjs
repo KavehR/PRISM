@@ -1,0 +1,54 @@
+/**
+ * The reference terrain in the app (H06): GEBCO (metres) holds the role at
+ * boot, SWOT VGGA (a gravity gradient) never does; the Mascle geology
+ * drapes on the terrain once its tiles arrive, instead of floating at the
+ * old fixed height (0.2515 world units ≈ 3,000 km).
+ */
+import { test, expect } from '../fixtures/prism-app.fixture.mjs';
+
+test.setTimeout(180000);
+
+const POLL = { timeout: 90000 };
+
+test('GEBCO holds the role; VGGA never does', async ({ prismPage: page }) => {
+    await expect
+        .poll(() => page.evaluate(() => APP.layers.get(projectManager.vggDatasetId)?.isElevation ?? null), POLL)
+        .toBe(false);
+    const r = await page.evaluate(() => ({
+        gebco: APP.layers.terrain.datasetId === projectManager.gebcoDatasetId,
+        vgg: APP.layers.terrain.accepts(projectManager.vggDatasetId),
+        pickVgg: APP.layers.terrain.use(projectManager.vggDatasetId),
+    }));
+    expect(r).toEqual({ gebco: true, vgg: false, pickVgg: false });
+
+    // Without GEBCO there is no terrain
+    await page.evaluate(() => projectManager.removeDataset(projectManager.gebcoDatasetId));
+    expect(await page.evaluate(() => APP.layers.terrain.datasetId)).toBeNull();
+});
+
+test('the geology drapes on the terrain once its tiles arrive', async ({ prismPage: page }) => {
+    // Height range of the Mascle line layers (earthquakes sit at their depth)
+    const heights = () =>
+        page.evaluate(() => {
+            let min = Infinity;
+            let max = -Infinity;
+            let layers = 0;
+            for (const [id, layer] of APP.layers) {
+                if (!id.startsWith('mascle-') || layer.dataset.dataMetadata.colorQuantified) continue;
+                for (const l of layer.renderer?.layers.values() ?? []) {
+                    const attrs = (l.meshLines || l.meshOutline)?.geometry.attributes;
+                    // Wide lines keep their segments in instanceStart
+                    const a = attrs?.instanceStart?.data.array ?? attrs?.position.array;
+                    if (!a) continue;
+                    layers++;
+                    for (let i = 1; i < a.length; i += 3) {
+                        min = Math.min(min, a[i]);
+                        max = Math.max(max, a[i]);
+                    }
+                }
+            }
+            return { layers, onSeaFloor: min < 0, belowOldHeight: max < 0.01 };
+        });
+    await expect.poll(async () => (await heights()).layers, POLL).toBeGreaterThan(20);
+    await expect.poll(heights, POLL).toMatchObject({ onSeaFloor: true, belowOldHeight: true });
+});

@@ -339,7 +339,7 @@
             "./src/app/CornerLabels.js":                    "./src/app/CornerLabels.js?v=5",
             "./src/app/AppInitializer.js":                  "./src/app/AppInitializer.js?v=19",
             "./src/app/LayerSync.js":                       "./src/app/LayerSync.js?v=22",
-            "./src/ui/panels/DataAnalysisPanel.js":          "./src/ui/panels/DataAnalysisPanel.js?v=23",
+            "./src/ui/panels/DataAnalysisPanel.js":          "./src/ui/panels/DataAnalysisPanel.js?v=24",
             "./src/data/loaders/TSLoader.js":               "./src/data/loaders/TSLoader.js?v=1",
             "./src/data/loaders/MEDSEALoader.js":           "./src/data/loaders/MEDSEALoader.js?v=1",
             "./src/ui/components/ControlFactory.js":         "./src/ui/components/ControlFactory.js?v=5",
@@ -348,13 +348,13 @@
             "./src/project/DatasetEntries.js":              "./src/project/DatasetEntries.js?v=3",
             "./src/project/Dataset.js":                     "./src/project/Dataset.js?v=29",
             "./src/data/loaders/ShapefileLoader.js":          "./src/data/loaders/ShapefileLoader.js?v=1",
-            "./src/rendering/renderers/GeoTectonicRenderer.js":"./src/rendering/renderers/GeoTectonicRenderer.js?v=27",
+            "./src/rendering/renderers/GeoTectonicRenderer.js":"./src/rendering/renderers/GeoTectonicRenderer.js?v=28",
             "./src/data/loaders/GeoPackageLoader.js":        "./src/data/loaders/GeoPackageLoader.js?v=2",
             "./src/ui/providers/GeoTectonicTooltipProvider.js":"./src/ui/providers/GeoTectonicTooltipProvider.js?v=7",
             "./src/ui/panels/LegendPanel.js":                "./src/ui/panels/LegendPanel.js?v=2",
             "./src/ui/panels/RawDataPanel.js":               "./src/ui/panels/RawDataPanel.js?v=5",
             "./src/utils/PrismStorage.js":                  "./src/utils/PrismStorage.js?v=1",
-            "./src/utils/GebcoDepth.js":                    "./src/utils/GebcoDepth.js?v=2",
+            "./src/utils/DemSample.js":                     "./src/utils/DemSample.js?v=1",
             "./src/utils/altitude.js":                      "./src/utils/altitude.js?v=2",
             "./src/utils/CoordinateTransforms.js":          "./src/utils/CoordinateTransforms.js?v=6",
             "./src/utils/depthMapping.js":                  "./src/utils/depthMapping.js?v=3",
@@ -366,7 +366,7 @@
             "./src/ui/providers/TrackingTooltipProvider.js": "./src/ui/providers/TrackingTooltipProvider.js?v=2",
             "./src/ui/providers/S111TooltipProvider.js":     "./src/ui/providers/S111TooltipProvider.js?v=3",
             "./src/ui/providers/SOSTooltipProvider.js":      "./src/ui/providers/SOSTooltipProvider.js?v=2",
-            "./src/ui/panels/RemoteDataPanel.js":            "./src/ui/panels/RemoteDataPanel.js?v=51",
+            "./src/ui/panels/RemoteDataPanel.js":            "./src/ui/panels/RemoteDataPanel.js?v=52",
             "./src/data/adapters/ProtocolAdapter.js":        "./src/data/adapters/ProtocolAdapter.js?v=1",
             "./src/data/adapters/ERDDAPAdapter.js":          "./src/data/adapters/ERDDAPAdapter.js?v=2",
             "./src/data/adapters/ERDDAPCanonicalInfo.js":    "./src/data/adapters/ERDDAPCanonicalInfo.js?v=2",
@@ -421,17 +421,19 @@
             "./src/types/2d-field.js":                      "./src/types/2d-field.js?v=7",
             "./src/types/wms.js":                           "./src/types/wms.js?v=7",
             "./src/types/sos.js":                           "./src/types/sos.js?v=6",
-            "./src/layers/LayerList.js":                    "./src/layers/LayerList.js?v=7",
+            "./src/layers/LayerList.js":                    "./src/layers/LayerList.js?v=8",
+            "./src/layers/Terrain.js":                      "./src/layers/Terrain.js?v=1",
+            "./src/layers/DemLayer.js":                     "./src/layers/DemLayer.js?v=2",
             "./src/layers/LayerContract.js":                "./src/layers/LayerContract.js?v=1",
-            "./src/layers/VectorFieldLayer.js":             "./src/layers/VectorFieldLayer.js?v=3",
+            "./src/layers/VectorFieldLayer.js":             "./src/layers/VectorFieldLayer.js?v=4",
             "./src/data/loaders/RemoteCurrentsLoader.js":   "./src/data/loaders/RemoteCurrentsLoader.js?v=1",
             "./src/data/loaders/RemoteVolumeLoader.js":     "./src/data/loaders/RemoteVolumeLoader.js?v=1",
             "./src/layers/CoastlineLayer.js":               "./src/layers/CoastlineLayer.js?v=1",
             "./src/layers/common.js":                       "./src/layers/common.js?v=3",
-            "./src/layers/WmsLayer.js":                     "./src/layers/WmsLayer.js?v=1",
+            "./src/layers/WmsLayer.js":                     "./src/layers/WmsLayer.js?v=2",
             "./src/layers/SosLayer.js":                     "./src/layers/SosLayer.js?v=2",
             "./src/layers/TrackLayer.js":                   "./src/layers/TrackLayer.js?v=2",
-            "./src/layers/VectorFeaturesLayer.js":          "./src/layers/VectorFeaturesLayer.js?v=4",
+            "./src/layers/VectorFeaturesLayer.js":          "./src/layers/VectorFeaturesLayer.js?v=5",
             "./src/layers/FieldLayer.js":                   "./src/layers/FieldLayer.js?v=7",
             "./src/layers/VolumeLayer.js":                  "./src/layers/VolumeLayer.js?v=6",
             "./src/layers/DepthRuler.js":                   "./src/layers/DepthRuler.js?v=1",
@@ -504,7 +506,6 @@
         import { MantleDynamics } from './src/simulation/MantleDynamics.js';
         import { CornerLabels } from './src/app/CornerLabels.js';
         import { LayerSync } from './src/app/LayerSync.js';
-        import { sampleGebcoDepthFromDem } from './src/utils/GebcoDepth.js';
 
         // PRISM History (Undo/Redo)
         import { historyManager } from './src/history/HistoryManager.js';
@@ -533,7 +534,7 @@
             vectorFieldGrids, vectorFieldLayerOf, DEFAULT_DISPLAY as DEFAULT_VECTOR_DISPLAY,
         } from './src/layers/VectorFieldLayer.js';
         import { coastlineLayers } from './src/layers/CoastlineLayer.js';
-        import { demCoverage, demLayerOf, demLayers, firstDemLayer } from './src/layers/DemLayer.js';
+        import { demLayerOf, demLayers, firstDemLayer } from './src/layers/DemLayer.js';
         import { LayerList } from './src/layers/LayerList.js';
         import { trackRendererOf } from './src/layers/TrackLayer.js';
         import { vectorFeatureLayers, vectorFeaturesLayerOf } from './src/layers/VectorFeaturesLayer.js';
@@ -755,26 +756,16 @@
         APP.WORLD_Y_PER_METER = WORLD_Y_PER_METER;
         APP.metersToWorldY = metersToWorldY;
 
-        // GEBCO-driven seabed mask for S-111 currents (arrows + 3D particles).
-        // Returns positive metres below sea level at (lon, lat) from the
-        // currently assembled GEBCO grid; Infinity when GEBCO isn't loaded,
-        // isn't in coverage, or masking is opted out. Callers treat any non-
-        // finite return as "no masking" and fall back to their legacy floors.
+        // Vector fields cull arrows and particles below the reference
+        // terrain's sea floor; false turns that off (console).
         APP.seabedMaskingEnabled = true;
-        APP.sampleGebcoDepthAt = (lon, lat) => {
-            if (APP.seabedMaskingEnabled === false) return Infinity;
-            return sampleGebcoDepthFromDem(_terrainDem(), lon, lat);
-        };
 
-        /** The DEM other layers read the ground from (drapes, seabed): the first DEM layer. */
-        function _terrainDem() {
-            return firstDemLayer(APP)?.renderer ?? null;
-        }
-        APP.terrainDem = _terrainDem;
+        /** The reference terrain's DEM renderer (tests, console). */
+        APP.terrainDem = () => APP.layers?.terrain.layer()?.renderer ?? null;
 
         /** The DEM the per-DEM rows and console helpers act on: the selected one, else the terrain. */
         function _activeDemLayer() {
-            return demLayerOf(APP, projectManager.activeDatasetId) ?? firstDemLayer(APP);
+            return demLayerOf(APP, projectManager.activeDatasetId) ?? APP.layers?.terrain.layer() ?? firstDemLayer(APP);
         }
         const _activeDem = () => _activeDemLayer()?.renderer ?? null;
 
@@ -3564,19 +3555,9 @@
             projection: () => APP.currentProjection || 'planar',
             view: () => viewportManager.getSubRectDims(),
             exaggeration: () => ({ surface: APP.elevationExaggerationSurface, depth: APP.elevationExaggerationDepth }),
-            // The terrain a draped overlay paints on.
-            terrain: () => {
-                const dem = _terrainDem();
-                return dem ? { renderer: dem, bounds: () => _computeDemGeoBounds(dem) } : null;
-            },
             // The engine every DEM layer shares (workers, tile cache, GPU atlas)
             get dems() {
                 return (APP.demEngine ??= new DEMEngine({ renderer: APP.renderer }));
-            },
-            // A DEM committed new tiles: overlays draped on it follow
-            terrainRendered: (datasetId) => {
-                const dem = _terrainDem();
-                if (dem && APP.layers.get(datasetId)?.renderer === dem) _refreshDrapeOverlays(dem);
             },
             timeline: {
                 register: (adapter) => APP.timelineAnimator?.registerRenderer(adapter),
@@ -4699,35 +4680,6 @@
 
         APP.updateClippingUniforms = updateClippingUniforms;
         // APP.xToLon and APP.yToLat are set by ViewportManager constructor
-
-        /**
-         * Compute geographic bounds of a DEM renderer's currently rendered
-         * coverage. Shared by drape-mode WMS sync and _getDrapeGeoBounds.
-         */
-        function _computeDemGeoBounds(dem) {
-            if (!dem?.metadata) return null;
-            const center = viewportManager.getStableGeoCenter();
-            const { lon: lonCov, lat: latCov } = demCoverage(dem);
-            return {
-                west: center.lon - lonCov / 2,
-                east: center.lon + lonCov / 2,
-                south: center.lat - latCov / 2,
-                north: center.lat + latCov / 2,
-            };
-        }
-
-        /** Push DEM bounds to all drape-mode WMS overlays.
-         *  Fires on every DEM render complete. Updates meshGeoBounds so the
-         *  shader can remap a stale overlay to the current mesh extent
-         *  (geographic remapping eliminates zoom-transition flicker). */
-        function _refreshDrapeOverlays(dem) {
-            if (APP.layers.size === 0) return;
-            const bounds = _computeDemGeoBounds(dem);
-            if (!bounds) return;
-            for (const layer of layersOfType(DataSpec.WMS_OVERLAY)) {
-                if (layer.renderer.isDrapeMode) layer.renderer.refreshFromDEM(bounds, !!dem._isSettled);
-            }
-        }
 
         /** Console helpers (on the selected DEM, else the terrain) and VRAM accounting of the DEM layers. */
         function initDEMHelpers() {

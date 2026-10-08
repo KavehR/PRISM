@@ -4546,14 +4546,14 @@ export class RemoteDataPanel {
         const bbox = layer.bbox || { west: -180, east: 180, south: -90, north: 90 };
 
         // Ask the user how to render the WMS overlay.
-        const hasDEM = !!window.APP?.terrainDem?.();
+        const terrain = window.APP?.layers?.terrain.layer();
         let drapeOnTerrain = false;
-        if (hasDEM) {
+        if (terrain) {
             const choice = await PrismDialog.show({
                 title: 'Import WMS Layer',
                 message: `<b>${layer.title || param.id}</b><br><br>` + 'How should this layer be rendered?',
                 buttons: [
-                    { label: 'Drape on terrain (GEBCO)', value: 'drape' },
+                    { label: `Drape on terrain (${terrain.dataset.name})`, value: 'drape' },
                     { label: 'Independent overlay grid', value: 'independent' },
                 ],
                 defaultValue: 'drape',
