@@ -75,20 +75,15 @@ export class DatasetEventRouter {
 
     /**
      * Point the volume engine's active-slot aliases at this volume (read by
-     * the bridge, pivot, voxel hover, Go-to and lasso extents) and apply its
-     * render mode and lighting, which the engine still shares between slots.
-     * Each volume's layer owns its slot, textures and timeline.
+     * the pivot, voxel hover, Go-to and lasso extents). Each volume's layer
+     * owns its slot, settings, textures and timeline.
      */
     _activateVolume(dataset) {
         const APP = this.APP;
         const vr = APP.volumeRenderer;
         if (dataset?.dataSpec !== DataSpec.VOLUMETRIC_3D || !vr?._datasetSlots.has(dataset.id)) return;
-        // Routine re-selection must not re-apply state (setRenderMode zeroes MIP lighting)
         if (vr._activeDatasetId === dataset.id) return;
         vr.setActiveDataset(dataset.id);
-        const vis = dataset.visualization || {};
-        if (vis.renderMode) vr.setRenderMode(vis.renderMode);
-        if (Number.isFinite(vis.lighting)) vr.setLightingIntensity(vis.lighting);
 
         // Refresh LassoTool extents
         if (APP.lassoTool && vr.meshPlanar) {

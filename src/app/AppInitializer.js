@@ -903,8 +903,6 @@ export class AppInitializer {
                 APP.volumeRenderer.meshPlanar.visible = true;
                 APP.volumeRenderer.meshPlanar.position.set(0, 0, 0);
             }
-            APP.volumeRenderer.setRangeMin(0.0);
-            APP.volumeRenderer.setRangeMax(1.0);
             if (APP.gradientTexture) APP.volumeRenderer.setGradientTexture(APP.gradientTexture);
             APP.volumeRenderer.setProjection('planar');
 

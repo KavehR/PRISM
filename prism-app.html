@@ -306,12 +306,12 @@
             "fflate": "./node_modules/fflate/esm/browser.js",
             "./src/ui/components/ControlPanel.js":        "./src/ui/components/ControlPanel.js?v=11",
             "./src/ui/components/PerformanceMonitor.js":  "./src/ui/components/PerformanceMonitor.js?v=7",
-            "./src/rendering/renderers/VolumeRenderer.js":"./src/rendering/renderers/VolumeRenderer.js?v=39",
+            "./src/rendering/renderers/VolumeRenderer.js":"./src/rendering/renderers/VolumeRenderer.js?v=40",
             "./src/ui/tools/LassoTool.js":                "./src/ui/tools/LassoTool.js?v=42",
             "./src/rendering/renderers/DEMTileRenderer.js":"./src/rendering/renderers/DEMTileRenderer.js?v=74",
             "./src/rendering/TileAtlas.js":                 "./src/rendering/TileAtlas.js?v=1",
             "./src/workers/WorkerPool.js":                  "./src/workers/WorkerPool.js?v=1",
-            "./src/ui/bridges/ControlBridges.js":           "./src/ui/bridges/ControlBridges.js?v=37",
+            "./src/ui/bridges/ControlBridges.js":           "./src/ui/bridges/ControlBridges.js?v=38",
             "./src/data/loaders/TrackingDataLoader.js":     "./src/data/loaders/TrackingDataLoader.js?v=6",
             "./src/data/import/csvColumnDetect.js":         "./src/data/import/csvColumnDetect.js?v=2",
             "./src/ui/components/ColumnBindingDialog.js":    "./src/ui/components/ColumnBindingDialog.js?v=1",
@@ -333,11 +333,11 @@
             "./src/ui/components/ContextMenu.js":           "./src/ui/components/ContextMenu.js?v=1",
             "./src/app/GradientManager.js":                 "./src/app/GradientManager.js?v=10",
             "./src/app/NavigationHelpers.js":               "./src/app/NavigationHelpers.js?v=10",
-            "./src/app/DatasetEventRouter.js":              "./src/app/DatasetEventRouter.js?v=17",
+            "./src/app/DatasetEventRouter.js":              "./src/app/DatasetEventRouter.js?v=18",
             "./src/app/AutoLoaders.js":                     "./src/app/AutoLoaders.js?v=8",
             "./src/simulation/MantleDynamics.js":           "./src/simulation/MantleDynamics.js?v=21",
             "./src/app/CornerLabels.js":                    "./src/app/CornerLabels.js?v=4",
-            "./src/app/AppInitializer.js":                  "./src/app/AppInitializer.js?v=18",
+            "./src/app/AppInitializer.js":                  "./src/app/AppInitializer.js?v=19",
             "./src/app/LayerSync.js":                       "./src/app/LayerSync.js?v=22",
             "./src/ui/panels/DataAnalysisPanel.js":          "./src/ui/panels/DataAnalysisPanel.js?v=19",
             "./src/data/loaders/TSLoader.js":               "./src/data/loaders/TSLoader.js?v=1",
@@ -432,7 +432,7 @@
             "./src/layers/TrackLayer.js":                   "./src/layers/TrackLayer.js?v=1",
             "./src/layers/VectorFeaturesLayer.js":          "./src/layers/VectorFeaturesLayer.js?v=3",
             "./src/layers/FieldLayer.js":                   "./src/layers/FieldLayer.js?v=6",
-            "./src/layers/VolumeLayer.js":                  "./src/layers/VolumeLayer.js?v=1",
+            "./src/layers/VolumeLayer.js":                  "./src/layers/VolumeLayer.js?v=2",
             "./src/utils/gradientRamp.js":                  "./src/utils/gradientRamp.js?v=1",
             "./src/modules/iho/index.js":                   "./src/modules/iho/index.js?v=5",
             "./src/modules/iho/S102Loader.js":              "./src/modules/iho/S102Loader.js?v=1",
@@ -4493,11 +4493,9 @@
                 if (!viz) continue;
 
                 // Volumes: each layer re-reads its dataset's settings; the
-                // engine's shared render mode and the threshold globals
-                // follow the bundled volume
+                // threshold globals follow the bundled volume
                 if (ds.dataSpec === DataSpec.VOLUMETRIC_3D) {
-                    if (ds.id === projectManager.volumeDatasetId && APP.volumeRenderer) {
-                        APP.volumeRenderer.setRenderMode(viz.renderMode || 'iso');
+                    if (ds.id === projectManager.volumeDatasetId) {
                         if (viz.thresholdMin != null) APP.rangeMin = viz.thresholdMin;
                         if (viz.thresholdMax != null) APP.rangeMax = viz.thresholdMax;
                         if (viz.thresholdToMaterial != null) APP.thresholdToMaterial = viz.thresholdToMaterial;

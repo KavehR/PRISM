@@ -18,19 +18,12 @@
  * @example
  * import { VolumeRenderer } from './VolumeRenderer.js';
  *
- * const renderer = new VolumeRenderer(scene, {
- *     projection: 'planar', // or 'spherical'
- *     steps: 300
- * });
+ * const engine = new VolumeRenderer(scene, { projection: 'planar', steps: 300 });
+ * engine.init();
  *
- * // Load volume data
- * renderer.setVolumeTexture(texture3D);
- * renderer.setGradientTexture(gradientTexture);
- *
- * // Configure rendering
- * renderer.setRangeMin(0.3);
- * renderer.setRangeMax(0.7);
- * renderer.setRenderMode('iso'); // or 'mip'
+ * // One slot per volume dataset (VolumeLayer.js registers them)
+ * engine.registerDataset(id, { planarTex: texture3D, gradientTex, altBounds, parent });
+ * engine.setSlotRenderMode(id, 'iso'); // or 'mip', 'mip_lit', 'mip_ao', 'mida'
  *
  * @license MIT
  */
@@ -90,7 +83,6 @@ export const ClipMode = {
  */
 export const VolumeRendererEvents = {
     PROJECTION_CHANGE: 'volume:projectionChange',
-    RENDER_MODE_CHANGE: 'volume:renderModeChange',
     TEXTURE_UPDATE: 'volume:textureUpdate',
 };
 
@@ -2677,40 +2669,6 @@ export class VolumeRenderer extends BaseRenderer {
     }
 
     /**
-     * Set render mode
-     * @param {RenderMode|string} mode - Render mode (0/'iso' or 1/'mip')
-     */
-    setRenderMode(mode) {
-        this._renderModeString = renderModeKey(mode);
-        const modeValue = renderModeValue(this._renderModeString);
-
-        this.params.renderMode = modeValue;
-        const aoOn = this._renderModeString === 'mip_ao';
-        // Flat MIP: force lighting to 0; ISO/MIP Lit/AO: restore stored value
-        const litVal = this._renderModeString === 'mip' ? 0 : (this.params.lightingIntensity ?? 1);
-        // Update ALL slot materials, not just the active one — the active
-        // pointers (this.materialPlanar/Spherical) may lag behind if
-        // setActiveDataset hasn't re-synced yet.
-        for (const slot of this._datasetSlots.values()) {
-            for (const mat of [slot.materialPlanar, slot.materialSpherical]) {
-                if (!mat) continue;
-                mat.uniforms.raycastMode.value = modeValue;
-                mat.uniforms.lightingIntensity.value = litVal;
-                mat.uniforms.aoEnabled.value = aoOn;
-            }
-        }
-        // Also update the top-level pointers (legacy / pre-slot callers)
-        [this.materialPlanar, this.materialSpherical].forEach((mat) => {
-            if (!mat) return;
-            mat.uniforms.raycastMode.value = modeValue;
-            mat.uniforms.lightingIntensity.value = litVal;
-            mat.uniforms.aoEnabled.value = aoOn;
-        });
-        eventBus.emit(VolumeRendererEvents.RENDER_MODE_CHANGE, { mode: modeValue });
-        log.info('Render mode set:', this._renderModeString, '→ raycastMode', modeValue);
-    }
-
-    /**
      * Render mode of one slot; flat MIP draws without lighting.
      * @param {string} datasetId
      * @param {string|number} mode - 'iso', 'mip', 'mip_lit', 'mip_ao', 'mida' (or a label)
@@ -2728,28 +2686,6 @@ export class VolumeRenderer extends BaseRenderer {
     }
 
     /**
-     * Set range minimum
-     * @param {number} value - Minimum value (0-1)
-     */
-    setRangeMin(value) {
-        this.params.rangeMin = value;
-        [this.materialPlanar, this.materialSpherical].forEach((mat) => {
-            if (mat) mat.uniforms.rangeMin.value = value;
-        });
-    }
-
-    /**
-     * Set range maximum
-     * @param {number} value - Maximum value (0-1)
-     */
-    setRangeMax(value) {
-        this.params.rangeMax = value;
-        [this.materialPlanar, this.materialSpherical].forEach((mat) => {
-            if (mat) mat.uniforms.rangeMax.value = value;
-        });
-    }
-
-    /**
      * Toggle out-of-threshold preview (ghostly rendering of out-of-range voxels)
      * @param {boolean} enabled
      */
@@ -2763,75 +2699,6 @@ export class VolumeRenderer extends BaseRenderer {
         for (const { mat } of this._iterMaterials()) {
             if (mat) mat.uniforms.outThresholdOpacity.value = value;
         }
-    }
-
-    /**
-     * Set raymarching steps
-     * @param {number} steps - Number of steps
-     */
-    setSteps(steps) {
-        this.params.steps = steps;
-        [this.materialPlanar, this.materialSpherical].forEach((mat) => {
-            if (mat) mat.uniforms.steps.value = steps;
-        });
-    }
-
-    /**
-     * Set shader interpolation mode uniform.
-     * @param {number} mode - 0=GPU filter only, 1=bilinear Z-snap, 2=tricubic
-     */
-    _setInterpMode(mode) {
-        this.params.interpMode = mode;
-        for (const slot of this._datasetSlots.values()) {
-            for (const mat of [slot.materialPlanar, slot.materialSpherical]) {
-                if (mat) mat.uniforms.interpMode.value = mode;
-            }
-        }
-        [this.materialPlanar, this.materialSpherical].forEach((mat) => {
-            if (mat) mat.uniforms.interpMode.value = mode;
-        });
-    }
-
-    /**
-     * Set lighting intensity for ISO-surface mode
-     * @param {number} intensity - 0 = flat color, 1 = full lighting
-     */
-    setLightingIntensity(intensity) {
-        this.params.lightingIntensity = intensity;
-        // In flat MIP mode the uniform stays at 0 (lighting disabled)
-        if (this._renderModeString === 'mip') return;
-        [this.materialPlanar, this.materialSpherical].forEach((mat) => {
-            if (mat) mat.uniforms.lightingIntensity.value = intensity;
-        });
-    }
-
-    /**
-     * Set threshold to material mode
-     * When enabled, gradient is remapped to only cover the threshold range
-     * @param {boolean} enabled - Whether to enable threshold to material mapping
-     */
-    setThresholdToMaterial(enabled) {
-        this.params.thresholdToMaterial = enabled;
-        [this.materialPlanar, this.materialSpherical].forEach((mat) => {
-            if (mat) mat.uniforms.thresholdToMaterial.value = enabled;
-        });
-    }
-
-    /**
-     * Set interpolation mode
-     * @param {string} mode - 'nearest', 'bilinear', 'trilinear', or 'tricubic'
-     * @param {THREE.Data3DTexture} [texture] - Optional texture to update (uses volumeTexture if not provided)
-     */
-    setInterpolation(mode, texture = null) {
-        const tex = texture || this.volumeTexture;
-        const it = INTERPOLATION[mode];
-        if (!it) {
-            log.warn('Unknown interpolation mode:', mode);
-            return;
-        }
-        if (tex) setFilter(tex, it.filter);
-        this._setInterpMode(it.interpMode);
-        log.info('Interpolation mode set to:', mode);
     }
 
     /**

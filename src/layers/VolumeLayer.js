@@ -476,18 +476,74 @@ class VolumeLayer {
 
     /** Render mode, interpolation, thresholds, lighting, ray steps and opacity from the dataset. */
     applyVisualization() {
-        const v = this.dataset.visualization || {};
-        const id = this.dataset.id;
+        const v = this._vis();
+        this._applyRenderMode();
+        this.engine.setSlotInterpolation(this.dataset.id, v.interpolation || 'bilinear');
+        this._setUniforms({
+            rangeMin: v.thresholdMin,
+            rangeMax: v.thresholdMax,
+            steps: v.raySteps,
+            thresholdToMaterial: v.thresholdToMaterial == null ? undefined : !!v.thresholdToMaterial,
+            opacity: datasetOpacity(this.dataset, 0.8),
+        });
+    }
+
+    /** Render mode: 'iso', 'mip', 'mip_lit', 'mip_ao' or 'mida'. */
+    setRenderMode(mode) {
+        this._vis().renderMode = mode;
+        this._applyRenderMode();
+    }
+
+    /** Lighting of the lit render modes (flat MIP draws without). */
+    setLighting(intensity) {
+        this._vis().lighting = intensity;
+        this._applyRenderMode();
+    }
+
+    /** Interpolation: 'nearest', 'bilinear', 'trilinear' or 'tricubic'. */
+    setInterpolation(mode) {
+        this._vis().interpolation = mode;
+        this.engine.setSlotInterpolation(this.dataset.id, mode);
+    }
+
+    /**
+     * Values drawn: min..max of 0..1 (either may be omitted); `toMaterial`
+     * spreads the ramp over that range.
+     */
+    setThreshold({ min, max, toMaterial } = {}) {
+        const v = this._vis();
+        if (min !== undefined) v.thresholdMin = min;
+        if (max !== undefined) v.thresholdMax = max;
+        if (toMaterial !== undefined) v.thresholdToMaterial = !!toMaterial;
+        this._setUniforms({
+            rangeMin: min,
+            rangeMax: max,
+            thresholdToMaterial: toMaterial === undefined ? undefined : !!toMaterial,
+        });
+    }
+
+    /** Ray-march steps. */
+    setSteps(steps) {
+        this._vis().raySteps = steps;
+        this._setUniforms({ steps });
+    }
+
+    _vis() {
+        return (this.dataset.visualization ??= {});
+    }
+
+    _applyRenderMode() {
+        const v = this._vis();
         const lighting = Number.isFinite(v.lighting) ? v.lighting : this.engine.params.lightingIntensity;
-        this.engine.setSlotRenderMode(id, v.renderMode || 'iso', lighting);
-        this.engine.setSlotInterpolation(id, v.interpolation || 'bilinear');
+        this.engine.setSlotRenderMode(this.dataset.id, v.renderMode || 'iso', lighting);
+    }
+
+    /** Uniforms of both projections' materials (numbers and booleans; undefined left as is). */
+    _setUniforms(values) {
         for (const mat of [this.slot.materialPlanar, this.slot.materialSpherical]) {
-            const u = mat.uniforms;
-            if (Number.isFinite(v.thresholdMin)) u.rangeMin.value = v.thresholdMin;
-            if (Number.isFinite(v.thresholdMax)) u.rangeMax.value = v.thresholdMax;
-            if (Number.isFinite(v.raySteps)) u.steps.value = v.raySteps;
-            if (v.thresholdToMaterial != null) u.thresholdToMaterial.value = !!v.thresholdToMaterial;
-            u.opacity.value = datasetOpacity(this.dataset, 0.8);
+            for (const [name, value] of Object.entries(values)) {
+                if (typeof value === 'boolean' || Number.isFinite(value)) mat.uniforms[name].value = value;
+            }
         }
     }
 

@@ -128,6 +128,13 @@ export function createDEMBridge(app, datasetId) {
     };
 }
 
+/** Volume threshold controls → [VolumeLayer.setThreshold key, dataset field, app value labelling the gradient editor]. */
+const THRESHOLD_CONTROLS = {
+    threshold_min: ['min', 'thresholdMin', 'rangeMin'],
+    threshold_max: ['max', 'thresholdMax', 'rangeMax'],
+    threshold_to_material: ['toMaterial', 'thresholdToMaterial', 'thresholdToMaterial'],
+};
+
 /** Volume resolution controls → dataset visualization fields. */
 const RESOLUTION_FIELDS = {
     resolution_lon: 'resolutionLon',
@@ -142,100 +149,53 @@ const RESOLUTION_FIELDS = {
  * @returns {{ applyValue(controlId: string, value: any): void }}
  */
 export function createVolumeBridge(app, datasetId) {
-    const _vis = () => {
-        const ds = app.projectManager?.getDataset(datasetId);
-        return ds?.visualization;
-    };
+    const _vis = () => app.projectManager?.getDataset(datasetId)?.visualization;
+    // The dataset's own volume layer
+    const _layer = () => app.layers?.get(datasetId) ?? null;
     let _resDebounce = null;
     return {
         applyValue(controlId, value) {
+            const v = _vis();
+            const layer = _layer();
             switch (controlId) {
-                case 'render_mode': {
-                    if (app.volumeRenderer) {
-                        app.volumeRenderer.setRenderMode(value);
-                    }
-                    const v = _vis();
+                case 'render_mode':
                     if (v) v.renderMode = value;
+                    layer?.setRenderMode(value);
                     break;
-                }
-                case 'interpolation': {
-                    if (app.volumeRenderer) {
-                        const vr = app.volumeRenderer;
-                        vr.setInterpolation(value);
-                        if (vr.sphericalTexture) {
-                            vr.setInterpolation(value, vr.sphericalTexture);
-                        }
-                    }
-                    {
-                        const v = _vis();
-                        if (v) v.interpolation = value;
-                    }
+                case 'interpolation':
+                    if (v) v.interpolation = value;
+                    layer?.setInterpolation(value);
                     break;
-                }
                 case 'resolution_lon':
                 case 'resolution_lat':
-                case 'resolution_depth': {
+                case 'resolution_depth':
                     // A world grid uploads the cells in view at most at these sizes
-                    const v = _vis();
                     if (v) v[RESOLUTION_FIELDS[controlId]] = Math.round(value);
                     clearTimeout(_resDebounce);
-                    _resDebounce = setTimeout(() => app.layers?.get(datasetId)?.setResolution?.(), 150);
+                    _resDebounce = setTimeout(() => _layer()?.setResolution(), 150);
+                    break;
+                case 'threshold_min':
+                case 'threshold_max':
+                case 'threshold_to_material': {
+                    const [key, field, label] = THRESHOLD_CONTROLS[controlId];
+                    // The selected volume's thresholds also label the gradient editor
+                    app[label] = value;
+                    if (v) v[field] = value;
+                    layer?.setThreshold({ [key]: value });
+                    if (typeof app.updateTemperatureLabels === 'function') app.updateTemperatureLabels();
                     break;
                 }
-                case 'threshold_min':
-                    app.rangeMin = value;
-                    if (app.volumeRenderer) app.volumeRenderer.setRangeMin(value);
-                    if (typeof app.updateTemperatureLabels === 'function') app.updateTemperatureLabels();
-                    {
-                        const v = _vis();
-                        if (v) v.thresholdMin = value;
-                    }
-                    break;
-                case 'threshold_max':
-                    app.rangeMax = value;
-                    if (app.volumeRenderer) app.volumeRenderer.setRangeMax(value);
-                    if (typeof app.updateTemperatureLabels === 'function') app.updateTemperatureLabels();
-                    {
-                        const v = _vis();
-                        if (v) v.thresholdMax = value;
-                    }
-                    break;
-                case 'threshold_to_material':
-                    app.thresholdToMaterial = value;
-                    if (app.volumeRenderer) app.volumeRenderer.setThresholdToMaterial(value);
-                    if (typeof app.updateTemperatureLabels === 'function') app.updateTemperatureLabels();
-                    {
-                        const v = _vis();
-                        if (v) v.thresholdToMaterial = value;
-                    }
-                    break;
                 case 'opacity':
-                    if (app.volumeRenderer) {
-                        if (app.volumeRenderer.materialPlanar) {
-                            app.volumeRenderer.materialPlanar.uniforms.opacity.value = value;
-                        }
-                        if (app.volumeRenderer.materialSpherical) {
-                            app.volumeRenderer.materialSpherical.uniforms.opacity.value = value;
-                        }
-                    }
-                    {
-                        const v = _vis();
-                        if (v) v.opacity = value;
-                    }
+                    if (v) v.opacity = value;
+                    layer?.setOpacity(value);
                     break;
                 case 'lighting':
-                    if (app.volumeRenderer) app.volumeRenderer.setLightingIntensity(value);
-                    {
-                        const v = _vis();
-                        if (v) v.lighting = value;
-                    }
+                    if (v) v.lighting = value;
+                    layer?.setLighting(value);
                     break;
                 case 'ray_steps':
-                    if (app.volumeRenderer) app.volumeRenderer.setSteps(value);
-                    {
-                        const v = _vis();
-                        if (v) v.raySteps = value;
-                    }
+                    if (v) v.raySteps = value;
+                    layer?.setSteps(value);
                     break;
                 case 'color_ramp':
                     if (typeof app.restoreVolumeGradient === 'function') {
@@ -250,26 +210,22 @@ export function createVolumeBridge(app, datasetId) {
             }
         },
         getInitialValue(controlId) {
-            const vr = app.volumeRenderer;
-            if (!vr) return undefined;
-            const mat = vr.materialPlanar;
+            const u = _layer()?.slot.materialPlanar.uniforms;
             switch (controlId) {
                 case 'render_mode':
-                    return vr._renderModeString || undefined;
+                    return _vis()?.renderMode;
                 case 'threshold_min':
-                    return mat?.uniforms?.rangeMin?.value;
+                    return u?.rangeMin.value;
                 case 'threshold_max':
-                    return mat?.uniforms?.rangeMax?.value;
-                case 'threshold_to_material': {
-                    const v = _vis();
-                    return v?.thresholdToMaterial;
-                }
+                    return u?.rangeMax.value;
+                case 'threshold_to_material':
+                    return _vis()?.thresholdToMaterial;
                 case 'opacity':
-                    return mat?.uniforms?.opacity?.value;
+                    return u?.opacity.value;
                 case 'lighting':
-                    return mat?.uniforms?.lightingIntensity?.value;
+                    return u?.lightingIntensity.value;
                 case 'ray_steps':
-                    return mat?.uniforms?.steps?.value;
+                    return u?.steps.value;
                 default:
                     return undefined;
             }
