@@ -70,6 +70,23 @@ function assertAnimated(label, immediate, final_, before, field = 'position') {
 }
 
 /**
+ * Assert a transition seen mid-way: shortly after the action (`early`) the
+ * camera has not reached its final state yet; an instant jump already has.
+ *
+ * @param {string} label - description for error messages
+ * @param {object} before - camera state before the action
+ * @param {object} early - camera state shortly after the action
+ * @param {object} final_ - camera state after the animation completes
+ * @param {string} field - 'position' or 'target'
+ */
+function assertSmooth(label, before, early, final_, field = 'position') {
+    const totalDelta = dist3(before[field], final_[field]);
+    if (totalDelta < 0.01) return; // no significant movement — skip
+    const remaining = dist3(early[field], final_[field]) / totalDelta;
+    expect(remaining, `${label}: ${field} already at its target — no animation`).toBeGreaterThan(0.05);
+}
+
+/**
  * Perform an action and capture camera state immediately (same JS tick) plus after completion.
  * Returns { immediate, final_ }
  */

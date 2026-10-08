@@ -126,6 +126,8 @@ test('Outliner order reaches the layers (top drawn last)', async ({ page }) => {
     const orders = await page.evaluate(
         async ([wfs, wcs]) => {
             const { eventBus } = await import('./src/utils/EventBus.js');
+            // Both layers drawn (the features layer makes its renderer as it loads)
+            await Promise.all([APP.layers.get(wfs).ready, APP.layers.get(wcs).ready]);
             const read = () => [
                 APP.layers.get(wfs).renderer.groupPlanar.renderOrder,
                 APP.layers.get(wcs).root.renderOrder,
