@@ -140,16 +140,24 @@ export class DEMTileRenderer extends BaseRenderer {
         // Worker pool for tile decompression
         this.workerPool = null;
 
-        // Tile cache (adaptive sizing based on device memory)
-        this._initialCacheSize = this._computeInitialCacheSize();
-        this.tileCache = new LRUCache(this._initialCacheSize, {
-            onEvict: (key, tile) => {
-                if (tile && tile.floatData) {
-                    tile.floatData = null;
-                }
-            },
-        });
+        // Worker pool, tile cache and GPU atlas shared by every DEM of a host
+        // (DEMEngine), else this renderer's own.
+        this._engine = options.engine || null;
         this._cacheAutoScaleTimer = null;
+        if (this._engine) {
+            this._engine.acquire(this);
+            this.tileCache = this._engine.tileCache;
+        } else {
+            // Tile cache (adaptive sizing based on device memory)
+            this._initialCacheSize = this._computeInitialCacheSize();
+            this.tileCache = new LRUCache(this._initialCacheSize, {
+                onEvict: (key, tile) => {
+                    if (tile && tile.floatData) {
+                        tile.floatData = null;
+                    }
+                },
+            });
+        }
 
         // Geometries and materials (planar)
         this.planeGeometry = null;
@@ -348,8 +356,8 @@ export class DEMTileRenderer extends BaseRenderer {
         // Create gradient texture
         this._updateGradientTexture();
 
-        // Start adaptive cache auto-scaling (every 30s)
-        this._cacheAutoScaleTimer = setInterval(() => this._autoscaleCache(), 30000);
+        // Start adaptive cache auto-scaling (every 30s); a shared engine scales its own
+        if (!this._engine) this._cacheAutoScaleTimer = setInterval(() => this._autoscaleCache(), 30000);
 
         this.state = RendererState.READY;
         log.info('DEMTileRenderer initialized');
@@ -360,6 +368,10 @@ export class DEMTileRenderer extends BaseRenderer {
      * @private
      */
     _initWorkerPool() {
+        if (this._engine) {
+            this.workerPool = this._engine.workerPool;
+            return;
+        }
         // Use root-level lz4Worker.js which has correct paths to LZ4 WASM bundle
         const workerUrl = new URL('../../../lz4Worker.js', import.meta.url).href;
         const threadCount = workerCount();
@@ -439,9 +451,13 @@ export class DEMTileRenderer extends BaseRenderer {
             // into. TileAtlas packs multiple tiles per layer if that exceeds
             // GL_MAX_ARRAY_TEXTURE_LAYERS; it stays unpacked otherwise.
             const perSide = Math.floor(this.planeSize / this.tileSize) + 1;
-            this._tileAtlas = new TileAtlas(
-                renderer, this.tileSize, 2048, perSide * perSide);
-            this._tileAtlas.initGL();
+            if (this._engine) {
+                this._tileAtlas = this._engine.atlasFor(renderer, perSide * perSide);
+                if (!this._tileAtlas) throw new Error('shared atlas unavailable');
+            } else {
+                this._tileAtlas = new TileAtlas(renderer, this.tileSize, 2048, perSide * perSide);
+                this._tileAtlas.initGL();
+            }
 
             // Create atlas material and swap it in
             this._cpuMaterial = this.planeMaterial;
@@ -492,9 +508,11 @@ export class DEMTileRenderer extends BaseRenderer {
             // Re-entering atlas: clear stale layer mappings so the shader
             // doesn't use tiles from the previous ON session at wrong grid
             // positions. Tiles are re-uploaded from tileCache on demand.
-            this._tileAtlas.clear();
+            // A shared atlas holds other DEMs' tiles: keep it.
+            if (!this._engine) this._tileAtlas.clear();
             this._atlasFilled = 0;
         } else {
+            this._tileAtlas.unpin(this);
             // Switching to CPU path — reset assembled buffer so
             // _renderTilesInternal rebuilds it at the correct size/zoom.
             this.currentAssembledData = null;
@@ -549,6 +567,7 @@ export class DEMTileRenderer extends BaseRenderer {
 
         // Sync shared uniforms atlas → CPU so gradient/clipping aren't stale
         if (!atlas && this._atlasMaterial) {
+            this._tileAtlas?.unpin(this); // no longer shows atlas tiles
             const au = this._atlasMaterial.uniforms;
             const cu = this._cpuMaterial.uniforms;
             cu.rampTexture.value = this.gradientTexture;
@@ -594,7 +613,7 @@ export class DEMTileRenderer extends BaseRenderer {
      * @returns {boolean}
      */
     updateAtlasView(opts) {
-        if (!this.useAtlas || !this._tileAtlas || !this.metadata) return false;
+        if (!this.useAtlas || !this._tileAtlas || !this.metadata || this._disposed) return false;
         // Auto-consume dirty state: when _targetLocked and tiles have arrived
         // since the last commit, the normal call auto-enables withParents so
         // the commit uses parent fallback for still-missing tiles.
@@ -827,6 +846,8 @@ export class DEMTileRenderer extends BaseRenderer {
             this._tileMapH = mapH;
             this.trackDisposable(this._tileMapTex);
         }
+        // Other DEMs upload into a shared atlas: keep the tiles shown here.
+        if (this._engine) atlas.pin(this, [lm, plm], totalSlots);
         const tm = this._tileMapData;
         for (let k = 0; k < totalSlots; k++) {
             const o = k * 4;
@@ -5548,12 +5569,14 @@ export class DEMTileRenderer extends BaseRenderer {
             this._lifetimeAbort = null;
         }
 
-        if (this.workerPool) {
-            this.workerPool.dispose();
-            this.workerPool = null;
+        if (this._engine) {
+            // The last renderer frees the workers, the cached tiles and the atlas
+            this._engine.release(this);
+        } else {
+            this.workerPool?.dispose();
+            this.tileCache.clear();
         }
-
-        this.tileCache.clear();
+        this.workerPool = null;
         this._inFlightFetches.clear();
 
         if (this.displacementTexture) {

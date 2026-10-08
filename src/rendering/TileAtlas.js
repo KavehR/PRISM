@@ -106,6 +106,10 @@ export class TileAtlas {
         for (let i = this.capacity - 1; i >= 0; i--) this.freeLayers.push(i);
         this._ageCounter = 0;
 
+        // Slots each owner's committed tile map shows (see pin()).
+        this._pins = new Map();
+        this._pinCount = new Uint16Array(this.capacity);
+
         log.info(`TileAtlas: ${this.capacity} slots = ${this.textureCount} tex × ` +
                  `${perTex} layers × ${this.slotsPerLayer} (hw max ${hwMax}/tex), ` +
                  `${this.layerSize}×${this.layerSize} R32F, packSide ${packSide}, ` +
@@ -242,6 +246,7 @@ export class TileAtlas {
             layer = this.freeLayers.pop();
         } else {
             layer = this._evictLRU();
+            if (layer < 0) return -1; // every slot is on screen somewhere
         }
 
         this._uploadToSlot(layer, data);
@@ -272,6 +277,33 @@ export class TileAtlas {
     touch(cacheKey) {
         const layer = this.tileToLayer.get(cacheKey);
         if (layer !== undefined) this.layerAge[layer] = ++this._ageCounter;
+    }
+
+    /**
+     * Mark the slots `owner`'s committed tile map shows: the tile and parent
+     * slots of the first `count` entries of `maps`. In an atlas shared by
+     * several DEMs, eviction skips pinned slots, so one DEM's uploads never
+     * overwrite tiles another DEM is drawing. Replaces the owner's previous pins.
+     * @param {Object} owner
+     * @param {Int32Array[]} maps - Slot per visible tile, -1 for none
+     * @param {number} count
+     */
+    pin(owner, maps, count) {
+        this.unpin(owner);
+        const slots = new Set();
+        for (const map of maps) {
+            for (let k = 0; k < count; k++) if (map[k] >= 0) slots.add(map[k]);
+        }
+        for (const slot of slots) this._pinCount[slot]++;
+        this._pins.set(owner, slots);
+    }
+
+    /** Release every slot `owner` pinned. */
+    unpin(owner) {
+        const slots = this._pins.get(owner);
+        if (!slots) return;
+        for (const slot of slots) this._pinCount[slot]--;
+        this._pins.delete(owner);
     }
 
     /**
@@ -360,16 +392,21 @@ export class TileAtlas {
         this.renderer.state.unbindTexture();
     }
 
-    /** @private */
+    /**
+     * Least recently used slot nobody pinned, freed for a new tile.
+     * @returns {number} The slot, or -1 when every slot is pinned
+     * @private
+     */
     _evictLRU() {
         let minAge = Infinity,
-            victim = 0;
+            victim = -1;
         for (let i = 0; i < this.capacity; i++) {
-            if (this.layerAge[i] < minAge) {
+            if (this.layerAge[i] < minAge && this._pinCount[i] === 0) {
                 minAge = this.layerAge[i];
                 victim = i;
             }
         }
+        if (victim < 0) return -1;
         const oldKey = this.layerToTile[victim];
         if (oldKey) this.tileToLayer.delete(oldKey);
         this.layerToTile[victim] = null;
@@ -388,6 +425,8 @@ export class TileAtlas {
         this.freeLayers.length = 0;
         for (let i = this.capacity - 1; i >= 0; i--) this.freeLayers.push(i);
         this._ageCounter = 0;
+        this._pins.clear();
+        this._pinCount.fill(0);
     }
 
     dispose() {
