@@ -3,7 +3,7 @@
  * one layer per station (TSLayer.js), loaded by stations.js.
  */
 import { typeRegistry } from '../../types/TypeRegistry.js';
-import { PLANAR, elevationEntries } from '../../types/common.js';
+import { PLANAR, elevationEntries, pick } from '../../types/common.js';
 import { createTSLayer, tsLayerOf } from './TSLayer.js';
 
 const INTERPOLATION = [
@@ -81,6 +81,8 @@ typeRegistry.register({
     bridge: createTSBridge,
     groupBridge: createTSGroupBridge,
     createLayer: createTSLayer,
+    save: saveStation,
+    restore: restoreStation,
     // Sting Ray-Probe depth profiles
     probe: true,
     outliner: {
@@ -115,6 +117,28 @@ typeRegistry.register({
         },
     },
 });
+
+/** Saved source: the station file it reads (bundled data, never embedded) and its metadata. */
+function saveStation(ds) {
+    return {
+        dataSource: { ...ds.dataSource },
+        dataMetadata: pick(ds.dataMetadata, [
+            'group',
+            'subgroup',
+            'country',
+            'ribbonStation',
+            'description',
+            'valueRange',
+            'unit',
+            'marineHeatwave',
+        ]),
+        tsMetadata: pick(ds.tsMetadata, ['station', 'depths', 'temperature', 'hierarchy', 'periodCount', 'timeRange']),
+    };
+}
+
+function restoreStation({ id, name, type, source }) {
+    return { id, name, dataSpec: type, ...source };
+}
 
 /** Clickable period entries (tsMetadata.hierarchy, no tiers). */
 function periodChildren(ds) {

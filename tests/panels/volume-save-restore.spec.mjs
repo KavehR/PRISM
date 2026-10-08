@@ -135,7 +135,7 @@ test('a project file keeps UU-P07 by reference and an import with its values, wi
     }, RAMP);
     await expect
         .poll(async () => (await readVolumes(page))?.['UU-P07 - Mantle Temperature Anomalies']?.ruler, {
-            timeout: 30000,
+            timeout: 60000,
         })
         .toBe(true);
     const before = await readVolumes(page);

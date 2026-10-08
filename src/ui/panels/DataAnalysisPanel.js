@@ -1446,7 +1446,14 @@ export class DataAnalysisPanel {
         if (!this._interpCheckbox) return;
         this._interpCheckbox.checked = mode === 'linear';
         this._tsLinearInterp = mode === 'linear';
-        this._drawGraph();
+        // One redraw per frame (a project restores many stations at once)
+        if (!this._graphPending) {
+            this._graphPending = true;
+            requestAnimationFrame(() => {
+                this._graphPending = false;
+                this._drawGraph();
+            });
+        }
     }
 
     /** A station's layer (its file `meta` and loaded `periods`), else null. */

@@ -4,8 +4,11 @@
  * else the first), its frame for the date; a selected station sets the
  * timeline to all its periods, a group to the span of its stations; columns
  * stand at the shared depth exaggeration (K07); the probe reads a station's
- * column before the volume around it.
+ * column before the volume around it; a project file brings stations back
+ * by reference with their eye and control values (K04).
  */
+import fs from 'node:fs';
+import { unzipSync } from 'fflate';
 import { test, expect } from '@playwright/test';
 import { APP_BASE } from '../helpers/app-base.mjs';
 import { TS_HOST, periodValues, routeStations, stationFile } from '../helpers/ts-fixtures.mjs';
@@ -138,4 +141,71 @@ test('the probe reads a station column before the volume around it', async ({ pa
     expect(r.type).toBe('TS Water Column');
     // Its four depths, top down, at the shown frame
     expect(r.norms).toEqual(frame('c', 0, 0));
+});
+
+async function save(page) {
+    const download = page.waitForEvent('download');
+    await page.evaluate(() => {
+        window.showSaveFilePicker = undefined;
+        return projectManager.saveProject('stations', { portable: false });
+    });
+    return fs.readFileSync(await (await download).path());
+}
+
+async function reopen(page, buffer) {
+    await page.evaluate(() => {
+        projectManager.newProject();
+        projectManager.isDirty = false;
+    });
+    const chooser = page.waitForEvent('filechooser');
+    await page.keyboard.press('Control+o');
+    await (await chooser).setFiles({ name: 'stations.prism', mimeType: 'application/zip', buffer });
+}
+
+/** Each station as drawn: its file, eye, opacity, depth blending and periods. */
+function readStations(page) {
+    return page.evaluate(async () => {
+        const THREE = await import('three');
+        const out = {};
+        for (const ds of projectManager.getAllDatasets()) {
+            if (ds.dataSpec !== 'ts-water-column') continue;
+            const layer = APP.layers.get(ds.id);
+            if (!(await layer?.ready)) return null;
+            out[ds.name] = {
+                file: ds.dataSource.jsonFile,
+                visible: ds.visualization.visible,
+                shown: layer.mesh.visible,
+                opacity: layer.mesh.material.uniforms.opacity.value,
+                blend: layer.texture.minFilter === THREE.LinearFilter ? 'linear' : 'nearest',
+                periods: Object.keys(ds.tsMetadata.hierarchy),
+            };
+        }
+        return out;
+    });
+}
+
+test('a project file brings the stations back by reference, with their eye and settings', async ({ page }) => {
+    const ids = await addStations(page);
+    await page.evaluate(async (ids) => {
+        const { createBridgeForDataset } = await import('./src/ui/bridges/ControlBridges.js');
+        const bridge = createBridgeForDataset(APP, projectManager.getDataset(ids.a));
+        bridge.applyValue('ts_opacity', 0.6);
+        bridge.applyValue('ts_render_mode', 'linear');
+        projectManager.getDataset(ids.c).setVisible(false);
+    }, ids);
+    const before = await readStations(page);
+    expect(before['Station a']).toMatchObject({ visible: true, opacity: 0.6, blend: 'linear' });
+    expect(before['Station c']).toMatchObject({ visible: false, shown: false, periods: ['P1', 'P2'] });
+
+    const file = await save(page);
+    const manifest = JSON.parse(new TextDecoder().decode(unzipSync(new Uint8Array(file))['manifest.json']));
+    const entries = manifest.entries.filter((e) => e.type === 'ts-water-column');
+    expect(entries.map((e) => [e.name, e.assets])).toEqual([
+        ['Station a', undefined],
+        ['Station c', undefined],
+    ]);
+    expect(manifest.recipes.map((step) => step.step)).not.toContain('bundle.tropicalSignals');
+
+    await reopen(page, file);
+    await expect.poll(() => readStations(page), { timeout: 60000 }).toEqual(before);
 });
