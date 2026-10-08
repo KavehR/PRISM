@@ -464,20 +464,7 @@ export class GradientManager {
             APP.gradientTexture = updatedTexture; // keep legacy alias in sync
         }
 
-        if (APP.volumeRenderer) {
-            if (ds && APP.volumeRenderer.setDatasetGradient) {
-                APP.volumeRenderer.setDatasetGradient(ds.id, updatedTexture);
-            } else {
-                // Pre-activation fallback: no dataset yet, push to whatever
-                // materials exist (edge case during boot).
-                if (APP.volumeRenderer.materialPlanar) {
-                    APP.volumeRenderer.materialPlanar.uniforms.gradientMap.value = updatedTexture;
-                }
-                if (APP.volumeRenderer.materialSpherical) {
-                    APP.volumeRenderer.materialSpherical.uniforms.gradientMap.value = updatedTexture;
-                }
-            }
-        }
+        if (ds) APP.volumeRenderer?.setDatasetGradient(ds.id, updatedTexture);
     }
 
     // ====================================================================

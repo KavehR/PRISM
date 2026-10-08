@@ -114,52 +114,11 @@ export class VolumeRenderer extends BaseRenderer {
         this.projection = options.projection || ProjectionMode.PLANAR;
 
         /**
-         * Per-dataset slot pool. Every VOLUMETRIC_3D Dataset owns an entry
-         * here with its own meshes + cloned materials so multiple volumes
-         * coexist (S8.2). Top-level .meshPlanar / .materialPlanar / etc.
-         * below mirror the active slot's fields for legacy compatibility.
+         * Per-dataset slot pool. Every volume layer owns an entry here with
+         * its own meshes + cloned materials so multiple volumes coexist.
          * @type {Map<string, Object>}
          */
         this._datasetSlots = new Map();
-
-        /** Currently active slot id (drives the top-level pointers) */
-        this._activeDatasetId = null;
-
-        /**
-         * Active-slot planar mesh. Re-pointed by setActiveDataset.
-         * @type {THREE.Mesh|null}
-         */
-        this.meshPlanar = null;
-
-        /**
-         * Active-slot spherical mesh.
-         * @type {THREE.Mesh|null}
-         */
-        this.meshSpherical = null;
-
-        /**
-         * Active-slot planar material (clone of template).
-         * @type {THREE.RawShaderMaterial|null}
-         */
-        this.materialPlanar = null;
-
-        /**
-         * Active-slot spherical material (clone of template).
-         * @type {THREE.RawShaderMaterial|null}
-         */
-        this.materialSpherical = null;
-
-        /**
-         * Active-slot planar 3D texture.
-         * @type {THREE.Data3DTexture|null}
-         */
-        this.volumeTexture = null;
-
-        /**
-         * Active-slot spherical 3D texture.
-         * @type {THREE.Data3DTexture|null}
-         */
-        this.sphericalTexture = null;
 
         /** Template materials (never rendered — slots clone from these) */
         this._templateMaterialPlanar = null;
@@ -587,46 +546,7 @@ export class VolumeRenderer extends BaseRenderer {
             this._sphereGeometry?.dispose();
         }
 
-        // If this was the active slot, clear the top-level pointers so
-        // nothing stale reads through them until the next setActiveDataset.
-        if (this._activeDatasetId === datasetId) {
-            this._activeDatasetId = null;
-            this.meshPlanar = null;
-            this.meshSpherical = null;
-            this.materialPlanar = null;
-            this.materialSpherical = null;
-            this.volumeTexture = null;
-            this.sphericalTexture = null;
-        }
-
         log.info('Slot unregistered:', datasetId, { slotCount: this._datasetSlots.size });
-    }
-
-    /**
-     * Activate a slot — rebinds the top-level pointers (meshPlanar,
-     * materialPlanar, volumeTexture, etc.) so legacy call sites reading
-     * through `APP.volumeRenderer.meshPlanar` see the active slot's
-     * fields. Does NOT change mesh visibility of other slots.
-     *
-     * @param {string} datasetId
-     */
-    setActiveDataset(datasetId) {
-        const slot = this._datasetSlots.get(datasetId);
-        if (!slot) {
-            log.warn('setActiveDataset: no slot for', datasetId);
-            return;
-        }
-        this._activeDatasetId = datasetId;
-        this.meshPlanar = slot.meshPlanar;
-        this.meshSpherical = slot.meshSpherical;
-        this.materialPlanar = slot.materialPlanar;
-        this.materialSpherical = slot.materialSpherical;
-        this.volumeTexture = slot.planarTex;
-        this.sphericalTexture = slot.sphericalTex;
-        // Legacy top-level gradient pointer tracks the active slot's
-        // per-slot texture so callers reading APP.volumeRenderer.gradientTexture
-        // see whichever gradient is currently in focus.
-        if (slot.gradientTex) this.gradientTexture = slot.gradientTex;
     }
 
     /**
@@ -644,11 +564,6 @@ export class VolumeRenderer extends BaseRenderer {
         if (planarTex !== undefined) slot.planarTex = planarTex;
         if (sphericalTex !== undefined) slot.sphericalTex = sphericalTex;
         this._bindSlotTextures(slot);
-
-        if (datasetId === this._activeDatasetId) {
-            if (planarTex !== undefined) this.volumeTexture = planarTex;
-            if (sphericalTex !== undefined) this.sphericalTexture = sphericalTex;
-        }
 
         eventBus.emit(VolumeRendererEvents.TEXTURE_UPDATE, { type: 'volume', datasetId });
     }
@@ -692,9 +607,6 @@ export class VolumeRenderer extends BaseRenderer {
         slot.gradientTex = texture || null;
         if (slot.materialPlanar) slot.materialPlanar.uniforms.gradientMap.value = texture;
         if (slot.materialSpherical) slot.materialSpherical.uniforms.gradientMap.value = texture;
-        if (datasetId === this._activeDatasetId) {
-            this.gradientTexture = texture;
-        }
         eventBus.emit(VolumeRendererEvents.TEXTURE_UPDATE, { type: 'gradient', datasetId });
     }
 
@@ -2406,30 +2318,18 @@ export class VolumeRenderer extends BaseRenderer {
     // ========================================================================
 
     /**
-     * Update renderer with new data
-     * @param {THREE.Data3DTexture} volumeTexture - 3D volume texture
-     * @param {Object} [options={}] - Update options
+     * Highlight a voxel (UVW in [0,1]³ of its slot's texture) of one slot;
+     * null clears it.
+     * @param {{x: number, y: number, z: number}|null} uvw
+     * @param {string} [datasetId] - The slot it belongs to
      */
-    render(volumeTexture, options = {}) {
-        if (volumeTexture) {
-            this.setVolumeTexture(volumeTexture);
-        }
-        this.needsUpdate = true;
-    }
-
-    /**
-     * Set the debug-highlight voxel (UVW in [0,1]³ texture space).
-     * Pass null to clear.
-     */
-    setDebugVoxel(uvw) {
+    setDebugVoxel(uvw, datasetId) {
         this._debugVoxelActive = !!uvw;
-        for (const { mat } of this._iterMaterials()) {
-            if (!mat) continue;
-            if (uvw) {
-                mat.uniforms.debugVoxelEnabled.value = true;
-                mat.uniforms.debugVoxelUVW.value.set(uvw.x, uvw.y, uvw.z);
-            } else {
-                mat.uniforms.debugVoxelEnabled.value = false;
+        for (const slot of this._datasetSlots.values()) {
+            const on = !!uvw && slot.id === datasetId;
+            for (const mat of [slot.materialPlanar, slot.materialSpherical]) {
+                mat.uniforms.debugVoxelEnabled.value = on;
+                if (on) mat.uniforms.debugVoxelUVW.value.set(uvw.x, uvw.y, uvw.z);
             }
         }
     }
@@ -2526,39 +2426,7 @@ export class VolumeRenderer extends BaseRenderer {
     }
 
     /**
-     * Legacy API: set the ACTIVE slot's planar volume texture.
-     * Routes to `setDatasetTexture(_activeDatasetId, ...)` so every caller
-     * that still reaches through `APP.volumeRenderer.setVolumeTexture()`
-     * (e.g. timeline-animation adapters that swap per-frame textures)
-     * continues to work against the slot pool.
-     *
-     * @param {THREE.Data3DTexture} texture
-     */
-    setVolumeTexture(texture) {
-        if (!this._activeDatasetId) {
-            // No active slot yet — stash on top-level pointer so legacy
-            // bootstrap paths (_createPlanarTexture in autoLoadTestData
-            // before registerDataset fires) don't drop the reference.
-            this.volumeTexture = texture;
-            return;
-        }
-        this.setDatasetTexture(this._activeDatasetId, texture, undefined);
-    }
-
-    /**
-     * Legacy API: set the ACTIVE slot's spherical 3D texture.
-     * @param {THREE.Data3DTexture} texture
-     */
-    setSphericalTexture(texture) {
-        if (!this._activeDatasetId) {
-            this.sphericalTexture = texture;
-            return;
-        }
-        this.setDatasetTexture(this._activeDatasetId, undefined, texture);
-    }
-
-    /**
-     * Create and store the planar viewport texture. Also applies to materials.
+     * A planar volume texture (spin-off pages; volume layers make their own).
      * @param {Float32Array} data - Viewport subset data
      * @param {number} width
      * @param {number} height
@@ -2566,15 +2434,11 @@ export class VolumeRenderer extends BaseRenderer {
      * @returns {THREE.Data3DTexture}
      */
     createPlanarTexture(data, width, height, depth) {
-        const tex = VolumeRenderer._create3DTexture(data, width, height, depth);
-        this.setVolumeTexture(tex);
-        return tex;
+        return VolumeRenderer._create3DTexture(data, width, height, depth);
     }
 
     /**
-     * Create a detached spherical (full-world) Data3DTexture. Does not
-     * route it into any material — caller typically attaches it to a
-     * Dataset and/or passes it to registerDataset/setDatasetTexture.
+     * A spherical (full-world) volume texture (spin-off pages).
      * @param {Float32Array} data
      * @param {number} width
      * @param {number} height
@@ -2582,15 +2446,7 @@ export class VolumeRenderer extends BaseRenderer {
      * @returns {THREE.Data3DTexture}
      */
     createSphericalTexture(data, width, height, depth) {
-        const tex = VolumeRenderer._create3DTexture(data, width, height, depth);
-        if (!this._activeDatasetId) {
-            // Legacy fallback: stash on top-level pointer for pre-register
-            // bootstrap paths.
-            this.sphericalTexture = tex;
-        } else {
-            this.setDatasetTexture(this._activeDatasetId, undefined, tex);
-        }
-        return tex;
+        return VolumeRenderer._create3DTexture(data, width, height, depth);
     }
 
     // ========================================================================
@@ -2598,47 +2454,22 @@ export class VolumeRenderer extends BaseRenderer {
     // ========================================================================
 
     /**
-     * Legacy API: set the ACTIVE slot's gradient texture (Session 10).
-     * Routes through `setDatasetGradient` so per-slot storage stays consistent.
-     * Pre-activation callers (bootstrap in initVolumeRenderer) still reach
-     * here before any slot exists — in that case we only update the top-level
-     * pointer so registerDataset can use it as a default for slots that
-     * register before GradientManager attaches their per-dataset texture.
+     * Ramp of slots registered without their own (volume layers bring theirs).
      * @param {THREE.Texture} texture - 1D gradient texture
      */
     setGradientTexture(texture) {
         this.gradientTexture = texture;
-        if (this._activeDatasetId && this._datasetSlots.has(this._activeDatasetId)) {
-            this.setDatasetGradient(this._activeDatasetId, texture);
-            return;
-        }
-        // Pre-slot fallback: keep the top-level pointer so registerDataset
-        // can prime new slots before GradientManager swaps in per-slot refs.
-        eventBus.emit(VolumeRendererEvents.TEXTURE_UPDATE, { type: 'gradient' });
     }
 
     /**
-     * Set per-slot visibility. S8.2: if `datasetId` is provided, affects
-     * only that slot — multiple slots can coexist with independent eye
-     * toggles. Called without an id, treats the ACTIVE slot (legacy
-     * single-volume semantics).
-     *
-     * @param {string|boolean} datasetIdOrVisible
-     * @param {boolean} [visible]
+     * Visibility of one slot (drawn in its own projection while visible).
+     * @param {string} datasetId
+     * @param {boolean} visible
      */
-    setDatasetVisible(datasetIdOrVisible, visible) {
-        let datasetId, vis;
-        if (typeof datasetIdOrVisible === 'boolean') {
-            datasetId = this._activeDatasetId;
-            vis = datasetIdOrVisible;
-        } else {
-            datasetId = datasetIdOrVisible;
-            vis = visible;
-        }
+    setDatasetVisible(datasetId, visible) {
         const slot = this._datasetSlots.get(datasetId);
         if (!slot) return;
-
-        slot.visible = vis;
+        slot.visible = visible;
         this._applySlotVisibility(slot);
     }
 
@@ -2766,15 +2597,7 @@ export class VolumeRenderer extends BaseRenderer {
             slot.materialSpherical?.dispose?.();
         }
         this._datasetSlots.clear();
-        this._activeDatasetId = null;
-
-        this.volumeTexture = null;
-        this.sphericalTexture = null;
         this.gradientTexture = null;
-        this.meshPlanar = null;
-        this.meshSpherical = null;
-        this.materialPlanar = null;
-        this.materialSpherical = null;
         super.dispose();
         log.info('Volume renderer disposed');
     }

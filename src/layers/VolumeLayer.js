@@ -14,7 +14,7 @@ import * as THREE from 'three';
 import { VolumeRenderer } from '../rendering/renderers/VolumeRenderer.js';
 import { EARTH_RADIUS_KM, VOLUME_SCALE, WORLD_Y_PER_METER } from '../utils/CoordinateTransforms.js';
 import { codeUrl, dataUrl } from '../utils/appUrls.js';
-import { depthLevelsKm, depthToTexFrac } from '../utils/depthMapping.js';
+import { depthLevelsKm, depthToTexFrac, volumeDepthKm } from '../utils/depthMapping.js';
 import {
     DEFAULT_VOLUME_GRADIENT,
     gradientPixels,
@@ -674,6 +674,84 @@ class VolumeLayer {
             }
         }
         return samples;
+    }
+
+    /**
+     * Pick (orbit pivot, voxel hover): the first clearly visible voxel the
+     * ray meets in the shown planar volume — inside the threshold range and
+     * a quarter into it, as the iso surface draws it.
+     * @param {THREE.Raycaster} raycaster
+     * @returns {{distance: number, ix: number, iy: number, iz: number, W: number, H: number, D: number,
+     *   u: number, v: number, w: number, norm: number, uvw: {x, y, z}, point: THREE.Vector3}|null}
+     *   u, v, w where the ray meets it; uvw and point its centre (texture, world)
+     */
+    voxelAt(raycaster) {
+        const mesh = this.slot.meshPlanar;
+        const data = this.planarTex?.image?.data;
+        if (this._mode !== 'planar' || !mesh.visible || !data) return null;
+        const side = mesh.material.side;
+        mesh.material.side = THREE.DoubleSide; // entry and exit faces
+        const hits = raycaster.intersectObject(mesh, false);
+        mesh.material.side = side;
+        if (!hits.length) return null;
+        // One hit: the camera is inside the volume
+        const entry = hits.length === 1 ? raycaster.ray.origin : hits[0].point;
+        const inv = new THREE.Matrix4().copy(mesh.matrixWorld).invert();
+        const a = entry.clone().applyMatrix4(inv);
+        const b = hits[hits.length - 1].point.clone().applyMatrix4(inv);
+        const { width: W, height: H, depth: D } = this.planarTex.image;
+        const uniforms = this.slot.materialPlanar.uniforms;
+        const rMax = uniforms.rangeMax.value;
+        const threshold = uniforms.rangeMin.value + (rMax - uniforms.rangeMin.value) * 0.25;
+        const steps = uniforms.steps.value || 300;
+        for (let i = 0; i < steps; i++) {
+            const t = i / (steps - 1);
+            const u = a.x + 0.5 + (b.x - a.x) * t;
+            const v = a.y + 0.5 + (b.y - a.y) * t;
+            const w = a.z + 0.5 + (b.z - a.z) * t;
+            if (u < 0 || u > 1 || v < 0 || v > 1 || w < 0 || w > 1) continue;
+            const ix = Math.min(Math.floor(u * W), W - 1);
+            const iy = Math.min(Math.floor(v * H), H - 1);
+            const iz = Math.min(Math.floor(w * D), D - 1);
+            const norm = data[iz * W * H + iy * W + ix];
+            if (norm < threshold || norm > rMax) continue;
+            const uvw = { x: (ix + 0.5) / W, y: (iy + 0.5) / H, z: (iz + 0.5) / D };
+            const point = new THREE.Vector3(uvw.x - 0.5, uvw.y - 0.5, uvw.z - 0.5).applyMatrix4(mesh.matrixWorld);
+            const distance = point.distanceTo(raycaster.ray.origin);
+            return { distance, ix, iy, iz, W, H, D, u, v, w, norm, uvw, point };
+        }
+        return null;
+    }
+
+    /**
+     * Longitude, latitude and depth (km down) at texture coordinates of the
+     * planar texture (voxel readouts).
+     */
+    geoAtUVW(u, v, w) {
+        const b = this.textureBox;
+        return {
+            lon: b.west + u * (b.east - b.west),
+            lat: b.north - v * (b.north - b.south),
+            depthKm: volumeDepthKm(this.dataset, w),
+        };
+    }
+
+    /** Longitude, latitude and depth (km down) of a world point in this volume's frame (sting labels). */
+    geoAt(point) {
+        if (this._mode === 'spherical') {
+            const u = this.slot.materialSpherical.uniforms;
+            const r = point.length();
+            const w = (u.outerRadius.value - r) / (u.outerRadius.value - u.innerRadius.value);
+            return {
+                lon: (Math.atan2(point.x, point.z) * 180) / Math.PI,
+                lat: (Math.asin(Math.max(-1, Math.min(1, point.y / r))) * 180) / Math.PI,
+                depthKm: volumeDepthKm(this.dataset, w),
+            };
+        }
+        const mesh = this.slot.meshPlanar;
+        mesh.updateWorldMatrix(true, false);
+        const local = point.clone().applyMatrix4(new THREE.Matrix4().copy(mesh.matrixWorld).invert());
+        return this.geoAtUVW(local.x + 0.5, local.y + 0.5, local.z + 0.5);
     }
 
     /** @returns {THREE.Mesh|null} The mesh drawn in the current projection, when shown */

@@ -61,12 +61,6 @@ export class NavigationHelpers {
         const APP = this.APP;
         const layer = APP.layers?.get(datasetId);
         if (layer) return this.boundsFrame(layer.getBounds()).center;
-        const ds = APP.projectManager.getDataset(datasetId);
-        if (ds?.dataSpec === DataSpec.VOLUMETRIC_3D) {
-            const slot = APP.volumeRenderer?._datasetSlots?.get?.(datasetId);
-            const m = slot?.meshPlanar || APP.volumeRenderer?.meshPlanar;
-            return m ? new THREE.Vector3().setFromMatrixPosition(m.matrixWorld) : null;
-        }
         if (APP.tsRenderer.stations[datasetId]?.mesh) {
             return APP.tsRenderer.stations[datasetId].mesh.position.clone();
         }
@@ -77,13 +71,6 @@ export class NavigationHelpers {
         const APP = this.APP;
         const layer = APP.layers?.get(datasetId);
         if (layer) return this.boundsFrame(layer.getBounds()).radius;
-        const ds = APP.projectManager.getDataset(datasetId);
-        if (ds?.dataSpec === DataSpec.VOLUMETRIC_3D) {
-            const slot = APP.volumeRenderer?._datasetSlots?.get?.(datasetId);
-            const m = slot?.meshPlanar || APP.volumeRenderer?.meshPlanar;
-            if (!m) return 0.5;
-            return Math.max(m.scale.x, m.scale.y, m.scale.z) * 0.5;
-        }
         if (APP.tsRenderer.stations[datasetId]?.mesh) {
             const m = APP.tsRenderer.stations[datasetId].mesh;
             return Math.max(m.scale.x, m.scale.y, m.scale.z) * 0.6;
@@ -154,8 +141,10 @@ export class NavigationHelpers {
             APP.layerSync.updateCoastlines();
         }, 150);
 
-        if (APP.lassoTool && APP.volumeRenderer?.meshPlanar) {
-            const ms = APP.volumeRenderer.meshPlanar.scale;
+        // The lasso takes the selected volume's new extents
+        const mesh = APP.layers?.get(APP.projectManager.activeDatasetId)?.slot?.meshPlanar;
+        if (APP.lassoTool && mesh) {
+            const ms = mesh.scale;
             APP.lassoTool.setVolumeHalfSize(new THREE.Vector3(ms.x / 2, ms.z / 2, ms.y / 2));
         }
     }

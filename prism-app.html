@@ -306,7 +306,7 @@
             "fflate": "./node_modules/fflate/esm/browser.js",
             "./src/ui/components/ControlPanel.js":        "./src/ui/components/ControlPanel.js?v=11",
             "./src/ui/components/PerformanceMonitor.js":  "./src/ui/components/PerformanceMonitor.js?v=7",
-            "./src/rendering/renderers/VolumeRenderer.js":"./src/rendering/renderers/VolumeRenderer.js?v=41",
+            "./src/rendering/renderers/VolumeRenderer.js":"./src/rendering/renderers/VolumeRenderer.js?v=42",
             "./src/ui/tools/LassoTool.js":                "./src/ui/tools/LassoTool.js?v=42",
             "./src/rendering/renderers/DEMTileRenderer.js":"./src/rendering/renderers/DEMTileRenderer.js?v=74",
             "./src/rendering/TileAtlas.js":                 "./src/rendering/TileAtlas.js?v=1",
@@ -321,7 +321,7 @@
             "./src/ui/panels/TimelinePanel.js":             "./src/ui/panels/TimelinePanel.js?v=7",
             "./src/rendering/controllers/TimelineAnimator.js":"./src/rendering/controllers/TimelineAnimator.js?v=1",
             "./src/ui/panels/OutlinerPanel.js":             "./src/ui/panels/OutlinerPanel.js?v=38",
-            "./src/rendering/renderers/TSRenderer.js":      "./src/rendering/renderers/TSRenderer.js?v=13",
+            "./src/rendering/renderers/TSRenderer.js":      "./src/rendering/renderers/TSRenderer.js?v=14",
             "./src/rendering/renderers/TrackingRenderer.js":"./src/rendering/renderers/TrackingRenderer.js?v=14",
             "./src/ui/panels/SpinoffPanel.js":              "./src/ui/panels/SpinoffPanel.js?v=24",
             "./src/ui/generators/SpinoffGenerator.js":      "./src/ui/generators/SpinoffGenerator.js?v=8",
@@ -331,15 +331,15 @@
             "./src/app/ClippingManager.js":                 "./src/app/ClippingManager.js?v=13",
             "./src/ui/components/PrismDialog.js":           "./src/ui/components/PrismDialog.js?v=4",
             "./src/ui/components/ContextMenu.js":           "./src/ui/components/ContextMenu.js?v=1",
-            "./src/app/GradientManager.js":                 "./src/app/GradientManager.js?v=10",
-            "./src/app/NavigationHelpers.js":               "./src/app/NavigationHelpers.js?v=11",
-            "./src/app/DatasetEventRouter.js":              "./src/app/DatasetEventRouter.js?v=18",
-            "./src/app/AutoLoaders.js":                     "./src/app/AutoLoaders.js?v=9",
+            "./src/app/GradientManager.js":                 "./src/app/GradientManager.js?v=11",
+            "./src/app/NavigationHelpers.js":               "./src/app/NavigationHelpers.js?v=12",
+            "./src/app/DatasetEventRouter.js":              "./src/app/DatasetEventRouter.js?v=19",
+            "./src/app/AutoLoaders.js":                     "./src/app/AutoLoaders.js?v=10",
             "./src/simulation/MantleDynamics.js":           "./src/simulation/MantleDynamics.js?v=21",
-            "./src/app/CornerLabels.js":                    "./src/app/CornerLabels.js?v=4",
+            "./src/app/CornerLabels.js":                    "./src/app/CornerLabels.js?v=5",
             "./src/app/AppInitializer.js":                  "./src/app/AppInitializer.js?v=19",
             "./src/app/LayerSync.js":                       "./src/app/LayerSync.js?v=22",
-            "./src/ui/panels/DataAnalysisPanel.js":          "./src/ui/panels/DataAnalysisPanel.js?v=19",
+            "./src/ui/panels/DataAnalysisPanel.js":          "./src/ui/panels/DataAnalysisPanel.js?v=20",
             "./src/data/loaders/TSLoader.js":               "./src/data/loaders/TSLoader.js?v=1",
             "./src/data/loaders/MEDSEALoader.js":           "./src/data/loaders/MEDSEALoader.js?v=1",
             "./src/ui/components/ControlFactory.js":         "./src/ui/components/ControlFactory.js?v=5",
@@ -366,7 +366,7 @@
             "./src/ui/providers/TrackingTooltipProvider.js": "./src/ui/providers/TrackingTooltipProvider.js?v=2",
             "./src/ui/providers/S111TooltipProvider.js":     "./src/ui/providers/S111TooltipProvider.js?v=3",
             "./src/ui/providers/SOSTooltipProvider.js":      "./src/ui/providers/SOSTooltipProvider.js?v=2",
-            "./src/ui/panels/RemoteDataPanel.js":            "./src/ui/panels/RemoteDataPanel.js?v=48",
+            "./src/ui/panels/RemoteDataPanel.js":            "./src/ui/panels/RemoteDataPanel.js?v=49",
             "./src/data/adapters/ProtocolAdapter.js":        "./src/data/adapters/ProtocolAdapter.js?v=1",
             "./src/data/adapters/ERDDAPAdapter.js":          "./src/data/adapters/ERDDAPAdapter.js?v=2",
             "./src/data/adapters/ERDDAPCanonicalInfo.js":    "./src/data/adapters/ERDDAPCanonicalInfo.js?v=2",
@@ -432,7 +432,7 @@
             "./src/layers/TrackLayer.js":                   "./src/layers/TrackLayer.js?v=1",
             "./src/layers/VectorFeaturesLayer.js":          "./src/layers/VectorFeaturesLayer.js?v=3",
             "./src/layers/FieldLayer.js":                   "./src/layers/FieldLayer.js?v=6",
-            "./src/layers/VolumeLayer.js":                  "./src/layers/VolumeLayer.js?v=3",
+            "./src/layers/VolumeLayer.js":                  "./src/layers/VolumeLayer.js?v=4",
             "./src/layers/DepthRuler.js":                   "./src/layers/DepthRuler.js?v=1",
             "./src/utils/gradientRamp.js":                  "./src/utils/gradientRamp.js?v=1",
             "./src/modules/iho/index.js":                   "./src/modules/iho/index.js?v=5",
@@ -2282,11 +2282,14 @@
                 }
             }
 
+            // The simulation runs on the bundled UU-P07 volume's textures
+            const _mantleLayer = () => volumeLayerOf(APP, projectManager.volumeDatasetId);
+
             function applyFrame(timeMa) {
                 if (!mantleSim?.active) return;
                 if (APP.currentProjection === 'spherical') {
                     // Spherical: sim runs on downsampled grid, upscale into spherical tex
-                    const sphTex = APP.volumeRenderer?.sphericalTexture;
+                    const sphTex = _mantleLayer()?.sphericalTex;
                     if (!sphTex?.image?.data || !_simDownsampled) return;
                     const D = sphTex.image.depth;
                     let frame;
@@ -2300,7 +2303,7 @@
                     sphTex.needsUpdate = true;
                 } else {
                     // Planar: sim runs directly on volumeTexture
-                    const volTex = APP.volumeRenderer?.volumeTexture;
+                    const volTex = _mantleLayer()?.planarTex;
                     if (!volTex?.image?.data) return;
                     const d = mantleSim._dims;
                     if (volTex.image.width !== d.x || volTex.image.height !== d.y || volTex.image.depth !== d.z) {
@@ -2344,7 +2347,7 @@
                 if (mantleSim?.active) return;
                 if (APP.currentProjection === 'spherical') {
                     // Downsample spherical texture to sim grid
-                    const sphTex = APP.volumeRenderer?.sphericalTexture;
+                    const sphTex = _mantleLayer()?.sphericalTex;
                     if (!sphTex?.image?.data) return;
                     const D = sphTex.image.depth;
                     _sphOrigData = new Float32Array(sphTex.image.data);
@@ -2353,7 +2356,7 @@
                     mantleSim = new MantleDynamics();
                     mantleSim.init(_simDownsampled, { x: SIM_W, y: SIM_H, z: D });
                 } else {
-                    const volTex = APP.volumeRenderer?.volumeTexture;
+                    const volTex = _mantleLayer()?.planarTex;
                     if (!volTex?.image?.data) return;
                     mantleSim = new MantleDynamics();
                     mantleSim.init(volTex.image.data, { x: volTex.image.width, y: volTex.image.height, z: volTex.image.depth });
@@ -2365,14 +2368,14 @@
                 stopAnimation();
                 if (mantleSim?.active) {
                     if (APP.currentProjection === 'spherical') {
-                        const sphTex = APP.volumeRenderer?.sphericalTexture;
+                        const sphTex = _mantleLayer()?.sphericalTex;
                         if (sphTex?.image?.data && _sphOrigData &&
                             sphTex.image.data.length === _sphOrigData.length) {
                             sphTex.image.data.set(_sphOrigData);
                             sphTex.needsUpdate = true;
                         }
                     } else {
-                        const volTex = APP.volumeRenderer?.volumeTexture;
+                        const volTex = _mantleLayer()?.planarTex;
                         const orig = mantleSim.getOriginalData();
                         if (volTex?.image?.data && orig &&
                             volTex.image.data.length === orig.length) {
@@ -2755,26 +2758,34 @@
             if (gebco) t.push(gebco);
             const vgg = APP.demRendererVGG?.planeMesh;
             if (vgg) t.push(vgg);
-            const vol = APP.volumeRenderer?.meshPlanar;
-            if (vol) t.push(vol);
+            for (const layer of volumeLayers(APP)) if (layer.slot.meshPlanar.visible) t.push(layer.slot.meshPlanar);
             if (APP._gridFloor) t.push(APP._gridFloor);
             return t;
         };
 
-        // Volume-aware pivot: march through 3D texture to find first
+        // Volume-aware pivot: march the nearest shown volume to its first
         // visible voxel (threshold-filtered iso-surface), just like
         // DataAnalysisPanel's sting ray. Falls back to mesh surface.
         const _pivotRaycaster = new THREE.Raycaster();
         const _pivotNdc = new THREE.Vector2(0, 0);
-        const _pivotInv = new THREE.Matrix4();
-        const _pivotPt = new THREE.Vector3();
-        let _lastPivotUVW = null;   // UVW of the last volume-march hit
+        let _lastPivot = null;       // {layer, uvw}: the voxel last found by a volume march
         let _dbgVoxelLocked = false; // true while left button is down
         // Tooltip avoidance — tracks the voxel's screen-projected position
         // so the tooltip smoothly dodges the highlighted voxel during rotation.
         const _voxProj = new THREE.Vector3();
         let _voxTipX = 0, _voxTipY = 0; // current lerped position
         let _voxTipQuad = 0;             // sticky quadrant (0=BR,1=BL,2=TR,3=TL)
+
+        /** The first clearly visible voxel the ray meets in the nearest shown volume, with its layer. */
+        function _pickVoxel(raycaster) {
+            let best = null;
+            for (const layer of volumeLayers(APP)) {
+                const hit = layer.voxelAt(raycaster);
+                if (hit && (!best || hit.distance < best.distance)) best = { ...hit, layer };
+            }
+            return best;
+        }
+
         APP.controls.findPivot = (camera, ndc) => {
             // Always lock hover detection during rotation — even if no
             // volume voxel is found, the debug highlight must not keep
@@ -2787,52 +2798,25 @@
                 return null;
             }
 
-            const targets = APP.controls.getRaycastTargets();
-            if (!targets || targets.length === 0) return null;
-
             _pivotRaycaster.setFromCamera(ndc || _pivotNdc, camera);
-            const hits = _pivotRaycaster.intersectObjects(targets, false);
-
-            const volMesh = APP.volumeRenderer?.meshPlanar;
-
-            // Try volume march first — works whether the ray enters
-            // from outside (2 hits) or starts inside (1 hit).
-            if (volMesh && volMesh.visible) {
-                const tex = APP.volumeRenderer?.volumeTexture;
-                if (tex?.image?.data) {
-                    const savedSide = volMesh.material.side;
-                    volMesh.material.side = THREE.DoubleSide;
-                    const allHits = _pivotRaycaster.intersectObject(volMesh, false);
-                    volMesh.material.side = savedSide;
-
-                    if (allHits.length >= 1) {
-                        const inside = allHits.length === 1;
-                        const entry = inside
-                            ? _pivotPt.copy(camera.position)
-                            : allHits[0].point;
-                        const exit = allHits[allHits.length - 1].point;
-                        const found = _marchVolumeForPivot(entry, exit, volMesh, tex);
-                        if (found) {
-                            if (_lastPivotUVW) {
-                                APP.volumeRenderer.setDebugVoxel(_lastPivotUVW);
-                            }
-                            // Start rotation-driven convergence: target
-                            // stays put now, slides toward the voxel as
-                            // the user drags (~30° for full convergence).
-                            APP.controls._convStart.copy(APP.controls.target);
-                            APP.controls._convEnd.copy(found);
-                            APP.controls._convProgress = 0;
-                            APP.controls._convCamVoxelDist = APP.camera.position.distanceTo(found);
-                            APP.controls._convActive = true;
-                            // Auto-Center XZ: lock camera + target Y for entire drag
-                            if (APP.controls.focusMode === 'auto-center-xz') {
-                                APP.controls._lockedCamY = APP.camera.position.y;
-                                APP.controls._lockedTgtY = APP.controls.target.y;
-                            }
-                            return null;
-                        }
-                    }
+            const found = _pickVoxel(_pivotRaycaster);
+            if (found) {
+                _lastPivot = { layer: found.layer, uvw: found.uvw };
+                APP.volumeRenderer?.setDebugVoxel(found.uvw, found.layer.dataset.id);
+                // Start rotation-driven convergence: target
+                // stays put now, slides toward the voxel as
+                // the user drags (~30° for full convergence).
+                APP.controls._convStart.copy(APP.controls.target);
+                APP.controls._convEnd.copy(found.point);
+                APP.controls._convProgress = 0;
+                APP.controls._convCamVoxelDist = APP.camera.position.distanceTo(found.point);
+                APP.controls._convActive = true;
+                // Auto-Center XZ: lock camera + target Y for entire drag
+                if (APP.controls.focusMode === 'auto-center-xz') {
+                    APP.controls._lockedCamY = APP.camera.position.y;
+                    APP.controls._lockedTgtY = APP.controls.target.y;
                 }
+                return null;
             }
 
             // Click landed outside volume data — keep the current orbit
@@ -2843,121 +2827,81 @@
             return null;
         };
 
-        // March through volume texture, return world-space BARYCENTER of
-        // the first clearly visible voxel (matching the shader's ISO surface).
-        // Also stores the voxel UVW in _lastPivotUVW for debug highlight.
-        function _marchVolumeForPivot(entry, exit, mesh, tex) {
-            const data = tex.image.data;
-            const W = tex.image.width, H = tex.image.height, D = tex.image.depth;
-            const inv = _pivotInv.copy(mesh.matrixWorld).invert();
-
-            // Convert to mesh-local UVW [0,1]³
-            const le = new THREE.Vector3().copy(entry).applyMatrix4(inv);
-            const lx = new THREE.Vector3().copy(exit).applyMatrix4(inv);
-            const eu = le.x + 0.5, ev = le.y + 0.5, ew = le.z + 0.5;
-            const xu = lx.x + 0.5, xv = lx.y + 0.5, xw = lx.z + 0.5;
-
-            const rMin = APP.rangeMin ?? 0.1;
-            const rMax = APP.rangeMax ?? 0.9;
-            // Significance threshold: skip faint edge noise, target clearly
-            // visible voxels (25% into the visible range).
-            const sigThreshold = rMin + (rMax - rMin) * 0.25;
-            // Match the shader's step count for equivalent resolution
-            const steps = APP.volumeRenderer?.params?.steps || 300;
-
-            for (let i = 0; i < steps; i++) {
-                const t = i / (steps - 1);
-                const u = eu + (xu - eu) * t;
-                const v = ev + (xv - ev) * t;
-                const w = ew + (xw - ew) * t;
-                if (u < 0 || u > 1 || v < 0 || v > 1 || w < 0 || w > 1) continue;
-                const ix = Math.min(Math.floor(u * W), W - 1);
-                const iy = Math.min(Math.floor(v * H), H - 1);
-                const iz = Math.min(Math.floor(w * D), D - 1);
-                const norm = data[iz * W * H + iy * W + ix];
-                if (norm >= sigThreshold && norm <= rMax) {
-                    // Voxel barycenter in UVW [0,1]³
-                    const cu = (ix + 0.5) / W;
-                    const cv = (iy + 0.5) / H;
-                    const cw = (iz + 0.5) / D;
-                    _lastPivotUVW = { x: cu, y: cv, z: cw };
-                    // Convert barycenter to local [-0.5,0.5]³ → world
-                    _pivotPt.set(cu - 0.5, cv - 0.5, cw - 0.5);
-                    _pivotPt.applyMatrix4(mesh.matrixWorld);
-                    return _pivotPt;
-                }
-            }
-            _lastPivotUVW = null;
-            return null;
-        }
-
         // =================================================================
         // Pinned voxels — click-to-select for Raw Data export
         // =================================================================
-        const _pinnedVoxels = new Map(); // key "iz_iy_ix" → {ix,iy,iz,W,H,D,u,v,w}
-        let _pinnedMesh = null;          // THREE.Points for pinned voxel markers
+        const _pinnedVoxels = new Map(); // "datasetId:iz_iy_ix" → {layer, ix,iy,iz,W,H,D,u,v,w}
+        const _pinnedMeshes = [];        // THREE.Points of pinned voxel markers, one per volume
         let _lastHoverVoxel = null;      // cached from mousemove for click handler
         let _voxClickDownX = 0, _voxClickDownY = 0;
 
         function _updatePinnedMesh() {
-            const volMesh = APP.volumeRenderer?.meshPlanar;
-            if (_pinnedMesh) {
-                _pinnedMesh.geometry.dispose();
-                _pinnedMesh.parent?.remove(_pinnedMesh);
-                _pinnedMesh = null;
+            for (const m of _pinnedMeshes) {
+                m.geometry.dispose();
+                m.material.dispose();
+                m.parent?.remove(m);
             }
-            if (!_pinnedVoxels.size || !volMesh) return;
-
-            const verts = [];
-            for (const v of _pinnedVoxels.values()) {
+            _pinnedMeshes.length = 0;
+            const byLayer = new Map();
+            for (const [key, v] of _pinnedVoxels) {
+                if (APP.layers.get(v.layer.dataset.id) !== v.layer) {
+                    _pinnedVoxels.delete(key); // its volume is gone
+                    continue;
+                }
+                if (!byLayer.has(v.layer)) byLayer.set(v.layer, []);
                 // UVW → volume local coords (-0.5 to 0.5)
-                verts.push(v.u - 0.5, v.v - 0.5, v.w - 0.5);
+                byLayer.get(v.layer).push(v.u - 0.5, v.v - 0.5, v.w - 0.5);
             }
-            const geom = new THREE.BufferGeometry();
-            geom.setAttribute('position', new THREE.Float32BufferAttribute(verts, 3));
-            const mat = new THREE.ShaderMaterial({
-                uniforms: { uTime: { value: 0 } },
-                vertexShader: `
-                    uniform float uTime;
-                    void main() {
-                        vec4 mv = modelViewMatrix * vec4(position, 1.0);
-                        float pulse = 8.0 + 4.0 * sin(uTime * 4.0);
-                        gl_PointSize = pulse;
-                        gl_Position = projectionMatrix * mv;
-                    }
-                `,
-                fragmentShader: `
-                    uniform float uTime;
-                    void main() {
-                        float r = length(gl_PointCoord - vec2(0.5));
-                        if (r > 0.5) discard;
-                        float ring = smoothstep(0.50, 0.42, r);
-                        float inner = smoothstep(0.36, 0.26, r);
-                        float pulse = 0.7 + 0.3 * sin(uTime * 4.0);
-                        vec3 col = mix(vec3(1.0), vec3(0.3, 0.9, 1.0), inner);
-                        gl_FragColor = vec4(col, ring * pulse);
-                    }
-                `,
-                transparent: true,
-                depthTest: false,
-                depthWrite: false,
-            });
-            _pinnedMesh = new THREE.Points(geom, mat);
-            _pinnedMesh.renderOrder = 9998;
-            _pinnedMesh.frustumCulled = false;
-            // Parent to volume mesh so it inherits its transform
-            volMesh.add(_pinnedMesh);
+            for (const [layer, verts] of byLayer) {
+                const geom = new THREE.BufferGeometry();
+                geom.setAttribute('position', new THREE.Float32BufferAttribute(verts, 3));
+                const mat = new THREE.ShaderMaterial({
+                    uniforms: { uTime: { value: 0 } },
+                    vertexShader: `
+                        uniform float uTime;
+                        void main() {
+                            vec4 mv = modelViewMatrix * vec4(position, 1.0);
+                            float pulse = 8.0 + 4.0 * sin(uTime * 4.0);
+                            gl_PointSize = pulse;
+                            gl_Position = projectionMatrix * mv;
+                        }
+                    `,
+                    fragmentShader: `
+                        uniform float uTime;
+                        void main() {
+                            float r = length(gl_PointCoord - vec2(0.5));
+                            if (r > 0.5) discard;
+                            float ring = smoothstep(0.50, 0.42, r);
+                            float inner = smoothstep(0.36, 0.26, r);
+                            float pulse = 0.7 + 0.3 * sin(uTime * 4.0);
+                            vec3 col = mix(vec3(1.0), vec3(0.3, 0.9, 1.0), inner);
+                            gl_FragColor = vec4(col, ring * pulse);
+                        }
+                    `,
+                    transparent: true,
+                    depthTest: false,
+                    depthWrite: false,
+                });
+                const points = new THREE.Points(geom, mat);
+                points.renderOrder = 9998;
+                points.frustumCulled = false;
+                // Parent to the volume mesh so it inherits its transform
+                layer.slot.meshPlanar.add(points);
+                _pinnedMeshes.push(points);
+            }
         }
 
         // Listen for voxel relocation from Raw Data panel edits
         eventBus.on('rawdata:voxel:moved', ({ oldId, newId, row }) => {
-            // Update pinned voxels if the moved voxel was pinned
-            const volTex = APP.volumeRenderer?.volumeTexture;
+            // Raw Data edits the selected volume; update its pins
+            const layer = volumeLayerOf(APP, projectManager.activeDatasetId);
+            const volTex = layer?.planarTex;
             if (!volTex) return;
             const W = volTex.image.width, H = volTex.image.height, D = volTex.image.depth;
 
             // Find by old index and re-key
             for (const [key, v] of _pinnedVoxels) {
+                if (v.layer !== layer) continue;
                 const flatIdx = v.iz * v.W * v.H + v.iy * v.W + v.ix;
                 if (flatIdx === oldId) {
                     _pinnedVoxels.delete(key);
@@ -2967,7 +2911,7 @@
                     const niz = Math.floor(newId / (W * H));
                     const nv = { ...v, ix: nix, iy: niy, iz: niz,
                         u: (nix + 0.5) / W, v: (niy + 0.5) / H, w: (niz + 0.5) / D };
-                    _pinnedVoxels.set(`${niz}_${niy}_${nix}`, nv);
+                    _pinnedVoxels.set(`${layer.dataset.id}:${niz}_${niy}_${nix}`, nv);
                     _updatePinnedMesh();
                     break;
                 }
@@ -2979,75 +2923,37 @@
         // =================================================================
         const _dbgRaycaster = new THREE.Raycaster();
         const _dbgNdc = new THREE.Vector2();
-        const _dbgInv = new THREE.Matrix4();
         {
             const canvas = document.getElementById('canvas-container');
             canvas.addEventListener('mousemove', (e) => {
                 // While rotating, keep the locked voxel highlighted
                 if (_dbgVoxelLocked) return;
-
-                const vr = APP.volumeRenderer;
-                const volMesh = vr?.meshPlanar;
-                if (!volMesh?.visible) { vr?.setDebugVoxel(null); return; }
-                const tex = vr.volumeTexture;
-                if (!tex?.image?.data) { vr.setDebugVoxel(null); return; }
+                if (!volumeLayers(APP).some((l) => l.slot.meshPlanar.visible)) {
+                    APP.volumeRenderer?.setDebugVoxel(null);
+                    return;
+                }
 
                 const rect = APP.renderer.domElement.getBoundingClientRect();
                 _dbgNdc.x = ((e.clientX - rect.left) / rect.width) * 2 - 1;
                 _dbgNdc.y = -((e.clientY - rect.top) / rect.height) * 2 + 1;
                 _dbgRaycaster.setFromCamera(_dbgNdc, APP.camera);
 
-                // Entry + exit via DoubleSide.
-                // 1 hit = camera inside volume (exit face only) →
-                // use camera position as entry.
-                const savedSide = volMesh.material.side;
-                volMesh.material.side = THREE.DoubleSide;
-                const hits = _dbgRaycaster.intersectObject(volMesh, false);
-                volMesh.material.side = savedSide;
-                if (hits.length < 1) { vr.setDebugVoxel(null); return; }
-
-                const inside = hits.length === 1;
-                const entry = inside ? APP.camera.position : hits[0].point;
-                const exit  = hits[hits.length - 1].point;
-                const data = tex.image.data;
-                const W = tex.image.width, H = tex.image.height, D = tex.image.depth;
-                const inv = _dbgInv.copy(volMesh.matrixWorld).invert();
-
-                const le = new THREE.Vector3().copy(entry).applyMatrix4(inv);
-                const lx = new THREE.Vector3().copy(exit).applyMatrix4(inv);
-                const eu = le.x + 0.5, ev = le.y + 0.5, ew = le.z + 0.5;
-                const xu = lx.x + 0.5, xv = lx.y + 0.5, xw = lx.z + 0.5;
-
-                const rMin = APP.rangeMin ?? 0.1;
-                const rMax = APP.rangeMax ?? 0.9;
-                const sigThreshold = rMin + (rMax - rMin) * 0.25;
-                const steps = vr.params?.steps || 300;
-
-                for (let i = 0; i < steps; i++) {
-                    const t = i / (steps - 1);
-                    const u = eu + (xu - eu) * t;
-                    const v = ev + (xv - ev) * t;
-                    const w = ew + (xw - ew) * t;
-                    if (u < 0 || u > 1 || v < 0 || v > 1 || w < 0 || w > 1) continue;
-                    const ix = Math.min(Math.floor(u * W), W - 1);
-                    const iy = Math.min(Math.floor(v * H), H - 1);
-                    const iz = Math.min(Math.floor(w * D), D - 1);
-                    const norm = data[iz * W * H + iy * W + ix];
-                    if (norm >= sigThreshold && norm <= rMax) {
-                        vr.setDebugVoxel({ x: u, y: v, z: w });
-                        // Update pivot UVW at voxel center (same as _marchVolumeForPivot)
-                        _lastPivotUVW = { x: (ix + 0.5) / W, y: (iy + 0.5) / H, z: (iz + 0.5) / D };
-                        _lastHoverVoxel = { ix, iy, iz, W, H, D, u, v, w };
-                        _updateStatusGeo(u, v, w);
-                        // Yield tooltip to dispatcher providers (earthquakes, etc.)
-                        if (!APP.tooltipDispatcher?._activeProvider) {
-                            _showVoxelTooltip(e, ix, iy, iz, W, H, D, u, v, w, norm);
-                        }
-                        APP.rawDataPanel?.highlightVoxel(ix, iy, iz, W, H);
-                        return;
+                const hit = _pickVoxel(_dbgRaycaster);
+                if (hit) {
+                    const { layer, ix, iy, iz, W, H, D, u, v, w, norm } = hit;
+                    APP.volumeRenderer.setDebugVoxel({ x: u, y: v, z: w }, layer.dataset.id);
+                    // Pivot UVW at the voxel centre (as the pivot march)
+                    _lastPivot = { layer, uvw: hit.uvw };
+                    _lastHoverVoxel = { layer, ix, iy, iz, W, H, D, u, v, w };
+                    _updateStatusGeo(layer, u, v, w);
+                    // Yield tooltip to dispatcher providers (earthquakes, etc.)
+                    if (!APP.tooltipDispatcher?._activeProvider) {
+                        _showVoxelTooltip(e, layer, ix, iy, iz, W, H, D, u, v, w, norm);
                     }
+                    APP.rawDataPanel?.highlightVoxel(ix, iy, iz, W, H);
+                    return;
                 }
-                vr.setDebugVoxel(null);
+                APP.volumeRenderer.setDebugVoxel(null);
                 _lastHoverVoxel = null;
                 _hideVoxelTooltip();
                 _clearStatusGeo();
@@ -3074,7 +2980,7 @@
                 if (!_lastHoverVoxel) return;
 
                 const v = _lastHoverVoxel;
-                const key = `${v.iz}_${v.iy}_${v.ix}`;
+                const key = `${v.layer.dataset.id}:${v.iz}_${v.iy}_${v.ix}`;
                 if (_pinnedVoxels.has(key)) {
                     _pinnedVoxels.delete(key);
                 } else {
@@ -3099,23 +3005,9 @@
         const _statusLon = document.getElementById('status-lon');
         const _statusDepth = document.getElementById('status-depth');
 
-        // Depth of the hovered voxel, from the active volume's own depth levels
-        function _hoverDepthKm(w) {
-            return volumeDepthKm(APP.projectManager?.getDataset?.(APP.volumeRenderer?._activeDatasetId), w);
-        }
-        function _updateStatusGeo(u, v, w, mouseEvent) {
-            const vm = APP.viewportManager;
-            const sr = vm?.sourceRegion;
-            let lon = 0, lat = 0;
-            if (sr && APP.xToLon) {
-                const lonMin = APP.xToLon(sr.offsetX);
-                const lonMax = APP.xToLon(sr.offsetX + sr.sizeX - 1);
-                const latMax = APP.yToLat(sr.offsetY);
-                const latMin = APP.yToLat(sr.offsetY + sr.sizeY - 1);
-                lon = lonMin + u * (lonMax - lonMin);
-                lat = latMax - v * (latMax - latMin);
-            }
-            const depthKm = _hoverDepthKm(w);
+        // Position and depth of the hovered voxel, in its volume's own frame and depth levels
+        function _updateStatusGeo(layer, u, v, w, mouseEvent) {
+            const { lon, lat, depthKm } = layer.geoAtUVW(u, v, w);
             _statusLat.textContent = lat.toFixed(2) + '\u00b0';
             _statusLon.textContent = lon.toFixed(2) + '\u00b0';
             _statusDepth.textContent = depthKm.toFixed(1) + ' km';
@@ -3281,34 +3173,20 @@
 
         // Voxel data tooltip (driven by "Show Data details" checkbox)
         const _voxTip = document.getElementById('prism-tooltip');
-        function _showVoxelTooltip(e, ix, iy, iz, W, H, D, u, v, w, norm) {
+        function _showVoxelTooltip(e, layer, ix, iy, iz, W, H, D, u, v, w, norm) {
             if (!APP.showDataDetails) { _hideVoxelTooltip(); return; }
-            // Physical value
-            const pm = APP.projectManager;
-            const dsId = pm?.volumeDatasetId;
-            const ds = dsId && pm.getDataset(dsId);
+            // Physical value, in the hovered volume's own range
+            const ds = layer.dataset;
             const meta = ds?.dataMetadata;
             const vMin = meta?.valueRange?.min ?? -400;
             const vMax = meta?.valueRange?.max ?? 400;
             const unit = meta?.unit ?? 'K';
             const phys = vMin + norm * (vMax - vMin);
-            // Geographic coordinates
-            const vm = APP.viewportManager;
-            const sr = vm?.sourceRegion;
-            let lon = 0, lat = 0;
-            if (sr && APP.xToLon) {
-                const lonMin = APP.xToLon(sr.offsetX);
-                const lonMax = APP.xToLon(sr.offsetX + sr.sizeX - 1);
-                const latMax = APP.yToLat(sr.offsetY);
-                const latMin = APP.yToLat(sr.offsetY + sr.sizeY - 1);
-                lon = lonMin + u * (lonMax - lonMin);
-                lat = latMax - v * (latMax - latMin);
-            }
-            const depthKm = _hoverDepthKm(w);
+            const { lon, lat, depthKm } = layer.geoAtUVW(u, v, w);
             const dsName = ds?.name ?? 'Volume';
-            // Sample gradient texture for header color
+            // Header color from the volume's own ramp
             let hdrColor = '#4fc3f7';
-            const gt = APP.gradientTexture;
+            const gt = layer.gradientTexture;
             if (gt?.image?.data) {
                 const gw = gt.image.width;
                 const gi = Math.max(0, Math.min(gw - 1, Math.round(norm * (gw - 1)))) * 4;
@@ -3355,11 +3233,11 @@
         // next to it — works identically for hover and rotation.
         function _tickVoxelTooltip(snap) {
             if (!_voxTip || _voxTip.style.display === 'none') return;
-            if (!_lastPivotUVW) return;
-            const mesh = APP.volumeRenderer?.meshPlanar;
-            if (!mesh) return;
+            if (!_lastPivot) return;
+            const mesh = _lastPivot.layer.slot.meshPlanar;
             // Project voxel UVW → screen
-            _voxProj.set(_lastPivotUVW.x - 0.5, _lastPivotUVW.y - 0.5, _lastPivotUVW.z - 0.5);
+            const uvw = _lastPivot.uvw;
+            _voxProj.set(uvw.x - 0.5, uvw.y - 0.5, uvw.z - 0.5);
             _voxProj.applyMatrix4(mesh.matrixWorld);
             _voxProj.project(APP.camera);
             const rect = APP.renderer.domElement.getBoundingClientRect();
@@ -3774,16 +3652,8 @@
             // No volume is loaded yet: use the theoretical VOLUME_SCALE for
             // the initial half-size — selecting a volume refreshes the
             // LassoTool with its real mesh scale (DatasetEventRouter).
-            const meshScale = APP.volumeRenderer?.meshPlanar?.scale;
             const _sub = viewportManager.getSubRectDims();
-            const halfX = meshScale ? meshScale.x / 2 : _sub.scaleX / 2;
-            const halfY = meshScale ? meshScale.z / 2 : APP.VOLUME_SCALE.y / 2;
-            const halfZ = meshScale ? meshScale.y / 2 : _sub.scaleZ / 2;
-            const volumeHalfSize = new THREE.Vector3(halfX, halfY, halfZ);
-            log.info('LassoTool volumeHalfSize from actual mesh scale:', {
-                meshScale: meshScale ? meshScale.toArray() : 'default (no slot yet)',
-                volumeHalfSize: volumeHalfSize.toArray()
-            });
+            const volumeHalfSize = new THREE.Vector3(_sub.scaleX / 2, APP.VOLUME_SCALE.y / 2, _sub.scaleZ / 2);
 
             APP.lassoTool = new LassoTool(APP.scene, APP.camera, {
                 maxVertices: 64,  // Increased for freehand mode (shader supports up to 256)
@@ -3812,11 +3682,6 @@
 
             // Set initial view - this also updates the internal raycast plane orientation
             APP.lassoTool.setCurrentView(APP.currentView);
-
-            // Set target mesh as fallback for perspective view raycasting
-            // For orthographic views (top, front, left, etc.), LassoTool uses its internal
-            // raycast plane which is properly oriented for each view
-            APP.lassoTool.setTargetMesh(APP.volumeRenderer.meshPlanar);
 
             const canvas = APP.renderer.domElement;
             canvas.addEventListener('mousedown', onMouseDown);
@@ -5072,21 +4937,23 @@
                     }
                 }
 
-                // Volume textures (planar + spherical)
-                const vr = APP.volumeRenderer;
-                if (vr) {
-                    for (const [id, tex] of [['vol-planar', vr.volumeTexture], ['vol-spherical', vr.sphericalTexture]]) {
-                        if (tex?.image) {
-                            const img = tex.image;
-                            const bpp = tex.type === THREE.FloatType ? 4 :
-                                        tex.type === THREE.HalfFloatType ? 2 : 1;
-                            const channels = tex.format === THREE.RGBAFormat ? 4 :
-                                             tex.format === THREE.RedFormat ? 1 : 4;
-                            pm.reportVRAM(id, img.width * img.height * (img.depth || 1) * bpp * channels);
-                        } else {
-                            pm.reportVRAM(id, 0);
-                        }
+                // Volume textures (planar + spherical), every volume
+                {
+                    const bytes = (tex) => {
+                        const img = tex?.image;
+                        if (!img) return 0;
+                        const bpp = tex.type === THREE.FloatType ? 4 : tex.type === THREE.HalfFloatType ? 2 : 1;
+                        const channels = tex.format === THREE.RGBAFormat ? 4 : tex.format === THREE.RedFormat ? 1 : 4;
+                        return img.width * img.height * (img.depth || 1) * bpp * channels;
+                    };
+                    let planar = 0;
+                    let spherical = 0;
+                    for (const layer of volumeLayers(APP)) {
+                        planar += bytes(layer.planarTex);
+                        spherical += bytes(layer.sphericalTex);
                     }
+                    pm.reportVRAM('vol-planar', planar);
+                    pm.reportVRAM('vol-spherical', spherical);
                 }
 
                 // 2-D field value textures
@@ -6237,7 +6104,7 @@
                 // Volume debug voxel, pinned voxels and voxel tooltip
                 if (APP.volumeRenderer) {
                     APP.volumeRenderer.tickDebugVoxelTime(now * 0.001);
-                    if (_pinnedMesh) _pinnedMesh.material.uniforms.uTime.value = now * 0.001;
+                    for (const m of _pinnedMeshes) m.material.uniforms.uTime.value = now * 0.001;
                     _tickVoxelTooltip();
                 }
 

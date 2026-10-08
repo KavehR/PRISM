@@ -93,7 +93,7 @@ export class CornerLabels {
         const APP = this.APP;
         if (APP.cornerLabels.length === 0) return;
 
-        const isSpherical = APP.volumeRenderer && APP.volumeRenderer.projection === 'spherical';
+        const isSpherical = APP.currentProjection === 'spherical';
 
         // Hide corners + their leaders in spherical mode or when toggled off
         const showCorners = !isSpherical && this.cornersVisible;
@@ -126,11 +126,12 @@ export class CornerLabels {
         // Mesh scaling — sub-rect (aspect-preserved fit in grid)
         const { scaleX, scaleZ } = this.vm.getSubRectDims();
 
-        // Follow the active mesh's top Y (world-space).
-        const mesh = APP.volumeRenderer?.meshPlanar;
-        const meshZ = mesh?.scale?.z;
-        const meshPosY = mesh?.position?.y ?? 0;
-        const topY = (typeof meshZ === 'number' ? meshZ : APP.VOLUME_SCALE.y) / 2 + meshPosY;
+        // Above sea level and above the top of every shown volume
+        let topY = 0;
+        for (const layer of APP.layers?.values() || []) {
+            const mesh = layer.slot?.meshPlanar;
+            if (mesh?.visible) topY = Math.max(topY, mesh.position.y + mesh.scale.z / 2);
+        }
 
         // Leader tip: small offset above topY so labels float clear
         const labelY = topY + Math.max(0.02, topY * 0.15);

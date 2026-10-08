@@ -1,9 +1,8 @@
 /**
  * The shared volume engine (VolumeRenderer slots): each slot draws in its
- * own projection while its eye is on — on the globe too, whichever volume
- * is active — takes its camera uniforms from the camera that draws it, and
- * frees its GPU objects when removed (the shared geometries with the last
- * slot).
+ * own projection while its eye is on — on the globe too, every visible one —
+ * takes its camera uniforms from the camera that draws it, and frees its GPU
+ * objects when removed (the shared geometries with the last slot).
  */
 import { test, expect } from '@playwright/test';
 import { APP_BASE } from '../helpers/app-base.mjs';
@@ -73,7 +72,7 @@ async function setup(page) {
     });
 }
 
-test('every visible slot draws on the globe, whichever is active', async ({ page }) => {
+test('every visible slot draws on the globe', async ({ page }) => {
     await setup(page);
     const out = await page.evaluate(() => {
         const { engine, slot } = window.T;
@@ -84,20 +83,20 @@ test('every visible slot draws on the globe, whichever is active', async ({ page
             b: [b.meshPlanar.visible, b.meshSpherical.visible],
         });
         const planar = shown();
-        engine.setActiveDataset('a');
         engine.setProjection('spherical');
         const globe = shown();
-        engine.setActiveDataset('b');
-        const globeOtherActive = shown();
+        engine.setSlotProjection('b', 'planar');
+        const bPlanar = shown();
+        engine.setSlotProjection('b', 'spherical');
         engine.setDatasetVisible('b', false);
         const bHidden = shown();
         engine.setProjection('planar');
         const back = shown();
-        return { planar, globe, globeOtherActive, bHidden, back };
+        return { planar, globe, bPlanar, bHidden, back };
     });
     expect(out.planar).toEqual({ a: [true, false], b: [true, false] });
     expect(out.globe).toEqual({ a: [false, true], b: [false, true] });
-    expect(out.globeOtherActive).toEqual({ a: [false, true], b: [false, true] });
+    expect(out.bPlanar).toEqual({ a: [false, true], b: [true, false] });
     expect(out.bHidden).toEqual({ a: [false, true], b: [false, false] });
     expect(out.back).toEqual({ a: [true, false], b: [false, false] });
 });
@@ -139,7 +138,7 @@ test('removing the slots frees their GPU objects', async ({ page }) => {
         const base = memory();
         slot('a');
         slot('b');
-        engine.setQuakeRipples(new Float32Array([0.5, 0.5, 0.5, 1]), 1);
+        for (const id of ['a', 'b']) engine.setSlotQuakeRipples(id, new Float32Array([0.5, 0.5, 0.5, 1]), 1);
         render(top);
         const drawn = memory();
         engine.unregisterDataset('a');

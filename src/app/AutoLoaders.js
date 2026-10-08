@@ -330,7 +330,7 @@ export class AutoLoaders {
                 },
                 visualization: {
                     visible: true,
-                    projection: APP.volumeRenderer?.projection || 'planar',
+                    projection: APP.currentProjection || 'planar',
                     renderMode: 'mip',
                     thresholdMin: 0.01,
                     thresholdMax: 1.0,

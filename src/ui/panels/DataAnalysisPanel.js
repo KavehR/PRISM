@@ -26,8 +26,6 @@ import { trackRenderers } from '../../layers/TrackLayer.js';
 import { fieldLayers } from '../../layers/FieldLayer.js';
 import { vectorFieldGrids } from '../../layers/VectorFieldLayer.js';
 import { ControlFactory } from '../components/ControlFactory.js';
-import { INNER_RADIUS } from '../../utils/CoordinateTransforms.js';
-import { volumeDepthKm } from '../../utils/depthMapping.js';
 
 // R4: types that support the Sting Ray-Probe declare `probe` in their registration.
 // DEM is deferred per Boss — probe fallback code retained but UI hidden.
@@ -1165,46 +1163,12 @@ export class DataAnalysisPanel {
         const pos = worldPos || this._gizmoGroup?.position || this._selectedSting?.entry;
         if (!pos) return { lon: 0, lat: 0, depthKm: 0 };
 
-        // S8.2: resolve the selected sting's own dataset/slot so the label
-        // reflects that dataset's mesh scale and depth levels. Falls back to
-        // the active slot when no sting is selected (e.g. hover-mode readouts).
-        const selectedId = this._selectedSting?.volumeDatasetId;
-        const ds = APP.projectManager?.getDataset?.(selectedId || APP.volumeRenderer?._activeDatasetId);
-
-        if (APP.currentProjection === 'spherical') {
-            const r = pos.length();
-            return {
-                lon: (Math.atan2(pos.x, pos.z) * 180) / Math.PI,
-                lat: (Math.asin(Math.max(-1, Math.min(1, pos.y / r))) * 180) / Math.PI,
-                // Shell fraction (outer r = 1 holds the shallowest level, as
-                // in sampleShell) to the depth of that layer.
-                depthKm: volumeDepthKm(ds, (1.0 - r) / (1.0 - INNER_RADIUS)),
-            };
-        }
-        // Planar: world → local → texture UV → geographic
-        const slot = selectedId ? APP.volumeRenderer?._datasetSlots?.get?.(selectedId) : null;
-        const mesh = slot?.meshPlanar || APP.volumeRenderer?.meshPlanar;
-        if (!mesh) return { lon: 0, lat: 0, depthKm: 0 };
-        mesh.updateWorldMatrix(true, false); // ensure matrix is current during drag
-        const inv = this._invMatrix.copy(mesh.matrixWorld).invert();
-        const local = pos.clone().applyMatrix4(inv);
-        // Box local coords: [-0.5, 0.5]³ → UV [0, 1]
-        const u = local.x + 0.5,
-            v = local.y + 0.5,
-            w = local.z + 0.5;
-        const sr = APP.viewportManager?.sourceRegion;
-        if (!sr || !APP.xToLon) return { lon: 0, lat: 0, depthKm: 0 };
-        const lonMin = APP.xToLon(sr.offsetX);
-        const lonMax = APP.xToLon(sr.offsetX + sr.sizeX - 1);
-        const latMax = APP.yToLat(sr.offsetY);
-        const latMin = APP.yToLat(sr.offsetY + sr.sizeY - 1);
-        // Depth of the layer at w (texture Z is in level space, like the
-        // ruler); negative = above the volume's surface level.
-        return {
-            lon: lonMin + u * (lonMax - lonMin),
-            lat: latMax - v * (latMax - latMin),
-            depthKm: volumeDepthKm(ds, w),
-        };
+        // The selected sting's own volume (else the selected volume) gives the
+        // frame and depth levels of the label
+        const layer =
+            APP.layers?.get(this._selectedSting?.volumeDatasetId) ||
+            APP.layers?.get(APP.projectManager?.activeDatasetId);
+        return layer?.geoAt ? layer.geoAt(pos) : { lon: 0, lat: 0, depthKm: 0 };
     }
 
     /** Show/update a floating geo-coordinate label near the gizmo */

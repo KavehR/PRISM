@@ -74,24 +74,17 @@ export class DatasetEventRouter {
     // ================================================================
 
     /**
-     * Point the volume engine's active-slot aliases at this volume (read by
-     * the pivot, voxel hover, Go-to and lasso extents). Each volume's layer
-     * owns its slot, settings, textures and timeline.
+     * A volume was selected: the lasso takes its extents. (Each volume's
+     * layer owns its slot, settings, textures and timeline.)
      */
     _activateVolume(dataset) {
         const APP = this.APP;
-        const vr = APP.volumeRenderer;
-        if (dataset?.dataSpec !== DataSpec.VOLUMETRIC_3D || !vr?._datasetSlots.has(dataset.id)) return;
-        if (vr._activeDatasetId === dataset.id) return;
-        vr.setActiveDataset(dataset.id);
-
-        // Refresh LassoTool extents
-        if (APP.lassoTool && vr.meshPlanar) {
-            const meshScale = vr.meshPlanar.scale;
-            const volumeHalfSize = new THREE.Vector3(meshScale.x / 2, meshScale.z / 2, meshScale.y / 2);
-            APP.lassoTool.setVolumeHalfSize(volumeHalfSize);
+        const mesh = dataset?.dataSpec === DataSpec.VOLUMETRIC_3D && APP.layers?.get(dataset.id)?.slot?.meshPlanar;
+        if (!mesh) return;
+        if (APP.lassoTool) {
+            const s = mesh.scale;
+            APP.lassoTool.setVolumeHalfSize(new THREE.Vector3(s.x / 2, s.z / 2, s.y / 2));
         }
-
         this._updateCornerLabels();
     }
 

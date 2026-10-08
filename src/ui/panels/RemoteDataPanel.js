@@ -4460,9 +4460,6 @@ export class RemoteDataPanel {
                     if (keep.length > 1) md.timeRange = { min: keep[0].timeMs, max: keep[keep.length - 1].timeMs };
                     else delete md.timeRange;
                     eventBus.emit(RemoteDataEvents.DATASET_IMPORTED, { dataset, schema: null });
-                    // The selected volume stays the engine's active one
-                    if (APP?.projectManager?.activeDatasetId === dataset.id)
-                        APP.volumeRenderer?.setActiveDataset(dataset.id);
                 }
             }
         }

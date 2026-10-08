@@ -111,7 +111,7 @@ test.describe('Data Analysis Context Awareness (R4)', () => {
         expect(state.inControlPanelRegistry).toEqual([true, true, true]);
     });
 
-    test('R5: Threshold widget drives volumeRenderer + emits VALUE_CHANGE (probe clamping)', async ({
+    test('R5: Threshold widget drives the volume layer + emits VALUE_CHANGE (probe clamping)', async ({
         prismPage: page,
     }) => {
         await page.evaluate(() => projectManager.setActiveDataset(projectManager.volumeDatasetId));
@@ -125,10 +125,8 @@ test.describe('Data Analysis Context Awareness (R4)', () => {
             slider.dispatchEvent(new Event('change', { bubbles: true }));
             // Defer one tick so any synchronous handlers settle.
             await new Promise((r) => setTimeout(r, 30));
-            const renderer = APP.volumeRenderer;
-            const rendererMin =
-                renderer?.materialPlanar?.uniforms?.rangeMin?.value ??
-                renderer?.materialSpherical?.uniforms?.rangeMin?.value;
+            const slot = APP.layers.get(projectManager.volumeDatasetId)?.slot;
+            const rendererMin = slot?.materialPlanar.uniforms.rangeMin.value;
             return {
                 sliderValue: parseFloat(slider.value),
                 panelValue: APP.controlPanel.values['Threshold Min'],

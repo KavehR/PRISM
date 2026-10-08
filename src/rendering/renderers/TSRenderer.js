@@ -205,9 +205,8 @@ export class TSRenderer {
             latRange = latMax - latMin;
         if (lonRange <= 0 || latRange <= 0) return;
 
-        // Use actual mesh scale (geo-aspect-corrected), not constant VOLUME_SCALE
-        const msX = app.volumeRenderer?.meshPlanar?.scale?.x || app.VOLUME_SCALE?.x || 1;
-        const msZ = app.volumeRenderer?.meshPlanar?.scale?.y || app.VOLUME_SCALE?.z || 0.5;
+        // The view's planar size (geo-aspect-corrected)
+        const { scaleX: msX, scaleZ: msZ } = app.viewportManager.getSubRectDims();
 
         const normX = (st.meta.station.lon - lonMin) / lonRange;
         const normY = (latMax - st.meta.station.lat) / latRange;

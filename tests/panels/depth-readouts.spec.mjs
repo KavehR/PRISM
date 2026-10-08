@@ -12,24 +12,26 @@ test.describe.configure({ timeout: 180000 });
 
 async function activateUUP07(page) {
     await page.evaluate(() => projectManager.setActiveDataset(projectManager.volumeDatasetId));
-    await page.waitForFunction(() => APP.volumeRenderer?._activeDatasetId === projectManager.volumeDatasetId);
+    await page.waitForFunction(() => APP.layers.get(projectManager.volumeDatasetId)?.planarTex);
 }
 
 test('Sting label depth follows the volume levels (planar and spherical)', async ({ prismPage: page }) => {
     await activateUUP07(page);
     const r = await page.evaluate(async () => {
         const THREE = await import('three');
-        const { INNER_RADIUS } = await import('./src/utils/CoordinateTransforms.js');
         const panel = APP.dataAnalysisPanel;
-        const mesh = APP.volumeRenderer.meshPlanar;
+        const layer = APP.layers.get(projectManager.volumeDatasetId);
+        const mesh = layer.slot.meshPlanar;
         mesh.updateWorldMatrix(true, false);
         const planar = (w) => panel._posToGeo(new THREE.Vector3(0, 0, w - 0.5).applyMatrix4(mesh.matrixWorld)).depthKm;
-        const sphere = (w) => panel._posToGeo(new THREE.Vector3(0, 0, 1 - w * (1 - INNER_RADIUS))).depthKm;
+        // The shell: outer radius holds the shallowest level (true Earth proportions)
+        const u = layer.slot.materialSpherical.uniforms;
+        const r = (w) => u.outerRadius.value - w * (u.outerRadius.value - u.innerRadius.value);
+        const sphere = (w) => panel._posToGeo(new THREE.Vector3(0, 0, r(w))).depthKm;
         const out = { planar: [planar(0), planar(0.5), planar(1)] };
-        const prev = APP.currentProjection;
-        APP.currentProjection = 'spherical';
+        layer.setProjection('spherical');
         out.spherical = [sphere(0), sphere(0.5), sphere(1)];
-        APP.currentProjection = prev;
+        layer.setProjection(APP.currentProjection);
         return out;
     });
     for (const depths of [r.planar, r.spherical]) {
@@ -47,10 +49,10 @@ test('hover status bar and voxel tooltip show the hovered layer depth', async ({
     const pt = await page.evaluate(async () => {
         const THREE = await import('three');
         APP.showDataDetails = true;
-        APP.rangeMin = 0;
-        APP.rangeMax = 1;
+        const layer = APP.layers.get(projectManager.volumeDatasetId);
+        layer.setThreshold({ min: 0, max: 1 });
         document.activeElement?.blur();
-        const mesh = APP.volumeRenderer.meshPlanar;
+        const mesh = layer.slot.meshPlanar;
         mesh.updateWorldMatrix(true, false);
         const face = new THREE.Vector3(0.5, 0, 0).applyMatrix4(mesh.matrixWorld);
         APP.controls.target.copy(face);
@@ -71,7 +73,7 @@ test('hover status bar and voxel tooltip show the hovered layer depth', async ({
         const { volumeDepthKm } = await import('./src/utils/depthMapping.js');
         const tip = document.getElementById('prism-tooltip').innerText;
         const w = parseFloat(tip.match(/UVW\s+[\d.-]+,\s*[\d.-]+,\s*([\d.-]+)/)[1]);
-        const ds = projectManager.getDataset(APP.volumeRenderer._activeDatasetId);
+        const ds = projectManager.getDataset(projectManager.volumeDatasetId);
         return {
             w,
             status: parseFloat(document.getElementById('status-depth').textContent),

@@ -3,8 +3,9 @@
  * the view (at most the resolution controls' sizes), frames follow the
  * timeline by time, clipping is set in the texture's own frame within the
  * view, the globe keeps true Earth proportions, the probe samples the
- * volume along a ray, the ramp comes from the dataset's stops, and each
- * volume has its own depth ruler and earthquake ripples.
+ * volume along a ray, the ramp comes from the dataset's stops, each volume
+ * has its own depth ruler and earthquake ripples, and picks and readouts
+ * (pivot, voxel hover, sting labels) are in the volume's own frame.
  */
 import { test, expect } from '@playwright/test';
 import { APP_BASE } from '../helpers/app-base.mjs';
@@ -306,4 +307,49 @@ test('earthquake ripples belong to each volume, in its own frame', async ({ page
     expect(out.frame).toEqual({ lonMin: 10, lonMax: 20, latMin: 40, latMax: 50, levelsKm: [0, 100] });
     expect(out.a).toEqual([1, 1]);
     expect(out.b).toEqual([0, 0]);
+});
+
+test('the pick finds the first visible voxel; readouts are in the volume frame', async ({ page }) => {
+    await setup(page);
+    const out = await page.evaluate(async () => {
+        const { THREE, volume, view } = window.T;
+        // 4 × 4 × 4 over lon 0..40, lat 0..40, 0..400 km; only cell x=1, y=2, z=1 is drawn
+        const data = new Float32Array(64);
+        data[(1 * 4 + 2) * 4 + 1] = 0.8;
+        const { layer } = await volume({
+            dataMetadata: {
+                dimensions: { x: 4, y: 4, z: 4 },
+                bounds: { lon: [0, 40], lat: [0, 40], depth: [0, -400000] },
+            },
+            visualization: { thresholdMin: 0.5, thresholdMax: 1 },
+            localData: { frames: [{ data }] },
+        });
+        layer.setViewport(view(-20, 60, -20, 60));
+        const mesh = layer.slot.meshPlanar;
+        mesh.updateMatrixWorld(true);
+        const ray = new THREE.Raycaster();
+        // Straight down through lon 15, lat 15 (cell x=1, y=2 from the north)
+        ray.set(
+            new THREE.Vector3(((15 + 20) / 80 - 0.5) * 2, 10, ((60 - 15) / 80 - 0.5) * 1),
+            new THREE.Vector3(0, -1, 0)
+        );
+        const hit = layer.voxelAt(ray);
+        const geo = layer.geoAtUVW(hit.uvw.x, hit.uvw.y, 0);
+        const back = layer.geoAt(hit.point);
+        ray.set(new THREE.Vector3(((35 + 20) / 80 - 0.5) * 2, 10, 0), new THREE.Vector3(0, -1, 0));
+        return {
+            cell: [hit.ix, hit.iy, hit.iz],
+            norm: +hit.norm.toFixed(3),
+            geo: [geo.lon, geo.lat, +geo.depthKm.toFixed(3)],
+            back: [+back.lon.toFixed(3), +back.lat.toFixed(3), +back.depthKm.toFixed(3)],
+            miss: layer.voxelAt(ray),
+        };
+    });
+    expect(out.cell).toEqual([1, 2, 1]);
+    expect(out.norm).toBe(0.8);
+    // Cell centre lon 15, lat 15; depth at w = 0 is the top
+    expect(out.geo).toEqual([15, 15, 0]);
+    // The voxel centre: lon 15, lat 15, 150 km (depth level 1.5 of 0..400 km in 4 levels)
+    expect(out.back).toEqual([15, 15, 150]);
+    expect(out.miss).toBe(null);
 });
