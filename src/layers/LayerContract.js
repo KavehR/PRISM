@@ -25,6 +25,13 @@ export const LAYER_METHODS = Object.freeze([
  * its field: a value, or a function of the dataset) and the layer implements
  * its methods; never one without the other. Method names firm up with each
  * capability's first reader.
+ *
+ * hover: registration `hover: {priority}` (lower is asked first; layers of
+ * one priority answer together, the nearest wins). hoverTargets(raycaster,
+ * camDist) → objects to raycast; hoverInfo(hit, event) → tooltip HTML or
+ * null. A layer may add hoverPick(event, camera, rect) → {html, distance}
+ * (screen-space picking, asked first), hoverRefresh() → HTML (live values)
+ * and hoverEnd() (the pointer left it).
  */
 export const LAYER_CAPABILITIES = Object.freeze({
     timeline: { declaredBy: 'supportsTimeline', methods: ['setProgress'] },
@@ -43,8 +50,18 @@ export const LAYER_CAPABILITIES = Object.freeze({
  * @returns {boolean} Whether the type declares the capability for this dataset
  */
 export function declares(type, capability, dataset) {
+    return !!declaration(type, capability, dataset);
+}
+
+/**
+ * @param {Object} type - Registration
+ * @param {string} capability - Key of LAYER_CAPABILITIES
+ * @param {Object} dataset
+ * @returns {*} The registration's declaration for this dataset (the field, or its function's result)
+ */
+export function declaration(type, capability, dataset) {
     const value = type?.[LAYER_CAPABILITIES[capability].declaredBy];
-    return typeof value === 'function' ? !!value(dataset) : !!value;
+    return typeof value === 'function' ? value(dataset) : value;
 }
 
 /**

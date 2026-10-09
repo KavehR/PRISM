@@ -11,6 +11,8 @@ typeRegistry.register({
     renderModes: [{ value: 'points', label: 'Station Points' }],
     projections: PLANAR_SPHERICAL,
     supportsTimeline: true,
+    // Stations are asked before vector features (16)
+    hover: { priority: 15 },
     controls: (ds) => [
         ...elevationEntries(),
         placementControl(stationsPlacement(ds)),

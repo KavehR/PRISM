@@ -11,6 +11,7 @@
  */
 import * as THREE from 'three';
 import { S111Renderer } from '../rendering/renderers/S111Renderer.js';
+import { createS111TooltipProvider } from '../ui/providers/S111TooltipProvider.js';
 import { GLOBE_R, GLOBE_Y_PER_METER, metersToWorldY } from '../utils/CoordinateTransforms.js';
 import { MEMORY_CAPS } from '../utils/EngineConfig.js';
 import { dataUrl } from '../utils/appUrls.js';
@@ -142,6 +143,7 @@ class VectorFieldLayer {
             if (what === 'holder') this.renderer.updatePositions();
         });
         this.gradient = this._speedRamp();
+        this._hover = createS111TooltipProvider(host.app ?? null, () => this.renderer.layers);
         /** Resolves true once the grids are drawn, false when they could not load. */
         this.ready = this._load().catch((err) => {
             if (!this._disposed) log.warn(`Grids of ${dataset.name} did not load: ${err?.message || err}`);
@@ -403,6 +405,23 @@ class VectorFieldLayer {
             south: Math.min(...boxes.map((b) => b.south)),
             north: Math.max(...boxes.map((b) => b.north)),
         };
+    }
+
+    // Hover (K09): the arrow under the pointer, with its live values
+    hoverTargets(raycaster, camDist) {
+        return this._hover.isActive() ? this._hover.getTargets(raycaster, camDist) : [];
+    }
+
+    hoverInfo(hit, event) {
+        return this._hover.onHit(hit, event);
+    }
+
+    hoverRefresh() {
+        return this._hover.onRefresh();
+    }
+
+    hoverEnd() {
+        this._hover.onMiss();
     }
 
     /**

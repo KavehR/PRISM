@@ -16,6 +16,7 @@ typeRegistry.register({
     renderModes: [{ value: 'arrows', label: 'Vector Arrows' }],
     projections: PLANAR_SPHERICAL,
     supportsTimeline: true,
+    hover: { priority: 10 },
     tick: true, // screen-space arrows, particle and smoke flow
     // The ramp's stops travel with the dataset's source (s111Metadata).
     controls: () => [...elevationEntries(), colorRampControl(null), opacityControl(1.0)],

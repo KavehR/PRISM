@@ -5,7 +5,8 @@
  * Click: pins the tooltip open so text is selectable and links clickable.
  *        Close button or click another dot to replace. Click empty to dismiss.
  *
- * Provider contract:
+ * Sources: the layers whose type declares hover (app.layers, LayerContract)
+ * and providers registered here (spin-off pages). Provider contract:
  *   {
  *     id:            string,
  *     priority:      number,         // lower = tested first
@@ -13,8 +14,11 @@
  *     getTargets:    (raycaster, camDist) => Object3D[],
  *     onHit:         (hit, event) => string | null,
  *     onMiss:        () => void,
+ *     onScreenPick?: (event, camera, rect) => string | {html, distance} | null,
  *     onRefresh?:    () => string | null
  *   }
+ * Sources of one priority answer together: the nearest screen pick, else
+ * the nearest raycast hit among all their targets.
  *
  * @license MIT
  */
@@ -32,6 +36,7 @@ export class TooltipDispatcher {
         this._raycaster = new THREE.Raycaster();
         this._mouse = new THREE.Vector2();
         this._providers = [];
+        this._layerSources = new WeakMap(); // hover layer → its source
         this._activeProvider = null;
 
         // Pinned state — single pinned tooltip
@@ -260,26 +265,67 @@ export class TooltipDispatcher {
         this._raycaster.setFromCamera(this._mouse, this._app.camera);
         const camDist = this._app.camera.position.length();
 
-        for (const provider of this._providers) {
-            if (!provider.isActive()) continue;
-            let html = null;
-
-            if (provider.onScreenPick) {
-                html = provider.onScreenPick(e, this._app.camera, rect);
-            }
-
-            if (!html) {
-                const targets = provider.getTargets(this._raycaster, camDist);
-                if (targets.length > 0) {
-                    const intersects = this._raycaster.intersectObjects(targets, false);
-                    if (intersects.length > 0) {
-                        html = provider.onHit(intersects[0], e);
-                    }
-                }
-            }
-
-            if (html) return { provider, html };
+        for (const group of this._sourceGroups()) {
+            const found = this._pickInGroup(group, e, rect, camDist);
+            if (found) return found;
         }
         return { provider: null, html: null };
+    }
+
+    /** Registered providers and hover layers, grouped by priority, lowest first. */
+    _sourceGroups() {
+        const groups = new Map();
+        const add = (source) => {
+            if (!groups.has(source.priority)) groups.set(source.priority, []);
+            groups.get(source.priority).push(source);
+        };
+        for (const provider of this._providers) add(provider);
+        for (const [datasetId, layer, hover] of this._app.layers?.declaring?.('hover') ?? []) {
+            add(this._layerSource(datasetId, layer, hover?.priority ?? 50));
+        }
+        return [...groups.keys()].sort((a, b) => a - b).map((p) => groups.get(p));
+    }
+
+    /** A hover layer as a source (one per layer, so the active one keeps its identity). */
+    _layerSource(datasetId, layer, priority) {
+        let source = this._layerSources.get(layer);
+        if (!source) {
+            source = {
+                id: `layer:${datasetId}`,
+                priority,
+                isActive: () => true,
+                getTargets: (raycaster, camDist) => layer.hoverTargets(raycaster, camDist),
+                onHit: (hit, event) => layer.hoverInfo(hit, event),
+                onMiss: () => layer.hoverEnd?.(),
+                onScreenPick: layer.hoverPick ? (event, camera, rect) => layer.hoverPick(event, camera, rect) : null,
+                onRefresh: layer.hoverRefresh ? () => layer.hoverRefresh() : null,
+            };
+            this._layerSources.set(layer, source);
+        }
+        return source;
+    }
+
+    /** The nearest screen pick of a group, else its nearest raycast hit with an answer. */
+    _pickInGroup(group, e, rect, camDist) {
+        const sources = group.filter((s) => s.isActive());
+        let best = null;
+        for (const source of sources) {
+            const pick = source.onScreenPick?.(e, this._app.camera, rect);
+            if (!pick) continue;
+            const { html, distance = 0 } = typeof pick === 'string' ? { html: pick } : pick;
+            if (html && (!best || distance < best.distance)) best = { provider: source, html, distance };
+        }
+        if (best) return { provider: best.provider, html: best.html };
+
+        const owner = new Map();
+        for (const source of sources) {
+            for (const target of source.getTargets(this._raycaster, camDist)) owner.set(target, source);
+        }
+        if (owner.size === 0) return null;
+        const hit = this._raycaster.intersectObjects([...owner.keys()], false)[0];
+        if (!hit) return null;
+        const provider = owner.get(hit.object);
+        const html = provider.onHit(hit, e);
+        return html ? { provider, html } : null;
     }
 }

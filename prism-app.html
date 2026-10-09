@@ -350,7 +350,7 @@
             "./src/data/loaders/ShapefileLoader.js":          "./src/data/loaders/ShapefileLoader.js?v=1",
             "./src/rendering/renderers/GeoTectonicRenderer.js":"./src/rendering/renderers/GeoTectonicRenderer.js?v=29",
             "./src/data/loaders/GeoPackageLoader.js":        "./src/data/loaders/GeoPackageLoader.js?v=2",
-            "./src/ui/providers/GeoTectonicTooltipProvider.js":"./src/ui/providers/GeoTectonicTooltipProvider.js?v=7",
+            "./src/ui/providers/GeoTectonicTooltipProvider.js":"./src/ui/providers/GeoTectonicTooltipProvider.js?v=8",
             "./src/ui/panels/LegendPanel.js":                "./src/ui/panels/LegendPanel.js?v=2",
             "./src/ui/panels/RawDataPanel.js":               "./src/ui/panels/RawDataPanel.js?v=5",
             "./src/utils/PrismStorage.js":                  "./src/utils/PrismStorage.js?v=1",
@@ -363,10 +363,10 @@
             "./src/utils/appUrls.js":                       "./src/utils/appUrls.js?v=1",
             "./src/utils/EventBus.js":                      "./src/utils/EventBus.js?v=1",
             "./src/ui/TooltipManager.js":                    "./src/ui/TooltipManager.js?v=1",
-            "./src/ui/TooltipDispatcher.js":                 "./src/ui/TooltipDispatcher.js?v=7",
-            "./src/ui/providers/TrackingTooltipProvider.js": "./src/ui/providers/TrackingTooltipProvider.js?v=2",
+            "./src/ui/TooltipDispatcher.js":                 "./src/ui/TooltipDispatcher.js?v=8",
+            "./src/ui/providers/TrackingTooltipProvider.js": "./src/ui/providers/TrackingTooltipProvider.js?v=3",
             "./src/ui/providers/S111TooltipProvider.js":     "./src/ui/providers/S111TooltipProvider.js?v=3",
-            "./src/ui/providers/SOSTooltipProvider.js":      "./src/ui/providers/SOSTooltipProvider.js?v=2",
+            "./src/ui/providers/SOSTooltipProvider.js":      "./src/ui/providers/SOSTooltipProvider.js?v=3",
             "./src/ui/panels/RemoteDataPanel.js":            "./src/ui/panels/RemoteDataPanel.js?v=52",
             "./src/data/adapters/ProtocolAdapter.js":        "./src/data/adapters/ProtocolAdapter.js?v=1",
             "./src/data/adapters/ERDDAPAdapter.js":          "./src/data/adapters/ERDDAPAdapter.js?v=2",
@@ -415,26 +415,26 @@
             "./src/types/common.js":                        "./src/types/common.js?v=6",
             "./src/types/volume.js":                        "./src/types/volume.js?v=8",
             "./src/types/dem.js":                           "./src/types/dem.js?v=6",
-            "./src/types/tracks.js":                        "./src/types/tracks.js?v=8",
+            "./src/types/tracks.js":                        "./src/types/tracks.js?v=9",
             "./src/types/coastlines.js":                    "./src/types/coastlines.js?v=6",
-            "./src/types/vector-field.js":                  "./src/types/vector-field.js?v=8",
-            "./src/types/vector-features.js":               "./src/types/vector-features.js?v=10",
+            "./src/types/vector-field.js":                  "./src/types/vector-field.js?v=9",
+            "./src/types/vector-features.js":               "./src/types/vector-features.js?v=11",
             "./src/types/2d-field.js":                      "./src/types/2d-field.js?v=7",
             "./src/types/wms.js":                           "./src/types/wms.js?v=7",
-            "./src/types/sos.js":                           "./src/types/sos.js?v=7",
-            "./src/layers/LayerList.js":                    "./src/layers/LayerList.js?v=8",
+            "./src/types/sos.js":                           "./src/types/sos.js?v=8",
+            "./src/layers/LayerList.js":                    "./src/layers/LayerList.js?v=9",
             "./src/layers/Terrain.js":                      "./src/layers/Terrain.js?v=1",
             "./src/layers/DemLayer.js":                     "./src/layers/DemLayer.js?v=3",
-            "./src/layers/LayerContract.js":                "./src/layers/LayerContract.js?v=1",
-            "./src/layers/VectorFieldLayer.js":             "./src/layers/VectorFieldLayer.js?v=4",
+            "./src/layers/LayerContract.js":                "./src/layers/LayerContract.js?v=2",
+            "./src/layers/VectorFieldLayer.js":             "./src/layers/VectorFieldLayer.js?v=5",
             "./src/data/loaders/RemoteCurrentsLoader.js":   "./src/data/loaders/RemoteCurrentsLoader.js?v=1",
             "./src/data/loaders/RemoteVolumeLoader.js":     "./src/data/loaders/RemoteVolumeLoader.js?v=1",
             "./src/layers/CoastlineLayer.js":               "./src/layers/CoastlineLayer.js?v=1",
             "./src/layers/common.js":                       "./src/layers/common.js?v=4",
             "./src/layers/WmsLayer.js":                     "./src/layers/WmsLayer.js?v=2",
-            "./src/layers/SosLayer.js":                     "./src/layers/SosLayer.js?v=3",
-            "./src/layers/TrackLayer.js":                   "./src/layers/TrackLayer.js?v=2",
-            "./src/layers/VectorFeaturesLayer.js":          "./src/layers/VectorFeaturesLayer.js?v=6",
+            "./src/layers/SosLayer.js":                     "./src/layers/SosLayer.js?v=4",
+            "./src/layers/TrackLayer.js":                   "./src/layers/TrackLayer.js?v=3",
+            "./src/layers/VectorFeaturesLayer.js":          "./src/layers/VectorFeaturesLayer.js?v=7",
             "./src/layers/FieldLayer.js":                   "./src/layers/FieldLayer.js?v=7",
             "./src/layers/VolumeLayer.js":                  "./src/layers/VolumeLayer.js?v=6",
             "./src/layers/DepthRuler.js":                   "./src/layers/DepthRuler.js?v=1",
@@ -532,7 +532,7 @@
         import { DEMTileRenderer } from './src/rendering/renderers/DEMTileRenderer.js';
         import { DEMEngine } from './src/rendering/renderers/DEMEngine.js';
         import {
-            vectorFieldGrids, vectorFieldLayerOf, DEFAULT_DISPLAY as DEFAULT_VECTOR_DISPLAY,
+            vectorFieldLayerOf, DEFAULT_DISPLAY as DEFAULT_VECTOR_DISPLAY,
         } from './src/layers/VectorFieldLayer.js';
         import { coastlineLayers } from './src/layers/CoastlineLayer.js';
         import { demLayerOf, demLayers, firstDemLayer } from './src/layers/DemLayer.js';
@@ -542,10 +542,6 @@
         import { fieldLayers } from './src/layers/FieldLayer.js';
         import { normalisedValues, volumeLayerOf, volumeLayers } from './src/layers/VolumeLayer.js';
         import { TooltipDispatcher } from './src/ui/TooltipDispatcher.js';
-        import { createTrackingTooltipProvider } from './src/ui/providers/TrackingTooltipProvider.js';
-        import { createS111TooltipProvider } from './src/ui/providers/S111TooltipProvider.js';
-        import { createSOSTooltipProvider } from './src/ui/providers/SOSTooltipProvider.js';
-        import { createGeoTectonicTooltipProvider } from './src/ui/providers/GeoTectonicTooltipProvider.js';
         import { LegendPanel } from './src/ui/panels/LegendPanel.js';
         import { RawDataPanel } from './src/ui/panels/RawDataPanel.js';
         import { loadGpkgLayer } from './src/data/loaders/GeoPackageLoader.js';
@@ -1005,14 +1001,9 @@
                 // The bundled DEMs now; their tiles once autoload has settled
                 _addBundledDems({ gebco: true, vgg: AUTOLOAD_MODE === 'full', show: false });
 
-                // M9: Unified tooltip dispatcher — single mousemove, single raycaster
-                // Register regardless of AUTOLOAD_MODE so the dispatcher is
-                // wired for any datasets loaded on-demand later.
+                // M9: Unified tooltip dispatcher — single mousemove, single raycaster;
+                // it asks the layers that hover (K09)
                 APP.tooltipDispatcher = new TooltipDispatcher(APP, 'prism-tooltip');
-                APP.tooltipDispatcher.register(createS111TooltipProvider(APP, () => vectorFieldGrids(APP)));
-                APP.tooltipDispatcher.register(createSOSTooltipProvider(APP));
-                APP.tooltipDispatcher.register(createTrackingTooltipProvider(APP));
-                APP.tooltipDispatcher.register(createGeoTectonicTooltipProvider(APP));
 
                 splash.setProgress(98, 'Setting up timeline...');
                 initTimelineComponents();

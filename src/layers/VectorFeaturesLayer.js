@@ -13,6 +13,7 @@
  * points with the timeline.
  */
 import { loadWfsFeatures } from '../data/loaders/WFSFeatureLoader.js';
+import { createGeoTectonicTooltipProvider } from '../ui/providers/GeoTectonicTooltipProvider.js';
 import { GLOBE_R } from '../utils/CoordinateTransforms.js';
 import { dataUrl } from '../utils/appUrls.js';
 import { createLogger } from '../utils/Logger.js';
@@ -64,6 +65,7 @@ class VectorFeaturesLayer {
         this._opacity = null;
         this._exag = null;
         this._placement = featuresPlacement(dataset);
+        this._hover = createGeoTectonicTooltipProvider(host.app ?? null, () => (this.renderer ? [this.renderer] : []));
         this._follow = followTerrain(
             host.terrain,
             () => this.renderer?.place(),
@@ -198,6 +200,23 @@ class VectorFeaturesLayer {
         this._visible = !!visible;
         this.renderer?.setVisible(this._visible);
         if (this._visible) this._follow.show();
+    }
+
+    // Hover (K09): the point nearest the pointer on screen, else the line under it
+    hoverPick(event, camera, rect) {
+        return this._hover.isActive() ? this._hover.onScreenPick(event, camera, rect) : null;
+    }
+
+    hoverTargets(raycaster, camDist) {
+        return this._hover.isActive() ? this._hover.getTargets(raycaster, camDist) : [];
+    }
+
+    hoverInfo(hit, event) {
+        return this._hover.onHit(hit, event);
+    }
+
+    hoverEnd() {
+        this._hover.onMiss();
     }
 
     /** Where the features stand (Placement control): 'sea-level' | 'surface' | 'seabed' | 'data'. */

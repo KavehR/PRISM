@@ -1,15 +1,13 @@
 /**
  * SOSTooltipProvider.js — Tooltip provider for SOS station points.
  *
- * Raycasts the visible station mesh across every registered SOS dataset
- * and formats `{stationName, observedProperty, value@currentTime, unit,
+ * Raycasts the visible station meshes it is given (an SOS layer's own) and
+ * formats `{stationName, observedProperty, value@currentTime, unit,
  * timestamp}` per hit. Supports 200ms live-refresh so the tooltip follows
  * the timeline scrub.
  *
  * @license MIT
  */
-
-const SOS = 'sos'; // type id
 
 function _formatTime(ms) {
     if (!Number.isFinite(ms)) return '—';
@@ -32,31 +30,30 @@ function _formatValue(v, uom) {
 }
 
 /**
- * Build a tooltip provider for all registered SOS datasets.
+ * Build a tooltip provider for SOS stations.
  * @param {Object} app - APP global object
+ * @param {() => {dataset: Object, renderer: Object}[]} stations - The SOS datasets to hover, with their renderers
  * @returns {Object} Provider conforming to TooltipDispatcher contract
  */
-export function createSOSTooltipProvider(app) {
+export function createSOSTooltipProvider(app, stations) {
     let lastDatasetId = null;
     let lastVertex = -1;
 
-    /** datasetId → SOSStationRenderer of every SOS layer. */
+    /** datasetId → SOSStationRenderer of the stations given. */
     function _getRenderers() {
-        const map = new Map();
-        for (const [id, layer] of app.layers ?? []) {
-            if (app.projectManager?.getDataset?.(id)?.dataSpec === SOS) map.set(id, layer.renderer);
-        }
-        return map;
+        return new Map(stations().map(({ dataset, renderer }) => [dataset.id, renderer]));
+    }
+
+    function _dataset(datasetId) {
+        return stations().find(({ dataset }) => dataset.id === datasetId)?.dataset;
     }
 
     function _getLabel(datasetId) {
-        const ds = app.projectManager?.getDataset?.(datasetId);
-        return ds?.name || 'SOS Station';
+        return _dataset(datasetId)?.name || 'SOS Station';
     }
 
     function _getPropertyLabel(datasetId) {
-        const ds = app.projectManager?.getDataset?.(datasetId);
-        const prop = ds?.sosMetadata?.observedProperty || '';
+        const prop = _dataset(datasetId)?.sosMetadata?.observedProperty || '';
         if (!prop) return '';
         const m = prop.match(/\/([^/]+)\/?$/);
         return m ? decodeURIComponent(m[1]) : prop;

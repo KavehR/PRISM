@@ -14,6 +14,7 @@ typeRegistry.register({
     projections: PLANAR_SPHERICAL,
     // Colour-quantified layers (seismicity) reveal over time.
     supportsTimeline: (ds) => !!ds.dataMetadata?.colorQuantified,
+    hover: { priority: 16 },
     controls: vectorFeaturesControls,
     bridge: createGeoTectonicBridge,
     createLayer: createVectorFeaturesLayer,

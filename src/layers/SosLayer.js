@@ -7,6 +7,7 @@
  * reference terrain (host.terrain).
  */
 import { SOSStationRenderer } from '../rendering/renderers/SOSStationRenderer.js';
+import { createSOSTooltipProvider } from '../ui/providers/SOSTooltipProvider.js';
 import { parseObservations } from '../data/parsers/sos/OmObservationParser.js';
 import { createLogger } from '../utils/Logger.js';
 import { placementMetres } from '../utils/placement.js';
@@ -58,6 +59,7 @@ class SosLayer {
             opacity: datasetOpacity(dataset, 0.92),
             projection: host.projection(),
         });
+        this._hover = createSOSTooltipProvider(host.app ?? null, () => [{ dataset, renderer: this.renderer }]);
         this._follow = followTerrain(
             host.terrain,
             () => this._place(),
@@ -168,6 +170,23 @@ class SosLayer {
         this._visible = !!visible;
         this.renderer.setVisible(visible);
         if (this._visible) this._follow.show();
+    }
+
+    // Hover (K09): the station under the pointer, with its value at the shown date
+    hoverTargets(raycaster, camDist) {
+        return this._hover.isActive() ? this._hover.getTargets(raycaster, camDist) : [];
+    }
+
+    hoverInfo(hit, event) {
+        return this._hover.onHit(hit, event);
+    }
+
+    hoverRefresh() {
+        return this._hover.onRefresh();
+    }
+
+    hoverEnd() {
+        this._hover.onMiss();
     }
 
     /** Stations at their placement over the reference terrain's ground. */

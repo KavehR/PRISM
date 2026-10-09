@@ -6,6 +6,7 @@
  * individuals, time range and bounds back to the dataset and joins the
  * timeline, which reveals each track up to the scrubbed time.
  */
+import { createTrackingTooltipProvider } from '../ui/providers/TrackingTooltipProvider.js';
 import { STACK_OFFSET_M, metersToWorldY } from '../utils/CoordinateTransforms.js';
 import { dataUrl } from '../utils/appUrls.js';
 import { createLogger } from '../utils/Logger.js';
@@ -55,6 +56,7 @@ class TrackLayer {
         this._view = null;
         this._opacity = null; // materials take the layer's opacity once made
         this._order = null;
+        this._hover = createTrackingTooltipProvider(host.app ?? null, () => (this.renderer ? [this.renderer] : []));
         /** Resolves true once the tracks are drawn, false when they could not load. */
         this.ready = this._load().catch((err) => {
             if (!this._disposed) log.warn(`Tracks of ${dataset.name} did not load: ${err?.message || err}`);
@@ -137,6 +139,19 @@ class TrackLayer {
     setVisible(visible) {
         this._visible = !!visible;
         if (this.renderer) this.renderer.root.visible = this._visible;
+    }
+
+    // Hover (K09): the position or arrow under the pointer
+    hoverTargets(raycaster, camDist) {
+        return this._hover.isActive() ? this._hover.getTargets(raycaster, camDist) : [];
+    }
+
+    hoverInfo(hit, event) {
+        return this._hover.onHit(hit, event);
+    }
+
+    hoverEnd() {
+        this._hover.onMiss();
     }
 
     setProjection(mode) {

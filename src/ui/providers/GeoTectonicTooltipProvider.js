@@ -6,33 +6,29 @@
  * to screen pixels and finds the nearest to the cursor). Falls back to
  * standard Three.js raycasting for line/polygon features.
  *
- * Registers with TooltipDispatcher at priority 15 (between S-111=10 and Tracking=20).
+ * Hovers the GeoTectonicRenderers it is given (a vector-features layer's own).
  * Emits `geotectonic:hover` / `geotectonic:hover:clear` via EventBus for Legend panel sync.
  */
 
 import { eventBus } from '../../utils/EventBus.js';
-import { vectorFeatureLayers } from '../../layers/VectorFeaturesLayer.js';
 import * as THREE from 'three';
 
 const SKIP_FIELDS = new Set(['Id', 'FID_1', 'Rowid_', 'Rowid_1', 'Rowid_12', 'Shape_Leng', 'SHAPE_len', 'Shape_Leng']);
 const _v3 = new THREE.Vector3();
 
 /**
- * The GeoTectonicRenderers of the vector-features layers shown now.
- * @returns {Object[]}
- */
-function shownRenderers(app) {
-    return vectorFeatureLayers(app)
-        .map((l) => l.renderer)
-        .filter((r) => r?.layers.size > 0 && (r._projection === 'planar' ? r.groupPlanar : r.groupSpherical).visible);
-}
-
-/**
- * Create a geo-tectonic tooltip provider over every vector-features layer.
- * @param {Object} app - APP global
+ * Create a geo-tectonic tooltip provider.
+ * @param {Object} app - APP global (camera, renderer)
+ * @param {() => Object[]} renderers - The GeoTectonicRenderers to hover
  * @returns {Object} Provider conforming to TooltipDispatcher contract
  */
-export function createGeoTectonicTooltipProvider(app) {
+export function createGeoTectonicTooltipProvider(app, renderers) {
+    /** The renderers given that draw something now. */
+    const shownRenderers = () =>
+        renderers().filter(
+            (r) => r?.layers.size > 0 && (r._projection === 'planar' ? r.groupPlanar : r.groupSpherical).visible
+        );
+
     let lastHit = null;
     const PICK_PAD = 3; // extra CSS pixels around the rendered dot
     const PICK_MIN = 6; // minimum pick radius in CSS pixels
@@ -44,7 +40,7 @@ export function createGeoTectonicTooltipProvider(app) {
         priority: 16, // after SOS (15), so station hits win
 
         isActive() {
-            return shownRenderers(app).length > 0;
+            return shownRenderers().length > 0;
         },
 
         /**
@@ -68,7 +64,7 @@ export function createGeoTectonicTooltipProvider(app) {
             camera.updateMatrixWorld();
 
             // Every shown layer's points
-            const shown = shownRenderers(app).flatMap((renderer) =>
+            const shown = shownRenderers().flatMap((renderer) =>
                 [...renderer.layers.values()].map((layer) => ({ renderer, layer }))
             );
             for (const { renderer, layer } of shown) {
@@ -123,19 +119,19 @@ export function createGeoTectonicTooltipProvider(app) {
                 layerLabel: bestLayer.style.label || bestLayer.name,
                 layerName: bestLayer.name,
             });
-            return _buildTooltipHTML(bestLayer, bestFeature, bestLayer.style);
+            return { html: _buildTooltipHTML(bestLayer, bestFeature, bestLayer.style), distance: bestDist };
         },
 
         getTargets(raycaster, camDist) {
             owner.clear();
-            const renderers = shownRenderers(app);
-            if (renderers.length === 0) return [];
+            const shown = shownRenderers();
+            if (shown.length === 0) return [];
             // Every layer shares the view, so one group scale sets the threshold.
-            const s = renderers[0].groupPlanar.scale;
+            const s = shown[0].groupPlanar.scale;
             const avgSc = Math.max(1e-6, (s.x + s.z) / 2);
             raycaster.params.Line.threshold = (0.008 * camDist) / avgSc;
             const targets = [];
-            for (const renderer of renderers) {
+            for (const renderer of shown) {
                 for (const { mesh } of renderer.getRaycastTargets()) {
                     owner.set(mesh, renderer);
                     targets.push(mesh);

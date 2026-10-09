@@ -36,6 +36,7 @@ typeRegistry.register({
     renderModes: RENDER_MODES,
     projections: PLANAR_SPHERICAL,
     supportsTimeline: true,
+    hover: { priority: 20 },
     tick: true, // screen-space arrows follow the camera
     controls: tracksControls,
     bridge: createTrackingBridge,

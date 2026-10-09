@@ -9,7 +9,7 @@
  * `host.terrain`.
  */
 import { typeRegistry } from '../types/TypeRegistry.js';
-import { declares } from './LayerContract.js';
+import { declaration, declares } from './LayerContract.js';
 import { Terrain } from './Terrain.js';
 
 export class LayerList {
@@ -65,14 +65,15 @@ export class LayerList {
     }
 
     /**
-     * [datasetId, layer] of the layers whose type declares `capability` for
-     * their dataset (LayerContract).
+     * [datasetId, layer, declaration] of the layers whose type declares
+     * `capability` for their dataset (LayerContract), with the declaration's value.
      * @param {string} capability - Key of LAYER_CAPABILITIES
      */
     *declaring(capability) {
         for (const [id, layer] of this._layers) {
             const dataset = this._datasets.get(id);
-            if (declares(typeRegistry.get(dataset.dataSpec), capability, dataset)) yield [id, layer];
+            const type = typeRegistry.get(dataset.dataSpec);
+            if (declares(type, capability, dataset)) yield [id, layer, declaration(type, capability, dataset)];
         }
     }
 
