@@ -6,9 +6,11 @@
 import fs from 'node:fs';
 import { test, expect } from '@playwright/test';
 import { APP_BASE } from '../helpers/app-base.mjs';
+import { installBundledIds } from '../helpers/bundled.mjs';
 
 test('DEM opacity survives save and reopen', async ({ page }) => {
     test.setTimeout(120000);
+    await installBundledIds(page);
     await page.goto(`${APP_BASE}/prism-app.html?autoload=minimal`, { waitUntil: 'domcontentloaded' });
     await page.waitForFunction(
         () => typeof APP !== 'undefined' && APP.controlPanel != null && !!APP.terrainDem?.(),
@@ -19,7 +21,7 @@ test('DEM opacity survives save and reopen', async ({ page }) => {
     // Save with opacity 0.4 (anchor-download path, no native picker).
     const downloaded = page.waitForEvent('download');
     await page.evaluate(() => {
-        projectManager.getDataset(projectManager.gebcoDatasetId).updateVisualization({ opacity: 0.4 });
+        projectManager.getDataset(bundledId('gebco')).updateVisualization({ opacity: 0.4 });
         APP.terrainDem().setOpacity(0.4);
         window.showSaveFilePicker = undefined;
         return projectManager.saveProject('f05-dem-opacity');
@@ -28,7 +30,7 @@ test('DEM opacity survives save and reopen', async ({ page }) => {
 
     // Back to the default so only the reopen can bring 0.4 back.
     await page.evaluate(() => {
-        projectManager.getDataset(projectManager.gebcoDatasetId).visualization.opacity = 1;
+        projectManager.getDataset(bundledId('gebco')).visualization.opacity = 1;
         APP.terrainDem().setOpacity(1);
         projectManager.isDirty = false;
     });

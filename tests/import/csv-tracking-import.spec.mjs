@@ -73,7 +73,7 @@ test.describe('Smart Importer V1 — CSV tracking binding', () => {
     });
 
     test('end-to-end import: registers tracking dataset in projectManager + Outliner', async ({ prismPage: page }) => {
-        const before = await page.evaluate(() => projectManager.trackingDatasetId);
+        const before = await page.evaluate(() => bundledId('yelkouan'));
         expect(before).not.toBeNull(); // Yelkouan auto-load
 
         await page.evaluate(IMPORTED);
@@ -94,7 +94,7 @@ test.describe('Smart Importer V1 — CSV tracking binding', () => {
                 inOutliner,
                 rendererLoaded: !!tracks?.dataLoaded,
                 recordCount: tracks?.dataLoader?.allData?.length || 0,
-                yelkouan: projectManager.getDataset(projectManager.trackingDatasetId)?.name || null,
+                yelkouan: projectManager.getDataset(bundledId('yelkouan'))?.name || null,
             };
         }, SYNTHETIC_CSV);
 

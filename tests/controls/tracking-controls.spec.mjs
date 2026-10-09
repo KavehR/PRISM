@@ -6,7 +6,7 @@ import { activateDataset, getVisibleFolders, getControlLabelsInFolder } from '..
 
 test.describe('Tracking Controls', () => {
     test.beforeEach(async ({ prismPage: page }) => {
-        await activateDataset(page, 'trackingDatasetId');
+        await activateDataset(page, 'yelkouan');
         await page.waitForTimeout(800);
     });
 

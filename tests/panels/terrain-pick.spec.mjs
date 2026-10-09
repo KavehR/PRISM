@@ -7,6 +7,7 @@ import fs from 'node:fs';
 import { unzipSync } from 'fflate';
 import { test, expect } from '@playwright/test';
 import { APP_BASE } from '../helpers/app-base.mjs';
+import { installBundledIds } from '../helpers/bundled.mjs';
 import { DEM_DATASETS, routeDems } from '../helpers/dem-fixtures.mjs';
 
 test.setTimeout(180000);
@@ -34,6 +35,7 @@ const terrainRow = (rows) => rows.find((r) => /reference terrain/i.test(r.label)
 
 test('the Outliner picks the reference terrain; a project file keeps it', async ({ page }) => {
     await routeDems(page);
+    await installBundledIds(page);
     await page.goto(`${APP_BASE}/prism-app.html?autoload=minimal`, { waitUntil: 'domcontentloaded' });
     await page.waitForFunction(() => typeof APP !== 'undefined' && !!APP.bundleLoaders && !!APP.terrainDem?.(), null, {
         timeout: 60000,
@@ -44,7 +46,7 @@ test('the Outliner picks the reference terrain; a project file keeps it', async 
         const high = new Dataset(structuredClone(options));
         APP.layers.create(high);
         projectManager.addDataset(high);
-        return { gebco: projectManager.gebcoDatasetId, vgg: projectManager.vggDatasetId, high: high.id };
+        return { gebco: bundledId('gebco'), vgg: bundledId('vgg'), high: high.id };
     }, DEM_DATASETS.dem.a);
     const read = (id) => page.evaluate((id) => APP.layers.get(id)?.isElevation ?? null, id);
     await expect.poll(() => read(ids.high), POLL).toBe(true);

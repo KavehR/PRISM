@@ -8,7 +8,7 @@ import { test, expect } from '../fixtures/prism-app.fixture.mjs';
 test('depth ranges use one formatter with the right unit', async ({ prismPage: page }) => {
     const r = await page.evaluate(async () => {
         const { formatDepthRange } = await import('./src/utils/altitude.js');
-        const volId = projectManager.volumeDatasetId;
+        const volId = bundledId('uup07');
         projectManager.setActiveDataset(volId);
         await new Promise((res) => setTimeout(res, 300));
         return {

@@ -1,0 +1,49 @@
+/**
+ * @module BundledData
+ * @description The data shipped with PRISM, known by its source. Bundle
+ * loaders, recipe steps and tools find these datasets by where they are
+ * read from: the app keeps no ids for them. Plain data, shared with the
+ * tests.
+ */
+
+/** A frozen pattern: `{ [section]: { [field]: value } }`. */
+const by = (section, field, value) => Object.freeze({ [section]: Object.freeze({ [field]: value }) });
+
+/** Each bundled dataset → the dataset fields that identify it. */
+export const BUNDLED = Object.freeze({
+    uup07: by('dataSource', 'path', 'data/sat_world.bin'),
+    gebco: by('dataSource', 'metadataPath', 'data/GEBCO_2024_metadata.json'),
+    vgg: by('dataSource', 'metadataPath', 'data/vgg_smooth_Oct16_metadata.json'),
+    yelkouan: by('dataSource', 'path', 'data/all-datasets-yelkouans_latest.csv'),
+    coastlines: by('dataSource', 'path', 'data/coastlines.json'),
+    coastlinesHD: by('dataSource', 'path', 'data/CoastlinesHD/tiles'),
+    medsea: by('dataSource', 'path', 'data/MEDSEA/converted'),
+    medseaDaily: by('dataSource', 'path', 'data/MEDSEA/converted_daily'),
+    medseaDailySalinity: by('dataSource', 'path', 'data/MEDSEA/converted_daily_sal'),
+    blueMarble: by('wmsMetadata', 'layerName', 'BlueMarble_ShadedRelief_Bathymetry'),
+});
+
+/** Whether every value of `pattern` sits at the same place in `obj`. */
+function fits(obj, pattern) {
+    return Object.entries(pattern).every(([k, v]) => (v && typeof v === 'object' ? fits(obj?.[k], v) : obj?.[k] === v));
+}
+
+/**
+ * @param {Object} dataset
+ * @param {string} key - A BUNDLED key
+ * @returns {boolean} Whether the dataset is read from that bundled source
+ */
+export function isBundled(dataset, key) {
+    const pattern = BUNDLED[key];
+    if (!pattern) throw new Error(`No bundled data "${key}"`);
+    return !!dataset && fits(dataset, pattern);
+}
+
+/**
+ * @param {Object} projectManager
+ * @param {string} key - A BUNDLED key
+ * @returns {Object|null} The project's dataset read from that bundled source
+ */
+export function bundledDataset(projectManager, key) {
+    return projectManager.getAllDatasets().find((d) => isBundled(d, key)) ?? null;
+}

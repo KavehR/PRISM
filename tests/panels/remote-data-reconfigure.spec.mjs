@@ -128,7 +128,7 @@ test.describe('Remote Data Stream — double-click re-access + Apply', () => {
         const result = await page.evaluate(async (orig) => {
             // 1) Stamp a remoteQuery onto an existing dataset so it
             //    looks "remote-origin" to OutlinerPanel.
-            const ds = projectManager.getDataset(projectManager.volumeDatasetId);
+            const ds = projectManager.getDataset(bundledId('uup07'));
             if (!ds) return { error: 'no volume dataset' };
             const prior = ds.dataMetadata.remoteQuery;
             ds.dataMetadata.remoteQuery = orig;
@@ -157,7 +157,7 @@ test.describe('Remote Data Stream — double-click re-access + Apply', () => {
         const result = await page.evaluate(() => {
             // UU-P07 has no remoteQuery → handler must return undefined
             // and NOT emit remote:reconfigure.
-            const ds = projectManager.getDataset(projectManager.volumeDatasetId);
+            const ds = projectManager.getDataset(bundledId('uup07'));
             if (!ds) return { error: 'no volume dataset' };
             // Guarantee clean slate
             const prior = ds.dataMetadata.remoteQuery;

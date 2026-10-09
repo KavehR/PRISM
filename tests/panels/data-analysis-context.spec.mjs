@@ -39,7 +39,7 @@ test.describe('Data Analysis Context Awareness (R4)', () => {
     });
 
     test('Volume dataset → probe ON, MHW OFF, no placeholder', async ({ prismPage: page }) => {
-        await page.evaluate(() => projectManager.setActiveDataset(projectManager.volumeDatasetId));
+        await page.evaluate(() => projectManager.setActiveDataset(bundledId('uup07')));
         const v = await readSectionVisibility(page);
         expect(v.probe).toBe(true);
         expect(v.mhw).toBe(false);
@@ -47,7 +47,7 @@ test.describe('Data Analysis Context Awareness (R4)', () => {
     });
 
     test('DEM dataset → probe OFF (deferred), MHW OFF, placeholder shown', async ({ prismPage: page }) => {
-        await page.evaluate(() => projectManager.setActiveDataset(projectManager.gebcoDatasetId));
+        await page.evaluate(() => projectManager.setActiveDataset(bundledId('gebco')));
         const v = await readSectionVisibility(page);
         expect(v.probe).toBe(false);
         expect(v.mhw).toBe(false);
@@ -55,7 +55,7 @@ test.describe('Data Analysis Context Awareness (R4)', () => {
     });
 
     test('Tracking dataset → both OFF, placeholder shown', async ({ prismPage: page }) => {
-        await page.evaluate(() => projectManager.setActiveDataset(projectManager.trackingDatasetId));
+        await page.evaluate(() => projectManager.setActiveDataset(bundledId('yelkouan')));
         const v = await readSectionVisibility(page);
         expect(v.probe).toBe(false);
         expect(v.mhw).toBe(false);
@@ -85,7 +85,7 @@ test.describe('Data Analysis Context Awareness (R4)', () => {
     });
 
     test('R5: Volume → Threshold subfolder hosts the three threshold widgets', async ({ prismPage: page }) => {
-        await page.evaluate(() => projectManager.setActiveDataset(projectManager.volumeDatasetId));
+        await page.evaluate(() => projectManager.setActiveDataset(bundledId('uup07')));
         // Threshold rebuild is queueMicrotask'd — give it a tick to settle.
         await page.waitForTimeout(50);
         const state = await page.evaluate(() => {
@@ -113,7 +113,7 @@ test.describe('Data Analysis Context Awareness (R4)', () => {
     test('R5: Threshold widget drives the volume layer + emits VALUE_CHANGE (probe clamping)', async ({
         prismPage: page,
     }) => {
-        await page.evaluate(() => projectManager.setActiveDataset(projectManager.volumeDatasetId));
+        await page.evaluate(() => projectManager.setActiveDataset(bundledId('uup07')));
         await page.waitForTimeout(50);
         const result = await page.evaluate(async () => {
             // Drive the slider via DOM input event, just like a real user drag.
@@ -124,7 +124,7 @@ test.describe('Data Analysis Context Awareness (R4)', () => {
             slider.dispatchEvent(new Event('change', { bubbles: true }));
             // Defer one tick so any synchronous handlers settle.
             await new Promise((r) => setTimeout(r, 30));
-            const slot = APP.layers.get(projectManager.volumeDatasetId)?.slot;
+            const slot = APP.layers.get(bundledId('uup07'))?.slot;
             const rendererMin = slot?.materialPlanar.uniforms.rangeMin.value;
             return {
                 sliderValue: parseFloat(slider.value),
@@ -139,9 +139,9 @@ test.describe('Data Analysis Context Awareness (R4)', () => {
     });
 
     test('R5: switching to Tracking removes Threshold subfolder', async ({ prismPage: page }) => {
-        await page.evaluate(() => projectManager.setActiveDataset(projectManager.volumeDatasetId));
+        await page.evaluate(() => projectManager.setActiveDataset(bundledId('uup07')));
         await page.waitForTimeout(50);
-        await page.evaluate(() => projectManager.setActiveDataset(projectManager.trackingDatasetId));
+        await page.evaluate(() => projectManager.setActiveDataset(bundledId('yelkouan')));
         await page.waitForTimeout(50);
         const state = await page.evaluate(() => {
             const p = APP.dataAnalysisPanel;
@@ -158,13 +158,13 @@ test.describe('Data Analysis Context Awareness (R4)', () => {
 
     test('switching from Volume → Tracking deactivates probe if active', async ({ prismPage: page }) => {
         const result = await page.evaluate(() => {
-            projectManager.setActiveDataset(projectManager.volumeDatasetId);
+            projectManager.setActiveDataset(bundledId('uup07'));
             // Force-activate the probe (without simulating button click)
             const p = APP.dataAnalysisPanel;
             if (!p._active) p._toggleProbe();
             const wasActive = p._active;
             // Switch to a non-probe dataset
-            projectManager.setActiveDataset(projectManager.trackingDatasetId);
+            projectManager.setActiveDataset(bundledId('yelkouan'));
             return { wasActive, isActive: p._active };
         });
         expect(result.wasActive).toBe(true);

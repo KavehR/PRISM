@@ -25,7 +25,7 @@ test('spin-off panel builds, syncs and generates a page', async ({ prismPage: pa
             const i = kids.indexOf(name);
             return [kids[i - 1], kids[i + 1]];
         };
-        const badges = { volume: badge(projectManager.volumeDatasetId), dem: badge(projectManager.gebcoDatasetId) };
+        const badges = { volume: badge(bundledId('uup07')), dem: badge(bundledId('gebco')) };
         panel.hide();
         return {
             globalKeys: [...panel._globalControls.keys()].filter((k) => !k.includes('_clip_')),
@@ -79,17 +79,17 @@ test('spin-off paths come from the install location (H01)', async ({ prismPage: 
 });
 
 test('rows the spin-off page leaves out say "not exported yet" (K08)', async ({ prismPage: page }) => {
-    await page.waitForFunction(() => !!projectManager.vggDatasetId, null, { timeout: 60000 });
+    await page.waitForFunction(() => !!bundledId('vgg'), null, { timeout: 60000 });
     const marks = await page.evaluate(async () => {
         const panel = APP.spinoffPanel;
         panel.show();
         await new Promise((res) => requestAnimationFrame(() => requestAnimationFrame(res)));
         const marked = (id) => panel._exportMarks.get(id)?.style.display !== 'none';
         const out = {
-            gebco: marked(projectManager.gebcoDatasetId),
-            vgga: marked(projectManager.vggDatasetId),
-            volume: marked(projectManager.volumeDatasetId),
-            text: panel._exportMarks.get(projectManager.vggDatasetId)?.textContent,
+            gebco: marked(bundledId('gebco')),
+            vgga: marked(bundledId('vgg')),
+            volume: marked(bundledId('uup07')),
+            text: panel._exportMarks.get(bundledId('vgg'))?.textContent,
         };
         // Left out of the page, a dataset needs no mark
         const row = [...document.querySelectorAll('.spinoff-dataset-row')].find((r) =>
@@ -98,7 +98,7 @@ test('rows the spin-off page leaves out say "not exported yet" (K08)', async ({ 
         const checkbox = row.querySelector('.spinoff-checkbox');
         checkbox.checked = false;
         checkbox.dispatchEvent(new Event('change'));
-        out.vggaUnchecked = marked(projectManager.vggDatasetId);
+        out.vggaUnchecked = marked(bundledId('vgg'));
         panel.hide();
         return out;
     });

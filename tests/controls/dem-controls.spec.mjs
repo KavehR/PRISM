@@ -6,7 +6,7 @@ import { activateDataset, getVisibleFolders, getControlLabelsInFolder } from '..
 
 test.describe('DEM Controls', () => {
     test('GEBCO shows Rendering, Elevation, Appearance', async ({ prismPage: page }) => {
-        await activateDataset(page, 'gebcoDatasetId');
+        await activateDataset(page, 'gebco');
         await page.waitForTimeout(800);
 
         const folders = await getVisibleFolders(page);
@@ -16,7 +16,7 @@ test.describe('DEM Controls', () => {
     });
 
     test('GEBCO Rendering has shading, material and light controls', async ({ prismPage: page }) => {
-        await activateDataset(page, 'gebcoDatasetId');
+        await activateDataset(page, 'gebco');
         await page.waitForTimeout(800);
 
         const ctrls = await getControlLabelsInFolder(page, 'Rendering');
@@ -34,7 +34,7 @@ test.describe('DEM Controls', () => {
     });
 
     test('Elevation has surface and depth Exaggeration sliders', async ({ prismPage: page }) => {
-        await activateDataset(page, 'gebcoDatasetId');
+        await activateDataset(page, 'gebco');
         await page.waitForTimeout(800);
 
         const ctrls = await getControlLabelsInFolder(page, 'Elevation');
@@ -43,7 +43,7 @@ test.describe('DEM Controls', () => {
     });
 
     test('VGG switch rebuilds same DEM controls', async ({ prismPage: page }) => {
-        await activateDataset(page, 'vggDatasetId');
+        await activateDataset(page, 'vgg');
         await page.waitForTimeout(800);
 
         const folders = await getVisibleFolders(page);

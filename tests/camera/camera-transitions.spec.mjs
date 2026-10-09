@@ -141,7 +141,7 @@ test.describe('Camera Stability — No-Move Actions', () => {
         const before = await getCameraState(page);
 
         await page.evaluate(() => {
-            const ds = projectManager.getDataset(projectManager.volumeDatasetId);
+            const ds = projectManager.getDataset(bundledId('uup07'));
             if (ds) ds.setVisible(false);
         });
         await page.waitForTimeout(100);
@@ -154,7 +154,7 @@ test.describe('Camera Stability — No-Move Actions', () => {
 
         // Restore visibility
         await page.evaluate(() => {
-            const ds = projectManager.getDataset(projectManager.volumeDatasetId);
+            const ds = projectManager.getDataset(bundledId('uup07'));
             if (ds) ds.setVisible(true);
         });
         await page.waitForTimeout(100);
@@ -170,7 +170,7 @@ test.describe('Camera Stability — No-Move Actions', () => {
         const before = await getCameraState(page);
 
         await page.evaluate(() => {
-            const ds = projectManager.getDataset(projectManager.gebcoDatasetId);
+            const ds = projectManager.getDataset(bundledId('gebco'));
             if (ds) ds.setVisible(false);
         });
         await page.waitForTimeout(100);
@@ -181,7 +181,7 @@ test.describe('Camera Stability — No-Move Actions', () => {
 
         // Restore
         await page.evaluate(() => {
-            const ds = projectManager.getDataset(projectManager.gebcoDatasetId);
+            const ds = projectManager.getDataset(bundledId('gebco'));
             if (ds) ds.setVisible(true);
         });
     });
@@ -190,7 +190,7 @@ test.describe('Camera Stability — No-Move Actions', () => {
         const before = await getCameraState(page);
 
         await page.evaluate(() => {
-            const ds = projectManager.getDataset(projectManager.trackingDatasetId);
+            const ds = projectManager.getDataset(bundledId('yelkouan'));
             if (ds) ds.setVisible(false);
         });
         await page.waitForTimeout(100);
@@ -201,7 +201,7 @@ test.describe('Camera Stability — No-Move Actions', () => {
 
         // Restore
         await page.evaluate(() => {
-            const ds = projectManager.getDataset(projectManager.trackingDatasetId);
+            const ds = projectManager.getDataset(bundledId('yelkouan'));
             if (ds) ds.setVisible(true);
         });
     });
@@ -283,12 +283,12 @@ test.describe('Camera Transitions — Smooth, Not Instant', () => {
     });
 
     test('dataset activation does NOT move camera (only Go-to-layer moves it)', async ({ prismPage: page }) => {
-        await activateDataset(page, 'volumeDatasetId');
+        await activateDataset(page, 'uup07');
         await page.waitForTimeout(500);
         const before = await getCameraState(page);
 
         // Switch active dataset — camera must stay put
-        await page.evaluate(() => projectManager.setActiveDataset(projectManager.trackingDatasetId));
+        await page.evaluate(() => projectManager.setActiveDataset(bundledId('yelkouan')));
         await page.waitForTimeout(500);
         const after = await getCameraState(page);
 
@@ -299,7 +299,7 @@ test.describe('Camera Transitions — Smooth, Not Instant', () => {
     });
 
     test('Go to layer frames camera smoothly', async ({ prismPage: page }) => {
-        await activateDataset(page, 'volumeDatasetId');
+        await activateDataset(page, 'uup07');
         await page.waitForTimeout(600);
 
         const barVisible = await page.evaluate(() => {

@@ -7,6 +7,7 @@ import fs from 'node:fs';
 import { unzipSync } from 'fflate';
 import { test, expect } from '@playwright/test';
 import { APP_BASE } from '../helpers/app-base.mjs';
+import { installBundledIds } from '../helpers/bundled.mjs';
 import { DEM_DATASETS, routeDems } from '../helpers/dem-fixtures.mjs';
 
 test.setTimeout(180000);
@@ -41,6 +42,7 @@ function readDems(page) {
 
 test('a project file brings every DEM back with its look, eye and ramp', async ({ page }) => {
     await routeDems(page);
+    await installBundledIds(page);
     await page.goto(`${APP_BASE}/prism-app.html?autoload=minimal`, { waitUntil: 'domcontentloaded' });
     await page.waitForFunction(() => typeof APP !== 'undefined' && !!APP.terrainDem?.(), null, { timeout: 60000 });
 
@@ -48,7 +50,7 @@ test('a project file brings every DEM back with its look, eye and ramp', async (
         async ({ options, ramp }) => {
             const { Dataset } = await import('./src/project/Dataset.js');
             const { createBridgeForDataset } = await import('./src/ui/bridges/ControlBridges.js');
-            const gebco = projectManager.getDataset(projectManager.gebcoDatasetId);
+            const gebco = projectManager.getDataset(bundledId('gebco'));
             const bridge = createBridgeForDataset(APP, gebco);
             bridge.applyValue('shading_model', 'phong');
             bridge.applyValue('sampling_mode', '1');

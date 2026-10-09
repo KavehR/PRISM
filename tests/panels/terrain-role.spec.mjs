@@ -15,17 +15,17 @@ const LOADED = { timeout: 150000 };
 
 test('GEBCO holds the role; VGGA never does', async ({ prismPage: page }) => {
     await expect
-        .poll(() => page.evaluate(() => APP.layers.get(projectManager.vggDatasetId)?.isElevation ?? null), POLL)
+        .poll(() => page.evaluate(() => APP.layers.get(bundledId('vgg'))?.isElevation ?? null), POLL)
         .toBe(false);
     const r = await page.evaluate(() => ({
-        gebco: APP.layers.terrain.datasetId === projectManager.gebcoDatasetId,
-        vgg: APP.layers.terrain.accepts(projectManager.vggDatasetId),
-        pickVgg: APP.layers.terrain.use(projectManager.vggDatasetId),
+        gebco: APP.layers.terrain.datasetId === bundledId('gebco'),
+        vgg: APP.layers.terrain.accepts(bundledId('vgg')),
+        pickVgg: APP.layers.terrain.use(bundledId('vgg')),
     }));
     expect(r).toEqual({ gebco: true, vgg: false, pickVgg: false });
 
     // Without GEBCO there is no terrain
-    await page.evaluate(() => projectManager.removeDataset(projectManager.gebcoDatasetId));
+    await page.evaluate(() => projectManager.removeDataset(bundledId('gebco')));
     expect(await page.evaluate(() => APP.layers.terrain.datasetId)).toBeNull();
 });
 

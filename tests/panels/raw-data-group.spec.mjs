@@ -15,14 +15,11 @@ test('Raw Data table follows group selection', async ({ prismPage: page }) => {
             text: panel._rowsContainer.textContent,
         });
         panel.show();
-        projectManager.setActiveDataset(projectManager.gebcoDatasetId);
+        projectManager.setActiveDataset(bundledId('gebco'));
         const dem = read();
-        projectManager.setActiveGroup('F07 pair', [
-            projectManager.trackingDatasetId,
-            projectManager.coastlineDatasetId,
-        ]);
+        projectManager.setActiveGroup('F07 pair', [bundledId('yelkouan'), bundledId('coastlines')]);
         const pair = read();
-        projectManager.setActiveGroup('F07 single', [projectManager.trackingDatasetId]);
+        projectManager.setActiveGroup('F07 single', [bundledId('yelkouan')]);
         const single = read();
         panel.hide();
         return { dem, pair, single };

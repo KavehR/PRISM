@@ -6,7 +6,7 @@ import { activateDataset, getVisibleFolders, getControlLabelsInFolder } from '..
 
 test.describe('Volume Controls', () => {
     test.beforeEach(async ({ prismPage: page }) => {
-        await activateDataset(page, 'volumeDatasetId');
+        await activateDataset(page, 'uup07');
         await page.waitForTimeout(800);
     });
 
@@ -47,7 +47,7 @@ test.describe('Volume Controls', () => {
         const r = await page.evaluate(async () => {
             const { Dataset, DataSpec } = await import('./src/project/Dataset.js');
             const { createBridgeForDataset } = await import('./src/ui/bridges/ControlBridges.js');
-            const uu = projectManager.getDataset(projectManager.volumeDatasetId);
+            const uu = projectManager.getDataset(bundledId('uup07'));
             const ds = new Dataset({
                 name: 'per-volume test',
                 dataSpec: DataSpec.VOLUMETRIC_3D,

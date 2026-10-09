@@ -21,6 +21,7 @@ import { writeFile, mkdir } from 'fs/promises';
 import { dirname, resolve } from 'path';
 import { fileURLToPath } from 'url';
 import { APP_BASE } from '../helpers/app-base.mjs';
+import { installBundledIds } from '../helpers/bundled.mjs';
 
 const APP_PATH = `${APP_BASE}/prism-app.html`;
 const SPECTOR_URL = `${APP_BASE}/libs/spectorjs/spector.bundle.js`;
@@ -85,13 +86,14 @@ test.describe('R20 stress — extreme rendering sweep', () => {
                 page.__shaderWarnings.push({ level: msg.type(), text: t });
             }
         });
+        await installBundledIds(page);
         await page.goto(APP_PATH, { waitUntil: 'domcontentloaded', timeout: 30000 }).catch(() => {});
         await page.waitForFunction(
             () =>
                 typeof APP !== 'undefined' &&
                 APP.controlPanel != null &&
-                projectManager.volumeDatasetId != null &&
-                projectManager.gebcoDatasetId != null,
+                bundledId('uup07') != null &&
+                bundledId('gebco') != null,
             { timeout: 30000 }
         );
         // Inject Spector after app boot — addInitScript with the 15MB bundle

@@ -39,7 +39,7 @@ test.describe('Unified elevation exaggeration', () => {
 
     test('Dragging global → DEM renderer + DEM slider UI match', async ({ prismPage: page }) => {
         await page.waitForFunction(() => !!APP.terrainDem?.(), null, { timeout: 60000 });
-        await activateDataset(page, 'gebcoDatasetId');
+        await activateDataset(page, 'gebco');
         await page.waitForTimeout(600);
 
         const result = await page.evaluate(() => {
@@ -63,7 +63,7 @@ test.describe('Unified elevation exaggeration', () => {
     });
 
     test('Per-dataset DEM slider onChange lifts global', async ({ prismPage: page }) => {
-        await activateDataset(page, 'gebcoDatasetId');
+        await activateDataset(page, 'gebco');
         await page.waitForTimeout(600);
 
         const result = await page.evaluate(() => {
@@ -83,11 +83,11 @@ test.describe('Unified elevation exaggeration', () => {
     });
 
     test('UU-P07 tracks global elevation exaggeration', async ({ prismPage: page }) => {
-        await activateDataset(page, 'volumeDatasetId');
+        await activateDataset(page, 'uup07');
         await page.waitForTimeout(600);
 
         const result = await page.evaluate(() => {
-            const mesh = APP.layers.get(APP.projectManager.volumeDatasetId).slot.meshPlanar;
+            const mesh = APP.layers.get(bundledId('uup07')).slot.meshPlanar;
             APP.setElevationExaggeration(1); // reset both surface + depth
             const baseZ = mesh.scale.z;
             APP.setElevationExaggeration(5); // sets both surface + depth
@@ -102,7 +102,7 @@ test.describe('Unified elevation exaggeration', () => {
         prismPage: page,
     }) => {
         await page.waitForFunction(() => !!APP.terrainDem?.(), null, { timeout: 60000 });
-        await activateDataset(page, 'gebcoDatasetId');
+        await activateDataset(page, 'gebco');
         await page.waitForTimeout(600);
 
         const exagValues = [1, 5, 50, 100];

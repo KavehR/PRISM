@@ -11,8 +11,8 @@ import { test, expect } from '../fixtures/prism-app.fixture.mjs';
 test.describe.configure({ timeout: 180000 });
 
 async function activateUUP07(page) {
-    await page.evaluate(() => projectManager.setActiveDataset(projectManager.volumeDatasetId));
-    await page.waitForFunction(() => APP.layers.get(projectManager.volumeDatasetId)?.planarTex);
+    await page.evaluate(() => projectManager.setActiveDataset(bundledId('uup07')));
+    await page.waitForFunction(() => APP.layers.get(bundledId('uup07'))?.planarTex);
 }
 
 test('Sting label depth follows the volume levels (planar and spherical)', async ({ prismPage: page }) => {
@@ -20,7 +20,7 @@ test('Sting label depth follows the volume levels (planar and spherical)', async
     const r = await page.evaluate(async () => {
         const THREE = await import('three');
         const panel = APP.dataAnalysisPanel;
-        const layer = APP.layers.get(projectManager.volumeDatasetId);
+        const layer = APP.layers.get(bundledId('uup07'));
         const mesh = layer.slot.meshPlanar;
         mesh.updateWorldMatrix(true, false);
         const planar = (w) => panel._posToGeo(new THREE.Vector3(0, 0, w - 0.5).applyMatrix4(mesh.matrixWorld)).depthKm;
@@ -49,7 +49,7 @@ test('hover status bar and voxel tooltip show the hovered layer depth', async ({
     const pt = await page.evaluate(async () => {
         const THREE = await import('three');
         APP.showDataDetails = true;
-        const layer = APP.layers.get(projectManager.volumeDatasetId);
+        const layer = APP.layers.get(bundledId('uup07'));
         layer.setThreshold({ min: 0, max: 1 });
         document.activeElement?.blur();
         const mesh = layer.slot.meshPlanar;
@@ -73,7 +73,7 @@ test('hover status bar and voxel tooltip show the hovered layer depth', async ({
         const { volumeDepthKm } = await import('./src/utils/depthMapping.js');
         const tip = document.getElementById('prism-tooltip').innerText;
         const w = parseFloat(tip.match(/UVW\s+[\d.-]+,\s*[\d.-]+,\s*([\d.-]+)/)[1]);
-        const ds = projectManager.getDataset(projectManager.volumeDatasetId);
+        const ds = projectManager.getDataset(bundledId('uup07'));
         return {
             w,
             status: parseFloat(document.getElementById('status-depth').textContent),

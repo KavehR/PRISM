@@ -8,13 +8,15 @@ import fs from 'node:fs';
 import { unzipSync } from 'fflate';
 import { test, expect } from '@playwright/test';
 import { APP_BASE } from '../helpers/app-base.mjs';
+import { installBundledIds } from '../helpers/bundled.mjs';
 
 test.setTimeout(180000);
 
 test.beforeEach(async ({ page }) => {
+    await installBundledIds(page);
     await page.goto(`${APP_BASE}/prism-app.html?autoload=minimal`, { waitUntil: 'domcontentloaded' });
     await page.waitForFunction(
-        () => typeof APP !== 'undefined' && APP.datasetEventRouter != null && APP.coastlineHDDatasetId != null,
+        () => typeof APP !== 'undefined' && APP.datasetEventRouter != null && bundledId('coastlinesHD') != null,
         null,
         { timeout: 60000 }
     );
@@ -44,8 +46,8 @@ function readCoastlines(page) {
 test('a project file brings both coastline datasets back by reference', async ({ page }) => {
     await page.evaluate(async () => {
         const { createBridgeForDataset } = await import('./src/ui/bridges/ControlBridges.js');
-        const coast = projectManager.getDataset(projectManager.coastlineDatasetId);
-        const hd = projectManager.getDataset(APP.coastlineHDDatasetId);
+        const coast = projectManager.getDataset(bundledId('coastlines'));
+        const hd = projectManager.getDataset(bundledId('coastlinesHD'));
         coast.setVisible(true);
         hd.setVisible(true);
         createBridgeForDataset(APP, coast).applyValue('opacity', 0.5);
@@ -122,7 +124,7 @@ test('after New Project, an example brings the HD coastlines back too', async ({
 
 test('removing a coastline dataset frees its layer', async ({ page }) => {
     const r = await page.evaluate(() => {
-        const id = APP.coastlineHDDatasetId;
+        const id = bundledId('coastlinesHD');
         const root = APP.layers.get(id).root;
         projectManager.removeDataset(id);
         return { layer: APP.layers.has(id), inScene: !!root.parent };

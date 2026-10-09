@@ -12,6 +12,7 @@
  */
 import { test, expect } from '@playwright/test';
 import { APP_BASE } from '../helpers/app-base.mjs';
+import { installBundledIds } from '../helpers/bundled.mjs';
 
 const MINIMAL_URL = `${APP_BASE}/prism-app.html?autoload=minimal`;
 const HYCOM_URL = `${APP_BASE}/prism-app.html?example=hycom-uv3z`;
@@ -28,6 +29,7 @@ test('Examples → All dataset types: bundle.* recipe hydrates VGG + Yelkouan (f
     page.on('console', (msg) => consoleLog.push(`[${msg.type()}] ${msg.text()}`));
     page.on('pageerror', (err) => consoleLog.push(`[pageerror] ${err.message}`));
 
+    await installBundledIds(page);
     try {
         await page.goto(MINIMAL_URL, { waitUntil: 'networkidle', timeout: 30000 });
     } catch {
@@ -37,15 +39,15 @@ test('Examples → All dataset types: bundle.* recipe hydrates VGG + Yelkouan (f
         () =>
             typeof APP !== 'undefined' &&
             APP.controlPanel != null &&
-            projectManager.gebcoDatasetId != null &&
+            bundledId('gebco') != null &&
             typeof APP.handleExampleLoad === 'function',
         { timeout: 30000 }
     );
     await page.waitForTimeout(500);
 
     const before = await page.evaluate(() => ({
-        vgg: !!projectManager.vggDatasetId,
-        tracking: !!projectManager.trackingDatasetId,
+        vgg: !!bundledId('vgg'),
+        tracking: !!bundledId('yelkouan'),
         bundleLoaders: typeof APP.bundleLoaders === 'object',
     }));
     expect(before.vgg).toBe(false);
@@ -71,18 +73,18 @@ test('Examples → All dataset types: bundle.* recipe hydrates VGG + Yelkouan (f
     });
 
     try {
-        await page.waitForFunction(() => !!projectManager.vggDatasetId && !!projectManager.trackingDatasetId, {
+        await page.waitForFunction(() => !!bundledId('vgg') && !!bundledId('yelkouan'), {
             timeout: 60000,
         });
     } catch (err) {
         const state = await page.evaluate(() => ({
-            vgg: !!projectManager.vggDatasetId,
-            tracking: !!projectManager.trackingDatasetId,
+            vgg: !!bundledId('vgg'),
+            tracking: !!bundledId('yelkouan'),
             running: !!APP._exampleRunning,
             progress: APP._exampleProgress,
             handleExists: typeof APP.handleExampleLoad === 'function',
             bundleKeys: APP.bundleLoaders ? Object.keys(APP.bundleLoaders) : null,
-            vggMetadata: !!APP.layers.get(projectManager.vggDatasetId)?.renderer?.metadata,
+            vggMetadata: !!APP.layers.get(bundledId('vgg'))?.renderer?.metadata,
             trackingRenderer: !!APP.trackingRenderer,
         }));
         console.error('Diag:', JSON.stringify(state, null, 2));
@@ -92,9 +94,9 @@ test('Examples → All dataset types: bundle.* recipe hydrates VGG + Yelkouan (f
     }
 
     const after = await page.evaluate(() => ({
-        vgg: !!projectManager.vggDatasetId,
-        tracking: !!projectManager.trackingDatasetId,
-        volume: !!projectManager.volumeDatasetId, // already loaded in minimal
+        vgg: !!bundledId('vgg'),
+        tracking: !!bundledId('yelkouan'),
+        volume: !!bundledId('uup07'), // already loaded in minimal
     }));
     expect(after).toEqual({ vgg: true, tracking: true, volume: true });
 });
@@ -104,6 +106,7 @@ test('Examples: bundleLoaders surface + vggDem idempotent', async ({ page }) => 
     // full recipe so this test stays under a tight budget.
     test.setTimeout(180000);
 
+    await installBundledIds(page);
     try {
         await page.goto(MINIMAL_URL, { waitUntil: 'networkidle', timeout: 30000 });
     } catch {}
@@ -141,8 +144,8 @@ test('Examples: bundleLoaders surface + vggDem idempotent', async ({ page }) => 
         await APP.bundleLoaders.vggDem();
     });
     const after = await page.evaluate(() => ({
-        vgg: !!projectManager.vggDatasetId,
-        rendererReady: !!APP.layers.get(projectManager.vggDatasetId)?.renderer?.metadata,
+        vgg: !!bundledId('vgg'),
+        rendererReady: !!APP.layers.get(bundledId('vgg'))?.renderer?.metadata,
     }));
     expect(after.vgg).toBe(true);
     expect(after.rendererReady).toBe(true);

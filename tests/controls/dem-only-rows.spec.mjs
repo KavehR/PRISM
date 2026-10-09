@@ -18,10 +18,10 @@ test('DEM-only rows follow the active dataset type', async ({ prismPage: page })
             );
         const settle = () => new Promise((res) => setTimeout(res, 300));
 
-        projectManager.setActiveDataset(projectManager.gebcoDatasetId);
+        projectManager.setActiveDataset(bundledId('gebco'));
         await settle();
         const dem = rows();
-        projectManager.setActiveDataset(projectManager.trackingDatasetId);
+        projectManager.setActiveDataset(bundledId('yelkouan'));
         await settle();
         const tracking = rows();
         const wms = new Dataset({

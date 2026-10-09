@@ -10,16 +10,16 @@ test.describe('Rapid Switching', () => {
         const errorsBefore = page._prismConsoleErrors.length;
 
         const datasets = [
-            'volumeDatasetId',
-            'gebcoDatasetId',
-            'vggDatasetId',
-            'coastlineDatasetId',
-            'trackingDatasetId',
-            'volumeDatasetId',
-            'gebcoDatasetId',
-            'coastlineDatasetId',
-            'trackingDatasetId',
-            'vggDatasetId',
+            'uup07',
+            'gebco',
+            'vgg',
+            'coastlines',
+            'yelkouan',
+            'uup07',
+            'gebco',
+            'coastlines',
+            'yelkouan',
+            'vgg',
         ];
 
         for (const id of datasets) {
@@ -33,13 +33,7 @@ test.describe('Rapid Switching', () => {
     });
 
     test('global controls intact after rapid switching', async ({ prismPage: page }) => {
-        const datasets = [
-            'volumeDatasetId',
-            'gebcoDatasetId',
-            'coastlineDatasetId',
-            'trackingDatasetId',
-            'vggDatasetId',
-        ];
+        const datasets = ['uup07', 'gebco', 'coastlines', 'yelkouan', 'vgg'];
         for (const id of datasets) {
             await activateDataset(page, id);
             await page.waitForTimeout(100);
@@ -53,12 +47,12 @@ test.describe('Rapid Switching', () => {
     });
 
     test('final controls match last dataset', async ({ prismPage: page }) => {
-        await activateDataset(page, 'vggDatasetId');
+        await activateDataset(page, 'vgg');
         await page.waitForTimeout(800);
         const folders = await getVisibleFolders(page);
         expect(folders).toContain('Elevation');
 
-        await activateDataset(page, 'volumeDatasetId');
+        await activateDataset(page, 'uup07');
         await page.waitForTimeout(800);
         const folders2 = await getVisibleFolders(page);
         expect(folders2).toContain('Elevation');

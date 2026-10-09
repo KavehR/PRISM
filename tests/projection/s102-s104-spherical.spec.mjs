@@ -181,7 +181,7 @@ test.describe.serial('IHO S-102 / S-104 — spherical projection', () => {
         const id = await page.evaluate(() => {
             const ds = projectManager.getAllDatasets().find((d) => d.dataMetadata?.group === 'IHO S-102');
             APP.outlinerPanel._removeDataset(ds.id);
-            projectManager.setActiveDataset(projectManager.volumeDatasetId);
+            projectManager.setActiveDataset(bundledId('uup07'));
             return ds.id;
         });
         await setProjection(page, 'spherical');

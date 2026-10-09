@@ -7,7 +7,7 @@ import { filterKnownErrors } from '../helpers/known-errors.mjs';
 
 test.describe('Projection Switching', () => {
     test('projection dropdown has options for volume dataset', async ({ prismPage: page }) => {
-        await activateDataset(page, 'volumeDatasetId');
+        await activateDataset(page, 'uup07');
         await page.waitForTimeout(500);
         const options = await getProjectionOptions(page);
         expect(options.length).toBeGreaterThan(0);
@@ -15,18 +15,18 @@ test.describe('Projection Switching', () => {
     });
 
     test('DEM dataset includes Spherical projection option', async ({ prismPage: page }) => {
-        await activateDataset(page, 'gebcoDatasetId');
+        await activateDataset(page, 'gebco');
         await page.waitForTimeout(500);
         const options = await getProjectionOptions(page);
         expect(options).toContain('Spherical');
     });
 
     test('projection dropdown updates when switching datasets', async ({ prismPage: page }) => {
-        await activateDataset(page, 'volumeDatasetId');
+        await activateDataset(page, 'uup07');
         await page.waitForTimeout(500);
         const volOptions = await getProjectionOptions(page);
 
-        await activateDataset(page, 'gebcoDatasetId');
+        await activateDataset(page, 'gebco');
         await page.waitForTimeout(500);
         const demOptions = await getProjectionOptions(page);
 
@@ -35,7 +35,7 @@ test.describe('Projection Switching', () => {
     });
 
     test('global folders survive projection dropdown interaction', async ({ prismPage: page }) => {
-        await activateDataset(page, 'gebcoDatasetId');
+        await activateDataset(page, 'gebco');
         await page.waitForTimeout(800);
 
         const folders = await getVisibleFolders(page);
@@ -47,11 +47,11 @@ test.describe('Projection Switching', () => {
     test('no console errors during dataset switch cycle', async ({ prismPage: page }) => {
         const errorsBefore = page._prismConsoleErrors.length;
 
-        await activateDataset(page, 'volumeDatasetId');
+        await activateDataset(page, 'uup07');
         await page.waitForTimeout(300);
-        await activateDataset(page, 'gebcoDatasetId');
+        await activateDataset(page, 'gebco');
         await page.waitForTimeout(300);
-        await activateDataset(page, 'volumeDatasetId');
+        await activateDataset(page, 'uup07');
         await page.waitForTimeout(300);
 
         const newErrors = filterKnownErrors(page._prismConsoleErrors.slice(errorsBefore));

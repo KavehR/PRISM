@@ -5,6 +5,7 @@
 import { test as base, expect } from '@playwright/test';
 import { filterKnownErrors } from '../helpers/known-errors.mjs';
 import { APP_BASE } from '../helpers/app-base.mjs';
+import { installBundledIds } from '../helpers/bundled.mjs';
 
 // S8.1: append ?autoload=full so tests see the complete dataset set
 // (tracking, VGG, IHO, TS). Local browsing defaults to 'minimal' —
@@ -28,6 +29,8 @@ export const test = base.extend({
         });
         page.on('pageerror', (err) => consoleErrors.push(`PAGE: ${err.message}`));
 
+        await installBundledIds(page);
+
         // Navigate
         try {
             await page.goto(APP_PATH, { waitUntil: 'networkidle', timeout: 30000 });
@@ -40,9 +43,9 @@ export const test = base.extend({
             () =>
                 typeof APP !== 'undefined' &&
                 APP.controlPanel != null &&
-                projectManager.volumeDatasetId != null &&
-                projectManager.trackingDatasetId != null &&
-                projectManager.gebcoDatasetId != null,
+                bundledId('uup07') != null &&
+                bundledId('yelkouan') != null &&
+                bundledId('gebco') != null,
             { timeout: 30000 }
         );
         await page.waitForTimeout(1000);

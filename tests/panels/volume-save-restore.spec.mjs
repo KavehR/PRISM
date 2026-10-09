@@ -8,6 +8,7 @@ import fs from 'node:fs';
 import { unzipSync } from 'fflate';
 import { test, expect } from '@playwright/test';
 import { APP_BASE } from '../helpers/app-base.mjs';
+import { installBundledIds } from '../helpers/bundled.mjs';
 
 test.setTimeout(240000);
 
@@ -43,6 +44,7 @@ test.beforeEach(async ({ page }) => {
             headers: { 'Content-Type': 'application/json', 'Access-Control-Allow-Origin': '*' },
         });
     });
+    await installBundledIds(page);
     await page.goto(`${APP_BASE}/prism-app.html?autoload=minimal`, { waitUntil: 'domcontentloaded' });
     await page.waitForFunction(() => typeof APP !== 'undefined' && APP.datasetEventRouter != null, null, {
         timeout: 60000,
@@ -90,7 +92,7 @@ function readVolumes(page) {
             const u = layer.slot.materialPlanar.uniforms;
             out[ds.name] = {
                 path: ds.dataSource.path,
-                bundled: ds.id === projectManager.volumeDatasetId,
+                bundled: ds.id === bundledId('uup07'),
                 settings: [u.raycastMode.value, u.interpMode.value, +u.rangeMin.value.toFixed(3), u.opacity.value],
                 ruler: !!layer._ruler,
                 levels: ds.dataMetadata.depthLevels?.length ?? 0,
@@ -109,7 +111,7 @@ test('a project file keeps UU-P07 by reference and an import with its values, wi
         const { Dataset, DataSpec } = await import('./src/project/Dataset.js');
         const { createBridgeForDataset } = await import('./src/ui/bridges/ControlBridges.js');
         await APP.bundleLoaders.volume();
-        const uu = projectManager.getDataset(projectManager.volumeDatasetId);
+        const uu = projectManager.getDataset(bundledId('uup07'));
         const imp = new Dataset({
             name: 'Imported volume',
             dataSpec: DataSpec.VOLUMETRIC_3D,
@@ -156,7 +158,7 @@ test('a project file keeps UU-P07 by reference and an import with its values, wi
     await reopen(page, file);
     await expect.poll(() => readVolumes(page), { timeout: 120000 }).toEqual(before);
     const r = await page.evaluate(async () => {
-        const uuLayer = APP.layers.get(projectManager.volumeDatasetId);
+        const uuLayer = APP.layers.get(bundledId('uup07'));
         const g = uuLayer.gradientTexture.image.data;
         // The save dialog counts an import's values once
         const { estimateSize } = await import('./src/project/RecipeSerializer.js');

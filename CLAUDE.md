@@ -106,7 +106,8 @@ tests/
 
 ### Shared Fixture (`prismPage`)
 - Navigates to `/prism/prism-app.html`
-- Waits for `APP.controlPanel`, `projectManager.volumeDatasetId`, `projectManager.trackingDatasetId`, `projectManager.gebcoDatasetId` to exist (30s timeout)
+- Installs `bundledId(key)` in the page (`tests/helpers/bundled.mjs`): the app keeps no ids for its bundled data, tests find it by source (`src/app/BundledData.js`, keys `uup07`, `gebco`, `vgg`, `yelkouan`, `coastlines`, `coastlinesHD`, …). Self-booting specs call `installBundledIds(page)` before `page.goto`
+- Waits for `APP.controlPanel` and the bundled UU-P07, Yelkouan and GEBCO datasets (30s timeout)
 - Collects console errors into `page._prismConsoleErrors`
 - After each test, logs unexpected errors (filtered through `known-errors.mjs`)
 

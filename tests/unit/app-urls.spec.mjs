@@ -126,7 +126,7 @@ test('Coastlines HD tiles load from the data root', async ({ prismPage: page }) 
             if (String(url).includes('h01-missing')) fetched.push(new URL(String(url), location.href).href);
             return realFetch(url, opts);
         };
-        const tiles = APP.layers.get(APP.coastlineHDDatasetId).renderer;
+        const tiles = APP.layers.get(bundledId('coastlinesHD')).renderer;
         try {
             await tiles._fetchTile('h01-missing/0/0');
         } finally {

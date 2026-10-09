@@ -16,9 +16,9 @@ test('dataset and child-node icons render from the registrations', async ({ pris
         const ts = pm.getDataset(tsId);
         const period = Object.keys(ts.tsMetadata.hierarchy)[0];
         const keys = {
-            dem: pm.gebcoDatasetId,
-            volume: pm.volumeDatasetId,
-            tracking: pm.trackingDatasetId,
+            dem: bundledId('gebco'),
+            volume: bundledId('uup07'),
+            tracking: bundledId('yelkouan'),
             ts: tsId,
             tsPeriod: `${tsId}_ts_period_${period}`,
         };
@@ -56,19 +56,19 @@ test('clicks: dataset node selects it, TS period shows on the timeline, other ch
             node.setActive(false);
             node.setActive(true);
         };
-        pm.setActiveDataset(pm.gebcoDatasetId);
-        await click(pm.volumeDatasetId);
-        const afterDataset = pm.activeDatasetId === pm.volumeDatasetId;
+        pm.setActiveDataset(bundledId('gebco'));
+        await click(bundledId('uup07'));
+        const afterDataset = pm.activeDatasetId === bundledId('uup07');
         const [code, period] = Object.entries(pm.getDataset(tsId).tsMetadata.hierarchy)[1];
         await click(`${tsId}_ts_period_${code}`);
         const timeline = { ...APP.timelinePanel.timeRange };
-        const country = Object.keys(pm.getDataset(pm.trackingDatasetId).trackingMetadata.hierarchy)[0];
-        await click(`${pm.trackingDatasetId}_country_${country}`);
+        const country = Object.keys(pm.getDataset(bundledId('yelkouan')).trackingMetadata.hierarchy)[0];
+        await click(`${bundledId('yelkouan')}_country_${country}`);
         return {
             afterDataset,
             timeline,
             period: { min: period.firstEpoch * 1000, max: period.lastEpoch * 1000 },
-            stillVolume: pm.activeDatasetId === pm.volumeDatasetId,
+            stillVolume: pm.activeDatasetId === bundledId('uup07'),
         };
     });
     expect(r.afterDataset).toBe(true);

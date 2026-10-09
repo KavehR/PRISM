@@ -11,39 +11,39 @@ test.describe('Geographic Clipping', () => {
     });
 
     test('clipping folder visible for volume dataset', async ({ prismPage: page }) => {
-        await activateDataset(page, 'volumeDatasetId');
+        await activateDataset(page, 'uup07');
         await page.waitForTimeout(500);
         const visible = await folderVisible(page, 'Geographic Clipping');
         expect(visible).toBe(true);
     });
 
     test('clipping folder visible for DEM dataset', async ({ prismPage: page }) => {
-        await activateDataset(page, 'gebcoDatasetId');
+        await activateDataset(page, 'gebco');
         await page.waitForTimeout(500);
         const visible = await folderVisible(page, 'Geographic Clipping');
         expect(visible).toBe(true);
     });
 
     test('clipping folder hidden for non-clippable dataset (coastline)', async ({ prismPage: page }) => {
-        await activateDataset(page, 'coastlineDatasetId');
+        await activateDataset(page, 'coastlines');
         await page.waitForTimeout(500);
         const visible = await folderVisible(page, 'Geographic Clipping');
         expect(visible).toBe(false);
     });
 
     test('clipping checkbox exists and returns boolean', async ({ prismPage: page }) => {
-        await activateDataset(page, 'volumeDatasetId');
+        await activateDataset(page, 'uup07');
         await page.waitForTimeout(500);
         const state = await getClippingCheckboxState(page);
         expect(typeof state).toBe('boolean');
     });
 
     test('clipping checkbox state syncs on dataset switch', async ({ prismPage: page }) => {
-        await activateDataset(page, 'volumeDatasetId');
+        await activateDataset(page, 'uup07');
         await page.waitForTimeout(500);
         const volState = await getClippingCheckboxState(page);
 
-        await activateDataset(page, 'gebcoDatasetId');
+        await activateDataset(page, 'gebco');
         await page.waitForTimeout(500);
         const demState = await getClippingCheckboxState(page);
 

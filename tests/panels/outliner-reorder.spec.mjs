@@ -13,11 +13,11 @@ test('dropping a layer above another draws it on top', async ({ prismPage: page 
             while (n && n.getLevel() > 1) n = n.parent;
             return n;
         };
-        const coast = topNode(projectManager.coastlineDatasetId);
-        const tracks = topNode(projectManager.trackingDatasetId);
+        const coast = topNode(bundledId('coastlines'));
+        const tracks = topNode(bundledId('yelkouan'));
         const orders = () => ({
-            coast: APP.layers.get(projectManager.coastlineDatasetId).root.renderOrder,
-            tracks: APP.layers.get(projectManager.trackingDatasetId).renderer.root.renderOrder,
+            coast: APP.layers.get(bundledId('coastlines')).root.renderOrder,
+            tracks: APP.layers.get(bundledId('yelkouan')).renderer.root.renderOrder,
         });
         outliner._onDatasetReorder(tracks, coast, 'before');
         const tracksAbove = orders();

@@ -14,8 +14,7 @@ test('the voxel tooltip and status bar follow the hovered volume', async ({ pris
         const THREE = await import('three');
         const { Dataset, DataSpec } = await import('./src/project/Dataset.js');
         // Only the volumes under test are shown
-        for (const d of projectManager.getAllDatasets())
-            if (d.id !== projectManager.volumeDatasetId) d.setVisible(false);
+        for (const d of projectManager.getAllDatasets()) if (d.id !== bundledId('uup07')) d.setVisible(false);
         const ds = new Dataset({
             name: 'hover test volume',
             dataSpec: DataSpec.VOLUMETRIC_3D,

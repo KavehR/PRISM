@@ -6,6 +6,7 @@
  */
 import { test, expect } from '@playwright/test';
 import { APP_BASE } from '../helpers/app-base.mjs';
+import { installBundledIds } from '../helpers/bundled.mjs';
 import { DEM_DATASETS, DEM_HOST, routeDems } from '../helpers/dem-fixtures.mjs';
 
 test.setTimeout(180000);
@@ -18,6 +19,7 @@ test('three DEMs share one engine and stay independent', async ({ page }) => {
         if (r.url().startsWith(DEM_HOST) && r.url().endsWith('.bin')) tiles++;
     });
     await routeDems(page);
+    await installBundledIds(page);
     await page.goto(`${APP_BASE}/prism-app.html?autoload=minimal`, { waitUntil: 'domcontentloaded' });
     await page.waitForFunction(() => typeof APP !== 'undefined' && !!APP.bundleLoaders && !!APP.terrainDem?.(), null, {
         timeout: 60000,
@@ -35,10 +37,7 @@ test('three DEMs share one engine and stay independent', async ({ page }) => {
         projectManager.addDataset(ds);
         return ds.id;
     }, DEM_DATASETS.dem.a);
-    const ids = await page.evaluate(
-        (third) => [projectManager.gebcoDatasetId, projectManager.vggDatasetId, third],
-        third
-    );
+    const ids = await page.evaluate((third) => [bundledId('gebco'), bundledId('vgg'), third], third);
     const drawn = (id) => page.evaluate((id) => !!APP.layers.get(id)?.root.visible, id);
     await expect.poll(() => drawn(ids[0]), POLL).toBe(true);
     await expect.poll(() => drawn(ids[1]), POLL).toBe(true);

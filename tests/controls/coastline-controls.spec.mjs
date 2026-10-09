@@ -11,7 +11,7 @@ import {
 
 test.describe('Coastline Controls', () => {
     test.beforeEach(async ({ prismPage: page }) => {
-        await activateDataset(page, 'coastlineDatasetId');
+        await activateDataset(page, 'coastlines');
         await page.waitForTimeout(800);
     });
 
@@ -34,9 +34,9 @@ test.describe('Coastline Controls', () => {
 
     test('Coastlines HD opacity slider drives the tile renderer only', async ({ prismPage: page }) => {
         const r = await page.evaluate(async () => {
-            const hd = APP.layers.get(APP.coastlineHDDatasetId).renderer;
-            const base = APP.layers.get(projectManager.coastlineDatasetId).renderer;
-            projectManager.setActiveDataset(APP.coastlineHDDatasetId);
+            const hd = APP.layers.get(bundledId('coastlinesHD')).renderer;
+            const base = APP.layers.get(bundledId('coastlines')).renderer;
+            projectManager.setActiveDataset(bundledId('coastlinesHD'));
             await new Promise((res) => setTimeout(res, 300));
             const rows = APP.controlPanel.datasetContentElement.querySelectorAll('.prism-control-row');
             const row = [...rows].find(

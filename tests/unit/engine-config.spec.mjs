@@ -35,7 +35,7 @@ test('the live app reads the engine budgets', async ({ prismPage: page }) => {
         return {
             animator: APP.timelineAnimator.duration,
             panel: APP.timelinePanel.duration,
-            tracking: APP.layers.get(projectManager.trackingDatasetId).renderer.animationDuration,
+            tracking: APP.layers.get(bundledId('yelkouan')).renderer.animationDuration,
             workers: APP.terrainDem().workerPool.size,
             expectedWorkers: Math.min(16, navigator.hardwareConcurrency || 4),
             workerCount: c.workerCount(),

@@ -10,6 +10,7 @@
  */
 import { test, expect } from '@playwright/test';
 import { APP_BASE } from '../helpers/app-base.mjs';
+import { installBundledIds } from '../helpers/bundled.mjs';
 
 const APP_PATH = `${APP_BASE}/prism-app.html`;
 const SPECTOR_URL = `${APP_BASE}/libs/spectorjs/spector.bundle.js`;
@@ -20,13 +21,14 @@ const SPECTOR_URL = `${APP_BASE}/libs/spectorjs/spector.bundle.js`;
  * that hit when the 15MB bundle was inlined via addInitScript on Windows.
  */
 async function bootWithSpector(page) {
+    await installBundledIds(page);
     await page.goto(APP_PATH, { waitUntil: 'domcontentloaded', timeout: 30000 }).catch(() => {});
     await page.waitForFunction(
         () =>
             typeof APP !== 'undefined' &&
             APP.controlPanel != null &&
-            projectManager.volumeDatasetId != null &&
-            projectManager.gebcoDatasetId != null,
+            bundledId('uup07') != null &&
+            bundledId('gebco') != null,
         { timeout: 30000 }
     );
     await page.addScriptTag({ url: SPECTOR_URL });

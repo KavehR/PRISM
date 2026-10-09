@@ -3,15 +3,16 @@
  */
 
 /**
- * Activate a dataset by its APP ID field name (e.g. 'volumeDatasetId').
+ * Activate a bundled dataset by its source key (e.g. 'uup07'; see
+ * tests/helpers/bundled.mjs).
  */
-export async function activateDataset(page, appIdField) {
-    return page.evaluate((field) => {
-        const id = projectManager[field];
+export async function activateDataset(page, key) {
+    return page.evaluate((k) => {
+        const id = bundledId(k);
         if (!id) return false;
         projectManager.setActiveDataset(id);
         return true;
-    }, appIdField);
+    }, key);
 }
 
 /**

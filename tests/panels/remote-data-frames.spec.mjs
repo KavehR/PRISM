@@ -37,7 +37,7 @@ test.describe('Remote Data Stream — streamed frames (F15)', () => {
     test('each streamed volume plays its own frames', async ({ prismPage: page }) => {
         await defineStream(page);
         const r = await page.evaluate(async (days) => {
-            const uu = APP.layers.get(projectManager.volumeDatasetId);
+            const uu = APP.layers.get(bundledId('uup07'));
             const uuData = uu?.planarTex?.image?.data;
             const a = await window.__stream('f15-a', [0.1, 0.2], days.slice(0, 2));
             const b = await window.__stream('f15-b', [0.6, 0.7], days.slice(0, 2));

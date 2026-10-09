@@ -63,7 +63,7 @@ test('quake dots sit at the deepest visible volume’s levels, else at their phy
             return (ref.topM + (ref.bottomM - ref.topM) * f) * wypm * exag;
         };
         const volumes = projectManager.getAllDatasets().filter((d) => d.dataSpec === 'volume');
-        const uu = projectManager.getDataset(projectManager.volumeDatasetId);
+        const uu = projectManager.getDataset(bundledId('uup07'));
         for (const d of volumes) d.setVisible(false);
         const none = { y: y(), ref: APP.volumeDepthReference(), expected: expected(null) };
         uu.setVisible(true);
@@ -99,7 +99,7 @@ test('every volume holding a quake ripples, in its own frame', async ({ prismPag
         const out = {
             holding: ripples(holding),
             away: ripples(away),
-            uu: ripples(projectManager.getDataset(projectManager.volumeDatasetId)).count,
+            uu: ripples(projectManager.getDataset(bundledId('uup07'))).count,
         };
         for (const d of [holding, away, window.__quake.ds]) projectManager.removeDataset(d.id);
         return out;
