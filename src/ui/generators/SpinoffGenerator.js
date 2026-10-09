@@ -26,6 +26,54 @@ function dataBase() {
 }
 
 /**
+ * The included datasets a spin-off page leaves out (K08 interim: Create
+ * Spin-off marks them "not exported yet"). The page (AppInitializer) draws
+ * the overview coastlines, one GEBCO-named DEM, the first tracks and volume,
+ * the first vector field when it reads grid files, the first S-102 and S-104
+ * surfaces, and every Tropical Signals station read from a station file.
+ * @param {{id: string, name: string, dataSpec: string, dataSource?: Object, included: boolean}[]} datasets
+ * @returns {Set<string>} Ids of the included datasets the page leaves out
+ */
+export function notExported(datasets) {
+    const left = new Set();
+    const taken = new Set(); // per-type single picks already made
+    const first = (key) => !taken.has(key) && taken.add(key);
+    for (const d of datasets) {
+        if (!d.included) continue;
+        const src = d.dataSource || {};
+        let drawn = false;
+        switch (typeRegistry.resolve(d.dataSpec)) {
+            case DataSpec.COASTLINES:
+                drawn = src.type !== 'tiles' && first('coastlines');
+                break;
+            case DataSpec.DEM_TILED:
+                drawn = /gebco/i.test(d.name || '') && first('dem');
+                break;
+            case DataSpec.TRACKING_DATA:
+                drawn = first('tracks');
+                break;
+            case DataSpec.VOLUMETRIC_3D:
+                drawn = first('volume');
+                break;
+            case DataSpec.S111_CURRENT:
+                // The first one is the page's, files or not
+                drawn = first('vector-field') && (src.type === 'grid-files' || !!src.basePath) && !!src.files?.length;
+                break;
+            case DataSpec.OVERLAY_2D: {
+                const format = ['s102', 's104'].find((f) => src.format === f || src.type === `iho-${f}`);
+                drawn = !!format && first(format);
+                break;
+            }
+            case DataSpec.TS_WATER_COLUMN:
+                drawn = !!src.jsonFile;
+                break;
+        }
+        if (!drawn) left.add(d.id);
+    }
+    return left;
+}
+
+/**
  * SpinoffGenerator - Assembles a standalone HTML file from config
  */
 export class SpinoffGenerator {

@@ -77,3 +77,30 @@ test('spin-off paths come from the install location (H01)', async ({ prismPage: 
     expect(r.labels).toContain(`Publish Path (under ${r.base})`);
     expect(r.labels).toContain(`File will be published at ${r.base}{path} and opened in a new tab`);
 });
+
+test('rows the spin-off page leaves out say "not exported yet" (K08)', async ({ prismPage: page }) => {
+    await page.waitForFunction(() => !!projectManager.vggDatasetId, null, { timeout: 60000 });
+    const marks = await page.evaluate(async () => {
+        const panel = APP.spinoffPanel;
+        panel.show();
+        await new Promise((res) => requestAnimationFrame(() => requestAnimationFrame(res)));
+        const marked = (id) => panel._exportMarks.get(id)?.style.display !== 'none';
+        const out = {
+            gebco: marked(projectManager.gebcoDatasetId),
+            vgga: marked(projectManager.vggDatasetId),
+            volume: marked(projectManager.volumeDatasetId),
+            text: panel._exportMarks.get(projectManager.vggDatasetId)?.textContent,
+        };
+        // Left out of the page, a dataset needs no mark
+        const row = [...document.querySelectorAll('.spinoff-dataset-row')].find((r) =>
+            [...r.children].some((c) => c.textContent === 'SWOT - VGGA 2025')
+        );
+        const checkbox = row.querySelector('.spinoff-checkbox');
+        checkbox.checked = false;
+        checkbox.dispatchEvent(new Event('change'));
+        out.vggaUnchecked = marked(projectManager.vggDatasetId);
+        panel.hide();
+        return out;
+    });
+    expect(marks).toEqual({ gebco: false, vgga: true, volume: false, text: 'not exported yet', vggaUnchecked: false });
+});

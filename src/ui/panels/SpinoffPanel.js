@@ -20,7 +20,7 @@ import { outlinerIcon } from '../../types/common.js';
 import { createBridgeForDataset } from '../bridges/ControlBridges.js';
 import { eventBus } from '../../utils/EventBus.js';
 import { createLogger } from '../../utils/Logger.js';
-import { SpinoffGenerator } from '../generators/SpinoffGenerator.js';
+import { SpinoffGenerator, notExported } from '../generators/SpinoffGenerator.js';
 import { DEPTH_BOUNDS_KM } from '../../utils/CoordinateTransforms.js';
 import { PLAYBACK_DURATION_S } from '../../utils/EngineConfig.js';
 import { dataUrl } from '../../utils/appUrls.js';
@@ -102,6 +102,7 @@ export class SpinoffPanel {
 
         // Per-dataset bridges (created on refresh)
         this._bridges = new Map(); // datasetId -> bridge
+        this._exportMarks = new Map(); // datasetId -> its "not exported yet" mark
 
         // DOM references for live controls (for sync loop)
         this._liveControls = new Map(); // "datasetId:controlId" -> { element, type, entry }
@@ -770,6 +771,7 @@ export class SpinoffPanel {
 
     _buildDatasetsSection() {
         const { body } = this._createExpandableSection('DATASETS', true, 'datasets');
+        this._exportMarks.clear();
         const datasets = projectManager.getAllDatasets();
 
         if (datasets.length === 0) {
@@ -784,6 +786,21 @@ export class SpinoffPanel {
             const row = this._createDatasetRow(dataset);
             body.appendChild(row);
         });
+        this._refreshExportMarks();
+    }
+
+    /** Mark the included datasets the spin-off page leaves out (K08 interim). */
+    _refreshExportMarks() {
+        const left = notExported(
+            projectManager.getAllDatasets().map((ds) => ({
+                id: ds.id,
+                name: ds.name,
+                dataSpec: ds.dataSpec,
+                dataSource: ds.dataSource,
+                included: this._selections.datasets[ds.id]?.included !== false,
+            }))
+        );
+        for (const [id, mark] of this._exportMarks) mark.style.display = left.has(id) ? '' : 'none';
     }
 
     _createDatasetRow(dataset) {
@@ -827,6 +844,8 @@ export class SpinoffPanel {
             controlsDiv.style.opacity = checkbox.checked ? '1' : '0.55';
             controlsDiv.style.pointerEvents = checkbox.checked ? 'auto' : 'none';
             this._applyPreviewVisibility();
+            // Which one of a type the page takes can change
+            this._refreshExportMarks();
         });
         headerRow.appendChild(checkbox);
 
@@ -858,6 +877,15 @@ export class SpinoffPanel {
         `;
         badge.textContent = iconInfo.label;
         headerRow.appendChild(badge);
+
+        // Left out of the page for now (K08); shown by _refreshExportMarks
+        const notExportedMark = document.createElement('span');
+        notExportedMark.className = 'spinoff-not-exported';
+        notExportedMark.style.cssText = 'font-size: 9px; color: #ffb74d; margin-left: 6px; display: none;';
+        notExportedMark.textContent = 'not exported yet';
+        notExportedMark.title = 'The spin-off page does not include this dataset yet';
+        headerRow.appendChild(notExportedMark);
+        this._exportMarks.set(dataset.id, notExportedMark);
 
         // Eye toggle (synced with Outliner)
         const eyeBtn = document.createElement('span');
