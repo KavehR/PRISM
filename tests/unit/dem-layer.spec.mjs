@@ -3,11 +3,12 @@
  * pyramid narrower than ±90° in latitude (SWOT VGGA spans ±80°) keeps true
  * proportions: as many world units per degree north–south as east–west. A
  * pyramid with fewer levels (VGGA stops at zoom 7) fills narrower views with
- * its last level instead of asking for levels it does not have.
+ * its last level instead of asking for levels it does not have. A clipping
+ * box cuts the plane where the tiles were drawn, and the globe.
  */
 import { test, expect } from '@playwright/test';
 import { APP_BASE } from '../helpers/app-base.mjs';
-import { DEM_NARROW, DEM_SHALLOW, routeDems } from '../helpers/dem-fixtures.mjs';
+import { DEM_DATASETS, DEM_NARROW, DEM_SHALLOW, routeDems } from '../helpers/dem-fixtures.mjs';
 
 const HARNESS_URL = `${APP_BASE}/tests/unit/__dem-layer-harness.html`;
 const IMPORTS = {
@@ -74,4 +75,47 @@ test("a pyramid's last level fills views narrower than it covers", async ({ page
         return { zoom: dem._renderedZoom, centre };
     }, DEM_SHALLOW);
     expect(r).toEqual({ zoom: 4, centre: 800 });
+});
+
+test('a clipping box cuts the drawn plane and the globe', async ({ page }) => {
+    const r = await page.evaluate(async (options) => {
+        const { Dataset } = await import('../../src/project/Dataset.js');
+        const { LayerList } = await import('../../src/layers/LayerList.js');
+        const conf = await import('../helpers/layer-conformance.mjs');
+        const h = conf.createHarness();
+        h.state.view = conf.makeView([0, 32, 36, 50]);
+        const list = new LayerList(h.host);
+        const layer = list.create(new Dataset(structuredClone(options)));
+        await layer.ready;
+        const t0 = performance.now();
+        while (layer.renderer._renderedZoom == null && performance.now() - t0 < 30000) {
+            await new Promise((resolve) => setTimeout(resolve, 100));
+        }
+        // Lit pixels west and east of lon 16, the frame's middle column (x 64 of 128)
+        const halves = () => {
+            const img = h.render();
+            let west = 0;
+            let east = 0;
+            for (let y = 0; y < 128; y++) {
+                for (let x = 0; x < 128; x++) {
+                    const i = (y * 128 + x) * 4;
+                    if (!(img[i] | img[i + 1] | img[i + 2] | img[i + 3])) continue;
+                    if (x < 60) west++;
+                    else if (x > 68) east++;
+                }
+            }
+            return { west, east };
+        };
+        const whole = halves();
+        layer.setClipping({ west: 16, east: 180, south: -90, north: 90 });
+        const clipped = halves();
+        layer.setProjection('spherical');
+        const globe = [...layer.renderer.sphereMaterial.uniforms.clippingValues.value].map((v) => +v.toFixed(4));
+        list.clear();
+        return { whole, clipped, globe };
+    }, DEM_DATASETS.dem.a);
+    expect(r.whole.west).toBeGreaterThan(0);
+    expect(r.whole.east).toBeGreaterThan(0);
+    expect(r.clipped).toEqual({ west: 0, east: r.whole.east });
+    expect(r.globe).toEqual([0.5444, 0, 0, 1, 1, 1]);
 });

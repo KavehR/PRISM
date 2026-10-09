@@ -187,8 +187,8 @@ class DemLayer {
         else ds.tileMetadata.gradientStops = r.gradientStops.map((s) => ({ ...s }));
         this.applyVisualization();
         r.setElevationExaggeration(this._exag.surface, this._exag.depth);
-        if (this._clip) r.setGeoClipping(this._clip);
         this._loaded = true;
+        this._applyClip();
         r.setProjection(this._mode);
         this._applyVisible(true);
         if (this._view) this._sync(true);
@@ -259,6 +259,7 @@ class DemLayer {
         this._mode = mode;
         if (!this._loaded) return;
         this.renderer.setProjection(mode);
+        this._applyClip(); // the globe material may be new
         if (mode === 'planar' && this._view) this._sync(true);
     }
 
@@ -351,6 +352,8 @@ class DemLayer {
     _tilesRendered() {
         const r = this.renderer;
         this.root.visible = true;
+        // The clip box follows the window the tiles were drawn in
+        this._applyClip();
         if (!r.planeMesh) return;
         // Settled: the mesh offset folds back into the new tiles
         if (r._isSettled) {
@@ -373,10 +376,46 @@ class DemLayer {
     // DEMs draw first, before the depth clear; their place in the Outliner order is fixed.
     setRenderOrder() {}
 
-    /** Geographic clipping box (degrees); the DEM shader cuts in its own UV space. */
+    /** Geographic clipping box (degrees); the DEM shaders cut in their own UV space. */
     setClipping(box) {
         this._clip = { west: box.west, east: box.east, south: box.south, north: box.north };
-        if (this._loaded) this.renderer.setGeoClipping(this._clip);
+        this._applyClip();
+    }
+
+    /**
+     * The clip box as the shaders' UV bounds [u0, v0, 0, u1, v1, 1]: on the
+     * plane, over the window the tiles were last drawn in (UV x east, y
+     * north); on the globe, longitude / latitude over the whole sphere.
+     */
+    _applyClip() {
+        const c = this._clip;
+        const r = this.renderer;
+        if (!c || !this._loaded) return;
+        const planar = this._planarClip(c);
+        for (const m of [r.planeMaterial, r._cpuMaterial, r._atlasMaterial]) {
+            if (planar && m?.uniforms?.clippingValues) m.uniforms.clippingValues.value = planar.slice();
+        }
+        const globe = [(c.west + 180) / 360, (c.south + 90) / 180, 0, (c.east + 180) / 360, (c.north + 90) / 180, 1];
+        if (r.sphereMaterial?.uniforms?.clippingValues) r.sphereMaterial.uniforms.clippingValues.value = globe;
+    }
+
+    /** @returns {number[]|null} Plane UV bounds of a box, null before the first tiles */
+    _planarClip(c) {
+        const r = this.renderer;
+        const m = r.metadata;
+        const zoom = r._renderedZoom;
+        const at = r._renderedOffset;
+        if (zoom == null || !at) return null;
+        const mosaicSize = r.tileSize * Math.pow(2, zoom);
+        const scale = mosaicSize / m.width;
+        const offsetY = (mosaicSize - m.height * scale) / 2;
+        // Mosaic pixels of the drawn window's west and north edges
+        const left = -at.x;
+        const top = -at.y;
+        const unit = (x) => Math.min(1, Math.max(0, x));
+        const u = (lon) => unit((((lon - m.minX) / m.resX) * scale - left) / r.planeSize);
+        const v = (lat) => unit(1 - (((lat - m.maxY) / m.resY) * scale + offsetY - top) / r.planeSize);
+        return [u(c.west), v(c.south), 0, u(c.east), v(c.north), 1];
     }
 
     /** The pyramid's extent and elevation range (metres). */
