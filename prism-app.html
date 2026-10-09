@@ -312,7 +312,7 @@
             "./src/rendering/TileAtlas.js":                 "./src/rendering/TileAtlas.js?v=2",
             "./src/rendering/renderers/DEMEngine.js":      "./src/rendering/renderers/DEMEngine.js?v=1",
             "./src/workers/WorkerPool.js":                  "./src/workers/WorkerPool.js?v=1",
-            "./src/ui/bridges/ControlBridges.js":           "./src/ui/bridges/ControlBridges.js?v=41",
+            "./src/ui/bridges/ControlBridges.js":           "./src/ui/bridges/ControlBridges.js?v=42",
             "./src/data/loaders/TrackingDataLoader.js":     "./src/data/loaders/TrackingDataLoader.js?v=6",
             "./src/data/import/csvColumnDetect.js":         "./src/data/import/csvColumnDetect.js?v=2",
             "./src/ui/components/ColumnBindingDialog.js":    "./src/ui/components/ColumnBindingDialog.js?v=1",
@@ -331,7 +331,7 @@
             "./src/app/ClippingManager.js":                 "./src/app/ClippingManager.js?v=14",
             "./src/ui/components/PrismDialog.js":           "./src/ui/components/PrismDialog.js?v=4",
             "./src/ui/components/ContextMenu.js":           "./src/ui/components/ContextMenu.js?v=1",
-            "./src/app/GradientManager.js":                 "./src/app/GradientManager.js?v=11",
+            "./src/app/GradientManager.js":                 "./src/app/GradientManager.js?v=12",
             "./src/app/NavigationHelpers.js":               "./src/app/NavigationHelpers.js?v=14",
             "./src/app/DatasetEventRouter.js":              "./src/app/DatasetEventRouter.js?v=21",
             "./src/app/AutoLoaders.js":                     "./src/app/AutoLoaders.js?v=13",
@@ -4230,19 +4230,8 @@
                 const viz = ds.visualization;
                 if (!viz) continue;
 
-                // Volumes: each layer re-reads its dataset's settings; the
-                // threshold globals follow the bundled volume
-                if (ds.dataSpec === DataSpec.VOLUMETRIC_3D) {
-                    if (ds.id === projectManager.volumeDatasetId) {
-                        if (viz.thresholdMin != null) APP.rangeMin = viz.thresholdMin;
-                        if (viz.thresholdMax != null) APP.rangeMax = viz.thresholdMax;
-                        if (viz.thresholdToMaterial != null) APP.thresholdToMaterial = viz.thresholdToMaterial;
-                        if (typeof APP.updateTemperatureLabels === 'function') {
-                            APP.updateTemperatureLabels();
-                        }
-                    }
-                    volumeLayerOf(APP, ds.id)?.applyVisualization();
-                }
+                // Volumes: each layer re-reads its dataset's settings
+                if (ds.dataSpec === DataSpec.VOLUMETRIC_3D) volumeLayerOf(APP, ds.id)?.applyVisualization();
 
                 // DEMs re-read their dataset's look
                 demLayerOf(APP, ds.id)?.applyVisualization();

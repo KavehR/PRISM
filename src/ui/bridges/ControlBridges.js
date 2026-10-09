@@ -86,11 +86,11 @@ export function createDEMBridge(app, datasetId) {
     };
 }
 
-/** Volume threshold controls → [VolumeLayer.setThreshold key, dataset field, app value labelling the gradient editor]. */
+/** Volume threshold controls → [VolumeLayer.setThreshold key, dataset field]. */
 const THRESHOLD_CONTROLS = {
-    threshold_min: ['min', 'thresholdMin', 'rangeMin'],
-    threshold_max: ['max', 'thresholdMax', 'rangeMax'],
-    threshold_to_material: ['toMaterial', 'thresholdToMaterial', 'thresholdToMaterial'],
+    threshold_min: ['min', 'thresholdMin'],
+    threshold_max: ['max', 'thresholdMax'],
+    threshold_to_material: ['toMaterial', 'thresholdToMaterial'],
 };
 
 /** Volume resolution controls → dataset visualization fields. */
@@ -135,9 +135,7 @@ export function createVolumeBridge(app, datasetId) {
                 case 'threshold_min':
                 case 'threshold_max':
                 case 'threshold_to_material': {
-                    const [key, field, label] = THRESHOLD_CONTROLS[controlId];
-                    // The selected volume's thresholds also label the gradient editor
-                    app[label] = value;
+                    const [key, field] = THRESHOLD_CONTROLS[controlId];
                     if (v) v[field] = value;
                     layer?.setThreshold({ [key]: value });
                     if (typeof app.updateTemperatureLabels === 'function') app.updateTemperatureLabels();

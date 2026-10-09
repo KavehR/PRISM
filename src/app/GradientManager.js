@@ -239,8 +239,6 @@ export class GradientManager {
         const titleEl = document.getElementById('gradient-editor-title');
         if (!titleEl) return;
 
-        const APP = this.APP;
-
         // Session 10: prefer the currently-tracked volume dataset so the
         // header + value-space axis reflect the user's active dataset
         // (NCOM vs UU-P07 vs any streamed dataset).
@@ -260,10 +258,12 @@ export class GradientManager {
         }
         const fullRange = fullMax - fullMin;
 
+        // The volume's own thresholds (0..1 of its value range)
+        const v = ds?.visualization || {};
         let displayMin, displayMax;
-        if (APP.thresholdToMaterial) {
-            displayMin = fullMin + (APP.rangeMin ?? 0) * fullRange;
-            displayMax = fullMin + (APP.rangeMax ?? 1) * fullRange;
+        if (v.thresholdToMaterial) {
+            displayMin = fullMin + (v.thresholdMin ?? 0) * fullRange;
+            displayMax = fullMin + (v.thresholdMax ?? 1) * fullRange;
         } else {
             displayMin = fullMin;
             displayMax = fullMax;
