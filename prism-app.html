@@ -325,16 +325,17 @@
             "./src/rendering/renderers/TrackingRenderer.js":"./src/rendering/renderers/TrackingRenderer.js?v=14",
             "./src/ui/panels/SpinoffPanel.js":              "./src/ui/panels/SpinoffPanel.js?v=25",
             "./src/ui/generators/SpinoffGenerator.js":      "./src/ui/generators/SpinoffGenerator.js?v=9",
-            "./src/app/ViewportManager.js":                 "./src/app/ViewportManager.js?v=22",
+            "./src/app/ViewportManager.js":                 "./src/app/ViewportManager.js?v=23",
             "./src/app/SceneFactory.js":                    "./src/app/SceneFactory.js?v=11",
             "./src/app/PrismOrbitControls.js":              "./src/app/PrismOrbitControls.js?v=11",
             "./src/app/ClippingManager.js":                 "./src/app/ClippingManager.js?v=14",
             "./src/ui/components/PrismDialog.js":           "./src/ui/components/PrismDialog.js?v=4",
             "./src/ui/components/ContextMenu.js":           "./src/ui/components/ContextMenu.js?v=1",
-            "./src/app/GradientManager.js":                 "./src/app/GradientManager.js?v=12",
+            "./src/app/GradientManager.js":                 "./src/app/GradientManager.js?v=13",
             "./src/app/NavigationHelpers.js":               "./src/app/NavigationHelpers.js?v=14",
-            "./src/app/DatasetEventRouter.js":              "./src/app/DatasetEventRouter.js?v=21",
-            "./src/app/AutoLoaders.js":                     "./src/app/AutoLoaders.js?v=13",
+            "./src/app/DatasetEventRouter.js":              "./src/app/DatasetEventRouter.js?v=22",
+            "./src/app/AutoLoaders.js":                     "./src/app/AutoLoaders.js?v=14",
+            "./src/app/BundledData.js":                     "./src/app/BundledData.js?v=1",
             "./src/simulation/MantleDynamics.js":           "./src/simulation/MantleDynamics.js?v=21",
             "./src/app/CornerLabels.js":                    "./src/app/CornerLabels.js?v=5",
             "./src/app/AppInitializer.js":                  "./src/app/AppInitializer.js?v=19",
@@ -344,7 +345,7 @@
             "./src/data/loaders/MEDSEALoader.js":           "./src/data/loaders/MEDSEALoader.js?v=1",
             "./src/ui/components/ControlFactory.js":         "./src/ui/components/ControlFactory.js?v=5",
             "./src/ui/Formatters.js":                          "./src/ui/Formatters.js?v=2",
-            "./src/project/ProjectManager.js":              "./src/project/ProjectManager.js?v=8",
+            "./src/project/ProjectManager.js":              "./src/project/ProjectManager.js?v=9",
             "./src/project/DatasetEntries.js":              "./src/project/DatasetEntries.js?v=3",
             "./src/project/Dataset.js":                     "./src/project/Dataset.js?v=29",
             "./src/data/loaders/ShapefileLoader.js":          "./src/data/loaders/ShapefileLoader.js?v=1",
@@ -408,7 +409,7 @@
             "./src/rendering/renderers/CoastlineRenderer.js":       "./src/rendering/renderers/CoastlineRenderer.js?v=4",
             "./src/rendering/renderers/CoastlineTileRenderer.js":   "./src/rendering/renderers/CoastlineTileRenderer.js?v=11",
             "./src/ui/components/MenuBar.js":                  "./src/ui/components/MenuBar.js?v=5",
-            "./src/ui/examples/RecipeRunner.js":               "./src/ui/examples/RecipeRunner.js?v=8",
+            "./src/ui/examples/RecipeRunner.js":               "./src/ui/examples/RecipeRunner.js?v=9",
             "./src/project/RecipeSerializer.js":            "./src/project/RecipeSerializer.js?v=11",
             "./src/types/TypeRegistry.js":                  "./src/types/TypeRegistry.js?v=3",
             "./src/types/coreTypes.js":                     "./src/types/coreTypes.js?v=6",
@@ -504,6 +505,7 @@
         import { NavigationHelpers } from './src/app/NavigationHelpers.js';
         import { DatasetEventRouter } from './src/app/DatasetEventRouter.js';
         import { AutoLoaders } from './src/app/AutoLoaders.js';
+        import { BUNDLED, bundledDataset } from './src/app/BundledData.js';
         import { MantleDynamics } from './src/simulation/MantleDynamics.js';
         import { CornerLabels } from './src/app/CornerLabels.js';
         import { LayerSync } from './src/app/LayerSync.js';
@@ -1117,7 +1119,7 @@
                 // hoisted function declarations, safe to reference early.
                 APP.bundleLoaders = {
                     volume: async () => {
-                        if (projectManager.volumeDatasetId) return;
+                        if (bundledDataset(projectManager, 'uup07')) return;
                         const cfg = APP._autoloadCfg || {};
                         await autoLoadTestData(cfg.volume?.path);
                     },
@@ -1292,16 +1294,16 @@
                 // iho, tropicalSignals, medsea, malo).
                 Object.assign(APP.bundleLoaders, {
                     vggDem: async () => {
-                        if (projectManager.vggDatasetId) return;
+                        if (bundledDataset(projectManager, 'vgg')) return;
                         await _addBundledDems({ gebco: true, vgg: true });
-                        const ds = projectManager.getDataset(projectManager.vggDatasetId);
+                        const ds = bundledDataset(projectManager, 'vgg');
                         if (ds && !ds.visualization.visible) ds.setVisible(true);
                     },
                     tracking: async () => {
-                        if (projectManager.trackingDatasetId) return;
+                        if (bundledDataset(projectManager, 'yelkouan')) return;
                         await _addBundledDems({ gebco: true });
                         await loadYelkouanTracks();
-                        const ds = projectManager.getDataset(projectManager.trackingDatasetId);
+                        const ds = bundledDataset(projectManager, 'yelkouan');
                         if (ds && !ds.visualization.visible) ds.setVisible(true);
                     },
                     iho: async () => {
@@ -1325,15 +1327,15 @@
                         APP._tsAutoLoaded = true;
                     },
                     medsea: async () => {
-                        if (APP._medseaDatasetId) return;
+                        if (bundledDataset(projectManager, 'medsea')) return;
                         await _loadMEDSEA();
                     },
                     medseaDaily: async () => {
-                        if (APP._medseaDailyDatasetId) return;
+                        if (bundledDataset(projectManager, 'medseaDaily')) return;
                         await _loadMEDSEADaily();
                     },
                     medseaDailySalinity: async () => {
-                        if (APP._medseaDailySalDatasetId) return;
+                        if (bundledDataset(projectManager, 'medseaDailySalinity')) return;
                         await _loadMEDSEADailySalinity();
                     },
                     medseaCurrents: async () => {
@@ -1347,7 +1349,7 @@
                         });
                     },
                     nasaBlueMarble: async () => {
-                        if (APP._nasaBlueMarbleDatasetId) return;
+                        if (bundledDataset(projectManager, 'blueMarble')) return;
                         const dataset = new Dataset({
                             name: 'NASA BlueMarble Shaded Relief + Bathymetry',
                             dataSpec: DataSpec.WMS_OVERLAY,
@@ -1363,7 +1365,7 @@
                             },
                             wmsMetadata: {
                                 serverUrl: 'https://gibs.earthdata.nasa.gov/wms/epsg4326/best/wms.cgi',
-                                layerName: 'BlueMarble_ShadedRelief_Bathymetry',
+                                layerName: BUNDLED.blueMarble.wmsMetadata.layerName,
                                 version: '1.1.1',
                                 styles: [],
                                 dimensions: {},
@@ -1380,7 +1382,6 @@
                                 opacity: 1.0,
                             },
                         });
-                        APP._nasaBlueMarbleDatasetId = dataset.id;
                         eventBus.emit(RemoteDataEvents.DATASET_IMPORTED, { dataset, schema: null });
                         projectManager.addDataset(dataset);
                         projectManager.setActiveDataset(dataset.id);
@@ -1461,10 +1462,9 @@
                     `data/examples/${encodeURIComponent(key)}.prism`, `${key}.prism`
                 );
 
-                // Default selection: GEBCO_2024
-                if (projectManager.gebcoDatasetId && !_exampleKey) {
-                    projectManager.setActiveDataset(projectManager.gebcoDatasetId);
-                }
+                // Default selection: the bundled GEBCO
+                const _gebco = bundledDataset(projectManager, 'gebco');
+                if (_gebco && !_exampleKey) projectManager.setActiveDataset(_gebco.id);
 
                 splash.setProgress(100, 'Ready!');
                 await sleep(300);
@@ -2237,7 +2237,7 @@
             }
 
             // The simulation runs on the bundled UU-P07 volume's textures
-            const _mantleLayer = () => volumeLayerOf(APP, projectManager.volumeDatasetId);
+            const _mantleLayer = () => volumeLayerOf(APP, bundledDataset(projectManager, 'uup07')?.id);
 
             function applyFrame(timeMa) {
                 if (!mantleSim?.active) return;
@@ -3497,31 +3497,26 @@
          * and the HD tile pyramid (hidden).
          */
         async function _addBundledCoastlines({ overviewVisible }) {
-            const has = (path) =>
-                projectManager
-                    .getAllDatasets()
-                    .some((d) => d.dataSpec === DataSpec.COASTLINES && d.dataSource?.path === path);
-            if (!has('data/coastlines.json')) {
+            if (!bundledDataset(projectManager, 'coastlines')) {
                 const ds = new Dataset({
                     name: 'Coastlines',
                     dataSpec: DataSpec.COASTLINES,
-                    dataSource: { type: 'file', path: 'data/coastlines.json', format: 'json' },
+                    dataSource: { type: 'file', ...BUNDLED.coastlines.dataSource, format: 'json' },
                     dataMetadata: { description: 'World coastlines overlay' },
                     visualization: { visible: overviewVisible, projection: 'planar', renderMode: 'lines', opacity: 0.8 },
                 });
                 if (await APP.layers.create(ds).ready) {
                     projectManager.addDataset(ds);
-                    projectManager.coastlineDatasetId = ds.id;
                 } else {
                     APP.layers.remove(ds.id);
                     log.warn('Coastlines did not load');
                 }
             }
-            if (!has('data/CoastlinesHD/tiles')) {
+            if (!bundledDataset(projectManager, 'coastlinesHD')) {
                 const hd = new Dataset({
                     name: 'Coastlines HD',
                     dataSpec: DataSpec.COASTLINES,
-                    dataSource: { type: 'tiles', path: 'data/CoastlinesHD/tiles', format: 'json-tiles' },
+                    dataSource: { type: 'tiles', ...BUNDLED.coastlinesHD.dataSource, format: 'json-tiles' },
                     dataMetadata: {
                         description: 'OpenStreetMap high-resolution coastlines (870K features, tiled z3-z9)',
                     },
@@ -3529,7 +3524,6 @@
                 });
                 APP.layers.create(hd);
                 projectManager.addDataset(hd);
-                APP.coastlineHDDatasetId = hd.id;
             }
         }
 
@@ -4199,19 +4193,11 @@
             const entries = loaded?.entries || [];
             for (const entry of entries) {
                 try {
-                    const dataset = restoreEntry(entry, {
+                    restoreEntry(entry, {
                         projectManager,
                         layers: APP.layers,
                         bridgeFor: (ds) => createBridgeForDataset(APP, ds),
                     });
-                    // The bundled world grid (UU-P07): Mantle Dynamics and the threshold labels follow it
-                    const src = dataset.dataSource || {};
-                    if (dataset.dataSpec === DataSpec.VOLUMETRIC_3D && src.format === 'binary' && !dataset._localData) {
-                        projectManager.volumeDatasetId = dataset.id;
-                    }
-                    // The bundled DEMs: the bundle guards know them
-                    if (src.metadataPath === GEBCO_METADATA) projectManager.gebcoDatasetId = dataset.id;
-                    if (src.metadataPath === VGG_METADATA) projectManager.vggDatasetId = dataset.id;
                 } catch (e) {
                     log.warn(`Could not restore ${entry?.name || entry?.id}: ${e.message}`);
                 }
@@ -4760,11 +4746,11 @@
          * at first); listed in the Outliner once the CSV has loaded.
          */
         async function loadYelkouanTracks() {
-            if (projectManager.trackingDatasetId) return;
+            if (bundledDataset(projectManager, 'yelkouan')) return;
             const dataset = new Dataset({
                 name: 'Yelkouan Tracking',
                 dataSpec: DataSpec.TRACKING_DATA,
-                dataSource: { type: 'csv', path: 'data/all-datasets-yelkouans_latest.csv' },
+                dataSource: { type: 'csv', ...BUNDLED.yelkouan.dataSource },
                 dataMetadata: { description: 'Yelkouan shearwater GPS tracking data', group: 'CIESM HMS' },
                 visualization: { visible: false, projection: 'planar' },
             });
@@ -4773,7 +4759,6 @@
                 log.warn('Failed to load Yelkouan tracking data');
                 return;
             }
-            projectManager.trackingDatasetId = dataset.id;
             projectManager.addDataset(dataset);
             log.info('Yelkouan Tracking Dataset created:', dataset.id);
         }
@@ -4835,9 +4820,6 @@
             log.info('Timeline components initialized');
         }
 
-        const GEBCO_METADATA = 'data/GEBCO_2024_metadata.json';
-        const VGG_METADATA = 'data/vgg_smooth_Oct16_metadata.json';
-
         /** GEBCO_2024's tuned look (Blinn-Phong). */
         const GEBCO_LOOK = Object.freeze({
             shadingModel: 'blinn-phong',
@@ -4861,14 +4843,13 @@
                 const ds = new Dataset({ dataSpec: DataSpec.DEM_TILED, ...options });
                 APP.layers.create(ds);
                 projectManager.addDataset(ds);
-                return ds.id;
             };
-            if (gebco && !projectManager.gebcoDatasetId) {
-                projectManager.gebcoDatasetId = add({
+            if (gebco && !bundledDataset(projectManager, 'gebco')) {
+                add({
                     name: 'GEBCO_2024',
                     dataSource: {
                         type: 'tiled',
-                        metadataPath: GEBCO_METADATA,
+                        ...BUNDLED.gebco.dataSource,
                         tileFolder: 'data/GEBCO_2024_tile_lz4',
                     },
                     dataMetadata: { description: 'GEBCO 2024 bathymetry and elevation data' },
@@ -4876,12 +4857,12 @@
                     visualization: { visible: true, projection: 'planar', opacity: 1, ...GEBCO_LOOK },
                 });
             }
-            if (vgg && !projectManager.vggDatasetId) {
-                projectManager.vggDatasetId = add({
+            if (vgg && !bundledDataset(projectManager, 'vgg')) {
+                add({
                     name: 'SWOT - VGGA 2025',
                     dataSource: {
                         type: 'tiled',
-                        metadataPath: VGG_METADATA,
+                        ...BUNDLED.vgg.dataSource,
                         tileFolder: 'data/vgg_smooth_Oct16_tile_lz4',
                     },
                     dataMetadata: {
@@ -4894,13 +4875,12 @@
                 });
             }
             const ready = [];
-            for (const id of [projectManager.gebcoDatasetId, projectManager.vggDatasetId]) {
-                const ds = id && projectManager.getDataset(id);
+            for (const ds of [bundledDataset(projectManager, 'gebco'), bundledDataset(projectManager, 'vgg')]) {
                 if (!ds) continue;
-                if (!APP.layers.has(id)) APP.layers.create(ds);
-                if (show) APP.layers.setVisible(id, ds.visualization.visible);
-                else APP.layers.get(id).setVisible(false);
-                ready.push(APP.layers.get(id).ready);
+                if (!APP.layers.has(ds.id)) APP.layers.create(ds);
+                if (show) APP.layers.setVisible(ds.id, ds.visualization.visible);
+                else APP.layers.get(ds.id).setVisible(false);
+                ready.push(APP.layers.get(ds.id).ready);
             }
             return Promise.all(ready);
         }
@@ -4936,42 +4916,12 @@
                     APP._tsLoadComplete = false;
                     APP._usgsEarthquakesLoaded = false;
                     APP._geoTectonicLoaded = false;
-                    APP._medseaDatasetId = null;
-                    APP._medseaDailyDatasetId = null;
-                    APP._medseaDailySalDatasetId = null;
                     APP._medseaCurrentsLoaded = false;
                     APP._medseaCurrents3moLoaded = false;
                     APP._medseaCurrentsHiResLoaded = false;
-                    APP._nasaBlueMarbleDatasetId = null;
                     APP._maloGSALoaded = false;
                     APP._maloSqualusLoaded = false;
                 },
-                onLoadDataset: async (dataset) => {
-                    // Wire well-known IDs for datasets restored from a
-                    // .prism file. Renderer visibility is auto-synced by
-                    // addDataset's VISIBILITY_CHANGED event — no manual
-                    // setVisible calls needed here.
-                    const spec = dataset.dataSpec;
-                    log.info(`Wiring dataset "${dataset.name}" (${spec})`);
-
-                    if (spec === DataSpec.COASTLINES) {
-                        projectManager.coastlineDatasetId = dataset.id;
-                    } else if (spec === DataSpec.DEM_TILED) {
-                        const isVGG = dataset.dataSource?.path?.includes('VGG') ||
-                                      dataset.dataSource?.metadataPath?.includes('vgg') ||
-                                      dataset.tileMetadata?.folder?.includes('VGG');
-                        if (isVGG) {
-                            projectManager.vggDatasetId = dataset.id;
-                        } else {
-                            projectManager.gebcoDatasetId = dataset.id;
-                        }
-                    } else if (spec === DataSpec.VOLUMETRIC_3D) {
-                        if (!dataset.dataMetadata?.remoteQuery) {
-                            projectManager.volumeDatasetId = dataset.id;
-                        }
-                    }
-                },
-
                 onSerializeView: () => {
                     // Capture live camera + projection + viewport state for .prism save
                     const cam = APP.camera;
@@ -5435,7 +5385,7 @@
                 }
 
                 // Show the world coastlines with it
-                projectManager.getDataset(projectManager.coastlineDatasetId)?.setVisible(true);
+                bundledDataset(projectManager, 'coastlines')?.setVisible(true);
 
                 document.getElementById('data-value').textContent =
                     `${file.name} (${dims.x}x${dims.y}x${dims.z})`;

@@ -14,6 +14,7 @@ import { loadMEDSEAMetadata } from '../data/loaders/MEDSEALoader.js';
 import { PrismDialog } from '../ui/components/PrismDialog.js';
 import { createLogger } from '../utils/Logger.js';
 import { DEPTH_VALUES_KM } from '../utils/CoordinateTransforms.js';
+import { BUNDLED, bundledDataset } from './BundledData.js';
 
 const log = createLogger('AutoLoaders');
 
@@ -119,7 +120,7 @@ export class AutoLoaders {
         }, 300);
 
         // Mascle's terrain look on the bundled GEBCO, through its dataset
-        const gebco = APP.projectManager.getDataset(APP.projectManager.gebcoDatasetId);
+        const gebco = bundledDataset(APP.projectManager, 'gebco');
         if (gebco) {
             Object.assign(gebco.visualization, {
                 shadingModel: 'blinn-phong',
@@ -146,7 +147,7 @@ export class AutoLoaders {
         const APP = this.APP;
         const viewportManager = APP.viewportManager;
         const projectManager = APP.projectManager;
-        const binPath = volumePath || 'data/sat_world.bin';
+        const binPath = volumePath || BUNDLED.uup07.dataSource.path;
         log.info('Auto-loading test data:', binPath);
         document.getElementById('data-value').textContent = 'Loading...';
         APP.loading.show('Loading volume data...');
@@ -202,7 +203,6 @@ export class AutoLoaders {
             const { x, y, z } = viewportManager.viewportSize;
             document.getElementById('data-value').textContent = `sat_world.bin (${x}x${y}x${z})`;
 
-            projectManager.volumeDatasetId = volumeDataset.id;
             projectManager.addDataset(volumeDataset);
             projectManager.setProjectName('UU-P07 Sample');
 
@@ -231,10 +231,9 @@ export class AutoLoaders {
 
     async loadMEDSEA() {
         await this._loadMEDSEALayer({
-            basePath: 'data/MEDSEA/converted',
+            basePath: BUNDLED.medsea.dataSource.path,
             jsonFile: 'medsea_temperature.json',
             name: 'MEDSEA Monthly Temperature',
-            stateKey: '_medsea',
             setViewport: true,
             marineHeatwave: {
                 applicable: true,
@@ -251,11 +250,10 @@ export class AutoLoaders {
 
     async loadMEDSEADaily() {
         await this._loadMEDSEALayer({
-            basePath: 'data/MEDSEA/converted_daily',
+            basePath: BUNDLED.medseaDaily.dataSource.path,
             jsonFile: 'medsea_temperature.json',
             name: 'MEDSEA Daily Temperature (2024-2025)',
-            stateKey: '_medseaDaily',
-            setViewport: !this.APP._medseaDatasetId,
+            setViewport: !this._loaded('medsea'),
             marineHeatwave: {
                 applicable: true,
                 eligible: true,
@@ -271,11 +269,10 @@ export class AutoLoaders {
 
     async loadMEDSEADailySalinity() {
         await this._loadMEDSEALayer({
-            basePath: 'data/MEDSEA/converted_daily_sal',
+            basePath: BUNDLED.medseaDailySalinity.dataSource.path,
             jsonFile: 'medsea_so.json',
             name: 'MEDSEA Daily Salinity (2024-2025)',
-            stateKey: '_medseaDailySal',
-            setViewport: !this.APP._medseaDatasetId && !this.APP._medseaDailyDatasetId,
+            setViewport: !this._loaded('medsea') && !this._loaded('medseaDaily'),
             marineHeatwave: { applicable: false, reason: 'Salinity (so) — not a temperature variable' },
         });
     }
@@ -285,11 +282,15 @@ export class AutoLoaders {
             basePath: 'data/MEDSEA/converted_daily_cur',
             jsonFile: 'medsea_speed.json',
             name: 'MEDSEA Daily Currents (2024-2025)',
-            stateKey: '_medseaDailyCur',
             setViewport:
-                !this.APP._medseaDatasetId && !this.APP._medseaDailyDatasetId && !this.APP._medseaDailySalDatasetId,
+                !this._loaded('medsea') && !this._loaded('medseaDaily') && !this._loaded('medseaDailySalinity'),
             marineHeatwave: { applicable: false, reason: 'Ocean currents (speed) — not a temperature variable' },
         });
+    }
+
+    /** Whether bundled data `key` (BundledData.js) is in the project. */
+    _loaded(key) {
+        return !!bundledDataset(this.APP.projectManager, key);
     }
 
     async _loadMEDSEALayer(cfg) {
@@ -298,7 +299,6 @@ export class AutoLoaders {
         const projectManager = APP.projectManager;
         const basePath = cfg.basePath;
         const jsonPath = basePath + '/' + cfg.jsonFile;
-        const key = cfg.stateKey;
 
         try {
             const meta = await loadMEDSEAMetadata(jsonPath);
@@ -348,7 +348,6 @@ export class AutoLoaders {
                 APP.layers.remove(ds.id);
                 throw new Error(`${jsonPath}: frames could not be loaded`);
             }
-            APP[key + 'DatasetId'] = ds.id;
 
             if (cfg.setViewport !== false) this._setMediterraneanViewport(gb);
             projectManager.addDataset(ds);

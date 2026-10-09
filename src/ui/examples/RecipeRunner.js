@@ -50,6 +50,7 @@
 import * as THREE from 'three';
 import { Dataset, DataSpec } from '../../project/Dataset.js';
 import { createLogger } from '../../utils/Logger.js';
+import { bundledDataset } from '../../app/BundledData.js';
 
 const log = createLogger('RecipeRunner');
 
@@ -155,7 +156,7 @@ async function dispatchStep(APP, step) {
             return panelSetStatus(APP, step);
         case 'gebco.setOpacity': {
             // The bundled GEBCO's opacity, through its dataset
-            const ds = APP.projectManager?.getDataset(APP.projectManager.gebcoDatasetId);
+            const ds = APP.projectManager && bundledDataset(APP.projectManager, 'gebco');
             if (ds) {
                 ds.visualization.opacity = step.value ?? 1;
                 APP.layers?.get(ds.id)?.setOpacity(ds.visualization.opacity);

@@ -15,6 +15,7 @@ import * as THREE from 'three';
 import { DataSpec, DatasetEvents } from '../project/Dataset.js';
 import { ProjectEvents } from '../project/ProjectManager.js';
 import { createLogger } from '../utils/Logger.js';
+import { isBundled } from './BundledData.js';
 
 const log = createLogger('DatasetEventRouter');
 
@@ -113,8 +114,8 @@ export class DatasetEventRouter {
         if (mantleToggle) mantleToggle.style.display = 'none';
         APP._disableMantleDynamics?.();
 
-        // UU-P07 Volume — Mantle Dynamics Simulation (no supportsTimeline flag)
-        if (dataset.id === APP.projectManager?.volumeDatasetId) {
+        // The bundled UU-P07 volume — Mantle Dynamics simulation (no supportsTimeline flag)
+        if (isBundled(dataset, 'uup07')) {
             APP.timelinePanel.setTitle(`Timeline: ${dataset.name}`);
             APP.timelinePanel.show();
             const mdToggle = this._ensureMantleDynamicsToggle?.();

@@ -516,10 +516,7 @@ export class ViewportManager {
         const fallback = { topM: -5_000, bottomM: -2_815_000 };
         if (!pm) return fallback;
 
-        const ds =
-            (pm.activeDatasetId && pm.getDataset(pm.activeDatasetId)) ||
-            (pm.volumeDatasetId && pm.getDataset(pm.volumeDatasetId)) ||
-            null;
+        const ds = pm.activeDatasetId ? pm.getDataset(pm.activeDatasetId) : null;
         const depth = ds?.dataMetadata?.bounds?.depth;
         if (!Array.isArray(depth) || depth.length !== 2) return fallback;
         if (!Number.isFinite(depth[0]) || !Number.isFinite(depth[1])) return fallback;

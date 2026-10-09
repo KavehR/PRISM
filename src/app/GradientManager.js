@@ -110,18 +110,13 @@ export class GradientManager {
     }
 
     /**
-     * Active volume dataset, preferring the currently-tracked
-     * `APP._activeVolumeDataset` and falling back to
-     * `projectManager.volumeDatasetId` for the pre-activation boot path.
+     * The volume whose ramp the editor shows (the last one selected); null
+     * until a volume is selected.
      * @returns {Object|null}
      * @private
      */
     _resolveActiveVolumeDataset() {
-        const APP = this.APP;
-        if (APP._activeVolumeDataset) return APP._activeVolumeDataset;
-        const pm = APP.projectManager;
-        if (pm?.volumeDatasetId) return pm.getDataset(pm.volumeDatasetId);
-        return null;
+        return this.APP._activeVolumeDataset ?? null;
     }
 
     /**

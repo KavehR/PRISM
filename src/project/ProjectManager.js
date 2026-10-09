@@ -67,13 +67,6 @@ class ProjectManager {
         this.activeGroupId = null;
         this.activeGroupChildren = [];
 
-        // Well-known dataset IDs (set once during init, cleared on newProject)
-        this.volumeDatasetId = null;
-        this.coastlineDatasetId = null;
-        this.gebcoDatasetId = null;
-        this.vggDatasetId = null;
-        this.trackingDatasetId = null;
-
         // Project file path (null for unsaved projects)
         this.filePath = null;
 
@@ -132,11 +125,6 @@ class ProjectManager {
         this.activeDatasetId = null;
         this.activeGroupId = null;
         this.activeGroupChildren = [];
-        this.volumeDatasetId = null;
-        this.coastlineDatasetId = null;
-        this.gebcoDatasetId = null;
-        this.vggDatasetId = null;
-        this.trackingDatasetId = null;
         this.filePath = null;
         this.isDirty = false;
 
@@ -730,8 +718,8 @@ class ProjectManager {
             for (const dsData of data.datasets) {
                 const dataset = Dataset.deserialize(dsData);
 
-                // Wire well-known IDs BEFORE addDataset so the
-                // VISIBILITY_CHANGED handler can find the renderer.
+                // The host prepares the dataset BEFORE addDataset so the
+                // VISIBILITY_CHANGED handler can find its renderer.
                 if (this._onLoadDataset) {
                     try {
                         await this._onLoadDataset(dataset);
