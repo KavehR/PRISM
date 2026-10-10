@@ -7,6 +7,12 @@
     "author": "PRISM / CIESM"
   },
   "datasets": [],
+  "view": {
+    "camera": {"position": [1.7312056985614703, 1.2984042739211021, 1.7312056985614706], "target": [0, 0, 0], "up": [0, 1, 0]},
+    "viewport": {"lonMin": -18.224652777777777, "lonMax": 54.174652777777766, "latMin": 1.2465277777777715, "latMax": 73.54513888888889},
+    "elevationExaggerationSurface": 103,
+    "elevationExaggerationDepth": 250
+  },
   "recipes": [
     { "step": "loading.show", "message": "Loading Mascle Geo-tectonic layers..." },
     { "step": "bundle.coastlinesGebco" },

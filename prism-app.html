@@ -325,7 +325,7 @@
             "./src/rendering/renderers/TrackingRenderer.js":"./src/rendering/renderers/TrackingRenderer.js?v=14",
             "./src/ui/panels/SpinoffPanel.js":              "./src/ui/panels/SpinoffPanel.js?v=25",
             "./src/ui/generators/SpinoffGenerator.js":      "./src/ui/generators/SpinoffGenerator.js?v=9",
-            "./src/app/ViewportManager.js":                 "./src/app/ViewportManager.js?v=23",
+            "./src/app/ViewportManager.js":                 "./src/app/ViewportManager.js?v=24",
             "./src/app/SceneFactory.js":                    "./src/app/SceneFactory.js?v=11",
             "./src/app/PrismOrbitControls.js":              "./src/app/PrismOrbitControls.js?v=11",
             "./src/app/ClippingManager.js":                 "./src/app/ClippingManager.js?v=14",
@@ -335,7 +335,7 @@
             "./src/app/NavigationHelpers.js":               "./src/app/NavigationHelpers.js?v=14",
             "./src/app/DatasetEventRouter.js":              "./src/app/DatasetEventRouter.js?v=22",
             "./src/app/BundledData.js":                     "./src/app/BundledData.js?v=3",
-            "./src/app/Bundles.js":                         "./src/app/Bundles.js?v=2",
+            "./src/app/Bundles.js":                         "./src/app/Bundles.js?v=3",
             "./src/simulation/MantleDynamics.js":           "./src/simulation/MantleDynamics.js?v=21",
             "./src/app/CornerLabels.js":                    "./src/app/CornerLabels.js?v=5",
             "./src/app/AppInitializer.js":                  "./src/app/AppInitializer.js?v=19",
@@ -949,8 +949,9 @@
                 initVolumeRenderer();
                 await sleep(100);
 
-                // The bundles this mode loads (data/autoload.json), read first
-                const _bootList = await _readBootList(AUTOLOAD_MODE);
+                // This mode's bundles (read first), view and selection (data/autoload.json)
+                const _boot = await _readBoot(AUTOLOAD_MODE);
+                const _bootList = _boot.bundles;
 
                 splash.setProgress(70, 'Loading coastlines...');
                 await _bootLoad(_bootList, 'scene');
@@ -1032,6 +1033,8 @@
 
                 // ── The rest of the boot list, in its order ─────────────
                 await _bootLoad(_bootList, 'rest');
+                // The mode's view, before the held tiles are fetched
+                if (_boot.view) _applyView(_boot.view);
 
                 // The bundled DEMs show as their eyes say once autoload has
                 // settled: earlier, GEBCO's tile fetches would race the boot.
@@ -1084,9 +1087,8 @@
                     `${EXAMPLES_PATH}${encodeURIComponent(key)}.prism`, `${key}.prism`
                 );
 
-                // Default selection: the bundled GEBCO
-                const _gebco = bundledDataset(projectManager, 'gebco');
-                if (_gebco && !_exampleKey) projectManager.setActiveDataset(_gebco.id);
+                // The mode's selection (an example selects its own)
+                if (!_exampleKey) _selectBundled(_boot.select);
 
                 splash.setProgress(100, 'Ready!');
                 await sleep(300);
@@ -3150,7 +3152,6 @@
                         { label: 'Skip', value: false },
                     ],
                 }),
-            before: (key) => BUNDLE_EFFECTS[key]?.before?.(),
             after: (key, datasets) => BUNDLE_EFFECTS[key]?.after?.(datasets),
         });
 
@@ -3162,17 +3163,65 @@
         const BOOT_PHASES = { coastlines: 'scene', dem: 'terrain', tracks: 'tracks' };
         const _bootPhase = (entry) => BOOT_PHASES[entry.type] ?? 'rest';
 
-        /** The bundles a boot mode lists, each read (data/autoload.json); none if it cannot be read. */
-        async function _readBootList(mode) {
-            let list = [];
+        /**
+         * A boot mode (data/autoload.json): the bundles it lists, each read
+         * (those that cannot be are left out), its view and selection.
+         * Nothing when the manifest cannot be read.
+         */
+        async function _readBoot(mode) {
+            let boot = {};
             try {
-                list = (await readBootMode(mode)).bundles || [];
+                boot = await readBootMode(mode);
             } catch (e) {
                 log.warn('Boot list not read:', e.message);
             }
+            const list = boot.bundles || [];
             const read = await Promise.allSettled(list.map((key) => APP.bundles.read(key)));
             read.forEach((r, i) => r.status === 'rejected' && log.warn(`Bundle ${list[i]}: ${r.reason?.message}`));
-            return list.filter((_, i) => read[i].status === 'fulfilled');
+            return { ...boot, bundles: list.filter((_, i) => read[i].status === 'fulfilled') };
+        }
+
+        /**
+         * A view in the saved-project format (project files, boot and example
+         * manifests): camera, projection, exaggeration and data viewport, each
+         * when given; the viewport comes back cell for cell.
+         */
+        function _applyView(view) {
+            if (view.camera) {
+                const pos = view.camera.position;
+                const tgt = view.camera.target;
+                const up = view.camera.up;
+                if (Array.isArray(pos) && pos.length === 3 && APP.camera) {
+                    APP.camera.position.set(pos[0], pos[1], pos[2]);
+                }
+                if (Array.isArray(tgt) && tgt.length === 3 && APP.controls) {
+                    APP.controls.target.set(tgt[0], tgt[1], tgt[2]);
+                }
+                if (Array.isArray(up) && up.length === 3 && APP.camera) {
+                    APP.camera.up.set(up[0], up[1], up[2]);
+                }
+                if (APP.camera) APP.camera.lookAt(APP.controls.target);
+                if (APP.controls) APP.controls.update();
+            }
+            // Projection through the control panel dropdown (the full switch cascade)
+            if (view.currentProjection && view.currentProjection !== APP.currentProjection) {
+                const label = view.currentProjection === 'spherical' ? 'Spherical' : 'Planar';
+                if (APP.controlPanel) APP.controlPanel.setValue('Projection', label);
+            }
+            if (view.elevationExaggerationSurface != null) APP.setSurfaceExaggeration(view.elevationExaggerationSurface);
+            if (view.elevationExaggerationDepth != null) APP.setDepthExaggeration(view.elevationExaggerationDepth);
+            // Data viewport (pan/zoom from arrow keys and +/-)
+            if (view.viewport) {
+                const vp = view.viewport;
+                viewportManager.setViewportToRange(vp.lonMin, vp.lonMax, vp.latMin, vp.latMax);
+                viewportManager.recreateTexture();
+            }
+        }
+
+        /** Select the bundled dataset of that key (BundledData), if it is in the project. */
+        function _selectBundled(key) {
+            const ds = key ? bundledDataset(projectManager, key) : null;
+            if (ds) projectManager.setActiveDataset(ds.id);
         }
 
         /** Load one boot phase of the listed bundles. @returns {Promise<Object[]>} The datasets added */
@@ -3190,50 +3239,19 @@
         }
 
         /**
-         * What loading these bundles also does, until the boot and example
-         * manifests say it (H14): views, selection, project name, Mascle's
-         * terrain look and exaggeration; the stations' MHW graph.
+         * What loading these bundles also does besides adding their datasets
+         * (views and selections are the boot and example manifests'): UU-P07
+         * names an untitled project and shows its grid in the status bar;
+         * the stations refresh the MHW graph.
          */
         const BUNDLE_EFFECTS = {
             uup07: {
-                before: () => viewportManager.setViewportFromGeo(-6, 42, 28, 47),
                 after: ([ds]) => {
-                    const { x, y, z } = viewportManager.viewportSize;
+                    const { x, y, z } = ds.dataMetadata.dimensions;
                     document.getElementById('data-value').textContent = `sat_world.bin (${x}x${y}x${z})`;
                     projectManager.setProjectName('UU-P07 Sample');
-                    projectManager.setActiveDataset(ds.id);
-                    APP.clippingManager?.setPlanarClippingToViewport();
                 },
             },
-            // The first MEDSEA series in the project frames its extent
-            medsea: medseaEffects([]),
-            medseaDaily: medseaEffects(['medsea']),
-            medseaDailySalinity: medseaEffects(['medsea', 'medseaDaily']),
-            mascle: {
-                after: () => {
-                    APP.navigationHelpers?.navigateToGeoBounds(-6, 42, 28, 47);
-                    setTimeout(() => {
-                        const { scaleX, scaleZ } = viewportManager.getSubRectDims();
-                        APP.navigationHelpers?.frameCameraOnTarget(new THREE.Vector3(0, 0, 0), Math.max(scaleX, scaleZ) * 0.4);
-                    }, 300);
-                    // Mascle's terrain look on the bundled GEBCO, through its dataset
-                    const gebco = bundledDataset(projectManager, 'gebco');
-                    if (gebco) {
-                        Object.assign(gebco.visualization, {
-                            shadingModel: 'blinn-phong',
-                            diffuseIntensity: 1.0,
-                            ambient: 0.0,
-                            specularIntensity: 0.66,
-                            glossiness: 0.19,
-                            fresnelBoost: 0.25,
-                        });
-                        APP.layers.get(gebco.id)?.applyVisualization();
-                    }
-                    APP.setSurfaceExaggeration(103);
-                    APP.setDepthExaggeration(250);
-                },
-            },
-            blueMarble: { after: ([ds]) => projectManager.setActiveDataset(ds.id) },
             tropicalSignals: {
                 after: () => {
                     APP.dataAnalysisPanel?.updateMHW();
@@ -3241,43 +3259,6 @@
                 },
             },
         };
-
-        /** A MEDSEA series: selected; frames its extent unless one of `earlier` is in the project. */
-        function medseaEffects(earlier) {
-            return {
-                after: ([ds]) => {
-                    if (!earlier.some((key) => bundledDataset(projectManager, key))) _setMediterraneanViewport(ds);
-                    projectManager.setActiveDataset(ds.id);
-                },
-            };
-        }
-
-        /** The viewport on the grid cells under a dataset's extent. */
-        function _setMediterraneanViewport(ds) {
-            const { lon, lat } = ds.dataMetadata.bounds;
-            const de = APP.DATA_EXTENTS;
-            const W = APP.WORLD_SIZE.x;
-            const H = APP.WORLD_SIZE.y;
-            const lonRange = de.lonMax - de.lonMin || 1;
-            const latRange = de.latMax - de.latMin || 1;
-            const xMin = Math.max(0, Math.floor(((lon[0] - de.lonMin) / lonRange) * W));
-            const xMax = Math.min(W, Math.ceil(((lon[1] - de.lonMin) / lonRange) * W));
-            const yMin = Math.max(0, Math.floor(((de.latMax - lat[1]) / latRange) * H));
-            const yMax = Math.min(H, Math.ceil(((de.latMax - lat[0]) / latRange) * H));
-            const vm = viewportManager;
-            vm.fractionalOffsetX = 0;
-            vm.fractionalOffsetY = 0;
-            vm._zoomCenter = null;
-            Object.assign(vm.sourceRegion, {
-                offsetX: xMin,
-                offsetY: yMin,
-                offsetZ: 0,
-                sizeX: xMax - xMin,
-                sizeY: yMax - yMin,
-                sizeZ: APP.WORLD_SIZE.z,
-            });
-            Object.assign(vm.viewportSize, { x: xMax - xMin, y: yMax - yMin, z: APP.WORLD_SIZE.z });
-        }
 
         // Idle after a pan: HD coastline tiles around the view, biased toward the pan
         viewportManager.onIdlePrefetch = (dx, dy) => {
@@ -3971,6 +3952,9 @@
                 // Reset project state so guard flags and stale renderers are cleared
                 projectManager.newProject();
                 await runExample(APP, jsonData);
+                // Its view and selection, as its manifest says
+                if (jsonData.view) _applyView(jsonData.view);
+                _selectBundled(jsonData.select);
                 return;
             }
 
@@ -3981,6 +3965,7 @@
                 await runExample(APP, loaded);
             }
             _applyPostRecipeState(loaded);
+            _selectBundled(loaded?.select);
         }
 
         async function handleOpenProject() {
@@ -4554,50 +4539,7 @@
                     };
                 },
 
-                onApplyView: (view) => {
-                    // Restore camera + projection from loaded .prism file
-                    if (view.camera) {
-                        const pos = view.camera.position;
-                        const tgt = view.camera.target;
-                        const up = view.camera.up;
-                        if (Array.isArray(pos) && pos.length === 3 && APP.camera) {
-                            APP.camera.position.set(pos[0], pos[1], pos[2]);
-                        }
-                        if (Array.isArray(tgt) && tgt.length === 3 && APP.controls) {
-                            APP.controls.target.set(tgt[0], tgt[1], tgt[2]);
-                        }
-                        if (Array.isArray(up) && up.length === 3 && APP.camera) {
-                            APP.camera.up.set(up[0], up[1], up[2]);
-                        }
-                        if (APP.camera) APP.camera.lookAt(APP.controls.target);
-                        if (APP.controls) APP.controls.update();
-                    }
-                    // Restore projection mode via control panel dropdown
-                    // (triggers the full projection-switch cascade)
-                    if (view.currentProjection && view.currentProjection !== APP.currentProjection) {
-                        const label = view.currentProjection === 'spherical' ? 'Spherical' : 'Planar';
-                        if (APP.controlPanel) {
-                            APP.controlPanel.setValue('Projection', label);
-                        }
-                    }
-
-                    // Restore elevation exaggeration
-                    if (view.elevationExaggerationSurface != null) {
-                        APP.setSurfaceExaggeration(view.elevationExaggerationSurface);
-                    }
-                    if (view.elevationExaggerationDepth != null) {
-                        APP.setDepthExaggeration(view.elevationExaggerationDepth);
-                    }
-
-                    // Restore data viewport (pan/zoom from arrow keys and +/-)
-                    if (view.viewport) {
-                        const vp = view.viewport;
-                        viewportManager.setViewportFromGeo(
-                            vp.lonMin, vp.lonMax, vp.latMin, vp.latMax
-                        );
-                        viewportManager.recreateTexture();
-                    }
-                },
+                onApplyView: _applyView,
             });
 
             // ====================================================================

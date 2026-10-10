@@ -7,6 +7,10 @@
     "author": "PRISM"
   },
   "datasets": [],
+  "view": {
+    "viewport": {"lonMin": -6.241319444444457, "lonMax": 36.19965277777777, "latMin": 30.165972222222223, "latMax": 46.12152777777778}
+  },
+  "select": "medseaDailySalinity",
   "recipes": [
     { "step": "loading.show", "message": "Loading MEDSEA 3D salinity..." },
     { "step": "bundle.medseaDailySalinity" },

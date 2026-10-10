@@ -3,11 +3,28 @@
   "modes": {
     "minimal": {
       "label": "Coastlines and GEBCO: the default, lean baseline",
-      "bundles": ["coastlines", "gebco"]
+      "bundles": ["coastlines", "gebco"],
+      "select": "gebco"
     },
     "full": {
       "label": "Every bundled dataset type (the test fixture)",
-      "bundles": ["coastlines", "gebco", "vgg", "yelkouan", "uup07", "iho", "tropicalSignals", "mascle"]
+      "bundles": ["coastlines", "gebco", "vgg", "yelkouan", "uup07", "iho", "tropicalSignals", "mascle"],
+      "view": {
+        "camera": {
+          "position": [1.7312056985614703, 1.2984042739211021, 1.7312056985614706],
+          "target": [0, 0, 0],
+          "up": [0, 1, 0]
+        },
+        "viewport": {
+          "lonMin": -18.224652777777777,
+          "lonMax": 54.174652777777766,
+          "latMin": 1.2465277777777715,
+          "latMax": 73.54513888888889
+        },
+        "elevationExaggerationSurface": 103,
+        "elevationExaggerationDepth": 250
+      },
+      "select": "gebco"
     },
     "bare": "minimal",
     "none": "minimal"

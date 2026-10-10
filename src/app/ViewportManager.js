@@ -256,6 +256,37 @@ export class ViewportManager {
      * exact-boundary uppers (e.g. 37.00°) don't overshoot into the next
      * cell.
      */
+    /**
+     * The viewport on the grid cells whose centres span this range, as
+     * getEffectiveLatLonRange gives it: a saved view comes back cell for
+     * cell, whatever its aspect, at the zoom of those cells.
+     */
+    setViewportToRange(lonMin, lonMax, latMin, latMax) {
+        const { lonMin: west, lonMax: east, latMin: south, latMax: north } = this.APP.DATA_EXTENTS;
+        const W = this.APP.WORLD_SIZE.x;
+        const H = this.APP.WORLD_SIZE.y;
+        const cellX = (lon) => Math.round(((lon - west) * W) / (east - west) - 0.5);
+        const cellY = (lat) => Math.round(((north - lat) * H) / (north - south) - 0.5);
+        const x0 = Math.max(0, Math.min(W - 1, cellX(lonMin)));
+        const x1 = Math.max(x0, Math.min(W - 1, cellX(lonMax)));
+        const y0 = Math.max(0, Math.min(H - 1, cellY(latMax)));
+        const y1 = Math.max(y0, Math.min(H - 1, cellY(latMin)));
+        this.fractionalOffsetX = 0.0;
+        this.fractionalOffsetY = 0.0;
+        this._zoomCenter = null;
+        Object.assign(this.sourceRegion, {
+            offsetX: x0,
+            offsetY: y0,
+            offsetZ: 0,
+            sizeX: x1 - x0 + 1,
+            sizeY: y1 - y0 + 1,
+            sizeZ: this.APP.WORLD_SIZE.z,
+        });
+        Object.assign(this.viewportSize, { x: x1 - x0 + 1, y: y1 - y0 + 1, z: this.APP.WORLD_SIZE.z });
+        this._continuousSizeX = this.viewportSize.x;
+        this._continuousSizeY = this.viewportSize.y;
+    }
+
     setViewportFromGeo(lonMin, lonMax, latMin, latMax) {
         this.fractionalOffsetX = 0.0;
         this.fractionalOffsetY = 0.0;

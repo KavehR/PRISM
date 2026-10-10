@@ -7,6 +7,10 @@
     "author": "PRISM"
   },
   "datasets": [],
+  "view": {
+    "viewport": {"lonMin": -6.241319444444457, "lonMax": 42.191319444444446, "latMin": 13.21319444444444, "latMax": 61.57847222222222}
+  },
+  "select": "uup07",
   "recipes": [
     { "step": "loading.show", "message": "Loading all dataset types..." },
     { "step": "bundle.volume" },

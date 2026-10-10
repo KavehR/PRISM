@@ -7,6 +7,7 @@
     "author": "PRISM / CIESM"
   },
   "datasets": [],
+  "select": "medseaDailySalinity",
   "recipes": [
     { "step": "loading.show", "message": "Loading Mediterranean Showcase..." },
 

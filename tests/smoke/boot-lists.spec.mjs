@@ -30,7 +30,7 @@ async function boot(page) {
 
 test('a boot mode loads the bundles it lists', async ({ page }) => {
     await editJson(page, '**/data/autoload.json', (manifest) => {
-        manifest.modes.minimal = { label: 'Test', bundles: ['coastlines', 'gebco', 'yelkouan'] };
+        manifest.modes.minimal = { label: 'Test', bundles: ['coastlines', 'gebco', 'yelkouan'], select: 'gebco' };
     });
     await boot(page);
     const r = await page.evaluate(() => ({

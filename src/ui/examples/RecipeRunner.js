@@ -9,6 +9,8 @@
  *       "metadata":  { "name": "...", "description": "..." },
  *       "boot":      "bare" | "minimal" | "full" | undefined,
  *       "datasets":  [],
+ *       "view":      { camera?, viewport?, … } | undefined,
+ *       "select":    "<bundle key>" | undefined,
  *       "recipes":   [ { "step": "...", ... }, ... ]
  *     }
  *
@@ -16,6 +18,8 @@
  * differs from the current `AUTOLOAD_MODE`, the handler navigates to
  * `?example=<key>` so the recipe runs against the requested boot. When
  * absent or matching, the recipe runs in-place against current state.
+ * After the recipe the handler applies `view` (the saved-project view
+ * format; only what it gives) and selects the bundled dataset `select`.
  *
  * `recipes` is an array of typed steps the runtime walks sequentially.
  * Each `panel.*` step has an *implicit wait* baked in (e.g. setProtocol

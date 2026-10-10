@@ -115,7 +115,7 @@ export class Bundles {
     /**
      * @param {Object} host - {projectManager, layers (LayerList), loading?
      *   ({show, update, hide}), failed?(bundle) → Promise<boolean> (retry?),
-     *   before?(key), after?(key, datasets)}
+     *   after?(key, datasets): what loading it also does}
      */
     constructor(host) {
         this.host = host;
@@ -146,7 +146,6 @@ export class Bundles {
         const bundle = await this.read(key);
         const todo = bundle.entries.filter((e) => (!only || only(e)) && !loadedFrom(projectManager, e));
         if (!todo.length) return [];
-        await this.host.before?.(key);
         loading?.show(`Loading ${bundle.label}...`);
         const added = [];
         try {

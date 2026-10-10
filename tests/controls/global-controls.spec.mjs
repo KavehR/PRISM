@@ -13,6 +13,9 @@ test.describe('Global Controls', () => {
     });
 
     test('old hard-coded Volume folder absent, Elevation present', async ({ prismPage: page }) => {
+        // The boot's selection comes once it has loaded its list (data/autoload.json)
+        test.setTimeout(180000);
+        await page.waitForFunction(() => !document.querySelector('.prism-splash'), null, { timeout: 120000 });
         const folders = await getVisibleFolders(page);
         expect(folders).not.toContain('Volume');
         expect(folders).toContain('Elevation');

@@ -31,6 +31,9 @@ async function defineShallowVolume(page) {
 
 test.describe('Unified elevation exaggeration', () => {
     test('Global Elevation folder exposes surface and depth sliders', async ({ prismPage: page }) => {
+        // The boot's selection comes once it has loaded its list (data/autoload.json)
+        test.setTimeout(180000);
+        await page.waitForFunction(() => !document.querySelector('.prism-splash'), null, { timeout: 120000 });
         expect(await folderVisible(page, 'Elevation')).toBe(true);
         const ctrls = await getControlLabelsInFolder(page, 'Elevation');
         expect(ctrls).toContain('Exaggeration (surface)');
