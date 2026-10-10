@@ -9,7 +9,8 @@
  * metres up), 'depth' (metres down) or 'flat', through the shared vertical
  * rule: metres × WORLD_Y_PER_METER × surface (above 0) or depth (below 0)
  * exaggeration. On the timeline each area shows the tile whose period holds
- * the time, at that time's frame.
+ * the time, at that time's frame; without a time range of its own the dataset
+ * plays the span of its grids' times.
  */
 import * as THREE from 'three';
 import { decodeCoverage } from '../data/decoders/GeoTIFFDecoder.js';
@@ -120,6 +121,14 @@ class FieldLayer {
         const [first] = this.tiles;
         ds.dataMetadata.description ||=
             this.tiles.length > 1 ? `${this.tiles.length} grids` : `${first.nLon}×${first.nLat}`;
+        // Frames over time: the span of the grids' own times
+        if (!fm.timeRange) {
+            const starts = this.tiles.map((t) => t.startMs).filter(Number.isFinite);
+            const ends = this.tiles.map((t) => t.endMs).filter(Number.isFinite);
+            const tr = starts.length && ends.length ? { min: Math.min(...starts), max: Math.max(...ends) } : null;
+            if (tr?.max > tr?.min) fm.timeRange = tr;
+        }
+        if (!this.setProgress && isTimed(ds)) this.setProgress = (progress) => this._showTime(progress);
 
         this._applyColours();
         this._applyLift();

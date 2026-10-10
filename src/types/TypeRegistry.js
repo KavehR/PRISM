@@ -11,6 +11,7 @@ export class TypeRegistry {
         this._types = new Map(); // id → registration
         this._aliases = new Map(); // alias → id
         this._importers = new Map(); // id → importer
+        this._formats = new Map(); // dataSource.format → format knowledge
     }
 
     /**
@@ -76,6 +77,26 @@ export class TypeRegistry {
     /** @returns {Object[]} All importers, in registration order */
     importers() {
         return [...this._importers.values()];
+    }
+
+    /**
+     * What a module knows of a file format (dataSource.format), e.g. what
+     * IHO file names say. complete(options) fills the dataset options of a
+     * saved entry with what its files' names give, where the entry does not
+     * say it.
+     * @param {{id: string, complete?: Function}} def
+     * @returns {Object} The format
+     */
+    registerFormat(def) {
+        if (!def?.id) throw new Error('Format needs an id');
+        if (this._formats.has(def.id)) throw new Error(`Format already registered: ${def.id}`);
+        this._formats.set(def.id, def);
+        return def;
+    }
+
+    /** @returns {Object|null} The format registered under that id */
+    format(id) {
+        return this._formats.get(id) || null;
     }
 }
 

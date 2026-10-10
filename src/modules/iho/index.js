@@ -3,8 +3,35 @@
  * level, S-111 surface currents). Rendering stays in the core types.
  */
 import { typeRegistry } from '../../types/TypeRegistry.js';
-import { s102Dataset, s104Dataset } from './surfaces.js';
-import { s111Dataset } from './s111.js';
+import { s102Dataset, s104Dataset, s104Tile } from './surfaces.js';
+import { s111Dataset, s111Hierarchy } from './s111.js';
+
+/** A file's name without its folder and extension. */
+function stem(path) {
+    return path.slice(path.lastIndexOf('/') + 1).replace(/\.json$/i, '');
+}
+
+// What IHO file names say (product standard), for datasets saved by their
+// files alone: S-111 forecast periods and producer, S-104 areas and periods.
+typeRegistry.registerFormat({
+    id: 's111',
+    complete(options) {
+        const md = (options.s111Metadata ??= {});
+        const files = options.dataSource?.files;
+        if (md.hierarchy || !Array.isArray(files)) return;
+        const names = files.map(stem);
+        Object.assign(md, s111Hierarchy(names), { layerCount: names.length });
+    },
+});
+typeRegistry.registerFormat({
+    id: 's104',
+    complete(options) {
+        const fm = (options.fieldMetadata ??= {});
+        const files = options.dataSource?.files;
+        if (fm.tiles || !Array.isArray(files)) return;
+        fm.tiles = files.map((f) => s104Tile(stem(f)));
+    },
+});
 
 /**
  * PRISM intermediate format from tools/s100_convert.py / s102_convert.py:

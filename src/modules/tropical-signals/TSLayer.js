@@ -5,7 +5,8 @@
  * the period and frame of the timeline's shown date: the period started last
  * by then (else the first), the frame for the date (its last one after the
  * period ends). The layer reads the station file (dataSource.jsonFile under
- * basePath) and its period files. Heights follow the shared vertical rule
+ * basePath) and its period files; a station named by its file alone takes its
+ * name and metadata from it. Heights follow the shared vertical rule
  * (metres × WORLD_Y_PER_METER × depth exaggeration); planar only.
  */
 import * as THREE from 'three';
@@ -19,11 +20,9 @@ import {
     parseGradientCss,
 } from '../../utils/gradientRamp.js';
 import { datasetOpacity, shownDate, stepAt } from '../../layers/common.js';
+import { TS_BASE_PATH, describeStation } from './stations.js';
 
 const log = createLogger('TSLayer');
-
-/** Folder of the bundled station files. */
-export const TS_BASE_PATH = 'data/TS/converted/';
 
 const COLUMN_WIDTH = 0.008; // world units
 const SEAFLOOR_M = 20.9; // a station file without its seafloor depth
@@ -129,6 +128,8 @@ class TSLayer {
         const res = await fetch(dataUrl(base + src.jsonFile), { signal });
         if (!res.ok) throw new Error(`HTTP ${res.status} for ${src.jsonFile}`);
         const meta = await res.json();
+        // Named by its file alone (a bundle entry): the rest comes from the file
+        if (!this.dataset.tsMetadata?.station) describeStation(this.dataset, meta);
         const periods = await Promise.all(
             meta.periods.map(async (pm) => {
                 const r = await fetch(dataUrl(base + pm.binFile), { signal });

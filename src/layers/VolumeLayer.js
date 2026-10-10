@@ -4,10 +4,11 @@
  * marched in its own slot of the shared volume engine (VolumeRenderer). The
  * grid is the dataset's own (`_localData.frames`: a stream or a local import),
  * read through the service request it keeps (dataSource.request, see
- * RemoteVolumeLoader: a saved stream), the MEDSEA frame files it points to, or
- * the binary world grid it points to (UU-P07). A grid covering the whole world
- * uploads only the cells under the view (its window); any other grid is placed
- * by its bounds.
+ * RemoteVolumeLoader: a saved stream), the MEDSEA frame files it points to
+ * (their description fills what the dataset does not say: extent, levels,
+ * range, unit, times), or the binary world grid it points to (UU-P07). A grid
+ * covering the whole world uploads only the cells under the view (its
+ * window); any other grid is placed by its bounds.
  * Planar heights follow the shared vertical rule (metres × WORLD_Y_PER_METER ×
  * surface or depth exaggeration); on the globe the shell keeps true Earth
  * proportions.
@@ -122,12 +123,22 @@ class VolumeLayer {
     }
 
     async _load() {
-        if (!altBounds(this.dataset)) {
+        const described = altBounds(this.dataset) || this.dataset.dataSource?.format === 'medsea-converted';
+        if (!described) {
             log.error(`${this.dataset.name}: dataMetadata.bounds.depth is missing or invalid — not drawn`);
             return false;
         }
         const grid = await this._readGrid();
         if (this._disposed || !grid) return false;
+        // Read from the files: where the volume lies and whether it plays over time
+        const alt = altBounds(this.dataset);
+        if (!alt) {
+            log.error(`${this.dataset.name}: no depth bounds in its files — not drawn`);
+            return false;
+        }
+        this.alt = alt;
+        this.slot.altBounds = { ...alt };
+        if (!this.setProgress && isTimed(this.dataset)) this.setProgress = (progress) => this._showTime(progress);
         this._grid = grid;
         const dims = this.dataset.dataMetadata.dimensions;
         if (!dims) this.dataset.dataMetadata.dimensions = { x: grid.nx, y: grid.ny, z: grid.nz };
@@ -201,6 +212,7 @@ class VolumeLayer {
         const { loadMEDSEAMetadata, MEDSEAFrameCache } = await import('../data/loaders/MEDSEALoader.js');
         const meta = await loadMEDSEAMetadata(dataUrl(`${src.path}/${src.metadata}`));
         if (this._disposed) return null;
+        describeMedsea(this.dataset.dataMetadata, meta);
         const { nx, ny, nz } = meta.grid;
         const cache = new MEDSEAFrameCache(dataUrl(src.path), meta);
         return { nx, ny, nz, cache, times: meta.frames.map((f) => f.timeMs) };
@@ -823,6 +835,32 @@ class VolumeLayer {
         this.planarTex = this.sphericalTex = null;
         this.host.scene.remove(this.root);
     }
+}
+
+/**
+ * What a MEDSEA series' description says and the dataset does not: grid,
+ * extent (from 100 m above sea level down to its deepest level), depth
+ * levels, value range, unit, time span.
+ * @param {Object} md - The dataset's dataMetadata (filled in place)
+ * @param {Object} meta - The series' metadata file (MEDSEALoader)
+ */
+function describeMedsea(md, meta) {
+    const { nx, ny, nz } = meta.grid;
+    const gb = meta.geoBounds;
+    const frames = meta.frames;
+    const [first, last] = [frames[0], frames[frames.length - 1]];
+    md.dimensions ||= { x: nx, y: ny, z: nz };
+    md.bounds ||= {
+        lon: [gb.lonMin, gb.lonMax],
+        lat: [gb.latMin, gb.latMax],
+        depth: [100, -Math.round(gb.depthMax)],
+    };
+    if (!md.depthLevels && meta.depthLevels?.length > 1) md.depthLevels = meta.depthLevels;
+    md.valueRange ||= meta.valueRange;
+    md.unit ||= meta.units || 'degC';
+    md.timeRange ||= { min: first.timeMs, max: last.timeMs };
+    const span = `${first.timeISO.slice(0, 10)} to ${last.timeISO.slice(0, 10)}`;
+    md.description ||= `CMEMS ${meta.product} ${meta.variableLong || meta.variable || ''} (${span})`;
 }
 
 /** A grid covering the whole world uploads only its window under the view. */

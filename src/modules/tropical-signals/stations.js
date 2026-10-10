@@ -1,13 +1,16 @@
 /**
  * Tropical Signals stations: a dataset per station file (name, place,
  * periods), added to the project once its layer has read the period files.
+ * A station named by its file alone (a bundle entry) takes the rest from it.
  */
 import { Dataset, DataSpec } from '../../project/Dataset.js';
 import { dataUrl } from '../../utils/appUrls.js';
 import { createLogger } from '../../utils/Logger.js';
-import { TS_BASE_PATH } from './TSLayer.js';
 
 const log = createLogger('TropicalSignals');
+
+/** Folder of the bundled station files. */
+export const TS_BASE_PATH = 'data/TS/converted/';
 
 /** The real CIESM stations: [station file, country]. */
 const REAL_STATIONS = [
@@ -137,4 +140,22 @@ export async function loadStations(APP, tsConfig) {
     }
     log.info(`TS: ${real.length} real + ${ribbon.length} ribbon stations`);
     APP.loading?.hide();
+}
+
+/**
+ * Fill a station dataset named by its file alone from that file: name,
+ * place, periods, temperatures (the file's country first, then the
+ * dataset's).
+ * @param {Object} dataset
+ * @param {Object} meta - The station file
+ */
+export function describeStation(dataset, meta) {
+    const src = dataset.dataSource || {};
+    const own = stationDataset(meta, src.jsonFile, {
+        basePath: src.basePath,
+        defaultCountry: dataset.dataMetadata?.country,
+    });
+    dataset.name = own.name;
+    Object.assign(dataset.dataMetadata, own.dataMetadata);
+    Object.assign(dataset.tsMetadata, own.tsMetadata);
 }

@@ -118,7 +118,7 @@ class VectorFeaturesLayer {
         if (color != null) this.setColor(color);
         // Metadata read from the data itself
         md.geoTectonicLayer = this.layerName;
-        if (!this._wfs) md.description ||= `${layer.data.features.length} features — ${layer.data.geomType}`;
+        if (!this._wfs) md.description ||= featuresDescription(layer.data, md.remoteQuery);
         md.bounds ||= layer.data.bbox || featureBounds(layer.data.features);
         md.layerColor ||= '#' + (layer.style.color || 0x888888).toString(16).padStart(6, '0');
         // A catalogue label names a layer still called after its file
@@ -320,6 +320,13 @@ async function fetchRestFeatures(query) {
         }
     }
     return features;
+}
+
+/** A description from the data: a REST catalogue's event count and requests, else the features and geometry. */
+function featuresDescription(data, query) {
+    const n = data.features.length;
+    const requests = query?.type === 'rest-api' ? (query.requests || []).map((r) => r.label).filter(Boolean) : [];
+    return requests.length ? `${n} events: ${requests.join(' + ')}` : `${n} features — ${data.geomType}`;
 }
 
 // GeoPackages can be hundreds of MB: one layer is read at a time.

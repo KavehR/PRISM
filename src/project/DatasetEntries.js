@@ -84,6 +84,26 @@ export function unpackEntries(entries, files = {}) {
 }
 
 /**
+ * The dataset an entry describes, with its control values (no layer yet).
+ * What the entry leaves out and its files' names say, the format that knows
+ * them fills (TypeRegistry.registerFormat).
+ * @param {Object} entry
+ * @returns {Object} The dataset
+ */
+export function entryDataset(entry) {
+    const type = typeRegistry.get(entry.type);
+    if (typeof type?.restore !== 'function') throw new Error(`Type ${entry.type} does not restore datasets`);
+    const { assets, ...rest } = entry;
+    const options = type.restore({ ...structuredClone(rest), assets });
+    typeRegistry.format(options.dataSource?.format)?.complete?.(options);
+    const dataset = new Dataset(options);
+    const state = entry.state || {};
+    dataset.visualization.visible = state.visible !== false;
+    for (const [id, path] of controlFields(type, dataset)) if (id in state) setField(dataset, path, state[id]);
+    return dataset;
+}
+
+/**
  * Recreate an entry's dataset and layer, then replay its control values
  * through the type's bridge.
  * @param {Object} entry
@@ -91,14 +111,9 @@ export function unpackEntries(entries, files = {}) {
  * @returns {Object} The dataset
  */
 export function restoreEntry(entry, { projectManager, layers, bridgeFor }) {
-    const type = typeRegistry.get(entry.type);
-    if (typeof type?.restore !== 'function') throw new Error(`Type ${entry.type} does not restore datasets`);
-    const { assets, ...rest } = entry;
-    const dataset = new Dataset(type.restore({ ...structuredClone(rest), assets }));
+    const dataset = entryDataset(entry);
     const state = entry.state || {};
-    dataset.visualization.visible = state.visible !== false;
-    const fields = controlFields(type, dataset);
-    for (const [id, path] of fields) if (id in state) setField(dataset, path, state[id]);
+    const fields = controlFields(typeRegistry.get(entry.type), dataset);
     layers.create(dataset);
     projectManager.addDataset(dataset);
     const bridge = bridgeFor(dataset);

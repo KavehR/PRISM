@@ -5,9 +5,11 @@
  * particles or smoke. The grids are the dataset's own (`_localData.grids`: an
  * import, a stream or a project file's copy), a gridded service request
  * (dataSource.request, see RemoteCurrentsLoader) or the PRISM grid files it
- * points to (dataSource.files: .json + .bin). On the timeline each area shows
- * the grid whose period holds the time, at that time's step. How it draws
- * (arrows, particles, smoke, physics) is the dataset's: s111Metadata.display.
+ * points to (dataSource.files: .json + .bin; converted currents colour up to
+ * their 95th percentile speed unless the dataset sets a scale). On the
+ * timeline each area shows the grid whose period holds the time, at that
+ * time's step. How it draws (arrows, particles, smoke, physics) is the
+ * dataset's: s111Metadata.display.
  */
 import * as THREE from 'three';
 import { S111Renderer } from '../rendering/renderers/S111Renderer.js';
@@ -156,6 +158,8 @@ class VectorFieldLayer {
         if (this._disposed || !grids?.length) return false;
         const ds = this.dataset;
         const md = ds.s111Metadata;
+        if (ds.dataSource?.format === 'currents') describeCurrents(ds, grids[0].meta);
+        this.gradient ??= this._speedRamp();
         const labels = gridLabels(md.hierarchy);
         const eyes = gridEyes(md.hierarchy);
         const r = this.renderer;
@@ -444,6 +448,18 @@ class VectorFieldLayer {
         this._grids = [];
         this.host.scene.remove(this.root);
     }
+}
+
+/**
+ * What a converted currents file (format 'currents', e.g. MEDSEA) says and
+ * the dataset does not: its speed scale, the 95th percentile speed, and its
+ * grid.
+ */
+function describeCurrents(ds, meta) {
+    const md = ds.s111Metadata;
+    if (!(md.speedScale > 0)) md.speedScale = +(meta.speed?.p95 || (meta.speed?.max || 1.4) * 0.32).toFixed(2);
+    const g = meta.grid || {};
+    ds.dataMetadata.description ||= `${g.nDepth || 1} depths, ${meta.time?.steps ?? 1} frames, ${g.nLon}×${g.nLat} grid`;
 }
 
 /** Grid files a dataset points to: PRISM .json + .bin pairs (older IHO files: basePath + names). */

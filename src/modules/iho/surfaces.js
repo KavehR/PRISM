@@ -63,7 +63,7 @@ export function s104Dataset(files, { name, dataSource, localData, visible = fals
 }
 
 /** Area and prediction period of an S-104 file: s104_<producer>_<start>-<end>_<area>_… */
-function s104Tile(fileName) {
+export function s104Tile(fileName) {
     const m = fileName.match(/^s104_[^_]+_\d{4}(\d{2})(\d{2})-\d{6}(\d{2})_([^_]+)/);
     if (!m) return { name: fileName };
     const [, month, startDay, endDay, area] = m;
