@@ -1,0 +1,36 @@
+{
+  "format": "prism-bundle/v1",
+  "label": "GEBCO 2024 bathymetry and elevation",
+  "entries": [
+    {
+      "type": "dem",
+      "name": "GEBCO_2024",
+      "source": {
+        "dataSource": {
+          "type": "tiled",
+          "metadataPath": "data/GEBCO_2024_metadata.json",
+          "tileFolder": "data/GEBCO_2024_tile_lz4"
+        },
+        "dataMetadata": {
+          "description": "GEBCO 2024 bathymetry and elevation data"
+        },
+        "tileMetadata": {
+          "alignment": {
+            "x": -1,
+            "y": -1
+          }
+        }
+      },
+      "state": {
+        "visible": true,
+        "shading_model": "blinn-phong",
+        "diffuse_intensity": 1,
+        "specular_intensity": 0.66,
+        "glossiness": 0.19,
+        "fresnel_boost": 0.25,
+        "ambient": 0,
+        "opacity": 1
+      }
+    }
+  ]
+}

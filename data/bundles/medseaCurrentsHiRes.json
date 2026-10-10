@@ -1,0 +1,33 @@
+{
+  "format": "prism-bundle/v1",
+  "label": "MEDSEA high-resolution currents, 15 February 2025 (CMEMS)",
+  "entries": [
+    {
+      "type": "vector-field",
+      "name": "MEDSEA Currents Hi-Res (Feb 15 2025)",
+      "source": {
+        "dataSource": {
+          "type": "grid-files",
+          "format": "currents",
+          "files": ["data/MEDSEA/converted_daily_cur_hires/medsea_currents.json"]
+        },
+        "dataMetadata": {
+          "group": "CIESM C2"
+        },
+        "s111Metadata": {
+          "display": {
+            "arrows": false,
+            "flow": "smoke",
+            "smoke": {
+              "trailPct": 2000
+            }
+          }
+        }
+      },
+      "state": {
+        "visible": true,
+        "opacity": 1
+      }
+    }
+  ]
+}

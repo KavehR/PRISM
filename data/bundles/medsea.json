@@ -1,0 +1,38 @@
+{
+  "format": "prism-bundle/v1",
+  "label": "MEDSEA monthly sea temperature (CMEMS)",
+  "entries": [
+    {
+      "type": "volume",
+      "name": "MEDSEA Monthly Temperature",
+      "source": {
+        "dataSource": {
+          "type": "tiled-binary",
+          "path": "data/MEDSEA/converted",
+          "format": "medsea-converted",
+          "metadata": "medsea_temperature.json"
+        },
+        "dataMetadata": {
+          "group": "CIESM C2",
+          "marineHeatwave": {
+            "applicable": true,
+            "eligible": true,
+            "ready": false,
+            "variable": "thetao",
+            "units": "degC",
+            "source": "MEDSEA_MULTIYEAR_PHY_006_004",
+            "temporalResolution": "P1M-m",
+            "reason": "Monthly temporal resolution: daily persistence (>=5 consecutive days) cannot be inferred from monthly means. Seasonal climatological baseline absent."
+          }
+        }
+      },
+      "state": {
+        "visible": true,
+        "render_mode": "mip",
+        "threshold_min": 0.01,
+        "threshold_max": 1,
+        "opacity": 0.8
+      }
+    }
+  ]
+}

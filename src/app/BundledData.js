@@ -21,10 +21,15 @@ export const BUNDLED = Object.freeze({
     medseaDaily: by('dataSource', 'path', 'data/MEDSEA/converted_daily'),
     medseaDailySalinity: by('dataSource', 'path', 'data/MEDSEA/converted_daily_sal'),
     blueMarble: by('wmsMetadata', 'layerName', 'BlueMarble_ShadedRelief_Bathymetry'),
+    usgsEarthquakes: Object.freeze({
+        dataMetadata: Object.freeze({
+            remoteQuery: Object.freeze({ baseUrl: 'https://earthquake.usgs.gov/fdsnws/event/1/query' }),
+        }),
+    }),
 });
 
 /** Whether every value of `pattern` sits at the same place in `obj`. */
-function fits(obj, pattern) {
+export function fits(obj, pattern) {
     return Object.entries(pattern).every(([k, v]) => (v && typeof v === 'object' ? fits(obj?.[k], v) : obj?.[k] === v));
 }
 

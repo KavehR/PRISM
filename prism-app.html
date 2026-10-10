@@ -334,8 +334,8 @@
             "./src/app/GradientManager.js":                 "./src/app/GradientManager.js?v=13",
             "./src/app/NavigationHelpers.js":               "./src/app/NavigationHelpers.js?v=14",
             "./src/app/DatasetEventRouter.js":              "./src/app/DatasetEventRouter.js?v=22",
-            "./src/app/AutoLoaders.js":                     "./src/app/AutoLoaders.js?v=14",
-            "./src/app/BundledData.js":                     "./src/app/BundledData.js?v=1",
+            "./src/app/BundledData.js":                     "./src/app/BundledData.js?v=2",
+            "./src/app/Bundles.js":                         "./src/app/Bundles.js?v=1",
             "./src/simulation/MantleDynamics.js":           "./src/simulation/MantleDynamics.js?v=21",
             "./src/app/CornerLabels.js":                    "./src/app/CornerLabels.js?v=5",
             "./src/app/AppInitializer.js":                  "./src/app/AppInitializer.js?v=19",
@@ -409,7 +409,7 @@
             "./src/rendering/renderers/CoastlineRenderer.js":       "./src/rendering/renderers/CoastlineRenderer.js?v=4",
             "./src/rendering/renderers/CoastlineTileRenderer.js":   "./src/rendering/renderers/CoastlineTileRenderer.js?v=11",
             "./src/ui/components/MenuBar.js":                  "./src/ui/components/MenuBar.js?v=5",
-            "./src/ui/examples/RecipeRunner.js":               "./src/ui/examples/RecipeRunner.js?v=9",
+            "./src/ui/examples/RecipeRunner.js":               "./src/ui/examples/RecipeRunner.js?v=10",
             "./src/project/RecipeSerializer.js":            "./src/project/RecipeSerializer.js?v=11",
             "./src/types/TypeRegistry.js":                  "./src/types/TypeRegistry.js?v=4",
             "./src/types/coreTypes.js":                     "./src/types/coreTypes.js?v=6",
@@ -427,7 +427,7 @@
             "./src/layers/Terrain.js":                      "./src/layers/Terrain.js?v=1",
             "./src/layers/DemLayer.js":                     "./src/layers/DemLayer.js?v=3",
             "./src/layers/LayerContract.js":                "./src/layers/LayerContract.js?v=2",
-            "./src/layers/VectorFieldLayer.js":             "./src/layers/VectorFieldLayer.js?v=6",
+            "./src/layers/VectorFieldLayer.js":             "./src/layers/VectorFieldLayer.js?v=7",
             "./src/data/loaders/RemoteCurrentsLoader.js":   "./src/data/loaders/RemoteCurrentsLoader.js?v=1",
             "./src/data/loaders/RemoteVolumeLoader.js":     "./src/data/loaders/RemoteVolumeLoader.js?v=1",
             "./src/layers/CoastlineLayer.js":               "./src/layers/CoastlineLayer.js?v=1",
@@ -435,7 +435,7 @@
             "./src/layers/WmsLayer.js":                     "./src/layers/WmsLayer.js?v=2",
             "./src/layers/SosLayer.js":                     "./src/layers/SosLayer.js?v=4",
             "./src/layers/TrackLayer.js":                   "./src/layers/TrackLayer.js?v=3",
-            "./src/layers/VectorFeaturesLayer.js":          "./src/layers/VectorFeaturesLayer.js?v=8",
+            "./src/layers/VectorFeaturesLayer.js":          "./src/layers/VectorFeaturesLayer.js?v=9",
             "./src/layers/FieldLayer.js":                   "./src/layers/FieldLayer.js?v=8",
             "./src/layers/VolumeLayer.js":                  "./src/layers/VolumeLayer.js?v=7",
             "./src/layers/DepthRuler.js":                   "./src/layers/DepthRuler.js?v=1",
@@ -446,11 +446,10 @@
             "./src/modules/iho/S111Loader.js":              "./src/modules/iho/S111Loader.js?v=1",
             "./src/modules/iho/s111.js":                    "./src/modules/iho/s111.js?v=2",
             "./src/modules/iho/ramps.js":                   "./src/modules/iho/ramps.js?v=3",
-            "./src/modules/iho/autoload.js":                "./src/modules/iho/autoload.js?v=4",
             "./src/modules/iho/surfaces.js":                "./src/modules/iho/surfaces.js?v=3",
-            "./src/modules/tropical-signals/index.js":      "./src/modules/tropical-signals/index.js?v=9",
+            "./src/modules/tropical-signals/index.js":      "./src/modules/tropical-signals/index.js?v=10",
             "./src/modules/tropical-signals/TSLayer.js":    "./src/modules/tropical-signals/TSLayer.js?v=3",
-            "./src/modules/tropical-signals/stations.js":   "./src/modules/tropical-signals/stations.js?v=2"
+            "./src/modules/tropical-signals/stations.js":   "./src/modules/tropical-signals/stations.js?v=3"
         }
     }
     </script>
@@ -504,8 +503,8 @@
         import { GradientManager } from './src/app/GradientManager.js';
         import { NavigationHelpers } from './src/app/NavigationHelpers.js';
         import { DatasetEventRouter } from './src/app/DatasetEventRouter.js';
-        import { AutoLoaders } from './src/app/AutoLoaders.js';
-        import { BUNDLED, bundledDataset } from './src/app/BundledData.js';
+        import { bundledDataset } from './src/app/BundledData.js';
+        import { Bundles } from './src/app/Bundles.js';
         import { MantleDynamics } from './src/simulation/MantleDynamics.js';
         import { CornerLabels } from './src/app/CornerLabels.js';
         import { LayerSync } from './src/app/LayerSync.js';
@@ -519,9 +518,7 @@
 
         // Dataset type modules
         import './src/modules/iho/index.js';
-        import { loadIHO } from './src/modules/iho/autoload.js';
         import './src/modules/tropical-signals/index.js';
-        import { loadStations } from './src/modules/tropical-signals/stations.js';
 
         // PRISM Data
         import { VolumetricDataLoader, KNOWN_DATASETS } from './src/data/loaders/VolumetricDataLoader.js';
@@ -546,7 +543,6 @@
         import { TooltipDispatcher } from './src/ui/TooltipDispatcher.js';
         import { LegendPanel } from './src/ui/panels/LegendPanel.js';
         import { RawDataPanel } from './src/ui/panels/RawDataPanel.js';
-        import { loadGpkgLayer } from './src/data/loaders/GeoPackageLoader.js';
         import { TimelinePanel, TimelineEvents } from './src/ui/panels/TimelinePanel.js';
         import { TimelineAnimator, AnimatorEvents } from './src/rendering/controllers/TimelineAnimator.js';
 
@@ -962,7 +958,7 @@
                 await sleep(100);
 
                 splash.setProgress(70, 'Loading coastlines...');
-                await _addBundledCoastlines({ overviewVisible: false });
+                await APP.bundles.load('coastlines');
                 await sleep(100);
 
                 splash.setProgress(80, 'Setting up lasso tool...');
@@ -1000,8 +996,12 @@
 
                 splash.setProgress(96, 'Wiring DEM helpers...');
                 initDEMHelpers();
-                // The bundled DEMs now; their tiles once autoload has settled
-                _addBundledDems({ gebco: true, vgg: AUTOLOAD_MODE === 'full', show: false });
+                // The bundled DEMs now, their layers held hidden: their tiles
+                // once autoload has settled (earlier they would race the boot)
+                const _heldDems = (async () => [
+                    ...(await APP.bundles.load('gebco', { hold: true })),
+                    ...(AUTOLOAD_MODE === 'full' ? await APP.bundles.load('vgg', { hold: true }) : []),
+                ])();
 
                 // M9: Unified tooltip dispatcher — single mousemove, single raycaster;
                 // it asks the layers that hover (K09)
@@ -1020,7 +1020,7 @@
                 // "All dataset types" loads them on demand).
                 if (AUTOLOAD_MODE === 'full') {
                     splash.setProgress(99, 'Loading tracking data...');
-                    await loadYelkouanTracks();
+                    await APP.bundles.load('yelkouan');
                 } else {
                     log.info('AUTOLOAD_MODE=' + AUTOLOAD_MODE + ': skipping Yelkouan tracks');
                 }
@@ -1042,386 +1042,25 @@
                 log.info('PRISM Application initialized');
 
                 // ── Auto-load datasets (S8.1: AUTOLOAD_MODE-gated) ───────
-                // 'none'    → skip everything (useful for bare-init tests)
-                // 'minimal' → Coastlines + GEBCO only. Fast, lean dev baseline.
-                //             Everything else loads via Examples menu or RDS.
-                // 'full'    → honour autoload.json fully (legacy behaviour).
-                if (AUTOLOAD_MODE !== 'none') {
-                    let _autoloadCfg = {};
-                    try {
-                        const _cfgRes = await fetch('data/autoload.json');
-                        if (_cfgRes.ok) _autoloadCfg = await _cfgRes.json();
-                    } catch (e) { log.warn('autoload.json not found, using defaults'); }
-                    APP._autoloadCfg = _autoloadCfg;
-
-                    // Volume (UU-P07) — full only. Minimal boots with just
-                    // Coastlines + GEBCO for fast iteration on RDS/import work.
-                    if (AUTOLOAD_MODE === 'full' && _autoloadCfg.volume?.enabled !== false) {
-                        await autoLoadTestData(_autoloadCfg.volume?.path);
-                    } else if (AUTOLOAD_MODE !== 'full') {
-                        log.info(`AUTOLOAD_MODE=${AUTOLOAD_MODE}: UU-P07 skipped`);
-                    }
-                    if (AUTOLOAD_MODE === 'full') {
-                        if (_autoloadCfg.iho?.enabled !== false) {
-                            await autoLoadIHO(_autoloadCfg.iho);
-                        }
-                        if (_autoloadCfg.tropicalSignals?.enabled !== false) {
-                            await _loadTropicalSignals(_autoloadCfg.tropicalSignals);
-                        }
-                        // Mascle Geo-Tectonic Map
-                        try { await autoLoadGeoTectonic(); } catch (e) { log.warn('GeoTectonic autoload failed:', e.message); }
-                    } else {
-                        log.info(`AUTOLOAD_MODE=${AUTOLOAD_MODE}: IHO + TS + GeoTectonic skipped`);
-                    }
+                // 'none' / 'minimal' → Coastlines + GEBCO only (loaded above).
+                // 'full'             → the bundled datasets below as well.
+                if (AUTOLOAD_MODE === 'full') {
+                    for (const key of ['uup07', 'iho', 'tropicalSignals', 'mascle']) await APP.bundles.load(key);
                 } else {
-                    log.info('Auto-load disabled via ?autoload=none|false');
+                    log.info(`AUTOLOAD_MODE=${AUTOLOAD_MODE}: UU-P07, IHO, TS and GeoTectonic skipped`);
                 }
-
-                /**
-                 * A MEDSEA currents bundle (CMEMS, converted): a vector field
-                 * whose layer reads the file, coloured up to its 95th
-                 * percentile speed. Returns whether it loaded.
-                 */
-                async function _loadMedseaCurrents({ base, name, description, visible, display }) {
-                    const json = base + 'medsea_currents.json';
-                    try {
-                        const meta = await (await fetch(json)).json();
-                        const { west, east, south, north } = meta.bounds;
-                        const ds = new Dataset({
-                            name,
-                            dataSpec: DataSpec.S111_CURRENT,
-                            dataSource: { type: 'grid-files', format: 'currents', files: [json] },
-                            dataMetadata: {
-                                group: 'CIESM C2',
-                                description: description(meta),
-                                bounds: { lon: [west, east], lat: [south, north] },
-                            },
-                            visualization: { visible, projection: 'planar', opacity: 1 },
-                            s111Metadata: {
-                                speedScale: +(meta.speed.p95 || (meta.speed.max || 1.4) * 0.32).toFixed(2),
-                                ...(display && { display }),
-                            },
-                        });
-                        if (!(await APP.layers.create(ds).ready)) throw new Error('data did not load');
-                        projectManager.addDataset(ds);
-                        log.info(`${name} loaded: ${meta.grid.nLon}x${meta.grid.nLat}x${meta.grid.nDepth || 1}`);
-                        return true;
-                    } catch (e) {
-                        log.warn(`${name} load failed:`, e.message);
-                        return false;
-                    }
-                }
-
-                // Bundle loaders — idempotent async hydrators for dataset
-                // groups, callable from recipe `bundle.<name>` steps.
-                // Registered here (before example dispatch) because recipe
-                // steps reference them by name. All dependent helpers are
-                // hoisted function declarations, safe to reference early.
-                APP.bundleLoaders = {
-                    volume: async () => {
-                        if (bundledDataset(projectManager, 'uup07')) return;
-                        const cfg = APP._autoloadCfg || {};
-                        await autoLoadTestData(cfg.volume?.path);
-                    },
-                    usgsEarthquakes: async () => {
-                        if (APP._usgsEarthquakesLoaded) return;
-                        APP.loading.show('Fetching USGS earthquake catalog...');
-                        try {
-                            const BASE = 'https://earthquake.usgs.gov/fdsnws/event/1/query?format=geojson';
-                            const [surfRes, deepRes] = await Promise.all([
-                                fetch(BASE + '&starttime=2000-01-01&minmagnitude=5&limit=20000'),
-                                fetch(BASE + '&starttime=1970-01-01&minmagnitude=4&mindepth=70&limit=20000'),
-                            ]);
-                            if (!surfRes.ok) throw new Error(`USGS surface: HTTP ${surfRes.status}`);
-                            if (!deepRes.ok) throw new Error(`USGS deep: HTTP ${deepRes.status}`);
-                            const [surfJson, deepJson] = await Promise.all([surfRes.json(), deepRes.json()]);
-                            const seen = new Set();
-                            const merged = [];
-                            for (const f of [...surfJson.features, ...deepJson.features]) {
-                                const id = f.id || f.properties?.code;
-                                if (id && seen.has(id)) continue;
-                                if (id) seen.add(id);
-                                merged.push(f);
-                            }
-                            // Sort chronologically (oldest first) so timeNorm
-                            // maps linearly to real time during progressive reveal
-                            merged.sort((a, b) => (a.properties?.time || 0) - (b.properties?.time || 0));
-                            const layerName = 'USGS Global Earthquakes';
-                            const dsId = 'usgs-global-earthquakes';
-                            const ds = new Dataset({
-                                id: dsId,
-                                name: `USGS Earthquakes (${merged.length} events)`,
-                                dataSpec: DataSpec.GEO_TECTONIC,
-                                dataSource: { type: 'remote' },
-                                dataMetadata: {
-                                    group: 'USGS Earthquake Hazards',
-                                    description: `${merged.length} events: M5+ surface (2000-) + M4+ deep >70km (1970-)`,
-                                    layerColor: '#ff4400',
-                                    colorQuantified: true,
-                                    geoTectonicLayer: layerName,
-                                    remoteQuery: {
-                                        type: 'rest-api',
-                                        baseUrl: 'https://earthquake.usgs.gov/fdsnws/event/1/query',
-                                        requests: [
-                                            { label: 'Surface M5+ (since 2000)', params: { format: 'geojson', starttime: '2000-01-01', minmagnitude: '5', limit: '20000' } },
-                                            { label: 'Deep M4+ >70km (since 1970)', params: { format: 'geojson', starttime: '1970-01-01', minmagnitude: '4', mindepth: '70', limit: '20000' } },
-                                        ],
-                                        mergeStrategy: 'dedupe-by-id',
-                                        savedAt: Date.now(),
-                                    },
-                                },
-                            });
-                            // The layer draws them; Convert-to-Static exports them.
-                            ds._geoJsonFeatures = merged;
-                            await APP.layers.create(ds).ready;
-                            projectManager.addDataset(ds);
-                            APP._usgsEarthquakesLoaded = true;
-                            log.info(`USGS earthquakes loaded: ${merged.length} events`);
-                        } catch (e) {
-                            log.warn('USGS earthquake fetch failed:', e.message);
-                            APP.loading.hide();
-                            const retry = await PrismDialog.show({
-                                title: 'USGS API Error',
-                                message: `Failed to fetch earthquake data from USGS:\n\n${e.message}`,
-                                buttons: [
-                                    { label: 'Retry', value: 'retry', primary: true },
-                                    { label: 'Skip', value: null },
-                                ],
-                            });
-                            if (retry === 'retry') {
-                                await APP.bundleLoaders.usgsEarthquakes();
-                            }
-                            return;
-                        } finally {
-                            APP.loading.hide();
-                        }
-                    },
-                    coastlinesGebco: async () => {
-                        await _addBundledCoastlines({ overviewVisible: true });
-                        await _addBundledDems({ gebco: true });
-                    },
-                    // GEBCO alone: older project files saved it as this step
-                    gebco: async () => {
-                        await _addBundledDems({ gebco: true });
-                    },
-                    medseaCurrents3mo: async () => {
-                        if (APP._medseaCurrents3moLoaded) return;
-                        APP._medseaCurrents3moLoaded = await _loadMedseaCurrents({
-                            base: 'data/MEDSEA/converted_daily_cur_3mo/',
-                            name: 'MEDSEA Currents Jan-Mar 2025',
-                            description: (m) => `${m.grid.nDepth || 1} depths, ${m.time.steps} daily frames (Jan-Mar 2025)`,
-                            visible: false,
-                            display: { arrows: false, flow: 'smoke', smoke: { trailPct: 2000 } },
-                        });
-                    },
-                    medseaCurrentsHiRes: async () => {
-                        if (APP._medseaCurrentsHiResLoaded) return;
-                        APP._medseaCurrentsHiResLoaded = await _loadMedseaCurrents({
-                            base: 'data/MEDSEA/converted_daily_cur_hires/',
-                            name: 'MEDSEA Currents Hi-Res (Feb 15 2025)',
-                            description: (m) =>
-                                `Hi-res ${m.grid.nLon}x${m.grid.nLat}, ${m.grid.nDepth || 1} depths, ${m.time.steps} frame`,
-                            visible: true,
-                            display: { arrows: false, flow: 'smoke', smoke: { trailPct: 2000 } },
-                        });
-                    },
-                };
 
                 // The bundled DEMs show as their eyes say once autoload has
                 // settled: earlier, GEBCO's tile fetches would race the boot.
-                _addBundledDems({ gebco: true, vgg: AUTOLOAD_MODE === 'full' });
+                for (const ds of await _heldDems) APP.layers.setVisible(ds.id, ds.visualization.visible);
                 // Push stored exaggeration values so every layer matches the
                 // UI sliders at load, without a slider nudge.
                 _fanOutElevationExaggeration();
 
-                // Fetch a .gpkg by URL, load named layers into GeoTectonicRenderer + Outliner.
-                // colorMap: optional { layerName: 0xRRGGBB } for per-layer color overrides.
-                // If colorMap is 'pastel', auto-assign random pastel colors.
-                async function _loadGpkgBundle(url, layerNames, groupName, colorMap) {
-                    const resp = await fetch(url);
-                    if (!resp.ok) throw new Error(`Failed to fetch ${url}: HTTP ${resp.status}`);
-                    const buf = await resp.arrayBuffer();
-
-                    // Pastel color generator (golden-angle hue spacing)
-                    let pastelIdx = 0;
-                    function nextPastel() {
-                        const h = (pastelIdx * 137.508) % 360;
-                        pastelIdx++;
-                        const s = 0.55, l = 0.72;
-                        const a = s * Math.min(l, 1 - l);
-                        const f = (n) => { const k = (n + h / 30) % 12; return l - a * Math.max(-1, Math.min(k - 3, 9 - k, 1)); };
-                        return ((f(0) * 255) << 16) | ((f(8) * 255) << 8) | (f(4) * 255);
-                    }
-
-                    for (const layerName of layerNames) {
-                        try {
-                            const data = await loadGpkgLayer(buf, layerName);
-
-                            // Colour override
-                            let color = null;
-                            if (colorMap === 'pastel') color = nextPastel();
-                            else if (colorMap && colorMap[layerName] != null) color = colorMap[layerName];
-                            const cssColor = color != null ? '#' + color.toString(16).padStart(6, '0') : undefined;
-
-                            const dsId = 'gpkg-' + layerName.toLowerCase().replace(/[^a-z0-9]+/g, '-') + '-' + Date.now();
-                            const ds = new Dataset({
-                                id: dsId,
-                                name: layerName,
-                                dataSpec: DataSpec.GEO_TECTONIC,
-                                dataSource: { type: 'geopackage', file: url, layer: layerName },
-                                dataMetadata: {
-                                    group: groupName || 'Imported GeoPackages',
-                                    description: `${data.features.length} features — ${data.geomType}`,
-                                    bounds: data.bbox,
-                                    layerColor: cssColor,
-                                    geoTectonicLayer: layerName,
-                                },
-                                visualization: { layerColor: cssColor },
-                            });
-                            // Parsed once here; the layer draws these features.
-                            ds._geoJsonFeatures = data.features;
-                            await APP.layers.create(ds).ready;
-                            projectManager.addDataset(ds);
-                            log.info(`GeoPackage bundle: "${layerName}" → ${data.features.length} features`);
-                        } catch (e) {
-                            log.warn(`Skipping layer "${layerName}": ${e.message}`);
-                        }
-                    }
-                }
-
-                // Late-bound bundle loaders — extend the early-registered set
-                // with loaders that other examples need (vggDem, tracking,
-                // iho, tropicalSignals, medsea, malo).
-                Object.assign(APP.bundleLoaders, {
-                    vggDem: async () => {
-                        if (bundledDataset(projectManager, 'vgg')) return;
-                        await _addBundledDems({ gebco: true, vgg: true });
-                        const ds = bundledDataset(projectManager, 'vgg');
-                        if (ds && !ds.visualization.visible) ds.setVisible(true);
-                    },
-                    tracking: async () => {
-                        if (bundledDataset(projectManager, 'yelkouan')) return;
-                        await _addBundledDems({ gebco: true });
-                        await loadYelkouanTracks();
-                        const ds = bundledDataset(projectManager, 'yelkouan');
-                        if (ds && !ds.visualization.visible) ds.setVisible(true);
-                    },
-                    iho: async () => {
-                        if (APP._ihoAutoLoaded) return;
-                        const cfg = APP._autoloadCfg || {};
-                        await autoLoadIHO(cfg.iho || { basePath: 'data/IHO/converted/' });
-                        APP._ihoAutoLoaded = true;
-                    },
-                    // Older project files: their bundled S-111 currents (since
-                    // saved by their type, like the IHO surfaces).
-                    ihoS111: async () => {
-                        if (APP._ihoS111Loaded) return;
-                        const cfg = APP._autoloadCfg?.iho || { basePath: 'data/IHO/converted/' };
-                        await autoLoadIHO({ ...cfg, s102: null, s104: [] });
-                        APP._ihoS111Loaded = true;
-                    },
-                    tropicalSignals: async () => {
-                        if (APP._tsAutoLoaded) return;
-                        const cfg = APP._autoloadCfg || {};
-                        await _loadTropicalSignals(cfg.tropicalSignals);
-                        APP._tsAutoLoaded = true;
-                    },
-                    medsea: async () => {
-                        if (bundledDataset(projectManager, 'medsea')) return;
-                        await _loadMEDSEA();
-                    },
-                    medseaDaily: async () => {
-                        if (bundledDataset(projectManager, 'medseaDaily')) return;
-                        await _loadMEDSEADaily();
-                    },
-                    medseaDailySalinity: async () => {
-                        if (bundledDataset(projectManager, 'medseaDailySalinity')) return;
-                        await _loadMEDSEADailySalinity();
-                    },
-                    medseaCurrents: async () => {
-                        if (APP._medseaCurrentsLoaded) return;
-                        APP._medseaCurrentsLoaded = await _loadMedseaCurrents({
-                            base: 'data/MEDSEA/converted_daily_cur/',
-                            name: 'MEDSEA Daily Currents (2024-2025)',
-                            description: (m) =>
-                                `${m.grid.nDepth || 1} depths, ${m.time.steps} daily frames, ${m.grid.nLon}x${m.grid.nLat} grid`,
-                            visible: true,
-                        });
-                    },
-                    nasaBlueMarble: async () => {
-                        if (bundledDataset(projectManager, 'blueMarble')) return;
-                        const dataset = new Dataset({
-                            name: 'NASA BlueMarble Shaded Relief + Bathymetry',
-                            dataSpec: DataSpec.WMS_OVERLAY,
-                            dataSource: {
-                                type: 'wms',
-                                path: 'https://gibs.earthdata.nasa.gov/wms/epsg4326/best/wms.cgi',
-                                format: 'wms',
-                            },
-                            dataMetadata: {
-                                bounds: { lon: [-180, 180], lat: [-90, 90], depth: [0, 0] },
-                                unit: '',
-                                group: 'NASA GIBS (Global Imagery)',
-                            },
-                            wmsMetadata: {
-                                serverUrl: 'https://gibs.earthdata.nasa.gov/wms/epsg4326/best/wms.cgi',
-                                layerName: BUNDLED.blueMarble.wmsMetadata.layerName,
-                                version: '1.1.1',
-                                styles: [],
-                                dimensions: {},
-                                formats: ['image/jpeg', 'image/png'],
-                                activeStyle: '',
-                                activeTime: '',
-                                activeElevation: '',
-                                tileMode: true,
-                                drapeOnTerrain: true,
-                            },
-                            visualization: {
-                                visible: true,
-                                projection: APP.currentProjection || 'planar',
-                                opacity: 1.0,
-                            },
-                        });
-                        eventBus.emit(RemoteDataEvents.DATASET_IMPORTED, { dataset, schema: null });
-                        projectManager.addDataset(dataset);
-                        projectManager.setActiveDataset(dataset.id);
-                    },
-                    maloGSA: async () => {
-                        if (APP._maloGSALoaded) return;
-                        await _loadGpkgBundle('data/Malo_Rio/GSA.gpkg', ['GSA'], 'CIESM Malo Rio', 'pastel');
-                        APP._maloGSALoaded = true;
-                    },
-                    maloSqualus: async () => {
-                        if (APP._maloSqualusLoaded) return;
-                        await _loadGpkgBundle('data/Malo_Rio/Squalus acanthias.gpkg', [
-                            'Squalus acanthias',
-                            'Bathy',
-                            'spr_mean',
-                            'mean_summer',
-                            'fall_mean',
-                            'mean_hiver',
-                        ], 'CIESM Malo Rio', {
-                            'Squalus acanthias': 0x3388cc,
-                            'Bathy': 0x4477aa,
-                            'spr_mean': 0x66bb66,
-                            'mean_summer': 0xcc6644,
-                            'fall_mean': 0xcc9933,
-                            'mean_hiver': 0x5599cc,
-                        });
-                        APP._maloSqualusLoaded = true;
-                    },
-                    geoTectonic: async () => {
-                        if (APP._geoTectonicLoaded) return;
-                        await autoLoadGeoTectonic();
-                        APP._geoTectonicLoaded = true;
-                    },
-                });
-
                 // Scenario dispatch: `?example=<key>` resolves to
                 // `data/examples/<key>.prism`, validates as
                 // `prism-example/v1`, then walks the recipe via the
-                // shared RecipeRunner. Runs AFTER Object.assign extends
-                // bundleLoaders so all loaders are registered.
+                // shared RecipeRunner.
                 if (_exampleKey) {
                     try {
                         log.info(`Booting example: ${_exampleKey}`);
@@ -2379,12 +2018,6 @@
             return container;
         }
 
-        // ====================================================================
-        // AUTO-LOADERS — thin delegators (extracted to AutoLoaders.js)
-        // ====================================================================
-        // autoLoaders is instantiated later (after viewportManager).
-        async function autoLoadIHO(cfg) { return loadIHO(APP, cfg); }
-        async function autoLoadGeoTectonic() { return APP.autoLoaders.loadGeoTectonic(); }
         /**
          * Volume shockwaves: while an earthquake dataset is active, its
          * layer's recent quakes ripple through every volume that holds them,
@@ -2415,26 +2048,6 @@
                 },
             };
         }
-        async function _loadMEDSEA() { return APP.autoLoaders.loadMEDSEA(); }
-        async function _loadMEDSEADaily() { return APP.autoLoaders.loadMEDSEADaily(); }
-        async function _loadMEDSEADailySalinity() { return APP.autoLoaders.loadMEDSEADailySalinity(); }
-        async function _loadMEDSEADailyCurrents() { return APP.autoLoaders.loadMEDSEADailyCurrents(); }
-
-        // ====================================================================
-        // TROPICAL SIGNALS (module: a layer per station)
-        // ====================================================================
-        /** The bundled stations, then the MHW graph of the selected one. */
-        async function _loadTropicalSignals(tsConfig) {
-            await loadStations(APP, tsConfig || {});
-            APP.dataAnalysisPanel?.updateMHW();
-            APP._tsLoadComplete = true;
-        }
-
-        // autoLoadTestData → AutoLoaders.js
-        async function autoLoadTestData(volumePath) {  // thin delegator
-            return APP.autoLoaders.loadTestData(volumePath);
-        }
-
 
         // ====================================================================
         // VIEWPORT MANAGER (shared module — used by prism-app and spin-offs)
@@ -2464,8 +2077,6 @@
         // `cornerLabels: []` from the APP object definition intact.
         const layerSync = new LayerSync(APP, viewportManager);
         APP.layerSync = layerSync;
-        const autoLoaders = new AutoLoaders(APP);
-        APP.autoLoaders = autoLoaders;
 
         // Local aliases so all existing call sites keep working unchanged
         const lonToX = (v) => viewportManager.lonToX(v);
@@ -3492,41 +3103,6 @@
         // ====================================================================
         // COASTLINES
         // ====================================================================
-        /**
-         * The bundled coastlines, each added once: the world overview file
-         * and the HD tile pyramid (hidden).
-         */
-        async function _addBundledCoastlines({ overviewVisible }) {
-            if (!bundledDataset(projectManager, 'coastlines')) {
-                const ds = new Dataset({
-                    name: 'Coastlines',
-                    dataSpec: DataSpec.COASTLINES,
-                    dataSource: { type: 'file', ...BUNDLED.coastlines.dataSource, format: 'json' },
-                    dataMetadata: { description: 'World coastlines overlay' },
-                    visualization: { visible: overviewVisible, projection: 'planar', renderMode: 'lines', opacity: 0.8 },
-                });
-                if (await APP.layers.create(ds).ready) {
-                    projectManager.addDataset(ds);
-                } else {
-                    APP.layers.remove(ds.id);
-                    log.warn('Coastlines did not load');
-                }
-            }
-            if (!bundledDataset(projectManager, 'coastlinesHD')) {
-                const hd = new Dataset({
-                    name: 'Coastlines HD',
-                    dataSpec: DataSpec.COASTLINES,
-                    dataSource: { type: 'tiles', ...BUNDLED.coastlinesHD.dataSource, format: 'json-tiles' },
-                    dataMetadata: {
-                        description: 'OpenStreetMap high-resolution coastlines (870K features, tiled z3-z9)',
-                    },
-                    visualization: { visible: false, projection: 'planar', renderMode: 'lines', opacity: 0.9 },
-                });
-                APP.layers.create(hd);
-                projectManager.addDataset(hd);
-            }
-        }
-
         /** The world overview coastline renderer (console debug helpers). */
         function _overviewCoastline() {
             return coastlineLayers(APP).find((l) => !l.tiled)?.renderer ?? null;
@@ -3576,6 +3152,114 @@
             serialize: () => APP.layers.terrain.datasetId ?? undefined,
             deserialize: (datasetId) => APP.layers.terrain.use(datasetId),
         });
+
+        // The data shipped with PRISM (data/bundles/<key>.json): one loader
+        APP.bundles = new Bundles({
+            projectManager,
+            layers: APP.layers,
+            loading: APP.loading,
+            failed: (bundle) =>
+                PrismDialog.show({
+                    title: 'Data Not Loaded',
+                    message: `${bundle.label} could not be loaded.`,
+                    buttons: [
+                        { label: 'Retry', value: true, primary: true },
+                        { label: 'Skip', value: false },
+                    ],
+                }),
+            before: (key) => BUNDLE_EFFECTS[key]?.before?.(),
+            after: (key, datasets) => BUNDLE_EFFECTS[key]?.after?.(datasets),
+        });
+
+        /**
+         * What loading these bundles also does, until the boot and example
+         * manifests say it (H14): views, selection, project name, Mascle's
+         * terrain look and exaggeration; the stations' MHW graph.
+         */
+        const BUNDLE_EFFECTS = {
+            uup07: {
+                before: () => viewportManager.setViewportFromGeo(-6, 42, 28, 47),
+                after: ([ds]) => {
+                    const { x, y, z } = viewportManager.viewportSize;
+                    document.getElementById('data-value').textContent = `sat_world.bin (${x}x${y}x${z})`;
+                    projectManager.setProjectName('UU-P07 Sample');
+                    projectManager.setActiveDataset(ds.id);
+                    APP.clippingManager?.setPlanarClippingToViewport();
+                },
+            },
+            // The first MEDSEA series in the project frames its extent
+            medsea: medseaEffects([]),
+            medseaDaily: medseaEffects(['medsea']),
+            medseaDailySalinity: medseaEffects(['medsea', 'medseaDaily']),
+            mascle: {
+                after: () => {
+                    APP.navigationHelpers?.navigateToGeoBounds(-6, 42, 28, 47);
+                    setTimeout(() => {
+                        const { scaleX, scaleZ } = viewportManager.getSubRectDims();
+                        APP.navigationHelpers?.frameCameraOnTarget(new THREE.Vector3(0, 0, 0), Math.max(scaleX, scaleZ) * 0.4);
+                    }, 300);
+                    // Mascle's terrain look on the bundled GEBCO, through its dataset
+                    const gebco = bundledDataset(projectManager, 'gebco');
+                    if (gebco) {
+                        Object.assign(gebco.visualization, {
+                            shadingModel: 'blinn-phong',
+                            diffuseIntensity: 1.0,
+                            ambient: 0.0,
+                            specularIntensity: 0.66,
+                            glossiness: 0.19,
+                            fresnelBoost: 0.25,
+                        });
+                        APP.layers.get(gebco.id)?.applyVisualization();
+                    }
+                    APP.setSurfaceExaggeration(103);
+                    APP.setDepthExaggeration(250);
+                },
+            },
+            blueMarble: { after: ([ds]) => projectManager.setActiveDataset(ds.id) },
+            tropicalSignals: {
+                after: () => {
+                    APP.dataAnalysisPanel?.updateMHW();
+                    APP._tsLoadComplete = true;
+                },
+            },
+        };
+
+        /** A MEDSEA series: selected; frames its extent unless one of `earlier` is in the project. */
+        function medseaEffects(earlier) {
+            return {
+                after: ([ds]) => {
+                    if (!earlier.some((key) => bundledDataset(projectManager, key))) _setMediterraneanViewport(ds);
+                    projectManager.setActiveDataset(ds.id);
+                },
+            };
+        }
+
+        /** The viewport on the grid cells under a dataset's extent. */
+        function _setMediterraneanViewport(ds) {
+            const { lon, lat } = ds.dataMetadata.bounds;
+            const de = APP.DATA_EXTENTS;
+            const W = APP.WORLD_SIZE.x;
+            const H = APP.WORLD_SIZE.y;
+            const lonRange = de.lonMax - de.lonMin || 1;
+            const latRange = de.latMax - de.latMin || 1;
+            const xMin = Math.max(0, Math.floor(((lon[0] - de.lonMin) / lonRange) * W));
+            const xMax = Math.min(W, Math.ceil(((lon[1] - de.lonMin) / lonRange) * W));
+            const yMin = Math.max(0, Math.floor(((de.latMax - lat[1]) / latRange) * H));
+            const yMax = Math.min(H, Math.ceil(((de.latMax - lat[0]) / latRange) * H));
+            const vm = viewportManager;
+            vm.fractionalOffsetX = 0;
+            vm.fractionalOffsetY = 0;
+            vm._zoomCenter = null;
+            Object.assign(vm.sourceRegion, {
+                offsetX: xMin,
+                offsetY: yMin,
+                offsetZ: 0,
+                sizeX: xMax - xMin,
+                sizeY: yMax - yMin,
+                sizeZ: APP.WORLD_SIZE.z,
+            });
+            Object.assign(vm.viewportSize, { x: xMax - xMin, y: yMax - yMin, z: APP.WORLD_SIZE.z });
+        }
 
         // Idle after a pan: HD coastline tiles around the view, biased toward the pan
         viewportManager.onIdlePrefetch = (dx, dy) => {
@@ -4742,28 +4426,6 @@
 
 
         /**
-         * Yelkouan tracks: the dataset and its layer (bundled CSV, hidden
-         * at first); listed in the Outliner once the CSV has loaded.
-         */
-        async function loadYelkouanTracks() {
-            if (bundledDataset(projectManager, 'yelkouan')) return;
-            const dataset = new Dataset({
-                name: 'Yelkouan Tracking',
-                dataSpec: DataSpec.TRACKING_DATA,
-                dataSource: { type: 'csv', ...BUNDLED.yelkouan.dataSource },
-                dataMetadata: { description: 'Yelkouan shearwater GPS tracking data', group: 'CIESM HMS' },
-                visualization: { visible: false, projection: 'planar' },
-            });
-            if (!(await APP.layers.create(dataset).ready)) {
-                APP.layers.remove(dataset.id);
-                log.warn('Failed to load Yelkouan tracking data');
-                return;
-            }
-            projectManager.addDataset(dataset);
-            log.info('Yelkouan Tracking Dataset created:', dataset.id);
-        }
-
-        /**
          * Initialize timeline panel and animator for tracking playback
          */
         function initTimelineComponents() {
@@ -4786,10 +4448,6 @@
             // Link timeline panel to animator
             APP.timelineAnimator.setTimelinePanel(APP.timelinePanel);
             APP.timelineAnimator.registerRenderer(_createQuakeShockwaveAdapter());
-
-            // NOTE: geotectonic earthquake timeline adapter is registered at the
-            // end of AutoLoaders.loadGeoTectonic(), after _seismicityMaterials
-            // are actually populated (this function runs before auto-load).
 
             // Register MHW playhead adapter — syncs Data Analysis playhead with timeline
             if (APP.dataAnalysisPanel) {
@@ -4820,71 +4478,6 @@
             log.info('Timeline components initialized');
         }
 
-        /** GEBCO_2024's tuned look (Blinn-Phong). */
-        const GEBCO_LOOK = Object.freeze({
-            shadingModel: 'blinn-phong',
-            diffuseIntensity: 1.0,
-            ambient: 0.0,
-            specularIntensity: 0.66,
-            glossiness: 0.19,
-            fresnelBoost: 0.25,
-        });
-
-        /**
-         * The bundled DEMs, each added once: GEBCO_2024 (shown) and, when
-         * asked, SWOT - VGGA 2025 (hidden). Both pyramids are pixel-area
-         * registered: tiles shift one source pixel. With `show` false their
-         * layers stay hidden (boot: no tile fetches yet); a later call shows
-         * them as their eyes say.
-         * @returns {Promise} Settles once their layers have read their pyramids
-         */
-        function _addBundledDems({ gebco = true, vgg = false, show = true } = {}) {
-            const add = (options) => {
-                const ds = new Dataset({ dataSpec: DataSpec.DEM_TILED, ...options });
-                APP.layers.create(ds);
-                projectManager.addDataset(ds);
-            };
-            if (gebco && !bundledDataset(projectManager, 'gebco')) {
-                add({
-                    name: 'GEBCO_2024',
-                    dataSource: {
-                        type: 'tiled',
-                        ...BUNDLED.gebco.dataSource,
-                        tileFolder: 'data/GEBCO_2024_tile_lz4',
-                    },
-                    dataMetadata: { description: 'GEBCO 2024 bathymetry and elevation data' },
-                    tileMetadata: { alignment: { x: -1, y: -1 } },
-                    visualization: { visible: true, projection: 'planar', opacity: 1, ...GEBCO_LOOK },
-                });
-            }
-            if (vgg && !bundledDataset(projectManager, 'vgg')) {
-                add({
-                    name: 'SWOT - VGGA 2025',
-                    dataSource: {
-                        type: 'tiled',
-                        ...BUNDLED.vgg.dataSource,
-                        tileFolder: 'data/vgg_smooth_Oct16_tile_lz4',
-                    },
-                    dataMetadata: {
-                        description:
-                            'SWOT Satellite World Vertical Gradient of Gravity Anomaly (2025). Data provided by CNES / NASA.',
-                        group: 'CNES / NASA',
-                    },
-                    tileMetadata: { alignment: { x: -1, y: -1 } },
-                    visualization: { visible: false, projection: 'planar', opacity: 1 },
-                });
-            }
-            const ready = [];
-            for (const ds of [bundledDataset(projectManager, 'gebco'), bundledDataset(projectManager, 'vgg')]) {
-                if (!ds) continue;
-                if (!APP.layers.has(ds.id)) APP.layers.create(ds);
-                if (show) APP.layers.setVisible(ds.id, ds.visualization.visible);
-                else APP.layers.get(ds.id).setVisible(false);
-                ready.push(APP.layers.get(ds.id).ready);
-            }
-            return Promise.all(ready);
-        }
-
         // ====================================================================
         // PROJECT EVENT LISTENERS
         // ====================================================================
@@ -4909,18 +4502,8 @@
                         APP.gradientManager.resetToDefaults?.();
                     }
 
-                    // Reset bundle loader guard flags so they can re-run
-                    APP._ihoAutoLoaded = false;
-                    APP._ihoS111Loaded = false;
-                    APP._tsAutoLoaded = false;
+                    // The stations load again with their bundle
                     APP._tsLoadComplete = false;
-                    APP._usgsEarthquakesLoaded = false;
-                    APP._geoTectonicLoaded = false;
-                    APP._medseaCurrentsLoaded = false;
-                    APP._medseaCurrents3moLoaded = false;
-                    APP._medseaCurrentsHiResLoaded = false;
-                    APP._maloGSALoaded = false;
-                    APP._maloSqualusLoaded = false;
                 },
                 onSerializeView: () => {
                     // Capture live camera + projection + viewport state for .prism save

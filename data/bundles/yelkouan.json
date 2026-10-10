@@ -1,0 +1,25 @@
+{
+  "format": "prism-bundle/v1",
+  "label": "Yelkouan shearwater GPS tracks (CIESM HMS)",
+  "entries": [
+    {
+      "type": "tracks",
+      "name": "Yelkouan Tracking",
+      "source": {
+        "dataSource": {
+          "type": "csv",
+          "path": "data/all-datasets-yelkouans_latest.csv"
+        },
+        "dataMetadata": {
+          "description": "Yelkouan shearwater GPS tracking data",
+          "group": "CIESM HMS"
+        }
+      },
+      "state": {
+        "visible": false,
+        "render_mode": "iso",
+        "opacity": 0.8
+      }
+    }
+  ]
+}

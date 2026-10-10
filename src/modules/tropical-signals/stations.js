@@ -12,22 +12,6 @@ const log = createLogger('TropicalSignals');
 /** Folder of the bundled station files. */
 export const TS_BASE_PATH = 'data/TS/converted/';
 
-/** The real CIESM stations: [station file, country]. */
-const REAL_STATIONS = [
-    ['la_spezia_wc.json', 'Italy'],
-    ['cavo_greco_wc.json', 'Cyprus'],
-    ['qawra_wc.json', 'Malta'],
-    ['marsalforn_wc.json', 'Malta'],
-    ['qbajjar_wc.json', 'Malta'],
-    ['ayvalik_wc.json', 'Turkey'],
-    ['bodrum_wc.json', 'Turkey'],
-    ['gokceada_wc.json', 'Turkey'],
-    ['keldag_wc.json', 'Turkey'],
-    ['saros_wc.json', 'Turkey'],
-];
-
-const RIBBON_BATCH = 24; // ribbon stations read at once
-
 /**
  * Dataset options of a station from its file.
  * @param {Object} meta - The station file
@@ -113,36 +97,6 @@ export async function loadStation(APP, jsonFile, defaultCountry, basePath = TS_B
 }
 
 /**
- * The bundled stations: the real ones (config `stations` or the default
- * list), then the ribbon projections listed in ribbon_manifest.json.
- * @param {Object} APP
- * @param {{stations?: string[][]}} [tsConfig]
- */
-export async function loadStations(APP, tsConfig) {
-    APP.loading?.show('Loading Tropical Signals stations...');
-    const real = tsConfig?.stations || REAL_STATIONS;
-    for (let i = 0; i < real.length; i++) {
-        APP.loading?.update(`Loading real station ${i + 1}/${real.length}...`);
-        await loadStation(APP, real[i][0], real[i][1]);
-    }
-
-    let ribbon = [];
-    try {
-        const res = await fetch(dataUrl(TS_BASE_PATH + 'ribbon_manifest.json'));
-        if (res.ok) ribbon = (await res.json()).ribbon || [];
-    } catch (e) {
-        log.warn('ribbon_manifest.json fetch failed, no ribbon stations loaded:', e);
-    }
-    for (let i = 0; i < ribbon.length; i += RIBBON_BATCH) {
-        const slice = ribbon.slice(i, i + RIBBON_BATCH);
-        APP.loading?.update(`Loading ribbon ${Math.min(i + RIBBON_BATCH, ribbon.length)}/${ribbon.length}...`);
-        await Promise.all(slice.map(([file, country]) => loadStation(APP, file, country)));
-    }
-    log.info(`TS: ${real.length} real + ${ribbon.length} ribbon stations`);
-    APP.loading?.hide();
-}
-
-/**
  * Fill a station dataset named by its file alone from that file: name,
  * place, periods, temperatures (the file's country first, then the
  * dataset's).
@@ -158,4 +112,20 @@ export function describeStation(dataset, meta) {
     dataset.name = own.name;
     Object.assign(dataset.dataMetadata, own.dataMetadata);
     Object.assign(dataset.tsMetadata, own.tsMetadata);
+}
+
+/**
+ * A bundle's station list (ribbon_manifest.json: {ribbon: [[file, country],
+ * …]}) as bundle entries: each station read from the list's folder.
+ * @param {Object} json - The list file
+ * @param {{path: string, state?: Object}} list - The bundle's list item
+ * @returns {Object[]}
+ */
+export function stationListEntries(json, { path, state }) {
+    const basePath = path.slice(0, path.lastIndexOf('/') + 1);
+    return (json.ribbon || []).map(([jsonFile, country]) => ({
+        type: DataSpec.TS_WATER_COLUMN,
+        source: { dataSource: { type: 'ts-station', jsonFile, basePath }, dataMetadata: { country } },
+        state: { ...state },
+    }));
 }

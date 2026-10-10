@@ -1,0 +1,33 @@
+{
+  "format": "prism-bundle/v1",
+  "label": "MEDSEA currents January–March 2025 (CMEMS)",
+  "entries": [
+    {
+      "type": "vector-field",
+      "name": "MEDSEA Currents Jan-Mar 2025",
+      "source": {
+        "dataSource": {
+          "type": "grid-files",
+          "format": "currents",
+          "files": ["data/MEDSEA/converted_daily_cur_3mo/medsea_currents.json"]
+        },
+        "dataMetadata": {
+          "group": "CIESM C2"
+        },
+        "s111Metadata": {
+          "display": {
+            "arrows": false,
+            "flow": "smoke",
+            "smoke": {
+              "trailPct": 2000
+            }
+          }
+        }
+      },
+      "state": {
+        "visible": false,
+        "opacity": 1
+      }
+    }
+  ]
+}

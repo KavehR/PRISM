@@ -5,6 +5,7 @@
 import { typeRegistry } from '../../types/TypeRegistry.js';
 import { PLANAR, elevationEntries, pick } from '../../types/common.js';
 import { createTSLayer, tsLayerOf } from './TSLayer.js';
+import { stationListEntries } from './stations.js';
 
 const INTERPOLATION = [
     { value: 'nearest', label: 'Nearest' },
@@ -83,6 +84,8 @@ typeRegistry.register({
     createLayer: createTSLayer,
     save: saveStation,
     restore: restoreStation,
+    // A bundle's station list (ribbon_manifest.json) as entries
+    listEntries: stationListEntries,
     // Sting Ray-Probe depth profiles
     probe: true,
     outliner: {

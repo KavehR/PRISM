@@ -105,7 +105,7 @@ test('after New Project, an example brings the HD coastlines back too', async ({
         projectManager.newProject();
         projectManager.isDirty = false;
         const layersAfterNew = [...APP.layers.keys()].length;
-        await APP.bundleLoaders.coastlinesGebco();
+        await APP.bundles.step('coastlinesGebco');
         return { layersAfterNew };
     });
     expect(r.layersAfterNew).toBe(0);

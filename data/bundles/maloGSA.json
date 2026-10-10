@@ -1,0 +1,26 @@
+{
+  "format": "prism-bundle/v1",
+  "label": "GFCM Geographic Sub-Areas (M. Rio, CIESM)",
+  "entries": [
+    {
+      "type": "vector-features",
+      "name": "GSA",
+      "source": {
+        "dataSource": {
+          "type": "geopackage",
+          "file": "data/Malo_Rio/GSA.gpkg",
+          "layer": "GSA"
+        },
+        "dataMetadata": {
+          "group": "CIESM Malo Rio",
+          "layerColor": "#de9090",
+          "geoTectonicLayer": "GSA"
+        }
+      },
+      "state": {
+        "visible": true,
+        "layer_color": "#de9090"
+      }
+    }
+  ]
+}

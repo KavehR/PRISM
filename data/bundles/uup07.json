@@ -1,0 +1,50 @@
+{
+  "format": "prism-bundle/v1",
+  "label": "UU-P07 mantle temperature anomalies (Utrecht University)",
+  "entries": [
+    {
+      "type": "volume",
+      "name": "UU-P07 - Mantle Temperature Anomalies",
+      "source": {
+        "dataSource": {
+          "type": "file",
+          "path": "data/sat_world.bin",
+          "format": "binary"
+        },
+        "dataMetadata": {
+          "dimensions": {
+            "x": 720,
+            "y": 360,
+            "z": 29
+          },
+          "bounds": {
+            "lon": [-179.75, 179.75],
+            "lat": [-89.75, 89.75],
+            "depth": [-5000, -2815000]
+          },
+          "depthLevels": [
+            5, 15, 27.5, 52.5, 90, 135, 185, 235, 285, 335, 385, 440, 500, 562.5, 627.5, 710, 810, 920, 1040, 1175,
+            1325, 1500, 1700, 1900, 2100, 2300, 2480, 2650, 2815.5
+          ],
+          "valueRange": {
+            "min": -400,
+            "max": 400
+          },
+          "unit": "K",
+          "description": "Prof. Wim Spakman — Mantle temperature anomalies derived from P-wave seismic tomography model UU-P07 (Utrecht University). Temperature conversion provides more intuitive visualization of thermal structure than raw velocity perturbations.",
+          "group": "CIESM C1"
+        },
+        "gradientCss": "linear-gradient(90deg, rgb(0,0,179) 0%, rgb(128,102,255) 14%, rgb(102,204,230) 29%, rgb(179,255,230) 43%, rgb(255,242,153) 57%, rgb(255,153,77) 71%, rgb(255,26,0) 100%)"
+      },
+      "state": {
+        "visible": true,
+        "render_mode": "iso",
+        "threshold_min": 0,
+        "threshold_max": 1,
+        "opacity": 0.8,
+        "ray_steps": 150,
+        "lighting": 1
+      }
+    }
+  ]
+}

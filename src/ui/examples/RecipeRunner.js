@@ -32,14 +32,14 @@
  *   panel.setExtents   { lat?, lon?, depth? }                — write _extentValues (lat/lon/depth = {min,max} or [lo,hi])
  *   panel.setTimeRange { start, end }                        — write start/end ISO date inputs + reposition handles
  *   panel.setStatus    { message, level? }                   — panel status line
- *   bundle.<name>                                            — invoke APP.bundleLoaders[name]() (idempotent)
+ *   bundle.<name>                                            — load data/bundles/<name>.json, or an older step name (Bundles.js OLDER_STEPS); adds only what is not loaded
  *   dataset.setVisibility { name, visible }                  — find dataset by name, toggle visibility
  *   viewport.setGeo    { lat:{min,max}, lon:{min,max} }      — set viewport geographic bounds
  *   loading.show       { message? }                          — global loading overlay
  *   loading.hide                                             — hide overlay
  *   delay              { ms }                                — sleep
  *
- * Adding a new bundle: register in APP.bundleLoaders — no RecipeRunner edit needed.
+ * Adding a new bundle: write data/bundles/<name>.json — no RecipeRunner edit needed.
  * Adding a new step type: extend `dispatchStep` below and document it
  * in this header. Adding a new wait predicate: bake it into the step
  * type that semantically owns it (e.g. setDataset's extents wait).
@@ -129,8 +129,7 @@ async function dispatchStep(APP, step) {
         throw new Error('Step is missing a "step" string field');
     }
 
-    // bundle.* — registry lookup against APP.bundleLoaders.
-    // Adding a new bundle = register the loader, done. No switch case needed.
+    // bundle.* — a bundle file (data/bundles/<name>.json) or an older step name
     if (step.step.startsWith('bundle.')) {
         return bundleStep(APP, step.step.slice(7));
     }
@@ -450,15 +449,12 @@ function cameraSetOrtho(APP, step) {
 }
 
 // ────────────────────────────────────────────────────────────────────
-// bundle.* steps — async dataset orchestrators registered on APP.bundleLoaders
+// bundle.* steps — the data shipped with PRISM (src/app/Bundles.js)
 // ────────────────────────────────────────────────────────────────────
 
 async function bundleStep(APP, name) {
-    const loader = APP.bundleLoaders?.[name];
-    if (typeof loader !== 'function') {
-        throw new Error(`APP.bundleLoaders.${name} not registered`);
-    }
-    await loader();
+    if (!APP.bundles) throw new Error('No bundle loader in this app');
+    await APP.bundles.step(name);
 }
 
 // ────────────────────────────────────────────────────────────────────

@@ -1,0 +1,726 @@
+{
+  "format": "prism-bundle/v1",
+  "label": "Mascle Mediterranean geo-tectonic map (CIESM Geosciences)",
+  "entries": [
+    {
+      "type": "vector-features",
+      "id": "mascle-ta-failles-normales",
+      "name": "TA_Failles_Normales",
+      "source": {
+        "dataSource": {
+          "type": "local",
+          "path": "data/Mascle/Sauvegarde SIG 20octobre2011/Bd_Geologique_2010/TA_Failles_Normales.shp"
+        },
+        "dataMetadata": {
+          "group": "CIESM Geosciences",
+          "subgroup": "Tectonic (Active)",
+          "geoTectonicLayer": "TA_Failles_Normales"
+        }
+      },
+      "state": {
+        "visible": true,
+        "placement": "seabed"
+      }
+    },
+    {
+      "type": "vector-features",
+      "id": "mascle-ta-failles-inverses",
+      "name": "TA_Failles_Inverses",
+      "source": {
+        "dataSource": {
+          "type": "local",
+          "path": "data/Mascle/Sauvegarde SIG 20octobre2011/Bd_Geologique_2010/TA_Failles_Inverses.shp"
+        },
+        "dataMetadata": {
+          "group": "CIESM Geosciences",
+          "subgroup": "Tectonic (Active)",
+          "geoTectonicLayer": "TA_Failles_Inverses"
+        }
+      },
+      "state": {
+        "visible": true,
+        "placement": "seabed"
+      }
+    },
+    {
+      "type": "vector-features",
+      "id": "mascle-ta-failles-d-crochantes",
+      "name": "TA_Failles_Décrochantes",
+      "source": {
+        "dataSource": {
+          "type": "local",
+          "path": "data/Mascle/Sauvegarde SIG 20octobre2011/Bd_Geologique_2010/TA_Failles_Décrochantes.shp"
+        },
+        "dataMetadata": {
+          "group": "CIESM Geosciences",
+          "subgroup": "Tectonic (Active)",
+          "geoTectonicLayer": "TA_Failles_Décrochantes"
+        }
+      },
+      "state": {
+        "visible": true,
+        "placement": "seabed"
+      }
+    },
+    {
+      "type": "vector-features",
+      "id": "mascle-ta-chevauchements",
+      "name": "TA_Chevauchements",
+      "source": {
+        "dataSource": {
+          "type": "local",
+          "path": "data/Mascle/Sauvegarde SIG 20octobre2011/Bd_Geologique_2010/TA_Chevauchements.shp"
+        },
+        "dataMetadata": {
+          "group": "CIESM Geosciences",
+          "subgroup": "Tectonic (Active)",
+          "geoTectonicLayer": "TA_Chevauchements"
+        }
+      },
+      "state": {
+        "visible": true,
+        "placement": "seabed"
+      }
+    },
+    {
+      "type": "vector-features",
+      "id": "mascle-ta-anticlinals",
+      "name": "TA_Anticlinals",
+      "source": {
+        "dataSource": {
+          "type": "local",
+          "path": "data/Mascle/Sauvegarde SIG 20octobre2011/Bd_Geologique_2010/TA_Anticlinals.shp"
+        },
+        "dataMetadata": {
+          "group": "CIESM Geosciences",
+          "subgroup": "Tectonic (Active)",
+          "geoTectonicLayer": "TA_Anticlinals"
+        }
+      },
+      "state": {
+        "visible": true,
+        "placement": "seabed"
+      }
+    },
+    {
+      "type": "vector-features",
+      "id": "mascle-ta-synclinals",
+      "name": "TA_Synclinals",
+      "source": {
+        "dataSource": {
+          "type": "local",
+          "path": "data/Mascle/Sauvegarde SIG 20octobre2011/Bd_Geologique_2010/TA_Synclinals.shp"
+        },
+        "dataMetadata": {
+          "group": "CIESM Geosciences",
+          "subgroup": "Tectonic (Active)",
+          "geoTectonicLayer": "TA_Synclinals"
+        }
+      },
+      "state": {
+        "visible": true,
+        "placement": "seabed"
+      }
+    },
+    {
+      "type": "vector-features",
+      "id": "mascle-t-failles-normales",
+      "name": "T_Failles_Normales",
+      "source": {
+        "dataSource": {
+          "type": "local",
+          "path": "data/Mascle/Sauvegarde SIG 20octobre2011/Bd_Geologique_2010/T_Failles_Normales.shp"
+        },
+        "dataMetadata": {
+          "group": "CIESM Geosciences",
+          "subgroup": "Tectonic (Tertiary)",
+          "geoTectonicLayer": "T_Failles_Normales"
+        }
+      },
+      "state": {
+        "visible": true,
+        "placement": "seabed"
+      }
+    },
+    {
+      "type": "vector-features",
+      "id": "mascle-t-failles-inverses",
+      "name": "T_Failles_Inverses",
+      "source": {
+        "dataSource": {
+          "type": "local",
+          "path": "data/Mascle/Sauvegarde SIG 20octobre2011/Bd_Geologique_2010/T_Failles_Inverses.shp"
+        },
+        "dataMetadata": {
+          "group": "CIESM Geosciences",
+          "subgroup": "Tectonic (Tertiary)",
+          "geoTectonicLayer": "T_Failles_Inverses"
+        }
+      },
+      "state": {
+        "visible": true,
+        "placement": "seabed"
+      }
+    },
+    {
+      "type": "vector-features",
+      "id": "mascle-t-failles-d-crochantes",
+      "name": "T_Failles_Décrochantes",
+      "source": {
+        "dataSource": {
+          "type": "local",
+          "path": "data/Mascle/Sauvegarde SIG 20octobre2011/Bd_Geologique_2010/T_Failles_Décrochantes.shp"
+        },
+        "dataMetadata": {
+          "group": "CIESM Geosciences",
+          "subgroup": "Tectonic (Tertiary)",
+          "geoTectonicLayer": "T_Failles_Décrochantes"
+        }
+      },
+      "state": {
+        "visible": true,
+        "placement": "seabed"
+      }
+    },
+    {
+      "type": "vector-features",
+      "id": "mascle-t-chevauchements",
+      "name": "T_Chevauchements",
+      "source": {
+        "dataSource": {
+          "type": "local",
+          "path": "data/Mascle/Sauvegarde SIG 20octobre2011/Bd_Geologique_2010/T_Chevauchements.shp"
+        },
+        "dataMetadata": {
+          "group": "CIESM Geosciences",
+          "subgroup": "Tectonic (Tertiary)",
+          "geoTectonicLayer": "T_Chevauchements"
+        }
+      },
+      "state": {
+        "visible": true,
+        "placement": "seabed"
+      }
+    },
+    {
+      "type": "vector-features",
+      "id": "mascle-t-anticlinals",
+      "name": "T_Anticlinals",
+      "source": {
+        "dataSource": {
+          "type": "local",
+          "path": "data/Mascle/Sauvegarde SIG 20octobre2011/Bd_Geologique_2010/T_Anticlinals.shp"
+        },
+        "dataMetadata": {
+          "group": "CIESM Geosciences",
+          "subgroup": "Tectonic (Tertiary)",
+          "geoTectonicLayer": "T_Anticlinals"
+        }
+      },
+      "state": {
+        "visible": true,
+        "placement": "seabed"
+      }
+    },
+    {
+      "type": "vector-features",
+      "id": "mascle-t-synclinals",
+      "name": "T_Synclinals",
+      "source": {
+        "dataSource": {
+          "type": "local",
+          "path": "data/Mascle/Sauvegarde SIG 20octobre2011/Bd_Geologique_2010/T_Synclinals.shp"
+        },
+        "dataMetadata": {
+          "group": "CIESM Geosciences",
+          "subgroup": "Tectonic (Tertiary)",
+          "geoTectonicLayer": "T_Synclinals"
+        }
+      },
+      "state": {
+        "visible": true,
+        "placement": "seabed"
+      }
+    },
+    {
+      "type": "vector-features",
+      "id": "mascle-ts-failles-normales",
+      "name": "TS_Failles_Normales",
+      "source": {
+        "dataSource": {
+          "type": "local",
+          "path": "data/Mascle/Sauvegarde SIG 20octobre2011/Bd_Geologique_2010/TS_Failles_Normales.shp"
+        },
+        "dataMetadata": {
+          "group": "CIESM Geosciences",
+          "subgroup": "Tectonic (Sub-surface)",
+          "geoTectonicLayer": "TS_Failles_Normales"
+        }
+      },
+      "state": {
+        "visible": true,
+        "placement": "seabed"
+      }
+    },
+    {
+      "type": "vector-features",
+      "id": "mascle-ts-failles-inverses",
+      "name": "TS_Failles_Inverses",
+      "source": {
+        "dataSource": {
+          "type": "local",
+          "path": "data/Mascle/Sauvegarde SIG 20octobre2011/Bd_Geologique_2010/TS_Failles_Inverses.shp"
+        },
+        "dataMetadata": {
+          "group": "CIESM Geosciences",
+          "subgroup": "Tectonic (Sub-surface)",
+          "geoTectonicLayer": "TS_Failles_Inverses"
+        }
+      },
+      "state": {
+        "visible": true,
+        "placement": "seabed"
+      }
+    },
+    {
+      "type": "vector-features",
+      "id": "mascle-ts-failles-d-crochantes",
+      "name": "TS_Failles_Décrochantes",
+      "source": {
+        "dataSource": {
+          "type": "local",
+          "path": "data/Mascle/Sauvegarde SIG 20octobre2011/Bd_Geologique_2010/TS_Failles_Décrochantes.shp"
+        },
+        "dataMetadata": {
+          "group": "CIESM Geosciences",
+          "subgroup": "Tectonic (Sub-surface)",
+          "geoTectonicLayer": "TS_Failles_Décrochantes"
+        }
+      },
+      "state": {
+        "visible": true,
+        "placement": "seabed"
+      }
+    },
+    {
+      "type": "vector-features",
+      "id": "mascle-ts-chevauchements",
+      "name": "TS_Chevauchements",
+      "source": {
+        "dataSource": {
+          "type": "local",
+          "path": "data/Mascle/Sauvegarde SIG 20octobre2011/Bd_Geologique_2010/TS_Chevauchements.shp"
+        },
+        "dataMetadata": {
+          "group": "CIESM Geosciences",
+          "subgroup": "Tectonic (Sub-surface)",
+          "geoTectonicLayer": "TS_Chevauchements"
+        }
+      },
+      "state": {
+        "visible": true,
+        "placement": "seabed"
+      }
+    },
+    {
+      "type": "vector-features",
+      "id": "mascle-ts-anticlinals",
+      "name": "TS_Anticlinals",
+      "source": {
+        "dataSource": {
+          "type": "local",
+          "path": "data/Mascle/Sauvegarde SIG 20octobre2011/Bd_Geologique_2010/TS_Anticlinals.shp"
+        },
+        "dataMetadata": {
+          "group": "CIESM Geosciences",
+          "subgroup": "Tectonic (Sub-surface)",
+          "geoTectonicLayer": "TS_Anticlinals"
+        }
+      },
+      "state": {
+        "visible": true,
+        "placement": "seabed"
+      }
+    },
+    {
+      "type": "vector-features",
+      "id": "mascle-ts-synclinals",
+      "name": "TS_Synclinals",
+      "source": {
+        "dataSource": {
+          "type": "local",
+          "path": "data/Mascle/Sauvegarde SIG 20octobre2011/Bd_Geologique_2010/TS_Synclinals.shp"
+        },
+        "dataMetadata": {
+          "group": "CIESM Geosciences",
+          "subgroup": "Tectonic (Sub-surface)",
+          "geoTectonicLayer": "TS_Synclinals"
+        }
+      },
+      "state": {
+        "visible": true,
+        "placement": "seabed"
+      }
+    },
+    {
+      "type": "vector-features",
+      "id": "mascle-axe-accretion",
+      "name": "Axe_accretion",
+      "source": {
+        "dataSource": {
+          "type": "local",
+          "path": "data/Mascle/Sauvegarde SIG 20octobre2011/Bd_Geologique_2010/Axe_accretion.shp"
+        },
+        "dataMetadata": {
+          "group": "CIESM Geosciences",
+          "subgroup": "Geological Domains",
+          "geoTectonicLayer": "Axe_accretion"
+        }
+      },
+      "state": {
+        "visible": true,
+        "placement": "seabed"
+      }
+    },
+    {
+      "type": "vector-features",
+      "id": "mascle-croute-oceanique",
+      "name": "Croute_Oceanique",
+      "source": {
+        "dataSource": {
+          "type": "local",
+          "path": "data/Mascle/Sauvegarde SIG 20octobre2011/Bd_Geologique_2010/Croute_Oceanique.shp"
+        },
+        "dataMetadata": {
+          "group": "CIESM Geosciences",
+          "subgroup": "Geological Domains",
+          "geoTectonicLayer": "Croute_Oceanique"
+        }
+      },
+      "state": {
+        "visible": true,
+        "placement": "seabed"
+      }
+    },
+    {
+      "type": "vector-features",
+      "id": "mascle-croute-continentale-amincie",
+      "name": "Croute_Continentale_Amincie",
+      "source": {
+        "dataSource": {
+          "type": "local",
+          "path": "data/Mascle/Sauvegarde SIG 20octobre2011/Bd_Geologique_2010/Croute_Continentale_Amincie.shp"
+        },
+        "dataMetadata": {
+          "group": "CIESM Geosciences",
+          "subgroup": "Geological Domains",
+          "geoTectonicLayer": "Croute_Continentale_Amincie"
+        }
+      },
+      "state": {
+        "visible": true,
+        "placement": "seabed"
+      }
+    },
+    {
+      "type": "vector-features",
+      "id": "mascle-sel-messinien",
+      "name": "Sel_Messinien",
+      "source": {
+        "dataSource": {
+          "type": "local",
+          "path": "data/Mascle/Sauvegarde SIG 20octobre2011/Bd_Geologique_2010/Sel_Messinien.shp"
+        },
+        "dataMetadata": {
+          "group": "CIESM Geosciences",
+          "subgroup": "Geological Domains",
+          "geoTectonicLayer": "Sel_Messinien"
+        }
+      },
+      "state": {
+        "visible": true,
+        "placement": "seabed"
+      }
+    },
+    {
+      "type": "vector-features",
+      "id": "mascle-mud-volcanoes",
+      "name": "mud_volcanoes",
+      "source": {
+        "dataSource": {
+          "type": "local",
+          "path": "data/Mascle/Sauvegarde SIG 20octobre2011/Bd_Geologique_2010/mud_volcanoes.shp"
+        },
+        "dataMetadata": {
+          "group": "CIESM Geosciences",
+          "subgroup": "Volcanism",
+          "geoTectonicLayer": "mud_volcanoes"
+        }
+      },
+      "state": {
+        "visible": true,
+        "placement": "seabed"
+      }
+    },
+    {
+      "type": "vector-features",
+      "id": "mascle-volcans-arriere-arc",
+      "name": "Volcans_Arriere_Arc",
+      "source": {
+        "dataSource": {
+          "type": "local",
+          "path": "data/Mascle/Sauvegarde SIG 20octobre2011/Bd_Geologique_2010/Volcans_Arriere_Arc.shp"
+        },
+        "dataMetadata": {
+          "group": "CIESM Geosciences",
+          "subgroup": "Volcanism",
+          "geoTectonicLayer": "Volcans_Arriere_Arc"
+        }
+      },
+      "state": {
+        "visible": true,
+        "placement": "seabed"
+      }
+    },
+    {
+      "type": "vector-features",
+      "id": "mascle-volcans-d-extension",
+      "name": "Volcans_d_Extension",
+      "source": {
+        "dataSource": {
+          "type": "local",
+          "path": "data/Mascle/Sauvegarde SIG 20octobre2011/Bd_Geologique_2010/Volcans_d_Extension.shp"
+        },
+        "dataMetadata": {
+          "group": "CIESM Geosciences",
+          "subgroup": "Volcanism",
+          "geoTectonicLayer": "Volcans_d_Extension"
+        }
+      },
+      "state": {
+        "visible": true,
+        "placement": "seabed"
+      }
+    },
+    {
+      "type": "vector-features",
+      "id": "mascle-diapirs-saliferes",
+      "name": "Diapirs_Saliferes",
+      "source": {
+        "dataSource": {
+          "type": "local",
+          "path": "data/Mascle/Sauvegarde SIG 20octobre2011/Bd_Geologique_2010/Diapirs_Saliferes.shp"
+        },
+        "dataMetadata": {
+          "group": "CIESM Geosciences",
+          "subgroup": "Volcanism",
+          "geoTectonicLayer": "Diapirs_Saliferes"
+        }
+      },
+      "state": {
+        "visible": true,
+        "placement": "seabed"
+      }
+    },
+    {
+      "type": "vector-features",
+      "id": "mascle-sorties-fluides",
+      "name": "Sorties_Fluides",
+      "source": {
+        "dataSource": {
+          "type": "local",
+          "path": "data/Mascle/Sauvegarde SIG 20octobre2011/Bd_Geologique_2010/Sorties_Fluides.shp"
+        },
+        "dataMetadata": {
+          "group": "CIESM Geosciences",
+          "subgroup": "Volcanism",
+          "geoTectonicLayer": "Sorties_Fluides"
+        }
+      },
+      "state": {
+        "visible": true,
+        "placement": "seabed"
+      }
+    },
+    {
+      "type": "vector-features",
+      "id": "mascle-brines",
+      "name": "Brines",
+      "source": {
+        "dataSource": {
+          "type": "local",
+          "path": "data/Mascle/Sauvegarde SIG 20octobre2011/Bd_Geologique_2010/Brines.shp"
+        },
+        "dataMetadata": {
+          "group": "CIESM Geosciences",
+          "subgroup": "Volcanism",
+          "geoTectonicLayer": "Brines"
+        }
+      },
+      "state": {
+        "visible": true,
+        "placement": "seabed"
+      }
+    },
+    {
+      "type": "vector-features",
+      "id": "mascle-landslide-deposits",
+      "name": "landslide_deposits",
+      "source": {
+        "dataSource": {
+          "type": "local",
+          "path": "data/Mascle/Sauvegarde SIG 20octobre2011/Bd_Geologique_2010/landslide_deposits.shp"
+        },
+        "dataMetadata": {
+          "group": "CIESM Geosciences",
+          "subgroup": "Geohazards",
+          "geoTectonicLayer": "landslide_deposits"
+        }
+      },
+      "state": {
+        "visible": true,
+        "placement": "seabed"
+      }
+    },
+    {
+      "type": "vector-features",
+      "id": "mascle-landslide-scart",
+      "name": "landslide_scart",
+      "source": {
+        "dataSource": {
+          "type": "local",
+          "path": "data/Mascle/Sauvegarde SIG 20octobre2011/Bd_Geologique_2010/landslide_scart.shp"
+        },
+        "dataMetadata": {
+          "group": "CIESM Geosciences",
+          "subgroup": "Geohazards",
+          "geoTectonicLayer": "landslide_scart"
+        }
+      },
+      "state": {
+        "visible": true,
+        "placement": "seabed"
+      }
+    },
+    {
+      "type": "vector-features",
+      "id": "mascle-seismes-m4-m8-1974-2011",
+      "name": "Seismes_M4_M8_1974_2011",
+      "source": {
+        "dataSource": {
+          "type": "local",
+          "path": "data/Mascle/Sauvegarde SIG 20octobre2011/Bd_Geologique_2010/Seismes_M4_M8_1974_2011.shp"
+        },
+        "dataMetadata": {
+          "group": "CIESM Geosciences",
+          "subgroup": "Seismicity",
+          "geoTectonicLayer": "Seismes_M4_M8_1974_2011",
+          "colorQuantified": true
+        }
+      },
+      "state": {
+        "visible": true
+      }
+    },
+    {
+      "type": "vector-features",
+      "id": "mascle-seismes-m5-m9-74-2011",
+      "name": "Seismes_M5_M9_74_2011",
+      "source": {
+        "dataSource": {
+          "type": "local",
+          "path": "data/Mascle/Sauvegarde SIG 20octobre2011/Bd_Geologique_2010/Seismes_M5_M9_74_2011.shp"
+        },
+        "dataMetadata": {
+          "group": "CIESM Geosciences",
+          "subgroup": "Seismicity",
+          "geoTectonicLayer": "Seismes_M5_M9_74_2011",
+          "colorQuantified": true
+        }
+      },
+      "state": {
+        "visible": true
+      }
+    },
+    {
+      "type": "vector-features",
+      "id": "mascle-canyons-chenaux",
+      "name": "Canyons_Chenaux",
+      "source": {
+        "dataSource": {
+          "type": "local",
+          "path": "data/Mascle/Sauvegarde SIG 20octobre2011/Bd_Geologique_2010/Canyons_Chenaux.shp"
+        },
+        "dataMetadata": {
+          "group": "CIESM Geosciences",
+          "subgroup": "Survey Data",
+          "geoTectonicLayer": "Canyons_Chenaux"
+        }
+      },
+      "state": {
+        "visible": true,
+        "placement": "seabed"
+      }
+    },
+    {
+      "type": "vector-features",
+      "id": "mascle-sens-mouvement",
+      "name": "Sens_Mouvement",
+      "source": {
+        "dataSource": {
+          "type": "local",
+          "path": "data/Mascle/Sauvegarde SIG 20octobre2011/Bd_Geologique_2010/Sens_Mouvement.shp"
+        },
+        "dataMetadata": {
+          "group": "CIESM Geosciences",
+          "subgroup": "Survey Data",
+          "geoTectonicLayer": "Sens_Mouvement"
+        }
+      },
+      "state": {
+        "visible": true,
+        "placement": "seabed"
+      }
+    },
+    {
+      "type": "vector-features",
+      "id": "mascle-dsdpsites",
+      "name": "dsdpsites",
+      "source": {
+        "dataSource": {
+          "type": "local",
+          "path": "data/Mascle/Sauvegarde SIG 20octobre2011/Bd_Geologique_2010/dsdpsites.shp"
+        },
+        "dataMetadata": {
+          "group": "CIESM Geosciences",
+          "subgroup": "Survey Data",
+          "geoTectonicLayer": "dsdpsites"
+        }
+      },
+      "state": {
+        "visible": true,
+        "placement": "seabed"
+      }
+    },
+    {
+      "type": "vector-features",
+      "id": "mascle-odpsites",
+      "name": "odpsites",
+      "source": {
+        "dataSource": {
+          "type": "local",
+          "path": "data/Mascle/Sauvegarde SIG 20octobre2011/Bd_Geologique_2010/odpsites.shp"
+        },
+        "dataMetadata": {
+          "group": "CIESM Geosciences",
+          "subgroup": "Survey Data",
+          "geoTectonicLayer": "odpsites"
+        }
+      },
+      "state": {
+        "visible": true,
+        "placement": "seabed"
+      }
+    }
+  ]
+}

@@ -1,0 +1,51 @@
+{
+  "format": "prism-bundle/v1",
+  "label": "USGS earthquake catalogue (live query)",
+  "entries": [
+    {
+      "type": "vector-features",
+      "id": "usgs-global-earthquakes",
+      "name": "USGS Earthquakes",
+      "source": {
+        "dataSource": {
+          "type": "remote"
+        },
+        "dataMetadata": {
+          "group": "USGS Earthquake Hazards",
+          "layerColor": "#ff4400",
+          "colorQuantified": true,
+          "geoTectonicLayer": "USGS Global Earthquakes",
+          "remoteQuery": {
+            "type": "rest-api",
+            "baseUrl": "https://earthquake.usgs.gov/fdsnws/event/1/query",
+            "requests": [
+              {
+                "label": "Surface M5+ (since 2000)",
+                "params": {
+                  "format": "geojson",
+                  "starttime": "2000-01-01",
+                  "minmagnitude": "5",
+                  "limit": "20000"
+                }
+              },
+              {
+                "label": "Deep M4+ >70km (since 1970)",
+                "params": {
+                  "format": "geojson",
+                  "starttime": "1970-01-01",
+                  "minmagnitude": "4",
+                  "mindepth": "70",
+                  "limit": "20000"
+                }
+              }
+            ],
+            "mergeStrategy": "dedupe-by-id"
+          }
+        }
+      },
+      "state": {
+        "visible": true
+      }
+    }
+  ]
+}

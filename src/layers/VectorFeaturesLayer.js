@@ -329,15 +329,26 @@ function featuresDescription(data, query) {
     return requests.length ? `${n} events: ${requests.join(' + ')}` : `${n} features — ${data.geomType}`;
 }
 
-// GeoPackages can be hundreds of MB: one layer is read at a time.
+// GeoPackages can be hundreds of MB: one layer is read at a time, and the
+// layers waiting on the same file share one download.
 let gpkgQueue = Promise.resolve();
+let gpkgFile = null; // {url, buffer, readers}: the file the queued layers read
 
 function readGpkgLayer(url, layer) {
+    const file = gpkgFile?.url === url ? gpkgFile : (gpkgFile = { url, buffer: null, readers: 0 });
+    file.readers++;
     const job = gpkgQueue.then(async () => {
-        const res = await fetch(url);
-        if (!res.ok) throw new Error(`HTTP ${res.status} for ${url}`);
-        const { loadGpkgLayer } = await import('../data/loaders/GeoPackageLoader.js');
-        return loadGpkgLayer(await res.arrayBuffer(), layer);
+        try {
+            if (!file.buffer) {
+                const res = await fetch(url);
+                if (!res.ok) throw new Error(`HTTP ${res.status} for ${url}`);
+                file.buffer = await res.arrayBuffer();
+            }
+            const { loadGpkgLayer } = await import('../data/loaders/GeoPackageLoader.js');
+            return await loadGpkgLayer(file.buffer, layer);
+        } finally {
+            if (--file.readers === 0 && gpkgFile === file) gpkgFile = null;
+        }
     });
     gpkgQueue = job.catch(() => {});
     return job;

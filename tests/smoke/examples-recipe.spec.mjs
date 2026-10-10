@@ -48,11 +48,11 @@ test('Examples → All dataset types: bundle.* recipe hydrates VGG + Yelkouan (f
     const before = await page.evaluate(() => ({
         vgg: !!bundledId('vgg'),
         tracking: !!bundledId('yelkouan'),
-        bundleLoaders: typeof APP.bundleLoaders === 'object',
+        bundles: typeof APP.bundles?.step === 'function',
     }));
     expect(before.vgg).toBe(false);
     expect(before.tracking).toBe(false);
-    expect(before.bundleLoaders).toBe(true);
+    expect(before.bundles).toBe(true);
 
     // Fire-and-forget the recipe; poll for the fast bundles only. The
     // returned promise from APP.handleExampleLoad resolves only after
@@ -83,7 +83,6 @@ test('Examples → All dataset types: bundle.* recipe hydrates VGG + Yelkouan (f
             running: !!APP._exampleRunning,
             progress: APP._exampleProgress,
             handleExists: typeof APP.handleExampleLoad === 'function',
-            bundleKeys: APP.bundleLoaders ? Object.keys(APP.bundleLoaders) : null,
             vggMetadata: !!APP.layers.get(bundledId('vgg'))?.renderer?.metadata,
             trackingRenderer: !!APP.trackingRenderer,
         }));
@@ -101,22 +100,21 @@ test('Examples → All dataset types: bundle.* recipe hydrates VGG + Yelkouan (f
     expect(after).toEqual({ vgg: true, tracking: true, volume: true });
 });
 
-test('Examples: bundleLoaders surface + vggDem idempotent', async ({ page }) => {
-    // Spot-check the bundle surface and idempotency. Avoids driving the
-    // full recipe so this test stays under a tight budget.
+test('Examples: every bundle step names bundle files; vggDem idempotent', async ({ page }) => {
+    // Older files' and the examples' step names keep loading (H02): each
+    // names bundle files the loader reads.
     test.setTimeout(180000);
 
     await installBundledIds(page);
     try {
         await page.goto(MINIMAL_URL, { waitUntil: 'networkidle', timeout: 30000 });
     } catch {}
-    await page.waitForFunction(() => typeof APP !== 'undefined' && APP.bundleLoaders && APP.controlPanel != null, {
+    await page.waitForFunction(() => typeof APP !== 'undefined' && APP.bundles && APP.controlPanel != null, {
         timeout: 30000,
     });
     await page.waitForTimeout(500);
 
-    const surface = await page.evaluate(() => Object.keys(APP.bundleLoaders).sort());
-    expect(surface).toEqual([
+    const steps = [
         'coastlinesGebco',
         'gebco',
         'geoTectonic',
@@ -136,19 +134,31 @@ test('Examples: bundleLoaders surface + vggDem idempotent', async ({ page }) => 
         'usgsEarthquakes',
         'vggDem',
         'volume',
-    ]);
+    ];
+    const read = await page.evaluate(async (names) => {
+        const { OLDER_STEPS } = await import('./src/app/Bundles.js');
+        const out = {};
+        for (const name of names) {
+            const { bundles } = OLDER_STEPS[name] || { bundles: [name] };
+            out[name] = [];
+            for (const key of bundles) out[name].push((await APP.bundles.read(key)).entries.length > 0);
+        }
+        return { out, legacy: 'bundleLoaders' in APP };
+    }, steps);
+    expect(read.legacy).toBe(false);
+    for (const name of steps) expect(read.out[name], name).not.toContain(false);
 
     // Idempotency: calling vggDem twice must not double-register or throw.
     await page.evaluate(async () => {
-        await APP.bundleLoaders.vggDem();
-        await APP.bundleLoaders.vggDem();
+        await APP.bundles.step('vggDem');
+        await APP.bundles.step('vggDem');
     });
     const after = await page.evaluate(() => ({
-        vgg: !!bundledId('vgg'),
+        vgg: projectManager.getAllDatasets().filter((d) => d.id === bundledId('vgg')).length,
+        vggCount: projectManager.getAllDatasets().filter((d) => d.name === 'SWOT - VGGA 2025').length,
         rendererReady: !!APP.layers.get(bundledId('vgg'))?.renderer?.metadata,
     }));
-    expect(after.vgg).toBe(true);
-    expect(after.rendererReady).toBe(true);
+    expect(after).toEqual({ vgg: 1, vggCount: 1, rendererReady: true });
 });
 
 test('Examples → HYCOM uv3z currents (?example=hycom-uv3z): cascade pre-filled', async ({ page }) => {

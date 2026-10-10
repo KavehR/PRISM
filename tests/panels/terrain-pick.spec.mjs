@@ -37,11 +37,11 @@ test('the Outliner picks the reference terrain; a project file keeps it', async 
     await routeDems(page);
     await installBundledIds(page);
     await page.goto(`${APP_BASE}/prism-app.html?autoload=minimal`, { waitUntil: 'domcontentloaded' });
-    await page.waitForFunction(() => typeof APP !== 'undefined' && !!APP.bundleLoaders && !!APP.terrainDem?.(), null, {
+    await page.waitForFunction(() => typeof APP !== 'undefined' && !!APP.bundles && !!APP.terrainDem?.(), null, {
         timeout: 60000,
     });
     const ids = await page.evaluate(async (options) => {
-        await APP.bundleLoaders.vggDem();
+        await APP.bundles.step('vggDem');
         const { Dataset } = await import('./src/project/Dataset.js');
         const high = new Dataset(structuredClone(options));
         APP.layers.create(high);

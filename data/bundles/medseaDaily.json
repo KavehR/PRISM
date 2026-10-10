@@ -1,0 +1,38 @@
+{
+  "format": "prism-bundle/v1",
+  "label": "MEDSEA daily sea temperature 2024–2025 (CMEMS)",
+  "entries": [
+    {
+      "type": "volume",
+      "name": "MEDSEA Daily Temperature (2024-2025)",
+      "source": {
+        "dataSource": {
+          "type": "tiled-binary",
+          "path": "data/MEDSEA/converted_daily",
+          "format": "medsea-converted",
+          "metadata": "medsea_temperature.json"
+        },
+        "dataMetadata": {
+          "group": "CIESM C2",
+          "marineHeatwave": {
+            "applicable": true,
+            "eligible": true,
+            "ready": false,
+            "variable": "thetao",
+            "units": "degC",
+            "source": "MEDSEA_MULTIYEAR_PHY_006_004",
+            "temporalResolution": "P1D-m",
+            "reason": "Absent aligned seasonal baseline and local temperature series. Metadata subProduct incorrectly remains P1M-m (provenance inconsistency). Rendering cache uses normalized fill-to-0/valid-to-[.02,1]/flipsY — not a local observational series."
+          }
+        }
+      },
+      "state": {
+        "visible": true,
+        "render_mode": "mip",
+        "threshold_min": 0.01,
+        "threshold_max": 1,
+        "opacity": 0.8
+      }
+    }
+  ]
+}

@@ -1,0 +1,269 @@
+{
+  "format": "prism-bundle/v1",
+  "label": "IHO S-111 currents, S-102 bathymetry, S-104 water level: Brittany coast (SHOM)",
+  "entries": [
+    {
+      "type": "vector-field",
+      "name": "S-111 Surface Currents",
+      "source": {
+        "dataSource": {
+          "type": "grid-files",
+          "format": "s111",
+          "files": [
+            "data/IHO/converted/s111_111FR00_20250601_20250601_2GFIO000_dcf2.json",
+            "data/IHO/converted/s111_111FR00_20250601_20250601_2GGIN000_dcf2.json",
+            "data/IHO/converted/s111_111FR00_20250601_20250601_2GGIO000_dcf2.json",
+            "data/IHO/converted/s111_111FR00_20250601_20250601_3GGIOG00_dcf2.json",
+            "data/IHO/converted/s111_111FR00_20250601_20250604_2GGIN000_dcf2.json",
+            "data/IHO/converted/s111_111FR00_20250601_20250604_3GGIOG00_dcf2.json",
+            "data/IHO/converted/s111_111FR00_20250601_20250604_3GGIOK00_dcf2.json",
+            "data/IHO/converted/s111_111FR00_20250601_20250604_3GGIOO00_dcf2.json",
+            "data/IHO/converted/s111_111FR00_20250601_20250604_3GGIOP00_dcf2.json",
+            "data/IHO/converted/s111_111FR00_20250601_20250604_3GHINB00_dcf2.json",
+            "data/IHO/converted/s111_111FR00_20250601_20250604_3GHINC00_dcf2.json",
+            "data/IHO/converted/s111_111FR00_20250601_20250604_3GHIND00_dcf2.json",
+            "data/IHO/converted/s111_111FR00_20250601_20250604_3GHINF00_dcf2.json",
+            "data/IHO/converted/s111_111FR00_20250601_20250604_3GHING00_dcf2.json",
+            "data/IHO/converted/s111_111FR00_20250601_20250604_3GHINH00_dcf2.json",
+            "data/IHO/converted/s111_111FR00_20250601_20250604_3GHINJ00_dcf2.json",
+            "data/IHO/converted/s111_111FR00_20250601_20250604_3GHINK00_dcf2.json",
+            "data/IHO/converted/s111_111FR00_20250601_20250604_3GHINL00_dcf2.json",
+            "data/IHO/converted/s111_111FR00_20250601_20250604_3GHINO00_dcf2.json",
+            "data/IHO/converted/s111_111FR00_20250601_20250604_3GHIOC00_dcf2.json",
+            "data/IHO/converted/s111_111FR00_20250601_20250604_3GHIOD00_dcf2.json",
+            "data/IHO/converted/s111_111FR00_20250601_20250604_3GHIOE00_dcf2.json",
+            "data/IHO/converted/s111_111FR00_20250601_20250604_3GHIOF00_dcf2.json",
+            "data/IHO/converted/s111_111FR00_20250601_20250604_3GHIOG00_dcf2.json",
+            "data/IHO/converted/s111_111FR00_20250601_20250604_3GHIOH00_dcf2.json",
+            "data/IHO/converted/s111_111FR00_20250601_20250604_3GHIOI00_dcf2.json",
+            "data/IHO/converted/s111_111FR00_20250601_20250604_3GHIOJ00_dcf2.json",
+            "data/IHO/converted/s111_111FR00_20250601_20250604_3GHIOK00_dcf2.json",
+            "data/IHO/converted/s111_111FR00_20250601_20250604_3GHIOL00_dcf2.json",
+            "data/IHO/converted/s111_111FR00_20250602_20250602_2GFIO000_dcf2.json",
+            "data/IHO/converted/s111_111FR00_20250602_20250602_2GGIN000_dcf2.json",
+            "data/IHO/converted/s111_111FR00_20250602_20250602_2GGIO000_dcf2.json",
+            "data/IHO/converted/s111_111FR00_20250602_20250602_3GGIOG00_dcf2.json",
+            "data/IHO/converted/s111_111FR00_20250603_20250603_2GFIO000_dcf2.json",
+            "data/IHO/converted/s111_111FR00_20250603_20250603_2GGIN000_dcf2.json",
+            "data/IHO/converted/s111_111FR00_20250603_20250603_2GGIO000_dcf2.json",
+            "data/IHO/converted/s111_111FR00_20250603_20250603_3GGIOG00_dcf2.json",
+            "data/IHO/converted/s111_111FR00_20250604_20250604_2GFIO000_dcf2.json",
+            "data/IHO/converted/s111_111FR00_20250604_20250604_2GGIN000_dcf2.json",
+            "data/IHO/converted/s111_111FR00_20250604_20250604_2GGIO000_dcf2.json",
+            "data/IHO/converted/s111_111FR00_20250604_20250604_3GGIOG00_dcf2.json",
+            "data/IHO/converted/s111_111FR00_20250605_20250605_2GFIO000_dcf2.json",
+            "data/IHO/converted/s111_111FR00_20250605_20250605_2GGIN000_dcf2.json",
+            "data/IHO/converted/s111_111FR00_20250605_20250605_2GGIO000_dcf2.json",
+            "data/IHO/converted/s111_111FR00_20250605_20250605_3GGIOG00_dcf2.json",
+            "data/IHO/converted/s111_111FR00_20250605_20250608_2GGIN000_dcf2.json",
+            "data/IHO/converted/s111_111FR00_20250605_20250608_3GGIOG00_dcf2.json",
+            "data/IHO/converted/s111_111FR00_20250605_20250608_3GGIOK00_dcf2.json",
+            "data/IHO/converted/s111_111FR00_20250605_20250608_3GGIOO00_dcf2.json",
+            "data/IHO/converted/s111_111FR00_20250605_20250608_3GGIOP00_dcf2.json",
+            "data/IHO/converted/s111_111FR00_20250605_20250608_3GHINB00_dcf2.json",
+            "data/IHO/converted/s111_111FR00_20250605_20250608_3GHINC00_dcf2.json",
+            "data/IHO/converted/s111_111FR00_20250605_20250608_3GHIND00_dcf2.json",
+            "data/IHO/converted/s111_111FR00_20250605_20250608_3GHINF00_dcf2.json",
+            "data/IHO/converted/s111_111FR00_20250605_20250608_3GHING00_dcf2.json",
+            "data/IHO/converted/s111_111FR00_20250605_20250608_3GHINH00_dcf2.json",
+            "data/IHO/converted/s111_111FR00_20250605_20250608_3GHINJ00_dcf2.json",
+            "data/IHO/converted/s111_111FR00_20250605_20250608_3GHINK00_dcf2.json",
+            "data/IHO/converted/s111_111FR00_20250605_20250608_3GHINL00_dcf2.json",
+            "data/IHO/converted/s111_111FR00_20250605_20250608_3GHINO00_dcf2.json",
+            "data/IHO/converted/s111_111FR00_20250605_20250608_3GHIOC00_dcf2.json",
+            "data/IHO/converted/s111_111FR00_20250605_20250608_3GHIOD00_dcf2.json",
+            "data/IHO/converted/s111_111FR00_20250605_20250608_3GHIOE00_dcf2.json",
+            "data/IHO/converted/s111_111FR00_20250605_20250608_3GHIOF00_dcf2.json",
+            "data/IHO/converted/s111_111FR00_20250605_20250608_3GHIOG00_dcf2.json",
+            "data/IHO/converted/s111_111FR00_20250605_20250608_3GHIOH00_dcf2.json",
+            "data/IHO/converted/s111_111FR00_20250605_20250608_3GHIOI00_dcf2.json",
+            "data/IHO/converted/s111_111FR00_20250605_20250608_3GHIOJ00_dcf2.json",
+            "data/IHO/converted/s111_111FR00_20250605_20250608_3GHIOK00_dcf2.json",
+            "data/IHO/converted/s111_111FR00_20250605_20250608_3GHIOL00_dcf2.json",
+            "data/IHO/converted/s111_111FR00_20250606_20250606_2GFIO000_dcf2.json",
+            "data/IHO/converted/s111_111FR00_20250606_20250606_2GGIN000_dcf2.json",
+            "data/IHO/converted/s111_111FR00_20250606_20250606_2GGIO000_dcf2.json",
+            "data/IHO/converted/s111_111FR00_20250606_20250606_3GGIOG00_dcf2.json",
+            "data/IHO/converted/s111_111FR00_20250607_20250607_2GFIO000_dcf2.json",
+            "data/IHO/converted/s111_111FR00_20250607_20250607_2GGIN000_dcf2.json",
+            "data/IHO/converted/s111_111FR00_20250607_20250607_2GGIO000_dcf2.json",
+            "data/IHO/converted/s111_111FR00_20250607_20250607_3GGIOG00_dcf2.json",
+            "data/IHO/converted/s111_111FR00_20250608_20250608_2GFIO000_dcf2.json",
+            "data/IHO/converted/s111_111FR00_20250608_20250608_2GGIN000_dcf2.json",
+            "data/IHO/converted/s111_111FR00_20250608_20250608_2GGIO000_dcf2.json",
+            "data/IHO/converted/s111_111FR00_20250608_20250608_3GGIOG00_dcf2.json",
+            "data/IHO/converted/s111_111FR00_20250609_20250609_2GFIO000_dcf2.json",
+            "data/IHO/converted/s111_111FR00_20250609_20250609_2GGIN000_dcf2.json",
+            "data/IHO/converted/s111_111FR00_20250609_20250609_2GGIO000_dcf2.json",
+            "data/IHO/converted/s111_111FR00_20250609_20250609_3GGIOG00_dcf2.json",
+            "data/IHO/converted/s111_111FR00_20250609_20250612_2GGIN000_dcf2.json",
+            "data/IHO/converted/s111_111FR00_20250609_20250612_3GGIOG00_dcf2.json",
+            "data/IHO/converted/s111_111FR00_20250609_20250612_3GGIOK00_dcf2.json",
+            "data/IHO/converted/s111_111FR00_20250609_20250612_3GGIOO00_dcf2.json",
+            "data/IHO/converted/s111_111FR00_20250609_20250612_3GGIOP00_dcf2.json",
+            "data/IHO/converted/s111_111FR00_20250609_20250612_3GHINB00_dcf2.json",
+            "data/IHO/converted/s111_111FR00_20250609_20250612_3GHINC00_dcf2.json",
+            "data/IHO/converted/s111_111FR00_20250609_20250612_3GHIND00_dcf2.json",
+            "data/IHO/converted/s111_111FR00_20250609_20250612_3GHINF00_dcf2.json",
+            "data/IHO/converted/s111_111FR00_20250609_20250612_3GHING00_dcf2.json",
+            "data/IHO/converted/s111_111FR00_20250609_20250612_3GHINH00_dcf2.json",
+            "data/IHO/converted/s111_111FR00_20250609_20250612_3GHINJ00_dcf2.json",
+            "data/IHO/converted/s111_111FR00_20250609_20250612_3GHINK00_dcf2.json",
+            "data/IHO/converted/s111_111FR00_20250609_20250612_3GHINL00_dcf2.json",
+            "data/IHO/converted/s111_111FR00_20250609_20250612_3GHINO00_dcf2.json",
+            "data/IHO/converted/s111_111FR00_20250609_20250612_3GHIOC00_dcf2.json",
+            "data/IHO/converted/s111_111FR00_20250609_20250612_3GHIOD00_dcf2.json",
+            "data/IHO/converted/s111_111FR00_20250609_20250612_3GHIOE00_dcf2.json",
+            "data/IHO/converted/s111_111FR00_20250609_20250612_3GHIOF00_dcf2.json",
+            "data/IHO/converted/s111_111FR00_20250609_20250612_3GHIOG00_dcf2.json",
+            "data/IHO/converted/s111_111FR00_20250609_20250612_3GHIOH00_dcf2.json",
+            "data/IHO/converted/s111_111FR00_20250609_20250612_3GHIOI00_dcf2.json",
+            "data/IHO/converted/s111_111FR00_20250609_20250612_3GHIOJ00_dcf2.json",
+            "data/IHO/converted/s111_111FR00_20250609_20250612_3GHIOK00_dcf2.json",
+            "data/IHO/converted/s111_111FR00_20250609_20250612_3GHIOL00_dcf2.json"
+          ]
+        },
+        "dataMetadata": {
+          "description": "111 layers, Brittany coast",
+          "group": "IHO S-111"
+        }
+      },
+      "state": {
+        "visible": false,
+        "opacity": 1
+      }
+    },
+    {
+      "type": "2d-field",
+      "name": "S-102 Bathymetry",
+      "source": {
+        "dataSource": {
+          "type": "grid-files",
+          "format": "s102",
+          "files": ["data/IHO/converted/s102_bathy.json"]
+        },
+        "dataMetadata": {
+          "description": "Brittany coast, 4000×3000",
+          "group": "IHO S-102",
+          "unit": "m",
+          "icon": {
+            "char": "⚓",
+            "color": "#4fc3f7"
+          }
+        },
+        "fieldMetadata": {
+          "gradientStops": [
+            {
+              "position": 0,
+              "color": "#0a143c"
+            },
+            {
+              "position": 0.15,
+              "color": "#143278"
+            },
+            {
+              "position": 0.3,
+              "color": "#1e50a0"
+            },
+            {
+              "position": 0.45,
+              "color": "#3278be"
+            },
+            {
+              "position": 0.55,
+              "color": "#50a0d2"
+            },
+            {
+              "position": 0.65,
+              "color": "#78c3e1"
+            },
+            {
+              "position": 0.72,
+              "color": "#b4dcc8"
+            },
+            {
+              "position": 0.8,
+              "color": "#c8c38c"
+            },
+            {
+              "position": 0.9,
+              "color": "#b4a064"
+            },
+            {
+              "position": 1,
+              "color": "#968250"
+            }
+          ]
+        }
+      },
+      "state": {
+        "visible": false,
+        "opacity": 1,
+        "relief": "depth"
+      }
+    },
+    {
+      "type": "2d-field",
+      "name": "S-104 Water Level",
+      "source": {
+        "dataSource": {
+          "type": "grid-files",
+          "format": "s104",
+          "files": [
+            "data/IHO/converted/s104_104FR00_20251201-20251205_2GGIO000_Pred.json",
+            "data/IHO/converted/s104_104FR00_20251201-20251205_2GHIN000_Pred.json",
+            "data/IHO/converted/s104_104FR00_20251201-20251205_2GHIO000_Pred.json",
+            "data/IHO/converted/s104_104FR00_20251205-20251209_2GGIO000_Pred.json",
+            "data/IHO/converted/s104_104FR00_20251205-20251209_2GHIN000_Pred.json",
+            "data/IHO/converted/s104_104FR00_20251205-20251209_2GHIO000_Pred.json",
+            "data/IHO/converted/s104_104FR00_20251209-20251212_2GGIO000_Pred.json",
+            "data/IHO/converted/s104_104FR00_20251209-20251212_2GHIN000_Pred.json",
+            "data/IHO/converted/s104_104FR00_20251209-20251212_2GHIO000_Pred.json"
+          ]
+        },
+        "dataMetadata": {
+          "description": "9 layers, tidal prediction",
+          "group": "IHO S-104",
+          "unit": "m",
+          "icon": {
+            "char": "⚓",
+            "color": "#81d4fa"
+          }
+        },
+        "fieldMetadata": {
+          "gradientStops": [
+            {
+              "position": 0,
+              "color": "#0a1e64"
+            },
+            {
+              "position": 0.2,
+              "color": "#143c96"
+            },
+            {
+              "position": 0.4,
+              "color": "#2864be"
+            },
+            {
+              "position": 0.6,
+              "color": "#4696d2"
+            },
+            {
+              "position": 0.8,
+              "color": "#6ebee6"
+            },
+            {
+              "position": 1,
+              "color": "#a0dcfa"
+            }
+          ]
+        }
+      },
+      "state": {
+        "visible": false,
+        "opacity": 0.7,
+        "relief": "height"
+      }
+    }
+  ]
+}

@@ -40,8 +40,8 @@ test('no id slots; the boot selects GEBCO by its file', async ({ page }) => {
 
 test('after a reopen the bundle steps add nothing twice; Mantle Dynamics stays on UU-P07', async ({ page }) => {
     await page.evaluate(async () => {
-        await APP.bundleLoaders.volume();
-        await APP.bundleLoaders.tracking();
+        await APP.bundles.step('volume');
+        await APP.bundles.step('tracking');
     });
     const downloaded = page.waitForEvent('download');
     await page.evaluate(() => {
@@ -62,8 +62,8 @@ test('after a reopen the bundle steps add nothing twice; Mantle Dynamics stays o
         .toBe(true);
 
     const r = await page.evaluate(async () => {
-        await APP.bundleLoaders.volume();
-        await APP.bundleLoaders.tracking();
+        await APP.bundles.step('volume');
+        await APP.bundles.step('tracking');
         const count = (name) => projectManager.getAllDatasets().filter((d) => d.name === name).length;
         const mantle = () => document.getElementById('mantle-dynamics-toggle')?.style.display ?? 'none';
         projectManager.setActiveDataset(bundledId('uup07'));

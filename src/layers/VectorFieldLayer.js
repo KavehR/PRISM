@@ -459,7 +459,9 @@ function describeCurrents(ds, meta) {
     const md = ds.s111Metadata;
     if (!(md.speedScale > 0)) md.speedScale = +(meta.speed?.p95 || (meta.speed?.max || 1.4) * 0.32).toFixed(2);
     const g = meta.grid || {};
-    ds.dataMetadata.description ||= `${g.nDepth || 1} depths, ${meta.time?.steps ?? 1} frames, ${g.nLon}×${g.nLat} grid`;
+    const count = (n, what) => `${n} ${what}${n === 1 ? '' : 's'}`;
+    const [depths, frames] = [count(g.nDepth || 1, 'depth'), count(meta.time?.steps ?? 1, 'frame')];
+    ds.dataMetadata.description ||= `${depths}, ${frames}, ${g.nLon}×${g.nLat} grid`;
 }
 
 /** Grid files a dataset points to: PRISM .json + .bin pairs (older IHO files: basePath + names). */

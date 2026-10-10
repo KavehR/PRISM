@@ -98,7 +98,7 @@ test('a project file brings every DEM back with its look, eye and ramp', async (
     await expect.poll(() => readDems(page), { timeout: 60000 }).toEqual(before);
     // The bundled GEBCO is known again: a bundle step does not add a second one
     const gebcos = await page.evaluate(() => {
-        APP.bundleLoaders.gebco();
+        APP.bundles.step('gebco');
         return projectManager.getAllDatasets().filter((d) => d.name === 'GEBCO_2024').length;
     });
     expect(gebcos).toBe(1);

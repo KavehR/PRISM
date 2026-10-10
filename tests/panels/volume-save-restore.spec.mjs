@@ -110,7 +110,7 @@ test('a project file keeps UU-P07 by reference and an import with its values, wi
     await page.evaluate(async (ramp) => {
         const { Dataset, DataSpec } = await import('./src/project/Dataset.js');
         const { createBridgeForDataset } = await import('./src/ui/bridges/ControlBridges.js');
-        await APP.bundleLoaders.volume();
+        await APP.bundles.step('volume');
         const uu = projectManager.getDataset(bundledId('uup07'));
         const imp = new Dataset({
             name: 'Imported volume',

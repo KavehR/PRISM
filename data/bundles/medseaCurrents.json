@@ -1,0 +1,24 @@
+{
+  "format": "prism-bundle/v1",
+  "label": "MEDSEA daily currents 2024–2025 (CMEMS)",
+  "entries": [
+    {
+      "type": "vector-field",
+      "name": "MEDSEA Daily Currents (2024-2025)",
+      "source": {
+        "dataSource": {
+          "type": "grid-files",
+          "format": "currents",
+          "files": ["data/MEDSEA/converted_daily_cur/medsea_currents.json"]
+        },
+        "dataMetadata": {
+          "group": "CIESM C2"
+        }
+      },
+      "state": {
+        "visible": true,
+        "opacity": 1
+      }
+    }
+  ]
+}

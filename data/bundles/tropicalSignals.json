@@ -1,0 +1,167 @@
+{
+  "format": "prism-bundle/v1",
+  "label": "CIESM Tropical Signals stations (real and ribbon projections)",
+  "entries": [
+    {
+      "type": "ts-water-column",
+      "source": {
+        "dataSource": {
+          "type": "ts-station",
+          "jsonFile": "la_spezia_wc.json",
+          "basePath": "data/TS/converted/"
+        }
+      },
+      "state": {
+        "visible": false,
+        "ts_render_mode": "nearest",
+        "ts_opacity": 1
+      }
+    },
+    {
+      "type": "ts-water-column",
+      "source": {
+        "dataSource": {
+          "type": "ts-station",
+          "jsonFile": "cavo_greco_wc.json",
+          "basePath": "data/TS/converted/"
+        }
+      },
+      "state": {
+        "visible": false,
+        "ts_render_mode": "nearest",
+        "ts_opacity": 1
+      }
+    },
+    {
+      "type": "ts-water-column",
+      "source": {
+        "dataSource": {
+          "type": "ts-station",
+          "jsonFile": "qawra_wc.json",
+          "basePath": "data/TS/converted/"
+        }
+      },
+      "state": {
+        "visible": false,
+        "ts_render_mode": "nearest",
+        "ts_opacity": 1
+      }
+    },
+    {
+      "type": "ts-water-column",
+      "source": {
+        "dataSource": {
+          "type": "ts-station",
+          "jsonFile": "marsalforn_wc.json",
+          "basePath": "data/TS/converted/"
+        }
+      },
+      "state": {
+        "visible": false,
+        "ts_render_mode": "nearest",
+        "ts_opacity": 1
+      }
+    },
+    {
+      "type": "ts-water-column",
+      "source": {
+        "dataSource": {
+          "type": "ts-station",
+          "jsonFile": "qbajjar_wc.json",
+          "basePath": "data/TS/converted/"
+        }
+      },
+      "state": {
+        "visible": false,
+        "ts_render_mode": "nearest",
+        "ts_opacity": 1
+      }
+    },
+    {
+      "type": "ts-water-column",
+      "source": {
+        "dataSource": {
+          "type": "ts-station",
+          "jsonFile": "ayvalik_wc.json",
+          "basePath": "data/TS/converted/"
+        }
+      },
+      "state": {
+        "visible": false,
+        "ts_render_mode": "nearest",
+        "ts_opacity": 1
+      }
+    },
+    {
+      "type": "ts-water-column",
+      "source": {
+        "dataSource": {
+          "type": "ts-station",
+          "jsonFile": "bodrum_wc.json",
+          "basePath": "data/TS/converted/"
+        }
+      },
+      "state": {
+        "visible": false,
+        "ts_render_mode": "nearest",
+        "ts_opacity": 1
+      }
+    },
+    {
+      "type": "ts-water-column",
+      "source": {
+        "dataSource": {
+          "type": "ts-station",
+          "jsonFile": "gokceada_wc.json",
+          "basePath": "data/TS/converted/"
+        }
+      },
+      "state": {
+        "visible": false,
+        "ts_render_mode": "nearest",
+        "ts_opacity": 1
+      }
+    },
+    {
+      "type": "ts-water-column",
+      "source": {
+        "dataSource": {
+          "type": "ts-station",
+          "jsonFile": "keldag_wc.json",
+          "basePath": "data/TS/converted/"
+        }
+      },
+      "state": {
+        "visible": false,
+        "ts_render_mode": "nearest",
+        "ts_opacity": 1
+      }
+    },
+    {
+      "type": "ts-water-column",
+      "source": {
+        "dataSource": {
+          "type": "ts-station",
+          "jsonFile": "saros_wc.json",
+          "basePath": "data/TS/converted/"
+        }
+      },
+      "state": {
+        "visible": false,
+        "ts_render_mode": "nearest",
+        "ts_opacity": 1
+      }
+    }
+  ],
+  "lists": [
+    {
+      "type": "ts-water-column",
+      "path": "data/TS/converted/ribbon_manifest.json",
+      "state": {
+        "visible": false,
+        "ts_render_mode": "nearest",
+        "ts_opacity": 1
+      }
+    }
+  ]
+}

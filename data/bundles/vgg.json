@@ -1,0 +1,31 @@
+{
+  "format": "prism-bundle/v1",
+  "label": "SWOT vertical gravity gradient anomaly 2025 (CNES / NASA)",
+  "entries": [
+    {
+      "type": "dem",
+      "name": "SWOT - VGGA 2025",
+      "source": {
+        "dataSource": {
+          "type": "tiled",
+          "metadataPath": "data/vgg_smooth_Oct16_metadata.json",
+          "tileFolder": "data/vgg_smooth_Oct16_tile_lz4"
+        },
+        "dataMetadata": {
+          "description": "SWOT Satellite World Vertical Gradient of Gravity Anomaly (2025). Data provided by CNES / NASA.",
+          "group": "CNES / NASA"
+        },
+        "tileMetadata": {
+          "alignment": {
+            "x": -1,
+            "y": -1
+          }
+        }
+      },
+      "state": {
+        "visible": false,
+        "opacity": 1
+      }
+    }
+  ]
+}

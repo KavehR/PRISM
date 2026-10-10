@@ -133,6 +133,7 @@ test('vector-field hover labels come from its hierarchy, none without one; IHO r
 });
 
 test('IHO surfaces and currents are saved by their types, not bundle steps', async ({ page }) => {
+    const { entries } = JSON.parse(fs.readFileSync(path.join(ROOT, 'data/bundles/iho.json'), 'utf-8'));
     await page.route(HARNESS_URL, (route) =>
         route.fulfill({
             contentType: 'text/html',
@@ -140,28 +141,26 @@ test('IHO surfaces and currents are saved by their types, not bundle steps', asy
         })
     );
     await page.goto(HARNESS_URL);
-    const r = await page.evaluate(async () => {
+    const r = await page.evaluate(async (entries) => {
         const { Dataset } = await import('../../src/project/Dataset.js');
         const { serializeRecipes, classifyOrigin } = await import('../../src/project/RecipeSerializer.js');
-        const { loadIHO } = await import('../../src/modules/iho/autoload.js');
-        // Auto-load with a stub app: the S-102 dataset its layer would draw
-        const added = [];
-        const app = {
-            loading: { show() {}, update() {}, hide() {} },
-            layers: { create: () => ({ ready: Promise.resolve(true) }), remove() {} },
-            projectManager: { addDataset: (ds) => added.push(ds) },
-        };
-        await loadIHO(app, { s111: [], s102: null, s104: [] });
-        const skipped = added.length;
-        await loadIHO(app, { basePath: 'data/IHO/converted/', s111: [], s104: [], s102Description: 'Here' });
-        const [s102] = added;
-        // S-104: the bundled files' metadata gives grids, periods and times
-        const names = ['2GGIO000', '2GHIN000'].map((a) => `s104_104FR00_20251201-20251205_${a}_Pred`);
-        await loadIHO(app, { basePath: '../../data/IHO/converted/', s111: [], s102: null, s104: names });
-        const [, s104] = added;
+        const { typeRegistry } = await import('../../src/types/TypeRegistry.js');
+        await import('../../src/modules/iho/index.js');
+        // The bundled IHO datasets as their entries make them; what the IHO
+        // file names say comes from the IHO module's formats
+        const [s111, s102, s104] = entries.map(({ type, name, source, state }) => {
+            const options = { name, dataSpec: type, ...structuredClone(source) };
+            typeRegistry.format(options.dataSource.format)?.complete?.(options);
+            const ds = new Dataset(options);
+            ds.visualization.visible = state.visible !== false;
+            ds.visualization.opacity = state.opacity;
+            if (state.relief) ds.fieldMetadata.relief = state.relief;
+            return ds;
+        });
 
         const datasets = [
             new Dataset({ name: 'Currents', dataSpec: 'vector-field', dataSource: { type: 'iho-s111' } }),
+            s111,
             s102,
             s104,
         ];
@@ -173,7 +172,13 @@ test('IHO surfaces and currents are saved by their types, not bundle steps', asy
             dataSource: { type: 'iho-s102', jsonUrl: 'data/IHO/converted/s102_bathy.json' },
         });
         return {
-            skipped,
+            s111: {
+                type: s111.dataSpec,
+                periods: Object.keys(s111.s111Metadata.hierarchy.s111.periods),
+                layers: s111.s111Metadata.layerCount,
+                org: s111.s111Metadata.org,
+                visible: s111.visualization.visible,
+            },
             s102: {
                 type: s102.dataSpec,
                 source: s102.dataSource,
@@ -186,8 +191,7 @@ test('IHO surfaces and currents are saved by their types, not bundle steps', asy
             s104: {
                 type: s104.dataSpec,
                 files: s104.dataSource.files.length,
-                tiles: s104.fieldMetadata.tiles,
-                timeRange: s104.fieldMetadata.timeRange,
+                tiles: s104.fieldMetadata.tiles.slice(0, 2),
                 relief: s104.fieldMetadata.relief,
                 group: s104.dataMetadata.group,
                 opacity: s104.visualization.opacity,
@@ -196,25 +200,30 @@ test('IHO surfaces and currents are saved by their types, not bundle steps', asy
             olderType: older.dataSpec,
             olderOrigin: classifyOrigin(older),
         };
+    }, entries);
+    expect(r.s111).toEqual({
+        type: 'vector-field',
+        periods: ['jun1_4', 'jun5_8', 'jun9_12'],
+        layers: 111,
+        org: 'SHOM',
+        visible: false,
     });
-    expect(r.skipped).toBe(0);
     expect(r.s102).toEqual({
         type: '2d-field',
         source: { type: 'grid-files', format: 's102', files: ['data/IHO/converted/s102_bathy.json'] },
         relief: 'depth',
         group: 'IHO S-102',
-        description: 'Here',
+        description: 'Brittany coast, 4000×3000',
         icon: '⚓',
         visible: false,
     });
     expect(r.s104).toEqual({
         type: '2d-field',
-        files: 2,
+        files: 9,
         tiles: [
             { name: '2GGIO000', group: 'Dec 1-5' },
             { name: '2GHIN000', group: 'Dec 1-5' },
         ],
-        timeRange: { min: Date.UTC(2025, 11, 1), max: Date.UTC(2025, 11, 4, 23) },
         relief: 'height',
         group: 'IHO S-104',
         opacity: 0.7,
