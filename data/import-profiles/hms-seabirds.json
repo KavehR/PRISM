@@ -1,0 +1,24 @@
+{
+  "format": "prism-import-profile/v1",
+  "label": "HMS seabirds",
+  "type": "tracks",
+  "columns": {
+    "group": "dataset",
+    "individual": "device_id",
+    "time": "UTC_datetime",
+    "latitude": "Latitude",
+    "longitude": "Longitude",
+    "altitude": "Altitude_m",
+    "speed": "speed_km_h",
+    "direction": "direction_deg"
+  },
+  "time": { "format": "DD/MM/YYYY HH:mm", "zone": "UTC" },
+  "exclude": [
+    { "west": 33.873, "east": 34.466, "south": 44.836, "north": 45.131 },
+    { "west": 33.917, "east": 34.626, "south": 46.562, "north": 46.965 },
+    { "west": 33.666, "east": 33.732, "south": 45.358, "north": 45.405 }
+  ],
+  "altitude": { "min": 0, "max": 30 },
+  "group": "CIESM HMS",
+  "words": { "group": "Country", "groups": "Countries", "individual": "Bird", "individuals": "Birds", "icon": "🐦" }
+}

@@ -18,6 +18,7 @@ import { LineSegmentsGeometry } from 'three/addons/lines/LineSegmentsGeometry.js
 import { CSS2DObject } from 'three/addons/renderers/CSS2DRenderer.js';
 import { BaseRenderer, RendererState } from './BaseRenderer.js';
 import { TrackingDataLoader, TRACK_COLOR_PALETTE } from '../../data/loaders/TrackingDataLoader.js';
+import { resolveTrackProfile } from '../../data/import/trackProfiles.js';
 import { eventBus } from '../../utils/EventBus.js';
 import { createLogger } from '../../utils/Logger.js';
 import { GLOBE_R, LEGACY_PLANAR_Y, lonLatToSphere } from '../../utils/CoordinateTransforms.js';
@@ -138,11 +139,12 @@ export class TrackingRenderer extends BaseRenderer {
      * Load tracking data from CSV URL
      * @param {string} url - CSV file URL
      * @param {Object} [columnMapping] - Custom column mapping
-     * @param {Object} [importOptions] - qualityFlagColumns, qualityFilterEnabled, qualityFilterPattern
+     * @param {Object} [importOptions] - profile (object or data/import-profiles/ key), qualityFlagColumns,
+     *   qualityFilterEnabled, qualityFilterPattern
      * @returns {Promise<boolean>}
      */
     async loadData(url, columnMapping = null, importOptions = null) {
-        this._applyLoaderConfig(columnMapping, importOptions);
+        await this._applyLoaderConfig(columnMapping, importOptions);
 
         if (this.dataLoaded) this._disposeVisualizations();
 
@@ -167,7 +169,7 @@ export class TrackingRenderer extends BaseRenderer {
      * @returns {Promise<boolean>}
      */
     async loadFromFile(file, columnMapping = null, importOptions = null) {
-        this._applyLoaderConfig(columnMapping, importOptions);
+        await this._applyLoaderConfig(columnMapping, importOptions);
 
         if (this.dataLoaded) this._disposeVisualizations();
 
@@ -193,7 +195,7 @@ export class TrackingRenderer extends BaseRenderer {
      * @returns {Promise<boolean>}
      */
     async loadFromRows(rows, headers, columnMapping = null, importOptions = null) {
-        this._applyLoaderConfig(columnMapping, importOptions);
+        await this._applyLoaderConfig(columnMapping, importOptions);
 
         if (this.dataLoaded) this._disposeVisualizations();
 
@@ -209,12 +211,15 @@ export class TrackingRenderer extends BaseRenderer {
     }
 
     /**
-     * Apply user-provided column-mapping and QF filtering config to the
-     * underlying loader. Shared by loadFromFile and loadFromRows so the
-     * two code paths stay in sync.
+     * Apply the import profile (an object or a key under data/import-profiles/,
+     * importOptions.profile), the column mapping over it and the QF filtering
+     * config to the underlying loader. Shared by every load path.
      * @private
      */
-    _applyLoaderConfig(columnMapping, importOptions) {
+    async _applyLoaderConfig(columnMapping, importOptions) {
+        if (importOptions?.profile !== undefined) {
+            this.dataLoader.setProfile(await resolveTrackProfile(importOptions.profile));
+        }
         if (columnMapping) {
             this.dataLoader.columnMapping = {
                 ...this.dataLoader.columnMapping,

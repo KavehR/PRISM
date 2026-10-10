@@ -1,0 +1,4 @@
+{
+  "format": "prism-import-profiles/v1",
+  "profiles": ["hms-seabirds"]
+}

@@ -16,22 +16,6 @@
  * @license MIT
  */
 
-/**
- * Default mapping that mirrors TrackingDataLoader.DEFAULT_COLUMN_MAPPING.
- * Re-exported here so the importer doesn't import the loader (which pulls
- * in browser-only deps) just to merge defaults.
- */
-export const DEFAULT_TRACKING_COLUMN_MAP = {
-    dataset: 'dataset',
-    deviceId: 'device_id',
-    datetime: 'UTC_datetime',
-    latitude: 'Latitude',
-    longitude: 'Longitude',
-    altitude: 'Altitude_m',
-    speed: 'speed_km_h',
-    direction: 'direction_deg',
-};
-
 // Header-name heuristics. Match against a normalized form (lowercase, no
 // punctuation, spaces collapsed). Order matters within each list — the
 // first match wins, so the most specific candidates come first.

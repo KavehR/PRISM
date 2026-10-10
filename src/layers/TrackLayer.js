@@ -2,11 +2,13 @@
  * TrackLayer.js - Layer of a tracks dataset (timed trajectories of tracked
  * individuals). The data is the CSV at dataSource.path, or the table of a
  * local import the dataset holds (`_localData`: {text} from a CSV file,
- * {headers, rows} from a sheet). Once loaded, the layer writes the
+ * {headers, rows} from a sheet), read by the dataset's import profile
+ * (trackingMetadata.profile). Once loaded, the layer writes the profile,
  * individuals, time range and bounds back to the dataset and joins the
  * timeline, which reveals each track up to the scrubbed time.
  */
 import { createTrackingTooltipProvider } from '../ui/providers/TrackingTooltipProvider.js';
+import { OLDER_TRACK_PROFILE } from '../data/import/trackProfiles.js';
 import { STACK_OFFSET_M, metersToWorldY } from '../utils/CoordinateTransforms.js';
 import { dataUrl } from '../utils/appUrls.js';
 import { createLogger } from '../utils/Logger.js';
@@ -79,7 +81,12 @@ class TrackLayer {
 
         const ds = this.dataset;
         const tm = ds.trackingMetadata;
-        const options = { qualityFlagColumns: tm.qualityFlagColumns, qualityFilterEnabled: tm.qualityFilterEnabled };
+        // Its import profile; older files name none and were read by the HMS seabirds rules
+        const options = {
+            profile: tm.profile ?? OLDER_TRACK_PROFILE,
+            qualityFlagColumns: tm.qualityFlagColumns,
+            qualityFilterEnabled: tm.qualityFilterEnabled,
+        };
         const local = ds._localData;
         let ok;
         if (local?.rows) ok = await r.loadFromRows(local.rows, local.headers, tm.columnMapping, options);
@@ -88,6 +95,7 @@ class TrackLayer {
         if (!ok || this._disposed) return false;
 
         const loader = r.dataLoader;
+        tm.profile = loader.profile; // saved with the dataset
         tm.hierarchy = loader.getHierarchy();
         tm.individualColors = { ...loader.individualColors };
         tm.qualityFiltered = loader.qualityFiltered;

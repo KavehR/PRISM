@@ -27,6 +27,7 @@ import { GLOBE_R, STACK_OFFSET_M, LEGACY_PLANAR_Y } from '../utils/CoordinateTra
 import { PLAYBACK_DURATION_S } from '../utils/EngineConfig.js';
 import { codeUrl, dataUrl } from '../utils/appUrls.js';
 import { demPyramid } from '../utils/demPyramid.js';
+import { OLDER_TRACK_PROFILE } from '../data/import/trackProfiles.js';
 import { TooltipDispatcher } from '../ui/TooltipDispatcher.js';
 import { createTrackingTooltipProvider } from '../ui/providers/TrackingTooltipProvider.js';
 import { createS111TooltipProvider } from '../ui/providers/S111TooltipProvider.js';
@@ -325,7 +326,9 @@ export class AppInitializer {
         });
         APP.trackingRenderer.init();
         try {
-            const loaded = await APP.trackingRenderer.loadData(this._dataUrl(path));
+            // Its import profile; spin-off configs carry none yet and were read by the HMS seabirds rules
+            const profile = trackDs.trackingMetadata?.profile ?? OLDER_TRACK_PROFILE;
+            const loaded = await APP.trackingRenderer.loadData(this._dataUrl(path), null, { profile });
             if (loaded) {
                 APP.trackingRenderer.dataLoader = APP.trackingRenderer._dataLoader || APP.trackingRenderer.dataLoader;
                 APP.trackingRenderer.setProgress(0);

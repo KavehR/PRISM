@@ -3,11 +3,9 @@ import { PLANAR_SPHERICAL, elevationEntries, opacityControl, pick } from './comm
 import { createTrackingBridge } from '../ui/bridges/ControlBridges.js';
 import { createTrackLayer, trackRendererOf } from '../layers/TrackLayer.js';
 import { createLogger } from '../utils/Logger.js';
-import {
-    detectTrackingColumns,
-    detectTrackingColumnsFromHeaders,
-    DEFAULT_TRACKING_COLUMN_MAP,
-} from '../data/import/csvColumnDetect.js';
+import { detectTrackingColumns, detectTrackingColumnsFromHeaders } from '../data/import/csvColumnDetect.js';
+import { NEUTRAL_TRACK_PROFILE } from '../data/import/trackProfiles.js';
+import { sheetDateText } from '../data/loaders/TrackingDataLoader.js';
 
 const log = createLogger('TracksImport');
 
@@ -58,14 +56,22 @@ typeRegistry.register({
     rawData: trackingRawData,
 });
 
+/** The words its import profile uses for groups and individuals (neutral ones by default). */
+function trackWords(ds) {
+    return { ...NEUTRAL_TRACK_PROFILE.words, ...ds?.trackingMetadata?.profile?.words };
+}
+
+/** Folders by group only when the table has a group column (else one unnamed group). */
+const grouped = (hierarchy) => Object.keys(hierarchy).some((g) => g !== '');
+
 function trackingRows(ds) {
     const tm = ds.trackingMetadata;
     const h = tm?.hierarchy;
     if (!h) return [];
-    const rows = [
-        ['Countries', Object.keys(h).length],
-        ['Individuals', Object.values(h).reduce((sum, arr) => sum + arr.length, 0)],
-    ];
+    const words = trackWords(ds);
+    const rows = [];
+    if (grouped(h)) rows.push([words.groups, Object.keys(h).length]);
+    rows.push([words.individuals, Object.values(h).reduce((sum, arr) => sum + arr.length, 0)]);
     if (tm.qualityFiltered > 0) rows.push(['QF-filtered rows', tm.qualityFiltered]);
     return rows;
 }
@@ -84,6 +90,7 @@ function saveTracks(ds, embed) {
         dataSource: { ...ds.dataSource },
         dataMetadata: pick(ds.dataMetadata, ['bounds', 'description', 'group', 'country']),
         trackingMetadata: pick(ds.trackingMetadata, [
+            'profile',
             'columnMapping',
             'qualityFlagColumns',
             'qualityFilterEnabled',
@@ -131,10 +138,12 @@ function trackingRawData(APP, ds) {
     const tr = trackRendererOf(APP, ds?.id);
     if (!tr?.dataLoader?.dataByIndividual) return null;
     const individuals = tr.dataLoader.dataByIndividual;
+    // Values a table does not give stay empty
+    const cell = (v) => (v == null ? '' : +v.toFixed(1));
 
     const columns = [
         { key: 'id', label: 'ID' },
-        { key: 'bird', label: 'Individual' },
+        { key: 'bird', label: trackWords(ds).individual },
         { key: 'datetime', label: 'Date/Time' },
         { key: 'lat', label: 'Lat (°)' },
         { key: 'lon', label: 'Lon (°)' },
@@ -153,9 +162,9 @@ function trackingRawData(APP, ds) {
                 datetime: rec.datetime || '',
                 lat: +rec.lat.toFixed(4),
                 lon: +rec.lon.toFixed(4),
-                alt: +(rec.alt || 0).toFixed(1),
-                speed: +(rec.speed || 0).toFixed(1),
-                direction: +(rec.direction || 0).toFixed(1),
+                alt: cell(rec.alt),
+                speed: cell(rec.speed),
+                direction: cell(rec.direction),
             });
         }
     }
@@ -195,16 +204,20 @@ function tracksControls(ds) {
     ];
 }
 
-/** Country folders of individual tracks (trackingMetadata.hierarchy). */
+/**
+ * Group folders of individual tracks (trackingMetadata.hierarchy); the
+ * individuals themselves when the table has no group column.
+ */
 function trackingChildren(ds) {
     const hierarchy = ds.trackingMetadata.hierarchy;
     const colors = ds.trackingMetadata.individualColors || {};
+    const words = trackWords(ds);
     const countryNodes = [];
 
     for (const country in hierarchy) {
         const individuals = hierarchy[country];
         const individualNodes = individuals.map((ind) => ({
-            title: `${ind.deviceId} (${ind.recordCount} pts)`,
+            title: `${ind.deviceId || words.individual} (${ind.recordCount} pts)`,
             key: `${ds.id}_${ind.key}`,
             data: {
                 datasetId: ds.id,
@@ -233,17 +246,12 @@ function trackingChildren(ds) {
         });
     }
 
-    return countryNodes;
+    return grouped(hierarchy) ? countryNodes : countryNodes.flatMap((node) => node.children);
 }
 
 // ============================================================================
 // Import formats: CSV and XLSX trajectory tables
 // ============================================================================
-
-/** Tracking column map, defaults filled in. */
-function trackingColumnMap(c) {
-    return { ...DEFAULT_TRACKING_COLUMN_MAP, ...c.columnMap };
-}
 
 /**
  * Dataset options of an imported trajectory table; the dataset holds the
@@ -255,6 +263,7 @@ function trackingColumnMap(c) {
  */
 function trackDatasetOptions(c, file, localData, sheetName) {
     const label = c.name || file.name;
+    const profile = c.profile || NEUTRAL_TRACK_PROFILE;
     const description = [`Imported from ${file.name}`];
     if (sheetName) description.push(`sheet "${sheetName}"`);
     return {
@@ -262,10 +271,11 @@ function trackDatasetOptions(c, file, localData, sheetName) {
         name: label.replace(/\s*\([^)]*\)\s*$/, '').replace(/\.(csv|xlsx?)$/i, ''),
         dataSpec: 'tracks',
         dataSource: { type: localData.rows ? 'xlsx' : 'csv', path: label },
-        // The Yelkouan group, applied to every import for now
-        dataMetadata: { description: description.join(', '), group: 'CIESM HMS' },
+        // Read by the profile picked for it (neutral by default); its group in the Outliner
+        dataMetadata: { description: description.join(', '), group: profile.group },
         trackingMetadata: {
-            columnMapping: trackingColumnMap(c),
+            profile,
+            columnMapping: { ...c.columnMap },
             qualityFlagColumns: c.qualityFlagColumns || [],
             qualityFilterEnabled: !!c.qualityFilterEnabled,
         },
@@ -320,7 +330,7 @@ typeRegistry.registerImporter({
             if (detection.kind === 'tracking') {
                 c.format = 'csv-tracking';
                 c.type = 'CSV — Tracking';
-                c.icon = '\u{1F426}'; // 🐦
+                c.icon = NEUTRAL_TRACK_PROFILE.words.icon;
                 c.columnMap = detection.columnMap;
                 c.checked = true;
                 c.qualityFilterEnabled = c.qualityFlagColumns.length > 0;
@@ -460,7 +470,10 @@ typeRegistry.registerImporter({
             throw new Error(`Sheet "${c._sheetName}" has no data rows`);
         }
         const headers = rowsRaw[0].map((h) => String(h ?? '').trim());
-        const table = { headers, rows: rowsRaw.slice(1) };
+        // Date cells as the date-time they show: the table the dataset holds (and saves) reads the same again
+        const sheetCell = (cell) => (cell instanceof Date ? sheetDateText(cell) : cell);
+        const rows = rowsRaw.slice(1).map((row) => row.map(sheetCell));
+        const table = { headers, rows };
         return { candidate: c, format: c.format, dataset: trackDatasetOptions(c, c.files.xlsx, table, c._sheetName) };
     },
 });
@@ -500,7 +513,7 @@ function applyXlsxSheetDetection(target, rows, sheetName) {
     if (detection.kind === 'tracking') {
         target.format = 'xlsx-tracking';
         target.type = 'XLSX — Tracking';
-        target.icon = '\u{1F426}'; // 🐦
+        target.icon = NEUTRAL_TRACK_PROFILE.words.icon;
         target.columnMap = detection.columnMap;
         target.qualityFilterEnabled = target.qualityFlagColumns.length > 0;
         target.checked = true;

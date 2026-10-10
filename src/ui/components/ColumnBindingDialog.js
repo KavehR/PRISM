@@ -7,21 +7,38 @@
  * values should drop the row.
  *
  * Auto-detect results are used as pre-fill so users only confirm/adjust
- * what the heuristics missed — never start from zero.
+ * what the heuristics missed — never start from zero. An import profile
+ * (trackProfiles.js: neutral, or one of data/import-profiles/) pre-fills
+ * the columns it names and brings its reading rules.
  *
  * Returns a Promise resolving to
- *   { columnMap, qualityFlagColumns, qualityFilterEnabled }
+ *   { columnMap, qualityFlagColumns, qualityFilterEnabled, profile }
  * on confirm, or null on cancel.
  *
  * @license MIT
  */
+import { NEUTRAL_TRACK_PROFILE, profileColumns } from '../../data/import/trackProfiles.js';
 
 const ROLE_LABELS = {
     latitude: 'Latitude',
     longitude: 'Longitude',
     datetime: 'Date/Time',
     deviceId: 'Device/Track ID',
+    dataset: 'Group',
+    altitude: 'Altitude',
+    speed: 'Speed',
+    direction: 'Direction',
 };
+
+/** One line of what a profile does beyond its columns. */
+function profileRules(p) {
+    const time = p.time?.format ? `${p.time.format} ` : '';
+    const rules = [`times ${time}${p.time?.zone || 'UTC'}`];
+    if (p.exclude?.length) rules.push(`${p.exclude.length} excluded areas`);
+    if (p.altitude) rules.push(`altitude ${p.altitude.min}–${p.altitude.max} m`);
+    rules.push(`group "${p.group}"`);
+    return rules.join(' · ');
+}
 
 const REQUIRED_ROLES = ['latitude', 'longitude', 'datetime'];
 
@@ -33,12 +50,24 @@ export class ColumnBindingDialog {
      * @param {string[]} opts.headers - Column names from the file
      * @param {Array<Array<string>>} [opts.preview=[]] - Rows for the 5-row preview table
      * @param {Object} [opts.detection={}] - Auto-detect result; detection.columnMap + detection.qualityFlagColumns are used as pre-fill
-     * @returns {Promise<{columnMap: Object, qualityFlagColumns: string[], qualityFilterEnabled: boolean} | null>}
+     * @param {Object[]} [opts.profiles] - Import profiles to offer (neutral first)
+     * @param {Object} [opts.profile] - The one picked so far
+     * @returns {Promise<{columnMap: Object, qualityFlagColumns: string[], qualityFilterEnabled: boolean,
+     *   profile: Object} | null>}
      */
-    static show({ title = 'Bind Columns', fileName, headers, preview = [], detection = {} }) {
+    static show({
+        title = 'Columns & Profile',
+        fileName,
+        headers,
+        preview = [],
+        detection = {},
+        profiles = [NEUTRAL_TRACK_PROFILE],
+        profile = null,
+    }) {
         return new Promise((resolve) => {
             const pre = detection.columnMap || {};
             const preQF = new Set(detection.qualityFlagColumns || []);
+            let picked = profiles.find((p) => p.key === profile?.key) || profile || profiles[0];
 
             const overlay = document.createElement('div');
             overlay.className = 'prism-dialog-overlay';
@@ -63,6 +92,31 @@ export class ColumnBindingDialog {
                 subTitle.style.color = '#888';
                 box.appendChild(subTitle);
             }
+
+            // ----- Import profile -----
+            const profileWrap = document.createElement('div');
+            profileWrap.style.cssText =
+                'display:grid;grid-template-columns:auto 1fr;gap:4px 12px;align-items:center;margin:12px 0 4px;';
+            const profileLabel = document.createElement('label');
+            profileLabel.textContent = 'Profile';
+            profileLabel.style.cssText = 'color:#e0e0e0;font-size:13px;';
+            const profileSel = document.createElement('select');
+            profileSel.className = 'prism-binding-select prism-binding-profile';
+            profileSel.style.cssText =
+                'background:rgba(30,30,50,0.8);border:1px solid #333355;border-radius:3px;' +
+                'color:#e0e0e0;padding:5px 8px;font-size:12px;width:100%;';
+            profiles.forEach((p, i) => {
+                const opt = document.createElement('option');
+                opt.value = String(i);
+                opt.textContent = p.label;
+                profileSel.appendChild(opt);
+            });
+            profileSel.value = String(Math.max(0, profiles.indexOf(picked)));
+            const profileHint = document.createElement('div');
+            profileHint.style.cssText = 'grid-column:2;color:#888;font-size:11px;';
+            profileHint.textContent = profileRules(picked);
+            profileWrap.append(profileLabel, profileSel, profileHint);
+            box.appendChild(profileWrap);
 
             // ----- Role dropdowns -----
             const rolesWrap = document.createElement('div');
@@ -109,6 +163,20 @@ export class ColumnBindingDialog {
                 selects[role] = sel;
             }
             box.appendChild(rolesWrap);
+
+            // A profile pre-fills the columns it names that the file has
+            const applyProfile = (p) => {
+                picked = p;
+                profileHint.textContent = profileRules(p);
+                for (const [role, column] of Object.entries(profileColumns(p))) {
+                    const sel = selects[role];
+                    if (!sel || !headers.includes(column)) continue;
+                    sel.value = column;
+                    delete sel.dataset.unset;
+                }
+                updateConfirmState();
+            };
+            profileSel.addEventListener('change', () => applyProfile(profiles[+profileSel.value]));
 
             // ----- Quality-flag columns -----
             const qfSection = document.createElement('div');
@@ -238,6 +306,7 @@ export class ColumnBindingDialog {
                     columnMap,
                     qualityFlagColumns,
                     qualityFilterEnabled: qfCb.checked,
+                    profile: picked,
                 };
             }
 

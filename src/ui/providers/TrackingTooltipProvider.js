@@ -28,18 +28,26 @@ export function createTrackingTooltipProvider(
 
         const rec = individual.records[pointIndex];
         const color = tr.dataLoader.individualColors[individualKey] || '#4fc3f7';
+        // Its group (the table's group column, else the profile's), its id
+        const title = [individual.dataset || tr.dataLoader.profile?.group, individual.deviceId].filter(Boolean);
+        // The fix's instant in UTC, like S-111; values the table does not give are left out
+        const time = new Date(rec.timestamp)
+            .toISOString()
+            .replace('T', ' ')
+            .replace(/\.\d+Z$/, ' UTC');
+        const row = (label, text) => `<div><span style="color:#4fc3f7">${label}:</span> ${text}</div>`;
 
         let html = `
             <div style="color:${color}; font-weight:bold; margin-bottom:4px; font-size:13px;">
-                ${individual.dataset} &mdash; ${individual.deviceId}
+                ${title.join(' &mdash; ')}
             </div>
-            <div><span style="color:#4fc3f7">Time:</span> ${rec.datetime}</div>
-            <div><span style="color:#4fc3f7">Lat:</span> ${rec.lat.toFixed(5)}\u00b0</div>
-            <div><span style="color:#4fc3f7">Lon:</span> ${rec.lon.toFixed(5)}\u00b0</div>
-            <div><span style="color:#4fc3f7">Alt:</span> ${rec.alt.toFixed(1)} m</div>
-            <div><span style="color:#4fc3f7">Speed:</span> ${rec.speed.toFixed(1)} km/h</div>
-            <div><span style="color:#4fc3f7">Dir:</span> ${rec.direction.toFixed(1)}\u00b0</div>
+            ${row('Time', time)}
+            ${row('Lat', `${rec.lat.toFixed(5)}\u00b0`)}
+            ${row('Lon', `${rec.lon.toFixed(5)}\u00b0`)}
         `;
+        if (rec.alt != null) html += row('Alt', `${rec.alt.toFixed(1)} m`);
+        if (rec.speed != null) html += row('Speed', `${rec.speed.toFixed(1)} km/h`);
+        if (rec.direction != null) html += row('Dir', `${rec.direction.toFixed(1)}\u00b0`);
         if (rec.extra) {
             for (const [key, val] of Object.entries(rec.extra)) {
                 html += `<div><span style="color:#666">${key}:</span> ${val}</div>`;

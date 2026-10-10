@@ -504,7 +504,7 @@ test('Outliner order, icons, child trees and rows come from the registrations', 
                         ['B (3 pts)', '●'],
                     ],
                 ],
-                ['Countries: 1', null],
+                ['Groups: 1', null],
                 ['Individuals: 2', null],
                 P,
             ],
@@ -571,7 +571,8 @@ test('Data Info rows, Raw Data tables and probe support come from the registrati
     const P = 'Projection: planar';
     expect(r.dem).toEqual(['Name: x', 'Type: Tiled DEM', 'Grid: 4096 × 2048', 'Min: -10900.0 m', 'Max: 8000.0 m', P]);
     expect(r.volume).toEqual(['Name: x', 'Type: 3D Volumetric', 'Grid: 10 × 5 × 3', 'Unit: K', P]);
-    expect(r.tracks).toEqual(['Name: x', 'Type: Tracking Data', 'Countries: 1', 'Individuals: 2', P]);
+    // No import profile: its words are the neutral ones
+    expect(r.tracks).toEqual(['Name: x', 'Type: Tracking Data', 'Groups: 1', 'Individuals: 2', P]);
     expect(r.rawData).toEqual(['volume', 'dem', 'tracks', 'vector-field', 'vector-features', 'metagenome']);
     expect(r.probe).toEqual(['volume', 'ts-water-column']);
     expect(r.tracksRow).toEqual({

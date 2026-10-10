@@ -13,6 +13,9 @@
         "dataMetadata": {
           "description": "Yelkouan shearwater GPS tracking data",
           "group": "CIESM HMS"
+        },
+        "trackingMetadata": {
+          "profile": "hms-seabirds"
         }
       },
       "state": {

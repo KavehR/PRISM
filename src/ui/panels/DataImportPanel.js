@@ -14,6 +14,7 @@ import { typeRegistry } from '../../types/TypeRegistry.js';
 import { PrismDialog } from '../components/PrismDialog.js';
 import { ColumnBindingDialog } from '../components/ColumnBindingDialog.js';
 import { detectTrackingColumnsFromHeaders } from '../../data/import/csvColumnDetect.js';
+import { listTrackProfiles } from '../../data/import/trackProfiles.js';
 
 const log = createLogger('DataImportPanel');
 
@@ -426,11 +427,11 @@ export class DataImportPanel {
                     row.appendChild(qfWrap);
                 }
 
-                // V2: "Bind columns…" button for candidates the detector
-                // couldn't fully classify. Opens ColumnBindingDialog.
-                if (c.needsBinding) {
+                // Columns & import profile of a tracks table (ColumnBindingDialog):
+                // required for one the detector could not classify, open to a recognised one
+                if (c.needsBinding || isTrackingBind) {
                     const bindBtn = document.createElement('button');
-                    bindBtn.textContent = '🔧 Bind columns…'; // 🔧
+                    bindBtn.textContent = '🔧 Columns & profile…'; // 🔧
                     bindBtn.style.cssText =
                         'padding:3px 8px;background:rgba(79,195,247,0.15);border:1px solid #4fc3f7;' +
                         'border-radius:3px;color:#4fc3f7;cursor:pointer;font-size:11px;white-space:nowrap;flex-shrink:0;';
@@ -522,7 +523,9 @@ export class DataImportPanel {
             fileName: c.name,
             headers,
             preview: c._previewRows || [],
-            detection,
+            detection: c.columnMap ? { ...detection, columnMap: c.columnMap } : detection,
+            profiles: await listTrackProfiles(),
+            profile: c.profile,
         });
         if (!result) return false;
         return this._applyBindingResult(c, result);
@@ -533,7 +536,7 @@ export class DataImportPanel {
      * user's dialog result. Split from _openBindingDialog so tests can
      * drive the state-transition path without spinning up the dialog DOM.
      * @param {Object} c - Candidate to promote (mutated in place)
-     * @param {{columnMap: Object, qualityFlagColumns?: string[], qualityFilterEnabled?: boolean}} result
+     * @param {{columnMap: Object, qualityFlagColumns?: string[], qualityFilterEnabled?: boolean, profile?: Object}} result
      * @returns {boolean} true once applied
      * @private
      */
@@ -541,7 +544,9 @@ export class DataImportPanel {
         const isXlsx = c.format === 'xlsx-bindable' || c.format === 'xlsx-pending' || c.format === 'xlsx-tracking';
         c.format = isXlsx ? 'xlsx-tracking' : 'csv-tracking';
         c.type = isXlsx ? 'XLSX — Tracking (bound)' : 'CSV — Tracking (bound)';
-        c.icon = '\u{1F426}';
+        // Read by the picked import profile (neutral by default)
+        if (result.profile) c.profile = result.profile;
+        c.icon = c.profile?.words?.icon || c.icon;
         c.columnMap = result.columnMap;
         c.qualityFlagColumns = result.qualityFlagColumns || [];
         c.qualityFilterEnabled = !!result.qualityFilterEnabled && c.qualityFlagColumns.length > 0;
@@ -553,6 +558,8 @@ export class DataImportPanel {
         if (c.columnMap.longitude) bits.push(`lon→${c.columnMap.longitude}`);
         if (c.columnMap.datetime) bits.push(`time→${c.columnMap.datetime}`);
         if (c.columnMap.deviceId) bits.push(`track→${c.columnMap.deviceId}`);
+        if (c.columnMap.dataset) bits.push(`group→${c.columnMap.dataset}`);
+        if (c.profile) bits.push(`profile ${c.profile.label}`);
         c.description = `Bound: ${bits.join(' · ')}`;
         return true;
     }

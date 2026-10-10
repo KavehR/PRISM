@@ -1,30 +1,39 @@
 /**
  * TrackingDataLoader.js - CSV tracking data loader with artifact filtering
  *
- * Parses CSV tracking data (GPS trajectories) with:
- * - Configurable column mapping
- * - Artifact filtering for bad GPS points
- * - Data organization by country/individual
- * - Timestamp parsing (ISO and DD/MM/YYYY formats)
+ * Parses CSV tracking data (GPS trajectories) by an import profile
+ * (trackProfiles.js): its column mapping, time format and zone, excluded
+ * artefact areas and altitude range; neutral without one. Organizes the
+ * fixes by group (when a group column is bound) and individual.
  */
 
 import { createLogger } from '../../utils/Logger.js';
+import { NEUTRAL_TRACK_PROFILE, profileColumns } from '../import/trackProfiles.js';
 
 const log = createLogger('TrackingDataLoader');
 
-/**
- * Default column mapping for tracking CSV files
- */
-export const DEFAULT_COLUMN_MAPPING = {
-    dataset: 'dataset',
-    deviceId: 'device_id',
-    datetime: 'UTC_datetime',
-    latitude: 'Latitude',
-    longitude: 'Longitude',
-    altitude: 'Altitude_m',
-    speed: 'speed_km_h',
-    direction: 'direction_deg'
+/** Date/time tokens of a profile's time format → their pattern */
+const TIME_TOKENS = {
+    YYYY: '(\\d{4})',
+    MM: '(\\d{1,2})',
+    DD: '(\\d{1,2})',
+    HH: '(\\d{1,2})',
+    mm: '(\\d{2})',
+    ss: '(\\d{2})',
 };
+
+/**
+ * The date-time an Excel cell shows, without a zone (read in the import
+ * profile's zone like a CSV's): SheetJS gives it as a Date in local time.
+ * @param {Date} date
+ * @returns {string} 'YYYY-MM-DDTHH:mm:ss', '' for an invalid date
+ */
+export function sheetDateText(date) {
+    if (isNaN(date.getTime())) return '';
+    const two = (n) => String(n).padStart(2, '0');
+    const day = `${date.getFullYear()}-${two(date.getMonth() + 1)}-${two(date.getDate())}`;
+    return `${day}T${two(date.getHours())}:${two(date.getMinutes())}:${two(date.getSeconds())}`;
+}
 
 /**
  * Color palette for individual tracks
@@ -50,15 +59,17 @@ export class TrackingDataLoader {
     /**
      * Create a TrackingDataLoader
      * @param {Object} [options] - Configuration options
-     * @param {Object} [options.columnMapping] - Column name mapping
+     * @param {Object} [options.profile] - Import profile (trackProfiles.js); neutral by default
+     * @param {Object} [options.columnMapping] - Column name mapping (over the profile's)
      * @param {Function} [options.artifactFilter] - Custom artifact filter function
      * @param {string[]} [options.qualityFlagColumns] - Headers to apply QF filtering against
      * @param {boolean} [options.qualityFilterEnabled=true] - Toggle QF filtering (no-op if qualityFlagColumns is empty)
      * @param {RegExp} [options.qualityFilterPattern] - "good value" regex; rows whose QF cells all match (or are empty) are kept
      */
     constructor(options = {}) {
+        this.profile = options.profile || NEUTRAL_TRACK_PROFILE;
         this.columnMapping = {
-            ...DEFAULT_COLUMN_MAPPING,
+            ...profileColumns(this.profile),
             ...options.columnMapping
         };
 
@@ -90,6 +101,16 @@ export class TrackingDataLoader {
         this.qualityFiltered = 0; // rows dropped because their QF flag wasn't "good"
 
         log.info('TrackingDataLoader created');
+    }
+
+    /**
+     * Read the next tables by a profile's rules; its columns replace the
+     * mapping (a binding set after it overrides them).
+     * @param {Object} profile - Import profile (trackProfiles.js)
+     */
+    setProfile(profile) {
+        this.profile = profile || NEUTRAL_TRACK_PROFILE;
+        this.columnMapping = profileColumns(this.profile);
     }
 
     /**
@@ -226,8 +247,8 @@ export class TrackingDataLoader {
             }
 
             // Extract values
-            const lat = parseFloat(values[columnIndices.latitude]);
-            const lon = parseFloat(values[columnIndices.longitude]);
+            const lat = this._number(values, columnIndices.latitude) ?? NaN;
+            const lon = this._number(values, columnIndices.longitude) ?? NaN;
 
             if (isNaN(lat) || isNaN(lon)) continue;
 
@@ -237,9 +258,10 @@ export class TrackingDataLoader {
                 continue;
             }
 
-            const dataset = values[columnIndices.dataset] || 'Unknown';
-            const deviceId = values[columnIndices.deviceId] || 'Unknown';
-            const datetime = values[columnIndices.datetime] || '';
+            // Unbound roles stay empty: one group, one individual, no value
+            const dataset = columnIndices.dataset >= 0 ? values[columnIndices.dataset] || 'Unknown' : '';
+            const deviceId = columnIndices.deviceId >= 0 ? values[columnIndices.deviceId] || 'Unknown' : '';
+            const datetime = columnIndices.datetime >= 0 ? values[columnIndices.datetime] || '' : '';
 
             // Parse timestamp
             const timestamp = this._parseTimestamp(datetime);
@@ -252,9 +274,9 @@ export class TrackingDataLoader {
                 timestamp,
                 lat,
                 lon,
-                alt: this._clampAltitude(parseFloat(values[columnIndices.altitude])),
-                speed: parseFloat(values[columnIndices.speed]) || 0,
-                direction: parseFloat(values[columnIndices.direction]) || 0
+                alt: this._altitude(this._number(values, columnIndices.altitude)),
+                speed: this._number(values, columnIndices.speed),
+                direction: this._number(values, columnIndices.direction)
             };
 
             // Store all extra columns as record.extra for tooltip display
@@ -321,15 +343,35 @@ export class TrackingDataLoader {
      * @private
      */
     _getColumnIndices(headers) {
-        const indices = {};
+        // -1 for a role not bound or not in the file: it stays empty
+        const indices = {
+            dataset: -1,
+            deviceId: -1,
+            datetime: -1,
+            latitude: -1,
+            longitude: -1,
+            altitude: -1,
+            speed: -1,
+            direction: -1,
+        };
         for (const [key, columnName] of Object.entries(this.columnMapping)) {
+            if (!columnName) continue;
             indices[key] = headers.indexOf(columnName);
-            if (indices[key] === -1) {
-                log.warn(`Column not found: ${columnName}`);
-                indices[key] = 0; // Fallback
-            }
+            if (indices[key] === -1) log.warn(`Column not found: ${columnName}`);
         }
         return indices;
+    }
+
+    /**
+     * @param {string[]} values - A row
+     * @param {number} index - Column index, -1 when the role is unbound
+     * @returns {number|null} The cell's number, null when unbound or not a number
+     * @private
+     */
+    _number(values, index) {
+        if (index < 0) return null;
+        const n = parseFloat(values[index]);
+        return Number.isFinite(n) ? n : null;
     }
 
     /**
@@ -352,7 +394,8 @@ export class TrackingDataLoader {
     /**
      * Coerce a cell value from SheetJS (which returns numbers / Date / bool
      * in addition to strings) into the string form the CSV path produces.
-     * Excel Dates become ISO strings; numbers become their string form;
+     * Excel dates become the date-time the cell shows, without a zone (read
+     * in the profile's zone like a CSV's); numbers become their string form;
      * null/undefined become empty strings.
      * @param {*} cell
      * @returns {string}
@@ -360,7 +403,7 @@ export class TrackingDataLoader {
      */
     _coerceCell(cell) {
         if (cell === null || cell === undefined) return '';
-        if (cell instanceof Date) return isNaN(cell.getTime()) ? '' : cell.toISOString();
+        if (cell instanceof Date) return sheetDateText(cell);
         if (typeof cell === 'number') return String(cell);
         if (typeof cell === 'boolean') return cell ? 'true' : 'false';
         return String(cell);
@@ -377,63 +420,74 @@ export class TrackingDataLoader {
     }
 
     /**
-     * Parse timestamp from various formats
+     * Parse a timestamp: in the profile's format when it has one, else
+     * DD/MM/YYYY HH:MM, YYYY/MM/DD HH:MM or ISO; times without a zone are in
+     * the profile's zone (UTC, or 'local').
      * @param {string} datetime
      * @returns {number|null} Unix timestamp in milliseconds
      * @private
      */
     _parseTimestamp(datetime) {
         if (!datetime) return null;
+        const { format, zone = 'UTC' } = this.profile.time || {};
+        const at = (y, mo, d, h = 0, mi = 0, s = 0) =>
+            zone === 'UTC' ? Date.UTC(y, mo - 1, d, h, mi, s) : new Date(y, mo - 1, d, h, mi, s).getTime();
+        const valid = (t) => (Number.isFinite(t) ? t : null);
 
-        let timestamp;
+        if (format) {
+            const tokens = [];
+            const pattern = format.replace(/[.*+?^${}()|[\]\\]/g, '\\$&').replace(/YYYY|MM|DD|HH|mm|ss/g, (token) => {
+                tokens.push(token);
+                return TIME_TOKENS[token];
+            });
+            const match = datetime.match(new RegExp(pattern));
+            if (match) {
+                const part = Object.fromEntries(tokens.map((token, i) => [token, +match[i + 1]]));
+                return valid(at(part.YYYY, part.MM, part.DD, part.HH, part.mm, part.ss));
+            }
+        }
 
-        // Try DD/MM/YYYY HH:MM format FIRST (European format, avoids MM/DD ambiguity)
+        // DD/MM/YYYY HH:MM first (European format, avoids MM/DD ambiguity)
         const match = datetime.match(/(\d{1,2})\/(\d{1,2})\/(\d{4})\s+(\d{1,2}):(\d{2})/);
         if (match) {
             const [, day, month, year, hour, minute] = match;
-            timestamp = new Date(year, month - 1, day, hour, minute).getTime();
-            if (!isNaN(timestamp)) {
-                return timestamp;
-            }
+            return valid(at(+year, +month, +day, +hour, +minute));
         }
 
-        // Try YYYY/MM/DD format
+        // YYYY/MM/DD HH:MM
         const match2 = datetime.match(/(\d{4})\/(\d{1,2})\/(\d{1,2})\s+(\d{1,2}):(\d{2})/);
         if (match2) {
             const [, year, month, day, hour, minute] = match2;
-            timestamp = new Date(year, month - 1, day, hour, minute).getTime();
-            if (!isNaN(timestamp)) {
-                return timestamp;
-            }
+            return valid(at(+year, +month, +day, +hour, +minute));
         }
 
-        // Fallback: ISO format (YYYY-MM-DD or other Date-parseable strings)
-        timestamp = new Date(datetime).getTime();
-        if (!isNaN(timestamp)) {
-            return timestamp;
-        }
-
-        return null;
+        // ISO (or other Date-parseable strings); an ISO date-time without a zone is in the profile's
+        const text = datetime.trim();
+        const naive = /^\d{4}-\d{2}-\d{2}[T ]\d{2}:\d{2}(:\d{2}(\.\d+)?)?$/.test(text);
+        return valid(new Date(naive && zone === 'UTC' ? `${text.replace(' ', 'T')}Z` : text).getTime());
     }
 
     /**
-     * Default artifact filter - removes obvious GPS errors
+     * Altitude within the profile's range ({min, max} metres; outside it reads
+     * as 0, e.g. seabirds at the sea surface); none without a value.
+     * @param {number|null} alt - Altitude in metres
+     * @returns {number|null}
+     * @private
+     */
+    _altitude(alt) {
+        const range = this.profile.altitude;
+        if (alt === null || !range) return alt;
+        return alt < range.min || alt > range.max ? 0 : alt;
+    }
+
+    /**
+     * Default artifact filter: positions off the globe, the 0,0 fix, and the
+     * profile's known artefact areas ({west, east, south, north} boxes).
      * @param {number} lat
      * @param {number} lon
      * @returns {boolean} True if point should be filtered out
      * @private
      */
-    /**
-     * Clamp bird altitude to valid range (0-30m for seabirds)
-     * @param {number} alt - Raw altitude in meters
-     * @returns {number} Clamped altitude
-     * @private
-     */
-    _clampAltitude(alt) {
-        if (isNaN(alt) || alt < 0 || alt > 30) return 0;
-        return alt;
-    }
-
     _defaultArtifactFilter(lat, lon) {
         // Filter points outside valid geographic range
         if (lat < -90 || lat > 90) return true;
@@ -442,15 +496,9 @@ export class TrackingDataLoader {
         // Filter obvious GPS artifacts (e.g., 0,0)
         if (lat === 0 && lon === 0) return true;
 
-        // Filter Crimea artifact clusters (erroneous GPS positions)
-        // Box 1: Central Crimea
-        if (lat >= 44.836 && lat <= 45.131 && lon >= 33.873 && lon <= 34.466) return true;
-        // Box 2: Northern Crimea
-        if (lat >= 46.562 && lat <= 46.965 && lon >= 33.917 && lon <= 34.626) return true;
-        // Box 3: Small Crimea cluster
-        if (lat >= 45.358 && lat <= 45.405 && lon >= 33.666 && lon <= 33.732) return true;
-
-        return false;
+        return (this.profile.exclude || []).some(
+            (b) => lat >= b.south && lat <= b.north && lon >= b.west && lon <= b.east
+        );
     }
 
     /**

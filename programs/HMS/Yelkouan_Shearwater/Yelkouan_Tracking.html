@@ -1375,7 +1375,7 @@
 
             try {
                 const loaded = await APP.trackingRenderer.loadData(
-                    BASE + 'data/all-datasets-yelkouans_latest.csv'
+                    BASE + 'data/all-datasets-yelkouans_latest.csv', null, { profile: 'hms-seabirds' }
                 );
                 if (loaded) {
                     log.info('Yelkouan tracking data loaded');
