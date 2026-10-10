@@ -334,8 +334,8 @@
             "./src/app/GradientManager.js":                 "./src/app/GradientManager.js?v=13",
             "./src/app/NavigationHelpers.js":               "./src/app/NavigationHelpers.js?v=14",
             "./src/app/DatasetEventRouter.js":              "./src/app/DatasetEventRouter.js?v=22",
-            "./src/app/BundledData.js":                     "./src/app/BundledData.js?v=2",
-            "./src/app/Bundles.js":                         "./src/app/Bundles.js?v=1",
+            "./src/app/BundledData.js":                     "./src/app/BundledData.js?v=3",
+            "./src/app/Bundles.js":                         "./src/app/Bundles.js?v=2",
             "./src/simulation/MantleDynamics.js":           "./src/simulation/MantleDynamics.js?v=21",
             "./src/app/CornerLabels.js":                    "./src/app/CornerLabels.js?v=5",
             "./src/app/AppInitializer.js":                  "./src/app/AppInitializer.js?v=19",
@@ -408,8 +408,8 @@
             "./src/rendering/renderers/S111SmokeLayer.js": "./src/rendering/renderers/S111SmokeLayer.js?v=5",
             "./src/rendering/renderers/CoastlineRenderer.js":       "./src/rendering/renderers/CoastlineRenderer.js?v=4",
             "./src/rendering/renderers/CoastlineTileRenderer.js":   "./src/rendering/renderers/CoastlineTileRenderer.js?v=11",
-            "./src/ui/components/MenuBar.js":                  "./src/ui/components/MenuBar.js?v=5",
-            "./src/ui/examples/RecipeRunner.js":               "./src/ui/examples/RecipeRunner.js?v=10",
+            "./src/ui/components/MenuBar.js":                  "./src/ui/components/MenuBar.js?v=6",
+            "./src/ui/examples/RecipeRunner.js":               "./src/ui/examples/RecipeRunner.js?v=11",
             "./src/project/RecipeSerializer.js":            "./src/project/RecipeSerializer.js?v=11",
             "./src/types/TypeRegistry.js":                  "./src/types/TypeRegistry.js?v=4",
             "./src/types/coreTypes.js":                     "./src/types/coreTypes.js?v=6",
@@ -468,14 +468,14 @@
 
         // PRISM UI
         import { SplashScreen } from './src/ui/components/SplashScreen.js';
-        import { MenuBar } from './src/ui/components/MenuBar.js';
+        import { MenuBar, examplesMenu } from './src/ui/components/MenuBar.js';
         import { ControlPanel } from './src/ui/components/ControlPanel.js';
         import { ControlFactory } from './src/ui/components/ControlFactory.js';
         import { PerformanceMonitor } from './src/ui/components/PerformanceMonitor.js';
         import { HistoryPanel } from './src/ui/panels/HistoryPanel.js';
         import { OutlinerPanel } from './src/ui/panels/OutlinerPanel.js';
         import { RemoteDataPanel, RemoteDataEvents } from './src/ui/panels/RemoteDataPanel.js';
-        import { loadExampleFile, runExample } from './src/ui/examples/RecipeRunner.js';
+        import { EXAMPLES_PATH, loadExampleFile, loadExamplesIndex, runExample } from './src/ui/examples/RecipeRunner.js';
         import { estimateSize, reconcileVizState } from './src/project/RecipeSerializer.js';
         import { restoreEntry } from './src/project/DatasetEntries.js';
         import { ERDDAPStreamLoader } from './src/data/loaders/ERDDAPStreamLoader.js';
@@ -504,7 +504,7 @@
         import { NavigationHelpers } from './src/app/NavigationHelpers.js';
         import { DatasetEventRouter } from './src/app/DatasetEventRouter.js';
         import { bundledDataset } from './src/app/BundledData.js';
-        import { Bundles } from './src/app/Bundles.js';
+        import { Bundles, readBootMode } from './src/app/Bundles.js';
         import { MantleDynamics } from './src/simulation/MantleDynamics.js';
         import { CornerLabels } from './src/app/CornerLabels.js';
         import { LayerSync } from './src/app/LayerSync.js';
@@ -891,20 +891,12 @@
         // ====================================================================
         // INITIALIZATION
         // ====================================================================
-        // ── AUTOLOAD_MODE (S8.1) ────────────────────────────────────────────
-        // Controls how many dataset groups auto-load on startup. Quickly
-        // iterate on a specific bug (e.g. Spakman shader kill) without
-        // waiting for 100+ IHO files + 10 TS stations + Yelkouan CSV.
-        //
-        //   'minimal' (DEFAULT): Coastlines + GEBCO_2024 + UU-P07 only.
-        //     Everything else is loadable on-demand via the Examples menu.
-        //   'bare': Coastlines + GEBCO_2024 only — even UU-P07 skipped.
-        //     Use for scenarios that don't need a baseline volume (e.g.
-        //     the HYCOM uv3z currents example). Auto-selected when the
-        //     scenario param is set; explicit via ?autoload=bare.
-        //   'full': Full auto-load — matches the pre-S8.1 behaviour. Use
-        //     for broad Playwright coverage (pass ?autoload=full).
-        //   'none': Skip every auto-load (existing `?autoload=false` path).
+        // ── AUTOLOAD_MODE ────────────────────────────────────────────────────
+        // The boot mode (?autoload=minimal|full|bare|none|false; an example
+        // URL boots 'bare'). The boot manifest, data/autoload.json, lists
+        // the bundles each mode loads: 'minimal' (default) Coastlines +
+        // GEBCO, 'full' every bundled dataset type (the test fixture);
+        // 'bare' and 'none' are 'minimal'.
         const _urlParamsAutoload = new URLSearchParams(window.location.search);
         const _autoloadRaw = _urlParamsAutoload.get('autoload');
         // Scenario param: `?example=<key>` boots into a named example. Each
@@ -957,8 +949,11 @@
                 initVolumeRenderer();
                 await sleep(100);
 
+                // The bundles this mode loads (data/autoload.json), read first
+                const _bootList = await _readBootList(AUTOLOAD_MODE);
+
                 splash.setProgress(70, 'Loading coastlines...');
-                await APP.bundles.load('coastlines');
+                await _bootLoad(_bootList, 'scene');
                 await sleep(100);
 
                 splash.setProgress(80, 'Setting up lasso tool...');
@@ -970,7 +965,7 @@
                 await sleep(100);
 
                 splash.setProgress(95, 'Setting up menu bar...');
-                initMenuBar();
+                initMenuBar(await _readExamplesIndex());
                 await sleep(100);
 
                 // Initialize Performance Monitor (hidden by default)
@@ -996,12 +991,9 @@
 
                 splash.setProgress(96, 'Wiring DEM helpers...');
                 initDEMHelpers();
-                // The bundled DEMs now, their layers held hidden: their tiles
-                // once autoload has settled (earlier they would race the boot)
-                const _heldDems = (async () => [
-                    ...(await APP.bundles.load('gebco', { hold: true })),
-                    ...(AUTOLOAD_MODE === 'full' ? await APP.bundles.load('vgg', { hold: true }) : []),
-                ])();
+                // The DEMs now, their layers held hidden: their tiles once
+                // autoload has settled (earlier they would race the boot)
+                const _heldDems = _bootLoad(_bootList, 'terrain', { hold: true });
 
                 // M9: Unified tooltip dispatcher — single mousemove, single raycaster;
                 // it asks the layers that hover (K09)
@@ -1016,13 +1008,10 @@
                 }
                 await sleep(100);
 
-                // Yelkouan tracks: full mode only (minimal: Examples →
-                // "All dataset types" loads them on demand).
-                if (AUTOLOAD_MODE === 'full') {
+                // Tracks before the project listeners
+                if (await _bootHas(_bootList, 'tracks')) {
                     splash.setProgress(99, 'Loading tracking data...');
-                    await APP.bundles.load('yelkouan');
-                } else {
-                    log.info('AUTOLOAD_MODE=' + AUTOLOAD_MODE + ': skipping Yelkouan tracks');
+                    await _bootLoad(_bootList, 'tracks');
                 }
 
                 // Setup project event listeners
@@ -1041,14 +1030,8 @@
 
                 log.info('PRISM Application initialized');
 
-                // ── Auto-load datasets (S8.1: AUTOLOAD_MODE-gated) ───────
-                // 'none' / 'minimal' → Coastlines + GEBCO only (loaded above).
-                // 'full'             → the bundled datasets below as well.
-                if (AUTOLOAD_MODE === 'full') {
-                    for (const key of ['uup07', 'iho', 'tropicalSignals', 'mascle']) await APP.bundles.load(key);
-                } else {
-                    log.info(`AUTOLOAD_MODE=${AUTOLOAD_MODE}: UU-P07, IHO, TS and GeoTectonic skipped`);
-                }
+                // ── The rest of the boot list, in its order ─────────────
+                await _bootLoad(_bootList, 'rest');
 
                 // The bundled DEMs show as their eyes say once autoload has
                 // settled: earlier, GEBCO's tile fetches would race the boot.
@@ -1065,7 +1048,7 @@
                     try {
                         log.info(`Booting example: ${_exampleKey}`);
                         await new Promise((r) => setTimeout(r, 50));
-                        const url = `data/examples/${encodeURIComponent(_exampleKey)}.prism`;
+                        const url = `${EXAMPLES_PATH}${encodeURIComponent(_exampleKey)}.prism`;
                         await _fetchAndRunExample(url, `${_exampleKey}.prism`);
                     } catch (err) {
                         log.error(`Example "${_exampleKey}" failed:`, err);
@@ -1098,7 +1081,7 @@
                 // Override the early-binding fallback now that _fetchAndRunExample
                 // is available (handles both JSON v1 and ZIP v2 example files).
                 APP.loadExample = (key) => _fetchAndRunExample(
-                    `data/examples/${encodeURIComponent(key)}.prism`, `${key}.prism`
+                    `${EXAMPLES_PATH}${encodeURIComponent(key)}.prism`, `${key}.prism`
                 );
 
                 // Default selection: the bundled GEBCO
@@ -3172,6 +3155,41 @@
         });
 
         /**
+         * Boot phases by what a dataset is: coastlines with the scene, DEMs
+         * early with their tiles held until the list is done, tracks before
+         * the project listeners, the rest after them in the list's order.
+         */
+        const BOOT_PHASES = { coastlines: 'scene', dem: 'terrain', tracks: 'tracks' };
+        const _bootPhase = (entry) => BOOT_PHASES[entry.type] ?? 'rest';
+
+        /** The bundles a boot mode lists, each read (data/autoload.json); none if it cannot be read. */
+        async function _readBootList(mode) {
+            let list = [];
+            try {
+                list = (await readBootMode(mode)).bundles || [];
+            } catch (e) {
+                log.warn('Boot list not read:', e.message);
+            }
+            const read = await Promise.allSettled(list.map((key) => APP.bundles.read(key)));
+            read.forEach((r, i) => r.status === 'rejected' && log.warn(`Bundle ${list[i]}: ${r.reason?.message}`));
+            return list.filter((_, i) => read[i].status === 'fulfilled');
+        }
+
+        /** Load one boot phase of the listed bundles. @returns {Promise<Object[]>} The datasets added */
+        async function _bootLoad(list, phase, options = {}) {
+            const added = [];
+            const only = (entry) => _bootPhase(entry) === phase;
+            for (const key of list) added.push(...(await APP.bundles.load(key, { ...options, only })));
+            return added;
+        }
+
+        /** Whether the listed bundles hold datasets of that boot phase. */
+        async function _bootHas(list, phase) {
+            for (const key of list) if ((await APP.bundles.read(key)).entries.some((e) => _bootPhase(e) === phase)) return true;
+            return false;
+        }
+
+        /**
          * What loading these bundles also does, until the boot and example
          * manifests say it (H14): views, selection, project name, Mascle's
          * terrain look and exaggeration; the stations' MHW graph.
@@ -3652,9 +3670,20 @@
         // ====================================================================
         // MENU BAR
         // ====================================================================
-        function initMenuBar() {
+        /** The Examples menu as data (data/examples/index.json); null when it cannot be read. */
+        async function _readExamplesIndex() {
+            try {
+                return await loadExamplesIndex();
+            } catch (e) {
+                log.warn('Examples index not read:', e.message);
+                return null;
+            }
+        }
+
+        function initMenuBar(examples) {
             APP.menuBar = new MenuBar({
-                logoUrl: 'logo/prism_logo_64x64.png'
+                logoUrl: 'logo/prism_logo_64x64.png',
+                menus: examples ? { examples: examplesMenu(examples, EXAMPLES_PATH) } : {},
             });
 
             APP.menuBar.mount(document.body);

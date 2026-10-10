@@ -1,0 +1,56 @@
+{
+  "format": "prism-examples/v1",
+  "items": [
+    { "id": "examples-all-datasets", "label": "All dataset types", "file": "all-datasets.prism" },
+    {
+      "id": "examples-med-showcase",
+      "label": "Mediterranean — CIESM Multi-Layer Showcase",
+      "file": "med-showcase.prism"
+    },
+    { "separator": true },
+    {
+      "id": "examples-c1",
+      "label": "Marine Geosciences (C1)",
+      "items": [
+        {
+          "id": "examples-c1-geotectonic",
+          "label": "Prof. Jean Mascle Geo-tectonics layers",
+          "file": "ciesm-c1.prism"
+        },
+        { "id": "examples-c1-earthquakes", "label": "Earthquakes vs UU-P07", "file": "earthquakes-uup07.prism" }
+      ]
+    },
+    {
+      "id": "examples-c2",
+      "label": "Physics & Climate of the Ocean (C2)",
+      "items": [
+        { "id": "examples-c2-s111", "label": "IHO S-111", "file": "iho-s111.prism" },
+        {
+          "id": "examples-c2-medsea-temp",
+          "label": "MEDSEA Temperature (1987–2026)",
+          "file": "medsea-temperature.prism"
+        },
+        {
+          "id": "examples-c2-medsea-sal",
+          "label": "MEDSEA Daily Salinity (2024–2025)",
+          "file": "medsea-salinity.prism"
+        }
+      ]
+    },
+    { "id": "examples-c3", "label": "Marine Biogeochemistry (C3)", "hint": "Available soon" },
+    { "id": "examples-c4", "label": "Marine Microbiology & Biotechnology (C4)", "hint": "Available soon" },
+    {
+      "id": "examples-c5",
+      "label": "Living Resources & Marine Ecosystems (C5)",
+      "items": [
+        {
+          "id": "examples-c5-hms",
+          "label": "CIESM Highly Migratory Species (Dr. L. Mendez)",
+          "file": "ciesm-hms.prism"
+        },
+        { "id": "examples-c5-squalus", "label": "Squalus acanthias (M. Rio)", "file": "malo-squalus.prism" }
+      ]
+    },
+    { "id": "examples-c6", "label": "Coastal Systems & Marine Policies (C6)", "hint": "Available soon" }
+  ]
+}

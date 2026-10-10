@@ -129,110 +129,8 @@ export const DEFAULT_MENUS = {
             { id: 'window-reset', label: 'Reset Layout', action: 'window:reset-layout' },
         ],
     },
-    // Examples menu: CIESM committee sub-groups with flyout submenus.
-    // Each leaf entry is a `data/examples/<key>.prism` file dispatched
-    // via the single `examples:load` action. Committees without
-    // examples yet are shown as disabled placeholders.
-    examples: {
-        id: 'examples',
-        label: 'Examples',
-        items: [
-            {
-                id: 'examples-all-datasets',
-                label: 'All dataset types',
-                action: 'examples:load',
-                file: 'data/examples/all-datasets.prism',
-            },
-            {
-                id: 'examples-med-showcase',
-                label: 'Mediterranean \u2014 CIESM Multi-Layer Showcase',
-                action: 'examples:load',
-                file: 'data/examples/med-showcase.prism',
-            },
-            { type: 'separator' },
-            {
-                id: 'examples-c1',
-                label: 'Marine Geosciences (C1)',
-                hasSubmenu: true,
-                items: [
-                    {
-                        id: 'examples-c1-geotectonic',
-                        label: 'Prof. Jean Mascle Geo-tectonics layers',
-                        action: 'examples:load',
-                        file: 'data/examples/ciesm-c1.prism',
-                    },
-                    {
-                        id: 'examples-c1-earthquakes',
-                        label: 'Earthquakes vs UU-P07',
-                        action: 'examples:load',
-                        file: 'data/examples/earthquakes-uup07.prism',
-                    },
-                ],
-            },
-            {
-                id: 'examples-c2',
-                label: 'Physics & Climate of the Ocean (C2)',
-                hasSubmenu: true,
-                items: [
-                    {
-                        id: 'examples-c2-s111',
-                        label: 'IHO S-111',
-                        action: 'examples:load',
-                        file: 'data/examples/iho-s111.prism',
-                    },
-                    {
-                        id: 'examples-c2-medsea-temp',
-                        label: 'MEDSEA Temperature (1987\u20132026)',
-                        action: 'examples:load',
-                        file: 'data/examples/medsea-temperature.prism',
-                    },
-                    {
-                        id: 'examples-c2-medsea-sal',
-                        label: 'MEDSEA Daily Salinity (2024\u20132025)',
-                        action: 'examples:load',
-                        file: 'data/examples/medsea-salinity.prism',
-                    },
-                ],
-            },
-            {
-                id: 'examples-c3',
-                label: 'Marine Biogeochemistry (C3)',
-                disabled: true,
-                hint: 'Available soon',
-            },
-            {
-                id: 'examples-c4',
-                label: 'Marine Microbiology & Biotechnology (C4)',
-                disabled: true,
-                hint: 'Available soon',
-            },
-            {
-                id: 'examples-c5',
-                label: 'Living Resources & Marine Ecosystems (C5)',
-                hasSubmenu: true,
-                items: [
-                    {
-                        id: 'examples-c5-hms',
-                        label: 'CIESM Highly Migratory Species (Dr. L. Mendez)',
-                        action: 'examples:load',
-                        file: 'data/examples/ciesm-hms.prism',
-                    },
-                    {
-                        id: 'examples-c5-squalus',
-                        label: 'Squalus acanthias (M. Rio)',
-                        action: 'examples:load',
-                        file: 'data/examples/malo-squalus.prism',
-                    },
-                ],
-            },
-            {
-                id: 'examples-c6',
-                label: 'Coastal Systems & Marine Policies (C6)',
-                disabled: true,
-                hint: 'Available soon',
-            },
-        ],
-    },
+    // Examples menu: filled from data/examples/index.json (examplesMenu)
+    examples: { id: 'examples', label: 'Examples', items: [] },
     about: {
         id: 'about',
         label: 'About',
@@ -250,6 +148,24 @@ export const DEFAULT_MENUS = {
         ],
     },
 };
+
+/**
+ * The Examples menu from its index (data/examples/index.json): an entry with
+ * a file loads that example (`examples:load`), one with items opens a
+ * submenu, any other shows its hint, disabled.
+ * @param {{items?: Object[]}} index
+ * @param {string} folder - Where the example files are
+ * @returns {Object} The menu
+ */
+export function examplesMenu(index, folder) {
+    const item = (e) => {
+        if (e.separator) return { type: 'separator' };
+        if (e.file) return { id: e.id, label: e.label, action: 'examples:load', file: folder + e.file };
+        if (e.items) return { id: e.id, label: e.label, hasSubmenu: true, items: e.items.map(item) };
+        return { id: e.id, label: e.label, disabled: true, hint: e.hint };
+    };
+    return { id: 'examples', label: 'Examples', items: (index?.items || []).map(item) };
+}
 
 // ============================================================================
 // MENU BAR CLASS

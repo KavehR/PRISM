@@ -7,7 +7,8 @@
  * bundle's datasets in order, each once its layer has read its data, and
  * skips those the project already reads from the same source (BundledData.js).
  * Recipe steps of older files (`bundle.volume`, …) name bundles through
- * OLDER_STEPS.
+ * OLDER_STEPS. The boot manifest (data/autoload.json) lists the bundles each
+ * boot mode loads.
  */
 import { entryDataset } from '../project/DatasetEntries.js';
 import { typeRegistry } from '../types/TypeRegistry.js';
@@ -19,6 +20,8 @@ const log = createLogger('Bundles');
 
 export const BUNDLE_FORMAT = 'prism-bundle/v1';
 export const BUNDLES_PATH = 'data/bundles/';
+export const BOOT_FORMAT = 'prism-boot/v1';
+export const BOOT_FILE = 'data/autoload.json';
 const BATCH = 24; // datasets read at once
 
 /**
@@ -35,6 +38,31 @@ export const OLDER_STEPS = Object.freeze({
     geoTectonic: { bundles: ['mascle'] },
     nasaBlueMarble: { bundles: ['blueMarble'] },
 });
+
+/**
+ * A boot mode of the boot manifest ({label, bundles}); a mode given as
+ * another mode's name is that mode.
+ * @param {Object} manifest - data/autoload.json
+ * @param {string} mode
+ * @returns {Object|null}
+ */
+export function bootMode(manifest, mode) {
+    const modes = manifest?.modes || {};
+    let found = modes[mode];
+    for (let hops = 0; typeof found === 'string' && hops < 4; hops++) found = modes[found];
+    return found && typeof found === 'object' ? found : null;
+}
+
+/** @returns {Promise<Object>} The boot mode, read from the boot manifest */
+export async function readBootMode(mode) {
+    const res = await fetch(dataUrl(BOOT_FILE));
+    if (!res.ok) throw new Error(`${BOOT_FILE}: HTTP ${res.status}`);
+    const manifest = await res.json();
+    if (manifest.format !== BOOT_FORMAT) throw new Error(`${BOOT_FILE} is not a ${BOOT_FORMAT} file`);
+    const found = bootMode(manifest, mode);
+    if (!found) throw new Error(`${BOOT_FILE} has no mode "${mode}"`);
+    return found;
+}
 
 /**
  * Read a bundle file, its lists turned into entries.
@@ -108,17 +136,15 @@ export class Bundles {
      * Add the bundle's datasets the project does not have, in order, each
      * once its layer has read its data. When none loads, `failed` may retry.
      * @param {string} key
-     * @param {{hold?: boolean, types?: string[]}} [options] - hold: their
-     *   layers stay hidden (show them as their eyes say later); types: only
-     *   the entries of those types
+     * @param {{hold?: boolean, only?: Function}} [options] - hold: their
+     *   layers stay hidden (show them as their eyes say later); only(entry):
+     *   the entries to load
      * @returns {Promise<Object[]>} The datasets added
      */
-    async load(key, { hold = false, types = null } = {}) {
+    async load(key, { hold = false, only = null } = {}) {
         const { projectManager, loading } = this.host;
         const bundle = await this.read(key);
-        const todo = bundle.entries.filter(
-            (e) => (!types || types.includes(typeRegistry.resolve(e.type))) && !loadedFrom(projectManager, e)
-        );
+        const todo = bundle.entries.filter((e) => (!only || only(e)) && !loadedFrom(projectManager, e));
         if (!todo.length) return [];
         await this.host.before?.(key);
         loading?.show(`Loading ${bundle.label}...`);
@@ -143,7 +169,7 @@ export class Bundles {
         if (lost) log.warn(`${bundle.label}: ${lost} of ${todo.length} did not load`);
         if (!added.length) {
             // Not awaited: a boot or recipe goes on; a retry loads later
-            Promise.resolve(this.host.failed?.(bundle)).then((retry) => retry && this.load(key, { hold, types }));
+            Promise.resolve(this.host.failed?.(bundle)).then((retry) => retry && this.load(key, { hold, only }));
             return [];
         }
         await this.host.after?.(key, added);
@@ -170,8 +196,9 @@ export class Bundles {
      */
     async step(name) {
         const { bundles, show = [], types } = OLDER_STEPS[name] || { bundles: [name] };
+        const only = types && ((entry) => types.includes(typeRegistry.resolve(entry.type)));
         const added = [];
-        for (const key of bundles) added.push(...(await this.load(key, { types })));
+        for (const key of bundles) added.push(...(await this.load(key, { only })));
         for (const ds of added) if (show.some((k) => isBundled(ds, k))) ds.setVisible(true);
     }
 }

@@ -22,14 +22,14 @@
 
     { "step": "viewport.setGeo", "lat": { "min": 8.7, "max": 68.0 }, "lon": { "min": -13.2, "max": 46.2 } },
 
-    { "step": "dataset.setVisibility", "name": "Coastlines", "visible": false },
-    { "step": "dataset.setVisibility", "name": "UU-P07 - Mantle Temperature Anomalies", "visible": false },
-    { "step": "dataset.setVisibility", "name": "Yelkouan Tracking", "visible": false },
-    { "step": "dataset.setVisibility", "name": "MEDSEA Daily Temperature (2024-2025)", "visible": false },
-    { "step": "dataset.setVisibility", "name": "MEDSEA Daily Salinity (2024-2025)", "visible": false },
-    { "step": "dataset.setVisibility", "name": "MEDSEA Currents Jan-Mar 2025", "visible": false },
-    { "step": "dataset.setVisibility", "name": "MEDSEA Currents Hi-Res (Feb 15 2025)", "visible": true },
-    { "step": "dataset.setVisibility", "id": "usgs-global-earthquakes", "visible": false },
+    { "step": "dataset.setVisibility", "bundle": "coastlines", "visible": false },
+    { "step": "dataset.setVisibility", "bundle": "uup07", "visible": false },
+    { "step": "dataset.setVisibility", "bundle": "yelkouan", "visible": false },
+    { "step": "dataset.setVisibility", "bundle": "medseaDaily", "visible": false },
+    { "step": "dataset.setVisibility", "bundle": "medseaDailySalinity", "visible": false },
+    { "step": "dataset.setVisibility", "bundle": "medseaCurrents3mo", "visible": false },
+    { "step": "dataset.setVisibility", "bundle": "medseaCurrentsHiRes", "visible": true },
+    { "step": "dataset.setVisibility", "bundle": "usgsEarthquakes", "visible": false },
 
     { "step": "loading.hide" }
   ]

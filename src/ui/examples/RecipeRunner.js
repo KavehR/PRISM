@@ -33,7 +33,9 @@
  *   panel.setTimeRange { start, end }                        — write start/end ISO date inputs + reposition handles
  *   panel.setStatus    { message, level? }                   — panel status line
  *   bundle.<name>                                            — load data/bundles/<name>.json, or an older step name (Bundles.js OLDER_STEPS); adds only what is not loaded
- *   dataset.setVisibility { name, visible }                  — find dataset by name, toggle visibility
+ *   dataset.setVisibility { bundle | id | name, visible }    — a bundled dataset by its bundle key (BundledData), else by id or name
+ *   dataset.setOpacity { bundle | id | name, value }         — same lookup; its layer's opacity
+ *   gebco.setOpacity   { value }                             — older form of dataset.setOpacity on the bundled GEBCO
  *   viewport.setGeo    { lat:{min,max}, lon:{min,max} }      — set viewport geographic bounds
  *   loading.show       { message? }                          — global loading overlay
  *   loading.hide                                             — hide overlay
@@ -50,11 +52,15 @@
 import * as THREE from 'three';
 import { Dataset, DataSpec } from '../../project/Dataset.js';
 import { createLogger } from '../../utils/Logger.js';
+import { dataUrl } from '../../utils/appUrls.js';
 import { bundledDataset } from '../../app/BundledData.js';
 
 const log = createLogger('RecipeRunner');
 
 export const EXAMPLE_FORMAT = 'prism-example/v1';
+
+/** Folder of the example files and of their index, the Examples menu. */
+export const EXAMPLES_PATH = 'data/examples/';
 
 const DEFAULT_TIMEOUTS = {
     'panel.setProtocol': 5000,
@@ -71,7 +77,7 @@ const DEFAULT_TIMEOUTS = {
  */
 export async function loadExampleFile(key) {
     if (!key || typeof key !== 'string') throw new Error('loadExampleFile: key must be a non-empty string');
-    const url = `data/examples/${encodeURIComponent(key)}.prism`;
+    const url = `${EXAMPLES_PATH}${encodeURIComponent(key)}.prism`;
     const res = await fetch(url);
     if (!res.ok) throw new Error(`Example file not found: ${url} (HTTP ${res.status})`);
     let data;
@@ -86,6 +92,17 @@ export async function loadExampleFile(key) {
         throw new Error(`Unsupported .prism format: ${url} (format=${fmt})`);
     }
     return data;
+}
+
+/**
+ * The Examples menu as data: data/examples/index.json ({items}).
+ * @returns {Promise<Object>}
+ */
+export async function loadExamplesIndex() {
+    const url = `${EXAMPLES_PATH}index.json`;
+    const res = await fetch(dataUrl(url));
+    if (!res.ok) throw new Error(`${url}: HTTP ${res.status}`);
+    return res.json();
 }
 
 /**
@@ -153,15 +170,10 @@ async function dispatchStep(APP, step) {
             return panelSetTimeRange(APP, step);
         case 'panel.setStatus':
             return panelSetStatus(APP, step);
-        case 'gebco.setOpacity': {
-            // The bundled GEBCO's opacity, through its dataset
-            const ds = APP.projectManager && bundledDataset(APP.projectManager, 'gebco');
-            if (ds) {
-                ds.visualization.opacity = step.value ?? 1;
-                APP.layers?.get(ds.id)?.setOpacity(ds.visualization.opacity);
-            }
-            return;
-        }
+        case 'gebco.setOpacity':
+            return datasetSetOpacity(APP, { bundle: 'gebco', value: step.value });
+        case 'dataset.setOpacity':
+            return datasetSetOpacity(APP, step);
         case 'dataset.setVisibility':
             return datasetSetVisibility(APP, step);
         case 'viewport.setGeo':
@@ -372,26 +384,35 @@ function panelSetStatus(APP, step) {
 // dataset.* steps
 // ────────────────────────────────────────────────────────────────────
 
-function datasetSetVisibility(APP, step) {
-    const name = step.name;
-    const id = step.id;
-    if (!name && !id) {
-        log.warn('dataset.setVisibility: missing `name` or `id`');
-        return;
-    }
-    const visible = step.visible !== false;
+/**
+ * The dataset a step names: a bundled dataset by its bundle key
+ * (BundledData), else by id, else by name.
+ */
+function stepDataset(APP, step) {
     const pm = APP.projectManager;
-    if (!pm) {
-        log.warn('dataset.setVisibility: projectManager not available');
-        return;
-    }
-    const all = typeof pm.getAllDatasets === 'function' ? pm.getAllDatasets() : [];
-    const ds = id ? all.find((d) => d.id === id) : all.find((d) => d.name === name);
+    if (!pm || !(step.bundle || step.id || step.name)) return null;
+    if (step.bundle) return bundledDataset(pm, step.bundle);
+    const all = pm.getAllDatasets();
+    return (step.id ? all.find((d) => d.id === step.id) : all.find((d) => d.name === step.name)) ?? null;
+}
+
+function datasetSetVisibility(APP, step) {
+    const ds = stepDataset(APP, step);
     if (!ds) {
-        log.warn(`dataset.setVisibility: dataset "${name}" not found, skipping`);
+        log.warn(`dataset.setVisibility: no dataset "${step.bundle || step.id || step.name}", skipping`);
         return;
     }
-    ds.setVisible(visible);
+    ds.setVisible(step.visible !== false);
+}
+
+function datasetSetOpacity(APP, step) {
+    const ds = stepDataset(APP, step);
+    if (!ds) {
+        log.warn(`dataset.setOpacity: no dataset "${step.bundle || step.id || step.name}", skipping`);
+        return;
+    }
+    ds.visualization.opacity = step.value ?? 1;
+    APP.layers?.get(ds.id)?.setOpacity(ds.visualization.opacity);
 }
 
 // ────────────────────────────────────────────────────────────────────

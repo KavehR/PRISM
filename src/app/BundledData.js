@@ -20,6 +20,9 @@ export const BUNDLED = Object.freeze({
     medsea: by('dataSource', 'path', 'data/MEDSEA/converted'),
     medseaDaily: by('dataSource', 'path', 'data/MEDSEA/converted_daily'),
     medseaDailySalinity: by('dataSource', 'path', 'data/MEDSEA/converted_daily_sal'),
+    medseaCurrents: by('dataSource', 'files', ['data/MEDSEA/converted_daily_cur/medsea_currents.json']),
+    medseaCurrents3mo: by('dataSource', 'files', ['data/MEDSEA/converted_daily_cur_3mo/medsea_currents.json']),
+    medseaCurrentsHiRes: by('dataSource', 'files', ['data/MEDSEA/converted_daily_cur_hires/medsea_currents.json']),
     blueMarble: by('wmsMetadata', 'layerName', 'BlueMarble_ShadedRelief_Bathymetry'),
     usgsEarthquakes: Object.freeze({
         dataMetadata: Object.freeze({
