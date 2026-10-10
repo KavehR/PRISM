@@ -71,7 +71,7 @@ export function volumeDepthKm(ds, w) {
  * A volume's depth levels in km. `dataMetadata.depthLevels` is km for UU-P07
  * but in the source's units (metres) for MEDSEA and streamed volumes; the S8
  * bounds (altitude in metres) tell which. Without levels the bounds give a linear
- * two-level table; without bounds the UU-P07 span.
+ * two-level table; without bounds the scene's depth frame.
  */
 export function depthLevelsKm(ds) {
     const bd = ds?.dataMetadata?.bounds?.depth;
@@ -87,4 +87,39 @@ export function depthLevelsKm(ds) {
     }
     if (boundsKm) return [Math.min(...boundsKm), Math.max(...boundsKm)];
     return [DEPTH_MIN, DEPTH_MAX];
+}
+
+const RULER_GAP = 0.06; // share of the drawn height kept between two ruler labels
+const RULER_FINEST = 1 / 50; // no round step finer than this share of the span
+
+/**
+ * Depths (km down) a depth ruler labels: the span's top and bottom and the
+ * depths its dataset names (`dataMetadata.depthMarks`), then round depths
+ * (1-2-5 steps, coarsest first) wherever they sit at least RULER_GAP of the
+ * drawn height from every label placed — the drawn height follows the
+ * volume's own levels, so uneven tables get their labels where they draw.
+ *
+ * @param {[number, number]} span — top and bottom, km down
+ * @param {number[]} marks — depths the dataset names, km down
+ * @param {number[]} levels — the volume's depth levels in km (depthLevelsKm)
+ * @returns {number[]} ascending
+ */
+export function rulerDepths(span, marks, levels) {
+    const top = Math.min(...span);
+    const bottom = Math.max(...span);
+    const range = bottom - top;
+    if (!(range > 0)) return [top];
+    const kept = [top, bottom, ...marks.filter((km) => Number.isFinite(km) && km > top && km < bottom)];
+    const drawn = (km) => depthToTexFrac(km, levels);
+    const clear = (km) => kept.every((k) => Math.abs(drawn(k) - drawn(km)) >= RULER_GAP);
+    for (let decade = 10 ** Math.ceil(Math.log10(range)); decade >= range * RULER_FINEST; decade /= 10) {
+        for (const step of [decade, decade / 2, decade / 5]) {
+            if (step >= range || step < range * RULER_FINEST) continue;
+            for (let i = Math.floor(top / step) + 1; i * step < bottom; i++) {
+                const km = +(i * step).toPrecision(12);
+                if (!kept.includes(km) && clear(km)) kept.push(km);
+            }
+        }
+    }
+    return kept.sort((a, b) => a - b);
 }

@@ -234,13 +234,12 @@ export class GradientManager {
         const titleEl = document.getElementById('gradient-editor-title');
         if (!titleEl) return;
 
-        // Session 10: prefer the currently-tracked volume dataset so the
-        // header + value-space axis reflect the user's active dataset
-        // (NCOM vs UU-P07 vs any streamed dataset).
-        let fullMin = -400,
-            fullMax = 400,
-            unit = 'K',
-            name = 'Temperature Anomaly Color Gradient';
+        // The selected volume's own name, value range and unit; raw 0..1
+        // without them (no volume selected yet: a neutral title)
+        let fullMin = 0,
+            fullMax = 1,
+            unit = '',
+            name = 'Color Gradient';
         const ds = this._resolveActiveVolumeDataset();
         if (ds) {
             if (ds.name) name = ds.name;
@@ -248,8 +247,8 @@ export class GradientManager {
             if (vr) {
                 fullMin = vr.min;
                 fullMax = vr.max;
-                if (ds.dataMetadata.unit) unit = ds.dataMetadata.unit;
             }
+            unit = ds.dataMetadata?.unit || '';
         }
         const fullRange = fullMax - fullMin;
 
@@ -266,7 +265,8 @@ export class GradientManager {
 
         const titleText = document.getElementById('gradient-editor-title-text') || titleEl;
         const volDecimals = Math.abs(fullRange) < 10 ? 2 : Math.abs(fullRange) < 100 ? 1 : 0;
-        titleText.textContent = `${name} (${displayMin.toFixed(volDecimals)} ${unit} to ${displayMax.toFixed(volDecimals)} ${unit})`;
+        const fmt = (val) => (unit ? `${val.toFixed(volDecimals)} ${unit}` : val.toFixed(volDecimals));
+        titleText.textContent = `${name} (${fmt(displayMin)} to ${fmt(displayMax)})`;
 
         const wrapper = document.querySelector('.grp-wrapper');
         if (!wrapper) return;
@@ -278,7 +278,7 @@ export class GradientManager {
 
             const label = document.createElement('div');
             label.className = 'temp-label';
-            label.textContent = `${value.toFixed(volDecimals)} ${unit}`;
+            label.textContent = fmt(value);
             label.style.left = position + '%';
             label.style.transform = `translateX(-${this._edgeShift(position)}%)`;
             wrapper.appendChild(label);

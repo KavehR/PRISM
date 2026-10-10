@@ -1042,8 +1042,8 @@ export class SpinoffPanel {
      * Build a live range slider.
      */
     _buildLiveSlider(container, controlKey, entry, initialValue, dataset, bridge) {
-        const { min = 0, max = 1, step = 0.01, unit } = entry.options || {};
-        const formatter = resolveFormatter(unit, step);
+        const { min = 0, max = 1, step = 0.01, unit, valueRange } = entry.options || {};
+        const formatter = resolveFormatter(unit, step, valueRange);
 
         const slider = document.createElement('input');
         slider.type = 'range';

@@ -15,6 +15,7 @@ import { DataSpec } from '../../project/Dataset.js';
 import { typeRegistry } from '../../types/TypeRegistry.js';
 import { projectManager, ProjectEvents } from '../../project/ProjectManager.js';
 import { PrismDialog } from '../components/PrismDialog.js';
+import { depthLevelsKm, depthToTexFrac } from '../../utils/depthMapping.js';
 
 const log = createLogger('RawDataPanel');
 
@@ -539,12 +540,8 @@ export class RawDataPanel {
         const W = volTex.image.width, H = volTex.image.height, D = volTex.image.depth;
         const meta = ds.dataMetadata || {};
         const box = layer.textureBox;
-        const bounds = {
-            ...(meta.bounds || { depth: [0, 2815] }),
-            lon: [box.west, box.east],
-            lat: [box.south, box.north],
-        };
-        const vr = meta.valueRange || { min: -400, max: 400 };
+        // Its own value range; raw 0..1 without one
+        const vr = meta.valueRange || { min: 0, max: 1 };
 
         if (key === 'value') {
             // Update the normalized value at the current grid position
@@ -552,13 +549,13 @@ export class RawDataPanel {
             data[row.id] = Math.max(0, Math.min(1, norm));
         } else if (key === 'lat' || key === 'lon' || key === 'depth') {
             // Relocate voxel: compute new grid indices from edited coordinates
-            const lonRange = bounds.lon[1] - bounds.lon[0];
-            const latRange = bounds.lat[1] - bounds.lat[0];
-            const depthRange = bounds.depth[1] - bounds.depth[0];
+            const lonRange = box.east - box.west;
+            const latRange = box.north - box.south;
 
-            const nx = Math.max(0, Math.min(W - 1, Math.round((row.lon - bounds.lon[0]) / lonRange * (W - 1))));
-            const ny = Math.max(0, Math.min(H - 1, Math.round((bounds.lat[1] - row.lat) / latRange * (H - 1))));
-            const nz = Math.max(0, Math.min(D - 1, Math.round((row.depth - bounds.depth[0]) / depthRange * (D - 1))));
+            const nx = Math.max(0, Math.min(W - 1, Math.round((row.lon - box.west) / lonRange * (W - 1))));
+            const ny = Math.max(0, Math.min(H - 1, Math.round((box.north - row.lat) / latRange * (H - 1))));
+            // Altitude (m) → the slice of its depth level
+            const nz = Math.round(depthToTexFrac(-row.depth / 1000, depthLevelsKm(ds)) * (D - 1));
             const newIdx = nz * W * H + ny * W + nx;
 
             if (newIdx !== row.id) {

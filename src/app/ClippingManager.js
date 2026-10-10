@@ -14,9 +14,10 @@ import { DEPTH_BOUNDS_KM } from '../utils/CoordinateTransforms.js';
 
 const log = createLogger('ClippingManager');
 
-/** Depth range defaults (km, positive down) — UU-P07 reference. Per-dataset
- * ranges are tracked on `this._activeDepthRange` and override these when an
- * active dataset carries its own `dataMetadata.bounds.depth`. */
+/** Depth range defaults (km, positive down): the scene's depth frame, while
+ * nothing selected says its own. Per-dataset ranges are tracked on
+ * `this._activeDepthRange` and override these when an active dataset
+ * carries its own `dataMetadata.bounds.depth`. */
 const DEPTH_MIN = DEPTH_BOUNDS_KM.top;
 const DEPTH_MAX = DEPTH_BOUNDS_KM.bottom;
 
@@ -223,9 +224,9 @@ export class ClippingManager {
 
     /**
      * Snap a dataset's per-dataset clip bucket to its own full extent.
-     * Used when a dataset leaves the synced group the first time so its
-     * bucket doesn't start with stale defaults (UU-P07's [0, 2815] km
-     * would clip NCOM to nothing). Respects any values the user has
+     * Used the first time the dataset clips, so a bucket that started
+     * before its data said its extent (the scene's depth frame) does not
+     * clip a shallow volume to nothing. Respects any values the user has
      * already edited by leaving non-default geo/depth alone.
      *
      * @param {Object} dataset
@@ -235,8 +236,8 @@ export class ClippingManager {
         if (!dataset || dataset._clippingBucketInitialized) return;
         const db = this._datasetDepthBounds(dataset);
         const d = dataset.clipping.depth;
-        // Only replace if still at constructor defaults
-        if (d.top === 0 && d.bottom === 2815) {
+        // Only replace if still at the start values (the scene frame; 0..2815 in older files)
+        if ((d.top === DEPTH_MIN && d.bottom === DEPTH_MAX) || (d.top === 0 && d.bottom === 2815)) {
             d.top = db.min;
             d.bottom = db.max;
         } else {
@@ -875,6 +876,9 @@ export class ClippingManager {
         APP.clipping.userNorth = cache.clippingNorth;
 
         this.updateFromGeo();
+        // Depth is each dataset's own: the sliders show the selected one's
+        const activeId = APP.projectManager?.activeDatasetId;
+        if (activeId) this.syncSlidersForDataset(activeId);
     }
 
     syncSphericalFromPlanarViewport() {

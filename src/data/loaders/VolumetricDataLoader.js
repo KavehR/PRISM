@@ -4,8 +4,9 @@
  *
  * Supports:
  * - Binary format: 4-byte header (count) + Float32Array
- * - JSON format: Array of normalized float values
- * - Automatic dimension detection from filename or metadata
+ * - JSON format: Array of normalized float values, or an object with the
+ *   values (`data`) and what it says of them (dimensions, bounds, valueRange, unit, description)
+ * - Dimensions from the options, the file's own metadata or the voxel count
  *
  * @example
  * import { VolumetricDataLoader } from './VolumetricDataLoader.js';
@@ -17,47 +18,20 @@
  *
  * console.log(volume.data);       // Float32Array
  * console.log(volume.dimensions); // { x: 720, y: 360, z: 29 }
- * console.log(volume.bounds);     // { lon: [-180, 180], lat: [-90, 90], depth: [0, 2800] }
+ * console.log(volume.bounds);     // { lon: [-180, 180], lat: [-90, 90], depth: [5, 2815] }
  *
  * @license MIT
  */
 
 import { eventBus } from '../../utils/EventBus.js';
 import { createLogger } from '../../utils/Logger.js';
+import { DEPTH_BOUNDS_KM } from '../../utils/CoordinateTransforms.js';
 
 const log = createLogger('VolumetricDataLoader');
 
 // ============================================================================
 // CONSTANTS
 // ============================================================================
-
-/**
- * Known dataset configurations
- */
-export const KNOWN_DATASETS = {
-    'sat_world': {
-        dimensions: { x: 720, y: 360, z: 29 },
-        bounds: {
-            lon: [-180, 180],
-            lat: [-90, 90],
-            depth: [0, 2815.5]
-        },
-        valueRange: { min: -400, max: 400 },
-        unit: 'K',
-        description: 'Global seismic temperature anomaly (UU-P07)'
-    },
-    'sat_cyprus': {
-        dimensions: { x: 64, y: 64, z: 29 },
-        bounds: {
-            lon: [29, 37],
-            lat: [32, 37],
-            depth: [0, 2815.5]
-        },
-        valueRange: { min: -400, max: 400 },
-        unit: 'K',
-        description: 'Cyprus region seismic temperature anomaly'
-    }
-};
 
 /**
  * Loader events
@@ -128,12 +102,9 @@ export class VolumetricDataLoader {
                 throw new Error(`Unsupported file format: ${url}`);
             }
 
-            // Try to detect dataset from filename
-            const detectedConfig = this._detectDataset(url);
-
-            // Merge options with detected config
-            const dimensions = options.dimensions || metadata.dimensions || detectedConfig?.dimensions;
-            const bounds = options.bounds || metadata.bounds || detectedConfig?.bounds;
+            // The options, else what the file says of itself
+            const dimensions = options.dimensions || metadata.dimensions;
+            const bounds = options.bounds || metadata.bounds;
 
             if (!dimensions) {
                 throw new Error('Could not determine volume dimensions. Please provide dimensions option.');
@@ -150,9 +121,9 @@ export class VolumetricDataLoader {
                 dimensions,
                 bounds,
                 url,
-                valueRange: options.valueRange || detectedConfig?.valueRange || { min: 0, max: 1 },
-                unit: options.unit || detectedConfig?.unit || '',
-                description: options.description || detectedConfig?.description || ''
+                valueRange: options.valueRange || metadata.valueRange || { min: 0, max: 1 },
+                unit: options.unit || metadata.unit || '',
+                description: options.description || metadata.description || ''
             });
 
             // Cache result
@@ -253,23 +224,6 @@ export class VolumetricDataLoader {
     }
 
     /**
-     * Detect dataset configuration from filename
-     * @private
-     */
-    _detectDataset(url) {
-        const filename = url.split('/').pop().replace(/\.(bin|json)$/, '');
-
-        for (const [key, config] of Object.entries(KNOWN_DATASETS)) {
-            if (filename.includes(key)) {
-                log.debug('Detected known dataset:', key);
-                return config;
-            }
-        }
-
-        return null;
-    }
-
-    /**
      * Load from File object (for file picker)
      * @param {File} file - File object
      * @param {Object} [options={}] - Loading options
@@ -308,10 +262,9 @@ export class VolumetricDataLoader {
                 throw new Error(`Unsupported file format: ${file.name}`);
             }
 
-            // Detect dataset
-            const detectedConfig = this._detectDataset(file.name);
-            const dimensions = options.dimensions || metadata.dimensions || detectedConfig?.dimensions;
-            const bounds = options.bounds || metadata.bounds || detectedConfig?.bounds;
+            // The options, else what the file says of itself
+            const dimensions = options.dimensions || metadata.dimensions;
+            const bounds = options.bounds || metadata.bounds;
 
             if (!dimensions) {
                 // Try to infer dimensions from data length
@@ -327,9 +280,9 @@ export class VolumetricDataLoader {
                 dimensions: dimensions || this._inferDimensions(data.length),
                 bounds,
                 url: file.name,
-                valueRange: options.valueRange || detectedConfig?.valueRange || { min: 0, max: 1 },
-                unit: options.unit || detectedConfig?.unit || '',
-                description: options.description || detectedConfig?.description || file.name
+                valueRange: options.valueRange || metadata.valueRange || { min: 0, max: 1 },
+                unit: options.unit || metadata.unit || '',
+                description: options.description || metadata.description || file.name
             });
 
             log.timeEnd('loadFromFile');
@@ -412,10 +365,12 @@ export class VolumetricData {
     constructor(options) {
         this.data = options.data;
         this.dimensions = options.dimensions;
-        this.bounds = options.bounds || {
-            lon: [-180, 180],
-            lat: [-90, 90],
-            depth: [0, 1000]
+        // What the source leaves out: the world, over the scene's depth frame (km down)
+        const b = options.bounds || {};
+        this.bounds = {
+            lon: b.lon || [-180, 180],
+            lat: b.lat || [-90, 90],
+            depth: b.depth || [DEPTH_BOUNDS_KM.top, DEPTH_BOUNDS_KM.bottom]
         };
         this.url = options.url || '';
         this.valueRange = options.valueRange || { min: 0, max: 1 };

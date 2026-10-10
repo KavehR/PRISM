@@ -8,10 +8,6 @@
  */
 
 export const FORMATTERS = {
-    K: (v) => {
-        const kelvin = -400 + v * 800;
-        return `${kelvin > 0 ? '+' : ''}${Math.round(kelvin)}K`;
-    },
     '\u00b0': (v) => v.toFixed(2) + '\u00b0',
     '\u00b0N': (v) => v.toFixed(2) + '\u00b0N',
     '\u00b0E': (v) => v.toFixed(2) + '\u00b0E',
@@ -25,14 +21,10 @@ export const FORMATTERS = {
 /**
  * Inverse parsers: display-string → raw slider value.
  * Used by the slider click-to-edit path so users type values in the units
- * they see (e.g. "0" for 0K, "50" for 50%) instead of the raw 0..1 range.
+ * they see (e.g. "50" for 50%) instead of the raw 0..1 range.
  * Return null/NaN if the input can't be parsed.
  */
 export const DISPLAY_PARSERS = {
-    K: (str) => {
-        const num = parseFloat(String(str).replace(/[+K\s]/gi, ''));
-        return isNaN(num) ? null : (num + 400) / 800;
-    },
     '%': (str) => {
         const num = parseFloat(String(str).replace(/[%\s]/g, ''));
         return isNaN(num) ? null : num / 100;
@@ -54,19 +46,18 @@ export function stripFormattedDisplay(formatted) {
  * Resolve a formatter from unit string.
  * @param {string|null} unit - Unit identifier from control schema
  * @param {number} [step] - Step value to infer decimal places for unknown units
+ * @param {{ min: number, max: number }|null} [valueRange] - The dataset's own value range: 0..1 maps onto it
  * @returns {Function|null} Formatter function (value → display string)
  */
 export function resolveFormatter(unit, step, valueRange) {
-    if (!unit) return null;
     // When a valueRange is provided, map normalized [0,1] → physical units
     if (valueRange && Number.isFinite(valueRange.min) && Number.isFinite(valueRange.max)) {
         const vMin = valueRange.min;
         const vRange = valueRange.max - valueRange.min;
-        return (v) => {
-            const phys = vMin + v * vRange;
-            return phys.toFixed(1) + ' ' + unit;
-        };
+        const suffix = unit ? ' ' + unit : '';
+        return (v) => (vMin + v * vRange).toFixed(1) + suffix;
     }
+    if (!unit) return null;
     if (FORMATTERS[unit]) return FORMATTERS[unit];
     return (v) => {
         const decimals = step ? step.toString().split('.')[1]?.length || 0 : 2;
@@ -81,7 +72,6 @@ export function resolveFormatter(unit, step, valueRange) {
  * @returns {Function|null} Parser function (str → raw value)
  */
 export function resolveDisplayParser(unit, valueRange) {
-    if (!unit) return null;
     if (valueRange && Number.isFinite(valueRange.min) && Number.isFinite(valueRange.max)) {
         const vMin = valueRange.min;
         const vRange = valueRange.max - valueRange.min;
@@ -90,5 +80,6 @@ export function resolveDisplayParser(unit, valueRange) {
             return isNaN(num) ? null : (num - vMin) / vRange;
         };
     }
+    if (!unit) return null;
     return DISPLAY_PARSERS[unit] || null;
 }

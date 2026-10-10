@@ -244,6 +244,7 @@ test('a deep volume shows its own depth ruler, planar only', async ({ page }) =>
             dataMetadata: {
                 dimensions: { x: 2, y: 2, z: 4 },
                 bounds: { lon: [10, 20], lat: [40, 50], depth: [-5000, -2815000] },
+                depthMarks: [660],
             },
             visualization: { depthRuler: true },
             localData: { frames: [{ data: new Float32Array(16).fill(0.5) }] },
@@ -254,7 +255,7 @@ test('a deep volume shows its own depth ruler, planar only', async ({ page }) =>
         const at = (km) => labels.find((l) => l.userData.depthKm === km).position;
         const mesh = layer.slot.meshPlanar;
         const out = {
-            count: labels.length,
+            depths: labels.map((l) => l.userData.depthKm),
             x: +at(660).x.toFixed(4),
             ordered: at(5).y > at(660).y && at(660).y > at(2815).y,
             bottomAtVolume: Math.abs(at(2815).y - (mesh.position.y - mesh.scale.z / 2)) < 1e-9,
@@ -269,9 +270,10 @@ test('a deep volume shows its own depth ruler, planar only', async ({ page }) =>
         out.left = layer.root.children.filter((c) => c.isCSS2DObject).length;
         return out;
     });
-    // At the box's east edge (lon 20 of the view 0..40), the bottom label at the volume's bottom
+    // Round depths over its own span (no levels: drawn linearly) and the depth its data names;
+    // at the box's east edge (lon 20 of the view 0..40), the bottom label at the volume's bottom
     expect(out).toEqual({
-        count: 10,
+        depths: [5, 200, 400, 660, 1000, 1200, 1500, 1800, 2000, 2200, 2500, 2815],
         x: 0.01,
         ordered: true,
         bottomAtVolume: true,

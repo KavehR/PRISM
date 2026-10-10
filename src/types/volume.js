@@ -3,6 +3,7 @@ import { PLANAR_SPHERICAL, elevationEntries, opacityControl, colorRampControl, p
 import { createVolumeBridge } from '../ui/bridges/ControlBridges.js';
 import { createVolumeLayer, isTimed, volumeLayerOf } from '../layers/VolumeLayer.js';
 import { formatDepthRange } from '../utils/altitude.js';
+import { volumeDepthKm } from '../utils/depthMapping.js';
 
 const RENDER_MODES = [
     { value: 'iso', label: 'ISO Surface' },
@@ -68,6 +69,7 @@ function saveVolume(ds, embed, { portable } = {}) {
             'dimensions',
             'bounds',
             'depthLevels',
+            'depthMarks',
             'valueRange',
             'actualRange',
             'unit',
@@ -116,30 +118,30 @@ function volumeRawData(APP, dataset) {
     const D = volTex.image.depth;
     const meta = dataset.dataMetadata || {};
     const box = layer.textureBox;
-    const bounds = { ...(meta.bounds || { depth: [0, 2815] }), lon: [box.west, box.east], lat: [box.south, box.north] };
-    const valRange = meta.valueRange || { min: -400, max: 400 };
-    const unit = meta.unit || 'K';
+    // Its own value range and unit; raw 0..1 without them
+    const valRange = meta.valueRange || { min: 0, max: 1 };
+    const unit = meta.unit || '';
 
-    const lonRange = bounds.lon[1] - bounds.lon[0];
-    const latRange = bounds.lat[1] - bounds.lat[0];
-    const depthRange = bounds.depth[1] - bounds.depth[0];
+    const lonRange = box.east - box.west;
+    const latRange = box.north - box.south;
 
     const columns = [
         { key: 'id', label: 'ID' },
         { key: 'lat', label: 'Lat (°)' },
         { key: 'lon', label: 'Lon (°)' },
         { key: 'depth', label: 'Depth (m)' },
-        { key: 'value', label: `Value (${unit})` },
+        { key: 'value', label: unit ? `Value (${unit})` : 'Value' },
     ];
 
     const rows = [];
     let id = 0;
     for (let z = 0; z < D; z++) {
-        const depth = bounds.depth[0] + (z / (D - 1)) * depthRange;
+        // Altitude of the slice's own depth level (m)
+        const depth = -volumeDepthKm(dataset, D > 1 ? z / (D - 1) : 0) * 1000;
         for (let y = 0; y < H; y++) {
-            const lat = bounds.lat[1] - (y / (H - 1)) * latRange;
+            const lat = box.north - (y / (H - 1)) * latRange;
             for (let x = 0; x < W; x++) {
-                const lon = bounds.lon[0] + (x / (W - 1)) * lonRange;
+                const lon = box.west + (x / (W - 1)) * lonRange;
                 const norm = data[z * W * H + y * W + x];
                 const value = valRange.min + norm * (valRange.max - valRange.min);
                 rows.push({
@@ -231,7 +233,7 @@ function volumeControls(ds) {
             group: 'Threshold',
             panel: 'analysis', // R5: routed to Data Analysis panel
             valueKey: 'visualization.thresholdMin',
-            options: { min: 0, max: 1, step: 0.001, unit: meta.unit || 'K', valueRange: meta.valueRange },
+            options: { min: 0, max: 1, step: 0.001, unit: meta.unit || '', valueRange: meta.valueRange },
             lockable: true,
             default: 0.1,
         },
@@ -242,7 +244,7 @@ function volumeControls(ds) {
             group: 'Threshold',
             panel: 'analysis', // R5: routed to Data Analysis panel
             valueKey: 'visualization.thresholdMax',
-            options: { min: 0, max: 1, step: 0.001, unit: meta.unit || 'K', valueRange: meta.valueRange },
+            options: { min: 0, max: 1, step: 0.001, unit: meta.unit || '', valueRange: meta.valueRange },
             lockable: true,
             default: 0.9,
         },

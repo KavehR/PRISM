@@ -9,9 +9,24 @@ import { uuidv7 } from '../../libs/uuidv7-main/dist/index.js';
 import { eventBus } from '../utils/EventBus.js';
 import { createLogger } from '../utils/Logger.js';
 import { typeRegistry } from '../types/TypeRegistry.js';
+import { DEPTH_BOUNDS_KM } from '../utils/CoordinateTransforms.js';
 import '../types/coreTypes.js';
 
 const log = createLogger('Dataset');
+
+/**
+ * Depth window (km down) a dataset's clipping starts with: its own depth
+ * extent, else the scene's depth frame until its data says (ClippingManager
+ * narrows that one to the extent the first time it clips).
+ */
+function startDepthClip(meta) {
+    const d = meta?.bounds?.depth;
+    if (Array.isArray(d) && d.length === 2 && d.every(Number.isFinite)) {
+        const km = d.map((m) => -m / 1000);
+        return { top: Math.min(...km), bottom: Math.max(...km) };
+    }
+    return { top: DEPTH_BOUNDS_KM.top, bottom: DEPTH_BOUNDS_KM.bottom };
+}
 
 /**
  * Dataset type ids (registrations in src/types/ and src/modules/). Strings
@@ -116,10 +131,7 @@ export class Dataset {
                 south: -90,
                 north: 90,
             },
-            depth: {
-                top: 0,
-                bottom: 2815,
-            },
+            depth: startDepthClip(options.dataMetadata),
             allSync: true,
             ...options.clipping,
         };

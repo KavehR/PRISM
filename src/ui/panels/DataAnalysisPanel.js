@@ -7,7 +7,7 @@
  * Click mode: pin persistent "sting" lines through the volume with 3D labels.
  *
  * Values are displayed in physical units:
- *   - Volume: Kelvin (from dataset valueRange, default -400..+400)
+ *   - Volume: the dataset's own value range and unit (raw 0..1 without them)
  *   - DEM:    meters (raw elevation)
  *
  * @license MIT
@@ -55,13 +55,11 @@ function sampleGradient(gradientTexture, t) {
 
 /* ── physical-unit helpers ───────────────────────────────────────── */
 
-/** A volume dataset's value range and unit (fallback: UU-P07's −400..+400 K). */
+/** A volume dataset's own value range and unit; raw 0..1 without them. */
 function volumeUnitInfo(ds) {
     const meta = ds?.dataMetadata;
-    if (meta?.valueRange && meta?.unit) {
-        return { min: meta.valueRange.min, max: meta.valueRange.max, unit: meta.unit };
-    }
-    return { min: -400, max: 400, unit: 'K' };
+    const vr = meta?.valueRange || { min: 0, max: 1 };
+    return { min: vr.min, max: vr.max, unit: meta?.unit || '' };
 }
 
 /** Convert normalized 0-1 volume value to physical unit. */

@@ -17,7 +17,7 @@ import * as THREE from 'three';
 import { VolumeRenderer } from '../rendering/renderers/VolumeRenderer.js';
 import { EARTH_RADIUS_KM, VOLUME_SCALE, WORLD_Y_PER_METER } from '../utils/CoordinateTransforms.js';
 import { codeUrl, dataUrl } from '../utils/appUrls.js';
-import { depthLevelsKm, depthToTexFrac, volumeDepthKm } from '../utils/depthMapping.js';
+import { depthLevelsKm, depthToTexFrac, rulerDepths, volumeDepthKm } from '../utils/depthMapping.js';
 import {
     DEFAULT_VOLUME_GRADIENT,
     gradientPixels,
@@ -518,7 +518,10 @@ class VolumeLayer {
         if (this._ruler) return;
         const { DepthRuler } = await import('./DepthRuler.js');
         if (this._disposed || this._ruler || !this._vis().depthRuler) return;
-        this._ruler = new DepthRuler(this.root, [-this.alt.topM / 1000, -this.alt.bottomM / 1000]);
+        // Round depths over its own span, and the depths its data names
+        const span = [-this.alt.topM / 1000, -this.alt.bottomM / 1000];
+        const marks = this.dataset.dataMetadata?.depthMarks || [];
+        this._ruler = new DepthRuler(this.root, rulerDepths(span, marks, depthLevelsKm(this.dataset)));
         this._applyPlacement();
     }
 

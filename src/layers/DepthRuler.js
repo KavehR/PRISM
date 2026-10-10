@@ -4,18 +4,16 @@
  */
 import { CSS2DObject } from 'three/addons/renderers/CSS2DRenderer.js';
 
-const RULER_DEPTHS_KM = [5, 50, 100, 200, 400, 660, 1000, 1500, 2000, 2815];
-
 export class DepthRuler {
     /**
      * @param {THREE.Object3D} parent - Holds the labels
-     * @param {[number, number]} spanKm - The volume's depth span, km down (top, bottom)
+     * @param {number[]} depthsKm - The depths it labels, km down (depthMapping.rulerDepths)
      */
-    constructor(parent, [topKm, bottomKm]) {
+    constructor(parent, depthsKm) {
         this.parent = parent;
-        this.labels = RULER_DEPTHS_KM.filter((d) => d >= topKm - 1e-6 && d <= bottomKm + 1e-6).map((depthKm) => {
+        this.labels = depthsKm.map((depthKm) => {
             const div = document.createElement('div');
-            div.textContent = `- ${depthKm} km`;
+            div.textContent = `- ${+depthKm.toFixed(1)} km`;
             Object.assign(div.style, {
                 color: '#fff',
                 fontSize: '10px',
