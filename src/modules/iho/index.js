@@ -11,16 +11,15 @@ function stem(path) {
     return path.slice(path.lastIndexOf('/') + 1).replace(/\.json$/i, '');
 }
 
-// What IHO file names say (product standard), for datasets saved by their
-// files alone: S-111 forecast periods and producer, S-104 areas and periods.
+// What IHO files say, for datasets saved by their files alone: S-111
+// forecast-period folders from the grids' own times (once read), producer
+// and area from their names; S-104 areas and periods from their names.
 typeRegistry.registerFormat({
     id: 's111',
-    complete(options) {
-        const md = (options.s111Metadata ??= {});
-        const files = options.dataSource?.files;
-        if (md.hierarchy || !Array.isArray(files)) return;
-        const names = files.map(stem);
-        Object.assign(md, s111Hierarchy(names), { layerCount: names.length });
+    grids(dataset, grids) {
+        const md = dataset.s111Metadata;
+        if (Object.keys(md.hierarchy || {}).length) return;
+        Object.assign(md, s111Hierarchy(grids));
     },
 });
 typeRegistry.registerFormat({
@@ -150,7 +149,7 @@ typeRegistry.registerImporter({
         const s111 = results.filter((r) => r.format === 's111').map((r) => r.grid);
         if (s111.length) {
             const names = s111.map((g) => g.name);
-            const dataset = s111Dataset(names, {
+            const dataset = s111Dataset(s111, {
                 dataSource: { type: 'file', format: 's111', files: names },
                 localData: { grids: s111 },
                 visible: true,

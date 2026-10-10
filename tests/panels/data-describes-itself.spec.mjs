@@ -165,12 +165,12 @@ test('a dataset saved by where its data is takes the rest from the data', async 
         ['2GGIO000', 'Dec 5-9'],
     ]);
 
-    // S-111: forecast periods and producer from the IHO file names
+    // S-111: forecast periods from the files' own times, producer from the IHO file names
     expect(got.s111.ready).toBe(true);
     const periods = got.s111.s111.hierarchy?.s111?.periods || {};
     expect(Object.fromEntries(Object.entries(periods).map(([k, p]) => [k, p.layers.map((l) => l.name)]))).toEqual({
-        jun1_4: [S111[0]],
-        jun5_8: [S111[1]],
+        '2025-06-01_2025-06-04': [S111[0]],
+        '2025-06-05_2025-06-08': [S111[1]],
     });
     expect(got.s111.s111).toMatchObject({ year: '2025', org: 'SHOM', layerCount: 2 });
 

@@ -18,6 +18,7 @@ import { GLOBE_R, GLOBE_Y_PER_METER, metersToWorldY } from '../utils/CoordinateT
 import { MEMORY_CAPS } from '../utils/EngineConfig.js';
 import { dataUrl } from '../utils/appUrls.js';
 import { createLogger } from '../utils/Logger.js';
+import { typeRegistry } from '../types/TypeRegistry.js';
 import { currentTiles, datasetBBox, datasetOpacity, parseTime, rampColour, shownDate, stepAt } from './common.js';
 
 const log = createLogger('VectorFieldLayer');
@@ -159,6 +160,8 @@ class VectorFieldLayer {
         const ds = this.dataset;
         const md = ds.s111Metadata;
         if (ds.dataSource?.format === 'currents') describeCurrents(ds, grids[0].meta);
+        // What the format knows from the grids once read (IHO S-111: forecast-period folders)
+        typeRegistry.format(ds.dataSource?.format)?.grids?.(ds, grids);
         this.gradient ??= this._speedRamp();
         const labels = gridLabels(md.hierarchy);
         const eyes = gridEyes(md.hierarchy);

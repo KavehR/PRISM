@@ -435,7 +435,7 @@ export class AppInitializer {
         }
 
         try {
-            const names = [];
+            const grids = [];
             let min = Infinity;
             let max = -Infinity;
             for (const path of files) {
@@ -447,12 +447,12 @@ export class AppInitializer {
                 const n = meta.time.steps * meta.grid.nLon * meta.grid.nLat;
                 const name = path.slice(path.lastIndexOf('/') + 1).replace(/\.json$/i, '');
                 s111.visualize(meta, f32.subarray(0, n), f32.subarray(n, 2 * n), name);
-                names.push(name);
+                grids.push({ name, meta });
                 min = Math.min(min, Date.parse(isoTime(meta.time.first)));
                 max = Math.max(max, Date.parse(isoTime(meta.time.last)));
             }
-            const options = s111Dataset(names, { dataSource: src });
-            // Hover labels from the file names (grid i = file i)
+            const options = s111Dataset(grids, { dataSource: src });
+            // Hover labels from the period folders (grid i = file i)
             for (const tier of Object.values(options.s111Metadata.hierarchy)) {
                 for (const period of Object.values(tier.periods)) {
                     for (const l of period.layers) {

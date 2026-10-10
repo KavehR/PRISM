@@ -123,11 +123,12 @@ test('an imported vector field travels in the project file with its eyes, displa
             speed: Float32Array.from([speed, speed, speed, speed, 0.9, 0.9, 0.9, 0.9]),
             direction: new Float32Array(8).fill(90),
         });
+        const grids = [grid(names[0], -4, 0.2, '01'), grid(names[1], -2, 0.3, '05')];
         const ds = new Dataset(
-            s111Dataset(names, {
+            s111Dataset(grids, {
                 name: 'Imported currents',
                 dataSource: { type: 'file', format: 's111', files: names },
-                localData: { grids: [grid(names[0], -4, 0.2, '01'), grid(names[1], -2, 0.3, '05')] },
+                localData: { grids },
                 visible: true,
             })
         );

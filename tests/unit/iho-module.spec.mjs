@@ -22,29 +22,27 @@ function jsFiles(dir) {
     });
 }
 
-test('S-111 file names give period, area, agency and year', () => {
+test('S-111 file names give area and agency', () => {
     expect(parseS111Filename('s111_111FR00_20250601_20250604_3GHINB00_dcf2')).toEqual({
-        periodKey: 'jun1_4',
-        periodLabel: 'Jun 1-4',
         areaCode: '3GHINB00',
-        startDate: '20250601',
-        endDate: '20250604',
-        year: '2025',
         org: 'SHOM',
     });
-    expect(parseS111Filename('s111_111GB00_20250606_20250606_AREA_dcf2').periodLabel).toBe('Jun 5-8');
     expect(parseS111Filename('s111_111XX00_20250610_20250612_AREA_dcf2').org).toBe('XX');
-    expect(parseS111Filename('Currents (thetao)').periodKey).toBe('unknown');
+    expect(parseS111Filename('Currents (thetao)')).toEqual({ areaCode: '', org: '' });
 });
 
+/** A grid of an S-111 file covering first → last (compact ISO times). */
+const grid = (name, first, last) => ({ name, meta: { time: { first, last } } });
+
 test('IHO S-111 files are one vector field, grids in folders by period', () => {
-    const names = [
-        's111_111FR00_20250601_20250604_A1_dcf2',
-        's111_111FR00_20250605_20250608_A2_dcf2',
-        's111_111FR00_20250602_20250602_A3_dcf2',
+    const grids = [
+        grid('s111_111FR00_20250601_20250604_A1_dcf2', '20250601T000000Z', '20250604T230000Z'),
+        grid('s111_111FR00_20250605_20250608_A2_dcf2', '20250605T000000Z', '20250608T230000Z'),
+        grid('s111_111FR00_20250602_20250602_A3_dcf2', '20250602T000000Z', '20250602T234500Z'),
     ];
+    const names = grids.map((g) => g.name);
     const dataSource = { type: 'grid-files', format: 's111', files: names.map((n) => `${n}.json`) };
-    const opts = s111Dataset(names, { dataSource, visible: true });
+    const opts = s111Dataset(grids, { dataSource, visible: true });
     expect(opts).toMatchObject({
         name: 'S-111 Surface Currents',
         dataSpec: 'vector-field',
@@ -56,13 +54,13 @@ test('IHO S-111 files are one vector field, grids in folders by period', () => {
     const { hierarchy } = opts.s111Metadata;
     const periods = hierarchy.s111.periods;
     expect(hierarchy.s111.label).toBe('S-111 Surface Currents');
-    expect(Object.keys(periods)).toEqual(['jun1_4', 'jun5_8']);
-    // Grid i is file i, its eye on; the period gives the hover label
-    expect(periods.jun1_4.layers.map((l) => [l.layerIndex, l.areaCode, l.visible])).toEqual([
+    expect(Object.keys(periods)).toEqual(['2025-06-01_2025-06-04', '2025-06-05_2025-06-08']);
+    // Grid i is file i, its eye on; the single-day forecast joins the window around it
+    expect(periods['2025-06-01_2025-06-04'].layers.map((l) => [l.layerIndex, l.areaCode, l.visible])).toEqual([
         [0, 'A1', true],
         [2, 'A3', true],
     ]);
-    expect(periods.jun5_8).toMatchObject({ label: 'Jun 5-8', org: 'SHOM' });
+    expect(periods['2025-06-05_2025-06-08']).toMatchObject({ label: 'Jun 5-8', year: '2025', org: 'SHOM' });
 });
 
 test('core code never imports a module', () => {
@@ -172,11 +170,11 @@ test('IHO surfaces and currents are saved by their types, not bundle steps', asy
             dataSource: { type: 'iho-s102', jsonUrl: 'data/IHO/converted/s102_bathy.json' },
         });
         return {
+            // S-111 periods come from its grids' times, once its layer reads them
             s111: {
                 type: s111.dataSpec,
-                periods: Object.keys(s111.s111Metadata.hierarchy.s111.periods),
-                layers: s111.s111Metadata.layerCount,
-                org: s111.s111Metadata.org,
+                hierarchy: s111.s111Metadata.hierarchy,
+                fromGrids: typeof typeRegistry.format('s111').grids,
                 visible: s111.visualization.visible,
             },
             s102: {
@@ -201,13 +199,7 @@ test('IHO surfaces and currents are saved by their types, not bundle steps', asy
             olderOrigin: classifyOrigin(older),
         };
     }, entries);
-    expect(r.s111).toEqual({
-        type: 'vector-field',
-        periods: ['jun1_4', 'jun5_8', 'jun9_12'],
-        layers: 111,
-        org: 'SHOM',
-        visible: false,
-    });
+    expect(r.s111).toEqual({ type: 'vector-field', hierarchy: {}, fromGrids: 'function', visible: false });
     expect(r.s102).toEqual({
         type: '2d-field',
         source: { type: 'grid-files', format: 's102', files: ['data/IHO/converted/s102_bathy.json'] },

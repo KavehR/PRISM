@@ -81,10 +81,11 @@ export class TypeRegistry {
 
     /**
      * What a module knows of a file format (dataSource.format), e.g. what
-     * IHO file names say. complete(options) fills the dataset options of a
-     * saved entry with what its files' names give, where the entry does not
-     * say it.
-     * @param {{id: string, complete?: Function}} def
+     * IHO files say. complete(options) fills the dataset options of a saved
+     * entry with what its files' names give, where the entry does not say
+     * it; grids(dataset, grids) fills the dataset with what its grids say
+     * once its layer has read them (S-111 forecast periods from their times).
+     * @param {{id: string, complete?: Function, grids?: Function}} def
      * @returns {Object} The format
      */
     registerFormat(def) {
