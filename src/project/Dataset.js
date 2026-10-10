@@ -148,7 +148,6 @@ export class Dataset {
             bounds: null, // { minX, maxX, minY, maxY }
             statistics: null, // { mean, stdDev, min, max }
             gradientStops: [], // Color gradient stops
-            rescaleY: 1.0, // Vertical exaggeration
             ...options.tileMetadata,
         };
 

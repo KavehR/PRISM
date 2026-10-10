@@ -314,11 +314,14 @@ export class GradientManager {
 
         const titleText = document.getElementById('gradient-editor-title-text') || titleEl;
         const labelTitle = demRenderer.settings?.title || 'Elevation';
-        const labelUnit = demRenderer.settings?.unit || 'm';
+        // A ramp's own unit ('' when its values have none); metres when it does not say
+        const labelUnit = demRenderer.settings?.unit ?? 'm';
         const unitBefore = demRenderer.settings?.unitBefore;
         const decimals = demRenderer.settings?.decimals ?? (Math.abs(rangeZ) < 10 ? 2 : Math.abs(rangeZ) < 100 ? 1 : 0);
-        const fmtVal = (v) =>
-            unitBefore ? `${labelUnit}${v.toFixed(decimals)}` : `${v.toFixed(decimals)} ${labelUnit}`;
+        const fmtVal = (v) => {
+            if (!labelUnit) return v.toFixed(decimals);
+            return unitBefore ? `${labelUnit}${v.toFixed(decimals)}` : `${v.toFixed(decimals)} ${labelUnit}`;
+        };
         titleText.textContent = `${labelTitle} Color Gradient (${fmtVal(minZ)} to ${fmtVal(maxZ)})`;
 
         const wrapper = document.querySelector('.grp-wrapper');

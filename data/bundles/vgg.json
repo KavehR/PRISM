@@ -8,18 +8,11 @@
       "source": {
         "dataSource": {
           "type": "tiled",
-          "metadataPath": "data/vgg_smooth_Oct16_metadata.json",
-          "tileFolder": "data/vgg_smooth_Oct16_tile_lz4"
+          "metadataPath": "data/vgg_smooth_Oct16_metadata.json"
         },
         "dataMetadata": {
           "description": "SWOT Satellite World Vertical Gradient of Gravity Anomaly (2025). Data provided by CNES / NASA.",
           "group": "CNES / NASA"
-        },
-        "tileMetadata": {
-          "alignment": {
-            "x": -1,
-            "y": -1
-          }
         }
       },
       "state": {

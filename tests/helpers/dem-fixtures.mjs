@@ -8,18 +8,37 @@ export const DEM_HOST = 'https://dem.test';
 
 // a, b: whole world; c: ±45° of latitude, like SWOT VGGA (±80°) narrower than
 // the world; d: only 4 levels, like VGGA's 7 (GEBCO has 9); g: values that
-// are not metres (no unit), like VGGA's gravity gradient
+// are not metres (no unit), like VGGA's gravity gradient; p: ±45°, describing
+// itself in a `pyramid` block (tile folder beside its metadata, levels 1-5,
+// alignment, unit E), like GEBCO's and VGGA's; u: a tile size PRISM does not draw
 const PYRAMIDS = {
     a: { elevation: 2000, latSpan: 180, maxZoom: 6 },
     b: { elevation: -2000, latSpan: 180, maxZoom: 6 },
     c: { elevation: 500, latSpan: 90, maxZoom: 6 },
     d: { elevation: 800, latSpan: 180, maxZoom: 4 },
     g: { elevation: 30, latSpan: 180, maxZoom: 6, units: null },
+    p: {
+        elevation: 40,
+        latSpan: 90,
+        maxZoom: 5,
+        units: null,
+        pyramid: {
+            tileFolder: 'tiles',
+            tileSize: 256,
+            zoom: { min: 1, start: 2, max: 5 },
+            formats: { bin: [0, 5], lz4: [0, 5] },
+            alignment: { x: -1, y: -1 },
+            wrapLon: true,
+            unit: 'E',
+            noData: 'NaN',
+        },
+    },
+    u: { elevation: 40, latSpan: 180, maxZoom: 5, pyramid: { tileFolder: 'tiles', tileSize: 512 } },
 };
 const TILE = 256;
 
 // The last level's mosaic is the pyramid's width (square pixels).
-const metadata = ({ elevation: value, latSpan, maxZoom, units = 'm' }) => ({
+const metadata = ({ elevation: value, latSpan, maxZoom, units = 'm', pyramid }) => ({
     minX: -180,
     maxX: 180,
     minY: -latSpan / 2,
@@ -40,6 +59,7 @@ const metadata = ({ elevation: value, latSpan, maxZoom, units = 'm' }) => ({
         { position: 100, color: '#ff0000' },
     ],
     band_metadata: units ? { units } : { long_name: 'z' },
+    ...(pyramid && { pyramid }),
 });
 
 function tile(value) {
@@ -99,3 +119,12 @@ export const DEM_SHALLOW = options('d');
 
 /** A pyramid of values that are not metres (tests/unit/terrain.spec.mjs). */
 export const DEM_GRAVITY = options('g');
+
+/** Pyramids opened by their metadata file alone (tests/unit/dem-pyramid.spec.mjs). */
+const byMetadata = (k) => {
+    const o = options(k);
+    o.dataSource = { type: 'tiled', metadataPath: `${DEM_HOST}/${k}/metadata.json` };
+    return o;
+};
+export const DEM_SELF_DESCRIBED = byMetadata('p');
+export const DEM_UNSUPPORTED = byMetadata('u');

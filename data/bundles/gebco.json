@@ -8,17 +8,10 @@
       "source": {
         "dataSource": {
           "type": "tiled",
-          "metadataPath": "data/GEBCO_2024_metadata.json",
-          "tileFolder": "data/GEBCO_2024_tile_lz4"
+          "metadataPath": "data/GEBCO_2024_metadata.json"
         },
         "dataMetadata": {
           "description": "GEBCO 2024 bathymetry and elevation data"
-        },
-        "tileMetadata": {
-          "alignment": {
-            "x": -1,
-            "y": -1
-          }
         }
       },
       "state": {

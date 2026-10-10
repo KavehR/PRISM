@@ -215,7 +215,7 @@
         <span class="status-item">Data Res: <span class="status-value" id="datares-value">--</span></span>
         <span class="status-item">Tess: <span class="status-value" id="tess-value">--</span></span>
         <span class="status-item">Position: <span class="status-value" id="status-position">--</span></span>
-        <span id="status-geo" style="display:none;margin-left:auto;margin-right:8px;">Lat: <span class="status-value" id="status-lat">--</span> <span style="color:#444;">|</span> Lon: <span class="status-value" id="status-lon">--</span> <span style="color:#444;">|</span> Depth: <span class="status-value" id="status-depth">--</span></span>
+        <span id="status-geo" style="display:none;margin-left:auto;margin-right:8px;">Lat: <span class="status-value" id="status-lat">--</span> <span style="color:#444;">|</span> Lon: <span class="status-value" id="status-lon">--</span> <span style="color:#444;">|</span> <span id="status-depth-label">Depth</span>: <span class="status-value" id="status-depth">--</span></span>
     </div>
 
     <div id="gradient-editor-container" style="display:none">
@@ -308,7 +308,7 @@
             "./src/ui/components/PerformanceMonitor.js":  "./src/ui/components/PerformanceMonitor.js?v=7",
             "./src/rendering/renderers/VolumeRenderer.js":"./src/rendering/renderers/VolumeRenderer.js?v=42",
             "./src/ui/tools/LassoTool.js":                "./src/ui/tools/LassoTool.js?v=42",
-            "./src/rendering/renderers/DEMTileRenderer.js":"./src/rendering/renderers/DEMTileRenderer.js?v=75",
+            "./src/rendering/renderers/DEMTileRenderer.js":"./src/rendering/renderers/DEMTileRenderer.js?v=76",
             "./src/rendering/TileAtlas.js":                 "./src/rendering/TileAtlas.js?v=2",
             "./src/rendering/renderers/DEMEngine.js":      "./src/rendering/renderers/DEMEngine.js?v=1",
             "./src/workers/WorkerPool.js":                  "./src/workers/WorkerPool.js?v=1",
@@ -331,14 +331,14 @@
             "./src/app/ClippingManager.js":                 "./src/app/ClippingManager.js?v=15",
             "./src/ui/components/PrismDialog.js":           "./src/ui/components/PrismDialog.js?v=4",
             "./src/ui/components/ContextMenu.js":           "./src/ui/components/ContextMenu.js?v=1",
-            "./src/app/GradientManager.js":                 "./src/app/GradientManager.js?v=14",
+            "./src/app/GradientManager.js":                 "./src/app/GradientManager.js?v=15",
             "./src/app/NavigationHelpers.js":               "./src/app/NavigationHelpers.js?v=14",
             "./src/app/DatasetEventRouter.js":              "./src/app/DatasetEventRouter.js?v=22",
             "./src/app/BundledData.js":                     "./src/app/BundledData.js?v=3",
             "./src/app/Bundles.js":                         "./src/app/Bundles.js?v=3",
             "./src/simulation/MantleDynamics.js":           "./src/simulation/MantleDynamics.js?v=21",
             "./src/app/CornerLabels.js":                    "./src/app/CornerLabels.js?v=5",
-            "./src/app/AppInitializer.js":                  "./src/app/AppInitializer.js?v=19",
+            "./src/app/AppInitializer.js":                  "./src/app/AppInitializer.js?v=20",
             "./src/app/LayerSync.js":                       "./src/app/LayerSync.js?v=22",
             "./src/ui/panels/DataAnalysisPanel.js":          "./src/ui/panels/DataAnalysisPanel.js?v=25",
             "./src/data/loaders/TSLoader.js":               "./src/data/loaders/TSLoader.js?v=1",
@@ -348,7 +348,7 @@
             "./src/ui/Formatters.js":                          "./src/ui/Formatters.js?v=3",
             "./src/project/ProjectManager.js":              "./src/project/ProjectManager.js?v=9",
             "./src/project/DatasetEntries.js":              "./src/project/DatasetEntries.js?v=4",
-            "./src/project/Dataset.js":                     "./src/project/Dataset.js?v=30",
+            "./src/project/Dataset.js":                     "./src/project/Dataset.js?v=31",
             "./src/data/loaders/ShapefileLoader.js":          "./src/data/loaders/ShapefileLoader.js?v=1",
             "./src/rendering/renderers/GeoTectonicRenderer.js":"./src/rendering/renderers/GeoTectonicRenderer.js?v=29",
             "./src/data/loaders/GeoPackageLoader.js":        "./src/data/loaders/GeoPackageLoader.js?v=2",
@@ -361,6 +361,7 @@
             "./src/utils/altitude.js":                      "./src/utils/altitude.js?v=2",
             "./src/utils/CoordinateTransforms.js":          "./src/utils/CoordinateTransforms.js?v=6",
             "./src/utils/depthMapping.js":                  "./src/utils/depthMapping.js?v=4",
+            "./src/utils/demPyramid.js":                    "./src/utils/demPyramid.js?v=1",
             "./src/utils/EngineConfig.js":                  "./src/utils/EngineConfig.js?v=2",
             "./src/utils/appUrls.js":                       "./src/utils/appUrls.js?v=1",
             "./src/utils/EventBus.js":                      "./src/utils/EventBus.js?v=1",
@@ -416,7 +417,7 @@
             "./src/types/coreTypes.js":                     "./src/types/coreTypes.js?v=6",
             "./src/types/common.js":                        "./src/types/common.js?v=6",
             "./src/types/volume.js":                        "./src/types/volume.js?v=9",
-            "./src/types/dem.js":                           "./src/types/dem.js?v=6",
+            "./src/types/dem.js":                           "./src/types/dem.js?v=7",
             "./src/types/tracks.js":                        "./src/types/tracks.js?v=9",
             "./src/types/coastlines.js":                    "./src/types/coastlines.js?v=6",
             "./src/types/vector-field.js":                  "./src/types/vector-field.js?v=9",
@@ -426,7 +427,7 @@
             "./src/types/sos.js":                           "./src/types/sos.js?v=8",
             "./src/layers/LayerList.js":                    "./src/layers/LayerList.js?v=9",
             "./src/layers/Terrain.js":                      "./src/layers/Terrain.js?v=1",
-            "./src/layers/DemLayer.js":                     "./src/layers/DemLayer.js?v=3",
+            "./src/layers/DemLayer.js":                     "./src/layers/DemLayer.js?v=4",
             "./src/layers/LayerContract.js":                "./src/layers/LayerContract.js?v=2",
             "./src/layers/VectorFieldLayer.js":             "./src/layers/VectorFieldLayer.js?v=7",
             "./src/data/loaders/RemoteCurrentsLoader.js":   "./src/data/loaders/RemoteCurrentsLoader.js?v=1",
@@ -2539,12 +2540,14 @@
         const _statusLat = document.getElementById('status-lat');
         const _statusLon = document.getElementById('status-lon');
         const _statusDepth = document.getElementById('status-depth');
+        const _statusDepthLabel = document.getElementById('status-depth-label');
 
         // Position and depth of the hovered voxel, in its volume's own frame and depth levels
         function _updateStatusGeo(layer, u, v, w, mouseEvent) {
             const { lon, lat, depthKm } = layer.geoAtUVW(u, v, w);
             _statusLat.textContent = lat.toFixed(2) + '\u00b0';
             _statusLon.textContent = lon.toFixed(2) + '\u00b0';
+            _statusDepthLabel.textContent = 'Depth';
             _statusDepth.textContent = depthKm.toFixed(1) + ' km';
             _statusGeo.style.display = '';
 
@@ -2615,7 +2618,8 @@
                 const ds = dsId ? pm.getDataset(dsId) : null;
                 if (!ds || ds.dataSpec !== DataSpec.DEM_TILED) return;
 
-                const dem = demLayerOf(APP, dsId)?.renderer;
+                const demLayer = demLayerOf(APP, dsId);
+                const dem = demLayer?.renderer;
                 if (!dem) return;
                 const demMesh = APP.currentProjection === 'spherical'
                     ? dem.sphereMesh : dem.planeMesh;
@@ -2660,14 +2664,18 @@
                     lon = lonMin + u * (lonMax - lonMin);
                     lat = latMax - (1 - v) * (latMax - latMin);
                 }
+                // Metres read as depth; other values by their unit
+                const word = demLayer.isElevation ? 'Depth' : 'Value';
+                const value = elev.toFixed(1) + (demLayer.unit ? ' ' + demLayer.unit : '');
                 _statusLat.textContent = lat.toFixed(2) + '\u00b0';
                 _statusLon.textContent = lon.toFixed(2) + '\u00b0';
-                _statusDepth.textContent = elev.toFixed(1) + ' m';
+                _statusDepthLabel.textContent = word;
+                _statusDepth.textContent = value;
                 _statusGeo.style.display = '';
 
                 // Cursor-following label
                 _demCursorLabel.innerHTML =
-                    `Lat ${lat.toFixed(4)}\u00b0<br>Lon ${lon.toFixed(4)}\u00b0<br>Depth ${elev.toFixed(1)} m`;
+                    `Lat ${lat.toFixed(4)}\u00b0<br>Lon ${lon.toFixed(4)}\u00b0<br>${word} ${value}`;
                 _demCursorLabel.style.left = (e.clientX + 14) + 'px';
                 _demCursorLabel.style.top = (e.clientY + 14) + 'px';
                 _demCursorLabel.style.display = 'block';
@@ -3459,21 +3467,24 @@
                 log.info('Projection mode:', mode);
             });
 
-            // Data Resolution dropdown (controls tile pyramid zoom level)
-            const zoomOptions = [{ value: 'auto', label: 'Auto (follow viewport)' }];
-            for (let z = 0; z <= 9; z++) {
-                const px = 256 * Math.pow(2, z);
-                zoomOptions.push({ value: String(z), label: `Level ${z} (${px}px)` });
-            }
+            // Data Resolution dropdown (controls tile pyramid zoom level): the
+            // selected DEM's own levels; levels 0-9 otherwise (WMS overlays)
+            const zoomOptions = (min = 0, max = 9, tileSize = 256) => {
+                const options = [{ value: 'auto', label: 'Auto (follow viewport)' }];
+                for (let z = min; z <= max; z++) {
+                    options.push({ value: String(z), label: `Level ${z} (${tileSize * Math.pow(2, z)}px)` });
+                }
+                return options;
+            };
             // The per-DEM rows act on the selected DEM (else the terrain)
-            projFolder.addDropdown('Data Resolution', zoomOptions, 'auto', (value) => {
+            projFolder.addDropdown('Data Resolution', zoomOptions(), 'auto', (value) => {
                 const demLayer = _activeDemLayer();
                 const dem = demLayer?.renderer;
                 if (dem) {
                     if (value === 'auto') {
                         dem._userZoom = null; // re-enable auto-zoom
                     } else {
-                        const zoom = parseInt(value);
+                        const zoom = Math.max(dem.minZoom, Math.min(dem.maxZoom, parseInt(value)));
                         dem._userZoom = zoom;
                         dem.setZoomForProjection(zoom);
                     }
@@ -3561,8 +3572,12 @@
             // The per-DEM rows show the selected DEM's own settings
             eventBus.on(ProjectEvents.ACTIVE_DATASET_CHANGED, () => {
                 const dem = demLayerOf(APP, projectManager.activeDatasetId)?.renderer;
-                if (!dem) return;
                 const cp = APP.controlPanel;
+                cp._updateDropdownOptions(
+                    'Data Resolution',
+                    dem ? zoomOptions(dem.minZoom, dem.maxZoom, dem.tileSize) : zoomOptions()
+                );
+                if (!dem) return;
                 cp.setValue('Data Resolution', dem._userZoom != null ? String(dem._userZoom) : 'auto');
                 cp.setValue('Planar Detail', String(dem.planarSegments));
                 cp.setValue('Sphere Detail', String(dem._sphereTessellation));

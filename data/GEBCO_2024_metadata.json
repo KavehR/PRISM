@@ -107,7 +107,16 @@
     "add_offset": 0.0,
     "vertical_resolution": 1.0,
     "maxZoom": 9,
-    "rescaleY": 5.0,
+    "pyramid": {
+        "tileFolder": "GEBCO_2024_tile_lz4",
+        "tileSize": 256,
+        "zoom": { "min": 0, "start": 3, "max": 9 },
+        "formats": { "bin": [0, 9], "lz4": [0, 9] },
+        "alignment": { "x": -1, "y": -1 },
+        "wrapLon": true,
+        "unit": "m",
+        "noData": "NaN"
+    },
     "normMin": -10984,
     "normMax": 8849,
     "stopColors": [

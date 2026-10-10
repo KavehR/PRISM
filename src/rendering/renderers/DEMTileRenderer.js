@@ -23,17 +23,13 @@ import {
     mosaicPixelToLatLon,
     GLOBE_R,
 } from '../../utils/CoordinateTransforms.js';
+import { TODAY_FORMATS, hasFormat } from '../../utils/demPyramid.js';
 
 const log = createLogger('DEMTileRenderer');
 
 // Default tile size
 const DEFAULT_TILE_SIZE = 256;
 const DEFAULT_PLANE_SIZE = 2048;
-// Zoom levels 0-RAW_TILE_MAX_ZOOM use raw .bin tiles (direct fetch, no
-// worker decompression). Higher zooms fall back to .lz4 via the worker
-// pool.  Set to 9 (max zoom) so the primary path is always raw .bin —
-// .lz4 is kept as a fallback for datasets that lack .bin at some levels.
-const RAW_TILE_MAX_ZOOM = 9;
 // Firefox caps drawElements at 30M indices (webgl.max-vert-ids-per-draw).
 // A 4095×4095 segment plane = ~100M indices, exceeding this limit.
 // When planeSize exceeds this, we tile the geometry into a grid of sub-planes
@@ -54,8 +50,12 @@ export class DEMTileRenderer extends BaseRenderer {
 
         // Configuration
         this.planeSize = options.planeSize || DEFAULT_PLANE_SIZE;
-        this.tileSize = options.tileSize || DEFAULT_TILE_SIZE;
-        this.maxZoom = options.maxZoom || 9;
+        this.tileSize = options.tileSize ?? DEFAULT_TILE_SIZE;
+        this.minZoom = options.minZoom ?? 0;
+        this.maxZoom = options.maxZoom ?? 9;
+        // Levels each tile format exists at: raw .bin is fetched where it
+        // exists (no worker decompression), .lz4 where .bin is absent or fails
+        this.formats = options.formats ?? TODAY_FORMATS;
 
         // Opt-in fixed snapshot (mosaic) size, in texels per side.
         //
@@ -90,7 +90,7 @@ export class DEMTileRenderer extends BaseRenderer {
         this.coordinateScale = options.coordinateScale || 1.0;
 
         // State
-        this.zoom = options.initialZoom || 3;
+        this.zoom = options.initialZoom ?? 3;
         this.offset = { x: 0, y: 0 };
         this.metadata = null;
 
@@ -1890,6 +1890,9 @@ export class DEMTileRenderer extends BaseRenderer {
                 // Data Y range in texture (for equirectangular data that doesn't fill full texture)
                 dataYMin: { value: 0.0 },
                 dataYMax: { value: 1.0 },
+                // Latitudes that band holds (the pyramid's own extent, degrees)
+                dataLatMin: { value: -90.0 },
+                dataLatMax: { value: 90.0 },
                 // Contour line uniforms
                 contourEnabled: { value: 0 },
                 contourInterval: { value: 100.0 },
@@ -1944,6 +1947,8 @@ export class DEMTileRenderer extends BaseRenderer {
             uniform float sphereRadius;
             uniform float dataYMin;
             uniform float dataYMax;
+            uniform float dataLatMin;
+            uniform float dataLatMax;
 
             varying vec2 vUv;
             varying float vElevation;
@@ -1973,7 +1978,7 @@ export class DEMTileRenderer extends BaseRenderer {
             }
 
             void main() {
-                // Sphere UV: uv.y=0 at north pole, uv.y=1 at south pole
+                // Sphere UV (THREE.SphereGeometry): uv.y=1 at north pole, uv.y=0 at south pole
                 // Clamp away from exact 0/1 to avoid degenerate pole triangles (tiny holes)
                 float clampedY = clamp(uv.y, 0.002, 0.998);
                 // Shift longitude by 0.25 (90° east) to align GEBCO with coastlines/volume.
@@ -1981,25 +1986,29 @@ export class DEMTileRenderer extends BaseRenderer {
                 // GPU interpolation sweeps vUv across the whole texture. Instead, let
                 // the texture's RepeatWrapping handle values > 1.0 seamlessly per-fragment.
                 vec2 sphereUV = vec2(uv.x + 0.25, clampedY);
-                // Remap to valid data range in texture (equirectangular data may not fill full texture)
-                vec2 texCoord = vec2(sphereUV.x, dataYMin + sphereUV.y * (dataYMax - dataYMin));
+                // The data band (dataYMin..dataYMax in the texture) holds the pyramid's own
+                // latitudes: place this vertex's latitude (uv.y = 1 at the north pole) in it.
+                // Beyond them (VGG stops at ±80°) there is no data and no displacement.
+                float lat = -90.0 + 180.0 * sphereUV.y;
+                float bandV = (lat - dataLatMin) / (dataLatMax - dataLatMin);
+                bool inBand = bandV >= 0.0 && bandV <= 1.0;
+                vec2 texCoord = vec2(sphereUV.x, dataYMin + bandV * (dataYMax - dataYMin));
                 vUv = texCoord;
 
                 // Sample elevation from displacement map
-                float elevation = texture2D(displacementMap, texCoord).r;
+                float elevation = inBand ? texture2D(displacementMap, texCoord).r : 0.0;
                 vRawElevation = elevation;
 
                 // Texel size in texture space and corresponding sphere-UV step
                 vec2 texelSize = 1.0 / displacementMapSize;
                 // For neighbor sphere directions, we need the step in sphere-UV space
-                // sphereUV.y step = texelSize.y / (dataYMax - dataYMin)
-                float sphereTexelY = texelSize.y / (dataYMax - dataYMin);
+                float sphereTexelY = texelSize.y * (dataLatMax - dataLatMin) / (180.0 * (dataYMax - dataYMin));
 
                 // Sample neighbors for elevation gradient and normal calculation
-                float left  = texture2D(displacementMap, texCoord - vec2(texelSize.x, 0.0)).r;
-                float right = texture2D(displacementMap, texCoord + vec2(texelSize.x, 0.0)).r;
-                float up    = texture2D(displacementMap, texCoord - vec2(0.0, texelSize.y)).r;
-                float down  = texture2D(displacementMap, texCoord + vec2(0.0, texelSize.y)).r;
+                float left  = inBand ? texture2D(displacementMap, texCoord - vec2(texelSize.x, 0.0)).r : 0.0;
+                float right = inBand ? texture2D(displacementMap, texCoord + vec2(texelSize.x, 0.0)).r : 0.0;
+                float up    = inBand ? texture2D(displacementMap, texCoord - vec2(0.0, texelSize.y)).r : 0.0;
+                float down  = inBand ? texture2D(displacementMap, texCoord + vec2(0.0, texelSize.y)).r : 0.0;
                 vElevGrad = abs(right - left) + abs(down - up);
 
                 // Clamp to statistical range
@@ -2085,6 +2094,8 @@ export class DEMTileRenderer extends BaseRenderer {
             uniform float clippingValues[6];
             uniform float dataYMin;
             uniform float dataYMax;
+            uniform float dataLatMin;
+            uniform float dataLatMax;
 
             // Shading — 0=unlit 1=lambert 2=phong 3=blinn-phong 4=anisotropic
             uniform int shadingModel;
@@ -2120,8 +2131,12 @@ export class DEMTileRenderer extends BaseRenderer {
             }
 
             void main() {
+                // Beyond the pyramid's own latitudes: no data, no surface
+                float bandV = (vUv.y - dataYMin) / (dataYMax - dataYMin);
+                if (bandV < 0.0 || bandV > 1.0) discard;
                 float clipX = fract(vUv.x);
-                float clipY = (vUv.y - dataYMin) / (dataYMax - dataYMin);
+                // Clipping box in latitude over the whole sphere ((lat + 90) / 180)
+                float clipY = (dataLatMin + bandV * (dataLatMax - dataLatMin) + 90.0) / 180.0;
                 if (clippingValues[0] <= clippingValues[3]) {
                     if (clipX < clippingValues[0] || clipX > clippingValues[3]) discard;
                 } else {
@@ -3081,15 +3096,6 @@ export class DEMTileRenderer extends BaseRenderer {
             if (this.metadata.StdDev !== undefined) {
                 this.settings.stdDev = this.metadata.StdDev;
             }
-            if (this.metadata.rescaleY !== undefined) {
-                this.settings.rescaleY = this.metadata.rescaleY;
-            }
-            if (this.metadata.sphericalRescaleY !== undefined) {
-                this.settings.sphericalRescaleY = this.metadata.sphericalRescaleY;
-            } else if (this.metadata.rescaleY !== undefined) {
-                // Same base as planar for visual parity across projections
-                this.settings.sphericalRescaleY = this.metadata.rescaleY;
-            }
             if (this.metadata.normMin !== undefined) {
                 this.settings.normMin = this.metadata.normMin;
             }
@@ -3558,6 +3564,9 @@ export class DEMTileRenderer extends BaseRenderer {
         if (this.sphereMaterial) {
             this.sphereMaterial.uniforms.dataYMin.value = dataYMin;
             this.sphereMaterial.uniforms.dataYMax.value = dataYMax;
+            // The latitudes that band holds: the pyramid's own (VGG ±80°), not pole to pole
+            this.sphereMaterial.uniforms.dataLatMin.value = this.metadata.minY ?? -90;
+            this.sphereMaterial.uniforms.dataLatMax.value = this.metadata.maxY ?? 90;
             this.sphereMaterial.uniforms.displacementMap.value = this._globeDisplacementTexture;
             this.sphereMaterial.uniforms.displacementMapSize.value.set(globePlaneSize, globePlaneSize);
             if (this.gradientTexture) {
@@ -3688,18 +3697,18 @@ export class DEMTileRenderer extends BaseRenderer {
     /**
      * Compute the max zoom level where DEM plane covers the given geographic range.
      * @param {number} lonRange - Viewport longitude range in degrees
-     * @returns {number} max zoom level (0 to maxZoom)
+     * @returns {number} max zoom level (minZoom to maxZoom)
      */
     getMaxZoomForCoverage(lonRange) {
         if (!this.metadata) return this.zoom;
         // Fixed planeSize — every zoom level has unique coverage (halves each step)
         const ps = this._computeOptimalSnapshotSize();
-        for (let z = this.maxZoom; z >= 0; z--) {
+        for (let z = this.maxZoom; z >= this.minZoom; z--) {
             const mosaicSize = this.tileSize * Math.pow(2, z);
             const coverage = (ps / mosaicSize) * 360;
             if (coverage >= lonRange) return z;
         }
-        return 0;
+        return this.minZoom;
     }
 
     /**
@@ -3712,13 +3721,13 @@ export class DEMTileRenderer extends BaseRenderer {
      */
     getMaxZoomForPlane(lonRange, ceiling = this.maxZoom) {
         const MAX_PLANE = MEMORY_CAPS.demTexturePx;
-        for (let z = ceiling; z >= 0; z--) {
+        for (let z = ceiling; z >= this.minZoom; z--) {
             const mosaicSize = this.tileSize * (1 << z);
             const needed = Math.ceil((lonRange / 360) * mosaicSize);
             const po2 = Math.pow(2, Math.ceil(Math.log2(Math.max(256, needed))));
             if (po2 <= MAX_PLANE) return z;
         }
-        return 0;
+        return this.minZoom;
     }
 
     /**
@@ -3726,10 +3735,10 @@ export class DEMTileRenderer extends BaseRenderer {
      * In planar mode, pre-applies the correct planeSize, then re-centers
      * on the same geographic location at the new zoom.
      * In spherical mode, reloads globe tiles at the new zoom.
-     * @param {number} level - Zoom level (0 to maxZoom)
+     * @param {number} level - Zoom level (minZoom to maxZoom)
      */
     setZoomForProjection(level) {
-        level = Math.max(0, Math.min(this.maxZoom, level));
+        level = Math.max(this.minZoom, Math.min(this.maxZoom, level));
         if (this.projection === 'spherical') {
             // Cap at max zoom that gives full-world coverage
             const globeLevel = Math.min(level, this.getBestGlobeZoom());
@@ -3777,10 +3786,10 @@ export class DEMTileRenderer extends BaseRenderer {
 
     /**
      * Set zoom level
-     * @param {number} level - Zoom level (0 to maxZoom)
+     * @param {number} level - Zoom level (minZoom to maxZoom)
      */
     setZoom(level) {
-        const newZoom = Math.max(0, Math.min(this.maxZoom, level));
+        const newZoom = Math.max(this.minZoom, Math.min(this.maxZoom, level));
         if (newZoom !== this.zoom) { this._failedTiles.clear(); this._tileRetryCount.clear(); }
         this.zoom = newZoom;
         this.renderTiles();
@@ -3808,7 +3817,7 @@ export class DEMTileRenderer extends BaseRenderer {
         }
 
         if (zoom !== null) {
-            this.zoom = Math.max(0, Math.min(this.maxZoom, zoom));
+            this.zoom = Math.max(this.minZoom, Math.min(this.maxZoom, zoom));
         }
 
         const origW = this.metadata.width;
@@ -4324,13 +4333,12 @@ export class DEMTileRenderer extends BaseRenderer {
         if (tilesToFetch.length > 0) {
             try {
                 const signal = this._fetchAbort?.signal;
-                const decompressedTiles =
-                    this.zoom <= RAW_TILE_MAX_ZOOM
-                        ? await this._fetchTilesRaw(tilesToFetch, signal)
-                        : await this._fetchTilesDistributed(tilesToFetch);
+                const decompressedTiles = hasFormat(this.formats, 'bin', this.zoom)
+                    ? await this._fetchTilesRaw(tilesToFetch, signal)
+                    : await this._fetchTilesDistributed(tilesToFetch);
 
                 // _fetchTilesRaw caches tiles individually; only cache here
-                // for tiles returned by _fetchTilesDistributed (zoom > RAW_TILE_MAX_ZOOM).
+                // for tiles returned by _fetchTilesDistributed (levels without .bin).
                 for (const tileInfo of tilesToFetch) {
                     if (this.tileCache.has(tileInfo.key)) continue;
                     const buffer = decompressedTiles[tileInfo.key];
@@ -4470,9 +4478,9 @@ export class DEMTileRenderer extends BaseRenderer {
         if (!this.metadata || !this._tileAtlas) {
             return;
         }
-        // workerPool is only required for high-zoom LZ4 decompression.
-        // Raw .bin fetches (zoom <= RAW_TILE_MAX_ZOOM) work without workers.
-        if (this.zoom > RAW_TILE_MAX_ZOOM && !this.workerPool) {
+        // workerPool is only required for LZ4 decompression.
+        // Raw .bin fetches (levels the pyramid holds as .bin) work without workers.
+        if (!hasFormat(this.formats, 'bin', this.zoom) && !this.workerPool) {
             return;
         }
 
@@ -4604,10 +4612,9 @@ export class DEMTileRenderer extends BaseRenderer {
         if (tilesToFetch.length > 0) {
             try {
                 const signal = this._fetchAbort?.signal;
-                const decompressedTiles =
-                    renderZoom <= RAW_TILE_MAX_ZOOM
-                        ? await this._fetchTilesRaw(tilesToFetch, signal)
-                        : await this._fetchTilesDistributed(tilesToFetch);
+                const decompressedTiles = hasFormat(this.formats, 'bin', renderZoom)
+                    ? await this._fetchTilesRaw(tilesToFetch, signal)
+                    : await this._fetchTilesDistributed(tilesToFetch);
 
                 // _fetchTilesRaw caches tiles individually on success.
                 // Cache remaining tiles from _fetchTilesDistributed and
@@ -4732,13 +4739,13 @@ export class DEMTileRenderer extends BaseRenderer {
     }
 
     /**
-     * Tile URL for a given zoom/x/y. Uses raw .bin at low zooms (no worker
-     * decompression needed), .lz4 at high zooms (better compression).
+     * Tile URL for a given zoom/x/y: raw .bin where the pyramid holds it (no
+     * worker decompression needed), else .lz4.
      * @private
      */
     _tileUrl(zoom, tileX, tileY) {
         const folder = this.options.folder || 'dem';
-        const ext = zoom <= RAW_TILE_MAX_ZOOM ? '.bin' : '.lz4';
+        const ext = hasFormat(this.formats, 'bin', zoom) ? '.bin' : '.lz4';
         return `${folder}/${zoom}/${tileX}/${tileY}${ext}`;
     }
 

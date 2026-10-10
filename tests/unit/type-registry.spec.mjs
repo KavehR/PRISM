@@ -556,9 +556,10 @@ test('Data Info rows, Raw Data tables and probe support come from the registrati
             .get('tracks')
             .rawData({ trackingRenderer: { dataLoader: { dataByIndividual: { b1: { records: [fix] } } } } });
         return {
+            // As its layer writes them once the pyramid is read
             dem: info({
                 dataSpec: 'dem',
-                tileMetadata: { width: 4096, height: 2048, statistics: { min: -10900, max: 8000 } },
+                tileMetadata: { width: 4096, height: 2048, statistics: { min: -10900, max: 8000 }, unit: 'm' },
             }),
             volume: info({ dataSpec: 'volume', dataMetadata: { dimensions: { x: 10, y: 5, z: 3 }, unit: 'K' } }),
             tracks: info({ dataSpec: 'tracks', trackingMetadata: { hierarchy: { Malta: [{}, {}] } } }),

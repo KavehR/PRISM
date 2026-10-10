@@ -37,13 +37,15 @@ typeRegistry.register({
         return true;
     },
     outliner: { order: 1, icon: { char: '☰', color: '#00d4ff' } },
+    // Grid and value range, in its own unit (written by its layer once the pyramid is read)
     infoRows(ds) {
         const tm = ds.tileMetadata;
         const rows = [];
+        const unit = tm?.unit ? ` ${tm.unit}` : '';
         if (tm?.width && tm?.height) rows.push(['Grid', `${tm.width} × ${tm.height}`]);
         if (tm?.statistics) {
-            rows.push(['Min', `${tm.statistics.min?.toFixed(1)} m`]);
-            rows.push(['Max', `${tm.statistics.max?.toFixed(1)} m`]);
+            rows.push(['Min', `${tm.statistics.min?.toFixed(1)}${unit}`]);
+            rows.push(['Max', `${tm.statistics.max?.toFixed(1)}${unit}`]);
         }
         return rows;
     },
@@ -52,7 +54,8 @@ typeRegistry.register({
 
 /** Raw Data table: elevation grid of the current viewport. */
 function demRawData(APP, ds) {
-    const dem = demLayerOf(APP, ds.id)?.renderer;
+    const layer = demLayerOf(APP, ds.id);
+    const dem = layer?.renderer;
     if (!dem) return null;
 
     // Geo bounds from viewport source region
@@ -72,11 +75,14 @@ function demRawData(APP, ds) {
     const lonRange = bounds.east - bounds.west;
     const latRange = bounds.north - bounds.south;
 
+    // Metres read as depth; other values by their unit
+    const unit = layer.unit;
+    const valueLabel = layer.isElevation ? 'Depth (m)' : unit ? `Value (${unit})` : 'Value';
     const columns = [
         { key: 'id', label: 'ID' },
         { key: 'lat', label: 'Lat (°)' },
         { key: 'lon', label: 'Lon (°)' },
-        { key: 'depth', label: 'Depth (m)' },
+        { key: 'depth', label: valueLabel },
     ];
 
     // CPU-assembled path (currentAssembledData)

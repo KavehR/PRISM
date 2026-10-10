@@ -57,7 +57,16 @@
     "add_offset": 0.0,
     "vertical_resolution": 1.0,
     "maxZoom": 7,
-    "rescaleY": 200.0,
+    "pyramid": {
+        "tileFolder": "vgg_smooth_Oct16_tile_lz4",
+        "tileSize": 256,
+        "zoom": { "min": 0, "start": 3, "max": 7 },
+        "formats": { "bin": [0, 7], "lz4": [0, 7] },
+        "alignment": { "x": -1, "y": -1 },
+        "wrapLon": true,
+        "unit": "E",
+        "noData": "NaN"
+    },
     "stopColors": [
         {
             "position": 0.0,

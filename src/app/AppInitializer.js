@@ -26,6 +26,7 @@ import { CLIP_CONTROL_LABELS } from './ClippingManager.js';
 import { GLOBE_R, STACK_OFFSET_M, LEGACY_PLANAR_Y } from '../utils/CoordinateTransforms.js';
 import { PLAYBACK_DURATION_S } from '../utils/EngineConfig.js';
 import { codeUrl, dataUrl } from '../utils/appUrls.js';
+import { demPyramid } from '../utils/demPyramid.js';
 import { TooltipDispatcher } from '../ui/TooltipDispatcher.js';
 import { createTrackingTooltipProvider } from '../ui/providers/TrackingTooltipProvider.js';
 import { createS111TooltipProvider } from '../ui/providers/S111TooltipProvider.js';
@@ -281,8 +282,10 @@ export class AppInitializer {
             dem.centerOnLatLon(centerLat, centerLon, 8);
             dem._userZoom = 8;
 
+            // Source pixels its tiles are shifted by: the pyramid's own
+            const align = demPyramid(dem.metadata).alignment ?? { x: 0, y: 0 };
             if (typeof dem.setAlignmentOffset === 'function') {
-                dem.setAlignmentOffset(-1, -1);
+                dem.setAlignmentOffset(align.x, align.y);
             }
 
             // Reveal after first tile render

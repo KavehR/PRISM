@@ -1,11 +1,13 @@
 /**
- * DemLayer.js - Layer of a tiled DEM dataset: the elevation pyramid in
- * dataSource.tileFolder (z/x/y tiles) described by the JSON at
- * dataSource.metadataPath, drawn by a DEMTileRenderer on the host's shared
- * DEM engine (one worker pool, tile cache and GPU atlas for every DEM).
+ * DemLayer.js - Layer of a tiled DEM dataset: the pyramid described by the
+ * JSON at dataSource.metadataPath (its `pyramid` block: z/x/y tile folder,
+ * levels, formats, alignment, unit; demPyramid.js), drawn by a
+ * DEMTileRenderer on the host's shared DEM engine (one worker pool, tile
+ * cache and GPU atlas for every DEM).
  * Planar: the tiles under the view at the zoom that covers it, cut to the
  * view, heights on the shared vertical rule (metres × WORLD_Y_PER_METER ×
- * surface or depth exaggeration). Globe: one whole-world texture.
+ * surface or depth exaggeration). Globe: one whole-world texture, the
+ * pyramid's data on its own latitudes.
  * DEMs draw before every other layer (the scene clears depth after them),
  * so the Outliner order leaves them where they are. A DEM of metres may hold
  * the reference-terrain role (host.terrain, Terrain.js).
@@ -21,6 +23,7 @@ import {
     metersToWorldY,
 } from '../utils/CoordinateTransforms.js';
 import { dataUrl } from '../utils/appUrls.js';
+import { demPyramid } from '../utils/demPyramid.js';
 import { demValueAt } from '../utils/DemSample.js';
 import { createLogger } from '../utils/Logger.js';
 import { datasetOpacity } from './common.js';
@@ -55,10 +58,10 @@ const engines = new WeakMap();
 
 const METRES = new Set(['m', 'metre', 'metres', 'meter', 'meters']);
 
-/** @returns {boolean} Whether a pyramid's values are metres (its band's units) */
-function inMetres(metadata) {
-    const units = String(metadata?.units ?? metadata?.band_metadata?.units ?? '');
-    return METRES.has(units.trim().toLowerCase());
+/** @returns {boolean} Whether a unit is metres */
+function inMetres(unit) {
+    const name = String(unit ?? '');
+    return METRES.has(name.trim().toLowerCase());
 }
 
 /**
@@ -169,16 +172,41 @@ class DemLayer {
     async _load() {
         const r = this.renderer;
         const ds = this.dataset;
-        await r.loadMetadata(dataUrl(ds.dataSource?.metadataPath || ''));
+        const metadataUrl = dataUrl(ds.dataSource?.metadataPath || '');
+        await r.loadMetadata(metadataUrl);
         if (this._disposed) return false;
-        // The pyramid's last level: narrower views enlarge it, as at any maxZoom
-        if (Number.isInteger(r.metadata.maxZoom)) r.maxZoom = r.metadata.maxZoom;
+        // What the pyramid says of itself (its metadata's `pyramid` block);
+        // older entries' tile folder and alignment where it does not say
+        const p = demPyramid(r.metadata, metadataUrl);
+        if (p.unsupported.length) {
+            log.error(`${ds.name} not drawn: ${p.unsupported.join('; ')}`);
+            return false;
+        }
+        this.pyramid = p;
+        if (p.tileFolder) r.options.folder = p.tileFolder;
+        r.formats = p.formats;
+        // Its levels: narrower views enlarge the last one, as at any maxZoom
+        r.minZoom = p.zoom.min;
+        r.maxZoom = p.zoom.max;
+        r.zoom = Math.max(p.zoom.min, Math.min(p.zoom.max, p.zoom.start));
         // Both projections on the same base: one exaggeration rule
         r.setBaseRescales(WORLD_Y_PER_METER, WORLD_Y_PER_METER);
         r._userZoom = null; // the zoom follows the view
         // Source pixels the tiles are shifted by (pixel-area registration)
-        const align = ds.tileMetadata?.alignment;
+        const align = p.alignment ?? ds.tileMetadata?.alignment;
         r.alignmentOffset = { x: align?.x ?? 0, y: align?.y ?? 0 };
+        // Its values in its unit: metres read as elevation, others by the dataset's name
+        r.settings.unit = this.unit;
+        if (!inMetres(p.unit)) r.settings.title = ds.name;
+        // Data Info: its grid and value range
+        const m = r.metadata;
+        const ranged = Number.isFinite(m.Minimum) && Number.isFinite(m.Maximum);
+        Object.assign(ds.tileMetadata, {
+            width: m.width,
+            height: m.height,
+            statistics: ranged ? { min: m.Minimum, max: m.Maximum } : null,
+            unit: this.unit,
+        });
         if (r.planeMesh) r.planeMesh.frustumCulled = false;
         const webgl = this.engine.webgl;
         if (webgl) r.setGLContext(webgl.getContext(), webgl);
@@ -198,7 +226,13 @@ class DemLayer {
 
     /** Whether its values are elevations in metres; null until its pyramid is read. */
     get isElevation() {
-        return this._loaded ? inMetres(this.renderer.metadata) : null;
+        return this._loaded ? inMetres(this.pyramid.unit) : null;
+    }
+
+    /** The unit its values are read in ('m' for elevations, '' when the pyramid does not say). */
+    get unit() {
+        const unit = this.pyramid?.unit;
+        return inMetres(unit) ? 'm' : (unit ?? '');
     }
 
     /**
