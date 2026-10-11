@@ -1,5 +1,5 @@
 import { typeRegistry } from './TypeRegistry.js';
-import { PLANAR_SPHERICAL, colorRampControl, elevationEntries, opacityControl, pick } from './common.js';
+import { GROUP_FIELDS, PLANAR_SPHERICAL, colorRampControl, elevationEntries, opacityControl, pick } from './common.js';
 import { createFieldBridge } from '../ui/bridges/ControlBridges.js';
 import { createFieldLayer, fieldLayerOf, isTimed } from '../layers/FieldLayer.js';
 
@@ -144,7 +144,7 @@ function saveField(ds, embed, { portable } = {}) {
     return {
         dataSource: { ...ds.dataSource },
         ...(wm?.serverUrl && { wcsMetadata: pick(wm, ['serverUrl', 'coverageId', 'version', 'formats', 'bbox']) }),
-        dataMetadata: pick(ds.dataMetadata, ['bounds', 'description', 'group', 'unit', 'icon', 'remoteQuery']),
+        dataMetadata: pick(ds.dataMetadata, ['bounds', 'description', ...GROUP_FIELDS, 'unit', 'icon', 'remoteQuery']),
         fieldMetadata: pick(ds.fieldMetadata, ['relief', 'gradientStops', 'valueRange', 'timeRange', 'tiles']),
     };
 }

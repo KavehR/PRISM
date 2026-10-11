@@ -1,5 +1,5 @@
 import { typeRegistry } from './TypeRegistry.js';
-import { PLANAR_SPHERICAL, elevationEntries, opacityControl, pick } from './common.js';
+import { GROUP_FIELDS, PLANAR_SPHERICAL, elevationEntries, opacityControl, pick } from './common.js';
 import { createTrackingBridge } from '../ui/bridges/ControlBridges.js';
 import { createTrackLayer, trackRendererOf } from '../layers/TrackLayer.js';
 import { createLogger } from '../utils/Logger.js';
@@ -88,7 +88,7 @@ function saveTracks(ds, embed) {
     else if (local?.rows) embed(TABLE_ASSET, new TextEncoder().encode(JSON.stringify(local)));
     return {
         dataSource: { ...ds.dataSource },
-        dataMetadata: pick(ds.dataMetadata, ['bounds', 'description', 'group', 'country']),
+        dataMetadata: pick(ds.dataMetadata, ['bounds', 'description', ...GROUP_FIELDS, 'country']),
         trackingMetadata: pick(ds.trackingMetadata, [
             'profile',
             'columnMapping',
@@ -274,8 +274,8 @@ function trackDatasetOptions(c, file, localData, sheetName) {
         name: label.replace(/\s*\([^)]*\)\s*$/, '').replace(/\.(csv|xlsx?)$/i, ''),
         dataSpec: 'tracks',
         dataSource: { type: localData.rows ? 'xlsx' : 'csv', path: label },
-        // Read by the profile picked for it (neutral by default); its group in the Outliner
-        dataMetadata: { description: description.join(', '), group: profile.group },
+        // Read by the profile picked for it (neutral by default); its group and group icon in the Outliner
+        dataMetadata: { description: description.join(', '), group: profile.group, groupIcon: profile.groupIcon },
         trackingMetadata: {
             profile,
             columnMapping: { ...c.columnMap },

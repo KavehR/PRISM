@@ -114,6 +114,9 @@ export function outlinerIcon(type, dataset) {
     return (typeof icon === 'function' ? icon(dataset) : icon) || { char: '●', color: '#888' };
 }
 
+/** A dataset's Outliner group as its metadata gives it: name, icon, fold (saved with it). */
+export const GROUP_FIELDS = Object.freeze(['group', 'groupIcon', 'groupFlatten']);
+
 /** @returns {Object} The listed fields of `obj` that are set */
 export function pick(obj, keys) {
     return Object.fromEntries(keys.filter((k) => obj?.[k] !== undefined).map((k) => [k, obj[k]]));
@@ -132,7 +135,7 @@ export function serviceEntry(blockKey, fields, mapBlock = (block) => block) {
     return {
         save: (ds) => ({
             dataSource: { ...ds.dataSource },
-            dataMetadata: pick(ds.dataMetadata, ['bounds', 'description', 'group', 'unit']),
+            dataMetadata: pick(ds.dataMetadata, ['bounds', 'description', ...GROUP_FIELDS, 'unit']),
             [blockKey]: mapBlock(pick(ds[blockKey], fields)),
         }),
         restore: ({ id, name, type, source }) => ({ id, name, dataSpec: type, ...source }),

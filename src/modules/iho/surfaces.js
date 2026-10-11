@@ -17,6 +17,8 @@ export function s102Dataset({ name, description, dataSource, localData, visible 
         dataSource,
         dataMetadata: {
             group: 'IHO S-102',
+            groupIcon: 'anchor',
+            groupFlatten: true,
             description: description || '',
             unit: 'm',
             icon: { char: '⚓', color: '#4fc3f7' },
@@ -46,6 +48,8 @@ export function s104Dataset(files, { name, dataSource, localData, visible = fals
         dataSource,
         dataMetadata: {
             group: 'IHO S-104',
+            groupIcon: 'anchor',
+            groupFlatten: true,
             description: `${files.length} layers, tidal prediction`,
             unit: 'm',
             icon: { char: '⚓', color: '#81d4fa' },

@@ -13,6 +13,7 @@
         },
         "dataMetadata": {
           "group": "CIESM Geosciences",
+          "groupIcon": "globe",
           "subgroup": "Tectonic (Active)",
           "geoTectonicLayer": "TA_Failles_Normales"
         }
@@ -33,6 +34,7 @@
         },
         "dataMetadata": {
           "group": "CIESM Geosciences",
+          "groupIcon": "globe",
           "subgroup": "Tectonic (Active)",
           "geoTectonicLayer": "TA_Failles_Inverses"
         }
@@ -53,6 +55,7 @@
         },
         "dataMetadata": {
           "group": "CIESM Geosciences",
+          "groupIcon": "globe",
           "subgroup": "Tectonic (Active)",
           "geoTectonicLayer": "TA_Failles_Décrochantes"
         }
@@ -73,6 +76,7 @@
         },
         "dataMetadata": {
           "group": "CIESM Geosciences",
+          "groupIcon": "globe",
           "subgroup": "Tectonic (Active)",
           "geoTectonicLayer": "TA_Chevauchements"
         }
@@ -93,6 +97,7 @@
         },
         "dataMetadata": {
           "group": "CIESM Geosciences",
+          "groupIcon": "globe",
           "subgroup": "Tectonic (Active)",
           "geoTectonicLayer": "TA_Anticlinals"
         }
@@ -113,6 +118,7 @@
         },
         "dataMetadata": {
           "group": "CIESM Geosciences",
+          "groupIcon": "globe",
           "subgroup": "Tectonic (Active)",
           "geoTectonicLayer": "TA_Synclinals"
         }
@@ -133,6 +139,7 @@
         },
         "dataMetadata": {
           "group": "CIESM Geosciences",
+          "groupIcon": "globe",
           "subgroup": "Tectonic (Tertiary)",
           "geoTectonicLayer": "T_Failles_Normales"
         }
@@ -153,6 +160,7 @@
         },
         "dataMetadata": {
           "group": "CIESM Geosciences",
+          "groupIcon": "globe",
           "subgroup": "Tectonic (Tertiary)",
           "geoTectonicLayer": "T_Failles_Inverses"
         }
@@ -173,6 +181,7 @@
         },
         "dataMetadata": {
           "group": "CIESM Geosciences",
+          "groupIcon": "globe",
           "subgroup": "Tectonic (Tertiary)",
           "geoTectonicLayer": "T_Failles_Décrochantes"
         }
@@ -193,6 +202,7 @@
         },
         "dataMetadata": {
           "group": "CIESM Geosciences",
+          "groupIcon": "globe",
           "subgroup": "Tectonic (Tertiary)",
           "geoTectonicLayer": "T_Chevauchements"
         }
@@ -213,6 +223,7 @@
         },
         "dataMetadata": {
           "group": "CIESM Geosciences",
+          "groupIcon": "globe",
           "subgroup": "Tectonic (Tertiary)",
           "geoTectonicLayer": "T_Anticlinals"
         }
@@ -233,6 +244,7 @@
         },
         "dataMetadata": {
           "group": "CIESM Geosciences",
+          "groupIcon": "globe",
           "subgroup": "Tectonic (Tertiary)",
           "geoTectonicLayer": "T_Synclinals"
         }
@@ -253,6 +265,7 @@
         },
         "dataMetadata": {
           "group": "CIESM Geosciences",
+          "groupIcon": "globe",
           "subgroup": "Tectonic (Sub-surface)",
           "geoTectonicLayer": "TS_Failles_Normales"
         }
@@ -273,6 +286,7 @@
         },
         "dataMetadata": {
           "group": "CIESM Geosciences",
+          "groupIcon": "globe",
           "subgroup": "Tectonic (Sub-surface)",
           "geoTectonicLayer": "TS_Failles_Inverses"
         }
@@ -293,6 +307,7 @@
         },
         "dataMetadata": {
           "group": "CIESM Geosciences",
+          "groupIcon": "globe",
           "subgroup": "Tectonic (Sub-surface)",
           "geoTectonicLayer": "TS_Failles_Décrochantes"
         }
@@ -313,6 +328,7 @@
         },
         "dataMetadata": {
           "group": "CIESM Geosciences",
+          "groupIcon": "globe",
           "subgroup": "Tectonic (Sub-surface)",
           "geoTectonicLayer": "TS_Chevauchements"
         }
@@ -333,6 +349,7 @@
         },
         "dataMetadata": {
           "group": "CIESM Geosciences",
+          "groupIcon": "globe",
           "subgroup": "Tectonic (Sub-surface)",
           "geoTectonicLayer": "TS_Anticlinals"
         }
@@ -353,6 +370,7 @@
         },
         "dataMetadata": {
           "group": "CIESM Geosciences",
+          "groupIcon": "globe",
           "subgroup": "Tectonic (Sub-surface)",
           "geoTectonicLayer": "TS_Synclinals"
         }
@@ -373,6 +391,7 @@
         },
         "dataMetadata": {
           "group": "CIESM Geosciences",
+          "groupIcon": "globe",
           "subgroup": "Geological Domains",
           "geoTectonicLayer": "Axe_accretion"
         }
@@ -393,6 +412,7 @@
         },
         "dataMetadata": {
           "group": "CIESM Geosciences",
+          "groupIcon": "globe",
           "subgroup": "Geological Domains",
           "geoTectonicLayer": "Croute_Oceanique"
         }
@@ -413,6 +433,7 @@
         },
         "dataMetadata": {
           "group": "CIESM Geosciences",
+          "groupIcon": "globe",
           "subgroup": "Geological Domains",
           "geoTectonicLayer": "Croute_Continentale_Amincie"
         }
@@ -433,6 +454,7 @@
         },
         "dataMetadata": {
           "group": "CIESM Geosciences",
+          "groupIcon": "globe",
           "subgroup": "Geological Domains",
           "geoTectonicLayer": "Sel_Messinien"
         }
@@ -453,6 +475,7 @@
         },
         "dataMetadata": {
           "group": "CIESM Geosciences",
+          "groupIcon": "globe",
           "subgroup": "Volcanism",
           "geoTectonicLayer": "mud_volcanoes"
         }
@@ -473,6 +496,7 @@
         },
         "dataMetadata": {
           "group": "CIESM Geosciences",
+          "groupIcon": "globe",
           "subgroup": "Volcanism",
           "geoTectonicLayer": "Volcans_Arriere_Arc"
         }
@@ -493,6 +517,7 @@
         },
         "dataMetadata": {
           "group": "CIESM Geosciences",
+          "groupIcon": "globe",
           "subgroup": "Volcanism",
           "geoTectonicLayer": "Volcans_d_Extension"
         }
@@ -513,6 +538,7 @@
         },
         "dataMetadata": {
           "group": "CIESM Geosciences",
+          "groupIcon": "globe",
           "subgroup": "Volcanism",
           "geoTectonicLayer": "Diapirs_Saliferes"
         }
@@ -533,6 +559,7 @@
         },
         "dataMetadata": {
           "group": "CIESM Geosciences",
+          "groupIcon": "globe",
           "subgroup": "Volcanism",
           "geoTectonicLayer": "Sorties_Fluides"
         }
@@ -553,6 +580,7 @@
         },
         "dataMetadata": {
           "group": "CIESM Geosciences",
+          "groupIcon": "globe",
           "subgroup": "Volcanism",
           "geoTectonicLayer": "Brines"
         }
@@ -573,6 +601,7 @@
         },
         "dataMetadata": {
           "group": "CIESM Geosciences",
+          "groupIcon": "globe",
           "subgroup": "Geohazards",
           "geoTectonicLayer": "landslide_deposits"
         }
@@ -593,6 +622,7 @@
         },
         "dataMetadata": {
           "group": "CIESM Geosciences",
+          "groupIcon": "globe",
           "subgroup": "Geohazards",
           "geoTectonicLayer": "landslide_scart"
         }
@@ -613,6 +643,7 @@
         },
         "dataMetadata": {
           "group": "CIESM Geosciences",
+          "groupIcon": "globe",
           "subgroup": "Seismicity",
           "geoTectonicLayer": "Seismes_M4_M8_1974_2011",
           "colorQuantified": true
@@ -633,6 +664,7 @@
         },
         "dataMetadata": {
           "group": "CIESM Geosciences",
+          "groupIcon": "globe",
           "subgroup": "Seismicity",
           "geoTectonicLayer": "Seismes_M5_M9_74_2011",
           "colorQuantified": true
@@ -653,6 +685,7 @@
         },
         "dataMetadata": {
           "group": "CIESM Geosciences",
+          "groupIcon": "globe",
           "subgroup": "Survey Data",
           "geoTectonicLayer": "Canyons_Chenaux"
         }
@@ -673,6 +706,7 @@
         },
         "dataMetadata": {
           "group": "CIESM Geosciences",
+          "groupIcon": "globe",
           "subgroup": "Survey Data",
           "geoTectonicLayer": "Sens_Mouvement"
         }
@@ -693,6 +727,7 @@
         },
         "dataMetadata": {
           "group": "CIESM Geosciences",
+          "groupIcon": "globe",
           "subgroup": "Survey Data",
           "geoTectonicLayer": "dsdpsites"
         }
@@ -713,6 +748,7 @@
         },
         "dataMetadata": {
           "group": "CIESM Geosciences",
+          "groupIcon": "globe",
           "subgroup": "Survey Data",
           "geoTectonicLayer": "odpsites"
         }

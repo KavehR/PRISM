@@ -12,7 +12,8 @@
         },
         "dataMetadata": {
           "description": "SWOT Satellite World Vertical Gradient of Gravity Anomaly (2025). Data provided by CNES / NASA.",
-          "group": "CNES / NASA"
+          "group": "CNES / NASA",
+          "groupIcon": "satellite"
         }
       },
       "state": {

@@ -21,6 +21,9 @@ import { ContextMenu } from '../components/ContextMenu.js';
 
 const log = createLogger('OutlinerPanel');
 
+/** The group icons a dataset's metadata may name (dataMetadata.groupIcon; CSS .dataspec-group-<name>). */
+const GROUP_ICONS = new Set(['satellite', 'globe', 'bird', 'palm', 'stream', 'anchor', 'kegg', 'metacube']);
+
 /** Icon of a dataset's type (registration outliner.icon), else a grey dot. */
 function typeIcon(dataSpec, dataset) {
     return outlinerIcon(typeRegistry.get(dataSpec), dataset);
@@ -512,7 +515,7 @@ export class OutlinerPanel {
             icon: (event, data) => {
                 const d = data.node.data;
                 if (d.isMetadata) return false; // no icon for metadata lines
-                if (d.isGroup) return d.groupIcon ? `dataspec-group-${d.groupIcon}` : 'dataspec-group';
+                if (d.isGroup) return GROUP_ICONS.has(d.groupIcon) ? `dataspec-group-${d.groupIcon}` : 'dataspec-group';
                 // Sub-group / country folders: the icon their type's tree gave, else a folder
                 if ((d.isSubgroup || d.isCountryFolder) && !d.treeIcon) return 'dataspec-group';
                 // Child nodes carry their icon; dataset nodes show their type's.
@@ -871,6 +874,9 @@ export class OutlinerPanel {
                 },
                 children: tree ? tree.children : metaChildren,
                 _group: dataset.dataMetadata?.group || null,
+                // Its group's icon and fold, as its data gives them
+                _groupIcon: dataset.dataMetadata?.groupIcon || null,
+                _groupFlatten: !!dataset.dataMetadata?.groupFlatten,
             };
             // Types that pivot their datasets into sub-group / country folders
             if (tree && 'subgroup' in tree) node._subgroup = tree.subgroup || null;
@@ -880,32 +886,16 @@ export class OutlinerPanel {
             return node;
         });
 
-        // Wrap nodes with the same _group into a group folder
-        // Map group names to icon classes
-        const GROUP_ICONS = {
-            'CNES / NASA': 'satellite',
-            'NASA GIBS (Global Imagery)': 'satellite',
-            'CIESM C1': 'globe',
-            'CIESM C2': 'globe',
-            'CIESM HMS': 'bird',
-            'IHO S-111': 'anchor',
-            'IHO S-102': 'anchor',
-            'IHO S-104': 'anchor',
-            'CIESM Tropical Signals': 'palm',
-            'CIESM Geosciences': 'globe',
-            'Imported Shapefiles': 'globe',
-            'Imported GeoPackages': 'globe',
-            'CIESM Malo Rio': 'globe',
-            'USGS Earthquake Hazards': 'globe',
-            'Remote Streams': 'stream',
-            'KEGG Metabolic Network': 'kegg',
-            'Metacube': 'metacube',
-        };
+        // Wrap nodes with the same _group into a group folder; its icon (an
+        // icon class, else a plain folder) and fold come from its datasets
         const grouped = [];
         const groupMap = {};
         for (const node of flatNodes) {
             const g = node._group;
+            const { _groupIcon: icon, _groupFlatten: flatten } = node;
             delete node._group;
+            delete node._groupIcon;
+            delete node._groupFlatten;
             if (g) {
                 if (!groupMap[g]) {
                     groupMap[g] = {
@@ -913,11 +903,14 @@ export class OutlinerPanel {
                         key: `_group_${g}`,
                         expanded: true,
                         folder: true,
-                        data: { isGroup: true, groupKey: g, groupIcon: GROUP_ICONS[g] || null },
+                        data: { isGroup: true, groupKey: g, groupIcon: null, groupFlatten: false },
                         children: [],
                     };
                     grouped.push(groupMap[g]);
                 }
+                const data = groupMap[g].data;
+                data.groupIcon ||= icon;
+                data.groupFlatten ||= flatten;
                 groupMap[g].children.push(node);
             } else {
                 grouped.push(node);
@@ -1011,16 +1004,12 @@ export class OutlinerPanel {
             pivotCountries(grp);
         }
 
-        // Flatten redundant intermediate dataset folders in the IHO S-100
-        // anchor groups (S-111, S-102, S-104). Each has exactly one dataset,
-        // so the group → dataset → periods chain adds a useless middle layer.
-        // Restricted to anchor-icon groups so multi-dataset anchors like
-        // "CIESM C1" keep their dataset folder even when temporarily reduced
-        // to a single child.
-        const FLATTEN_GROUPS = new Set(['IHO S-111', 'IHO S-102', 'IHO S-104']);
+        // Fold a group whose datasets say so (dataMetadata.groupFlatten, e.g.
+        // the IHO S-100 products) into its only dataset: group → dataset →
+        // periods would add a useless middle layer. Groups that do not say so
+        // keep their dataset folder even when reduced to a single child.
         for (const grp of grouped) {
-            if (!grp.data?.isGroup) continue;
-            if (!FLATTEN_GROUPS.has(grp.data.groupKey)) continue;
+            if (!grp.data?.isGroup || !grp.data.groupFlatten) continue;
             if (grp.children?.length !== 1) continue;
             const only = grp.children[0];
             if (!only.data?.datasetId || only.data.isCountryFolder) continue;

@@ -21,5 +21,6 @@
   ],
   "altitude": { "min": 0, "max": 30 },
   "group": "CIESM HMS",
+  "groupIcon": "bird",
   "words": { "group": "Country", "groups": "Countries", "individual": "Bird", "individuals": "Birds", "icon": "🐦" }
 }

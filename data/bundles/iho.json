@@ -125,7 +125,9 @@
         },
         "dataMetadata": {
           "description": "111 layers, Brittany coast",
-          "group": "IHO S-111"
+          "group": "IHO S-111",
+          "groupIcon": "anchor",
+          "groupFlatten": true
         }
       },
       "state": {
@@ -145,6 +147,8 @@
         "dataMetadata": {
           "description": "Brittany coast, 4000×3000",
           "group": "IHO S-102",
+          "groupIcon": "anchor",
+          "groupFlatten": true,
           "unit": "m",
           "icon": {
             "char": "⚓",
@@ -224,6 +228,8 @@
         "dataMetadata": {
           "description": "9 layers, tidal prediction",
           "group": "IHO S-104",
+          "groupIcon": "anchor",
+          "groupFlatten": true,
           "unit": "m",
           "icon": {
             "char": "⚓",

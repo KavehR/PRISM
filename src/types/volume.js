@@ -1,5 +1,5 @@
 import { typeRegistry } from './TypeRegistry.js';
-import { PLANAR_SPHERICAL, elevationEntries, opacityControl, colorRampControl, pick } from './common.js';
+import { GROUP_FIELDS, PLANAR_SPHERICAL, elevationEntries, opacityControl, colorRampControl, pick } from './common.js';
 import { createVolumeBridge } from '../ui/bridges/ControlBridges.js';
 import { createVolumeLayer, isTimed, volumeLayerOf } from '../layers/VolumeLayer.js';
 import { formatDepthRange } from '../utils/altitude.js';
@@ -74,7 +74,7 @@ function saveVolume(ds, embed, { portable } = {}) {
             'actualRange',
             'unit',
             'description',
-            'group',
+            ...GROUP_FIELDS,
             'timeRange',
             'remoteQuery',
             'marineHeatwave',

@@ -1,5 +1,5 @@
 import { typeRegistry } from './TypeRegistry.js';
-import { PLANAR_SPHERICAL, elevationEntries, opacityControl, pick, placementControl } from './common.js';
+import { GROUP_FIELDS, PLANAR_SPHERICAL, elevationEntries, opacityControl, pick, placementControl } from './common.js';
 import { createGeoTectonicBridge } from '../ui/bridges/ControlBridges.js';
 import { createVectorFeaturesLayer, featuresPlacement, vectorFeaturesLayerOf } from '../layers/VectorFeaturesLayer.js';
 import { createLogger } from '../utils/Logger.js';
@@ -76,7 +76,7 @@ function saveVectorFeatures(ds, embed, { portable } = {}) {
             wfsMetadata: pick(ds.wfsMetadata, ['serverUrl', 'typeName', 'version', 'outputFormats']),
         }),
         dataMetadata: pick(ds.dataMetadata, [
-            'group',
+            ...GROUP_FIELDS,
             'subgroup',
             'description',
             'bounds',
@@ -280,13 +280,13 @@ typeRegistry.registerImporter({
     },
 });
 
-/** Dataset options of an imported vector layer; the dataset holds its data (`localData`). */
+/** Dataset options of an imported vector layer (in a globe group); the dataset holds its data (`localData`). */
 function importedFeatures(name, dataSource, localData, group) {
     return {
         name,
         dataSpec: 'vector-features',
         dataSource,
-        dataMetadata: { group, geoTectonicLayer: name },
+        dataMetadata: { group, groupIcon: 'globe', geoTectonicLayer: name },
         localData,
     };
 }

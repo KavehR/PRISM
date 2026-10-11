@@ -1,5 +1,5 @@
 import { typeRegistry } from './TypeRegistry.js';
-import { PLANAR_SPHERICAL, elevationEntries, opacityControl, colorRampControl, pick } from './common.js';
+import { GROUP_FIELDS, PLANAR_SPHERICAL, elevationEntries, opacityControl, colorRampControl, pick } from './common.js';
 import { createDEMBridge } from '../ui/bridges/ControlBridges.js';
 import { createDemLayer, demLayerOf } from '../layers/DemLayer.js';
 
@@ -24,7 +24,7 @@ typeRegistry.register({
     // The pyramid it is read from; its look travels in the entry's state, its ramp here
     save: (ds) => ({
         dataSource: { ...ds.dataSource },
-        dataMetadata: pick(ds.dataMetadata, ['description', 'group']),
+        dataMetadata: pick(ds.dataMetadata, ['description', ...GROUP_FIELDS]),
         tileMetadata: pick(ds.tileMetadata, ['alignment', 'gradientStops']),
     }),
     restore: ({ id, name, type, source }) => ({ id, name, dataSpec: type, ...source }),

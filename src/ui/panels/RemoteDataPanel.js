@@ -42,6 +42,9 @@ export const RemoteDataEvents = {
 // Re-export for backward compat with code referencing ERDDAPConnectorEvents
 export const ERDDAPConnectorEvents = RemoteDataEvents;
 
+/** The Outliner group of every streamed dataset: its name and icon. */
+export const STREAMS_GROUP = Object.freeze({ group: 'Remote Streams', groupIcon: 'stream' });
+
 /** Registry of available protocol adapters */
 const PROTOCOL_REGISTRY = [
     { id: 'erddap', label: 'ERDDAP', factory: () => new ERDDAPAdapter() },
@@ -2940,7 +2943,7 @@ export class RemoteDataPanel {
             dataMetadata: {
                 description: info?.globalAttributes?.title || '',
                 unit,
-                group: 'Remote Streams',
+                ...STREAMS_GROUP,
                 bounds: { lon: [west, east], lat: [south, north] },
                 remoteQuery: this._buildRemoteQuery(),
             },
@@ -3302,7 +3305,7 @@ export class RemoteDataPanel {
                 ...(request && { request }),
             },
             dataMetadata: {
-                group: 'Remote Streams',
+                ...STREAMS_GROUP,
                 description: `Streamed currents from ${this._selectedServer}${is3D ? ` (${dims.nDepth} depths)` : ''}`,
                 bounds: { lon: [bounds.west, bounds.east], lat: [bounds.south, bounds.north] },
                 unit: param.units || 'm/s',
@@ -3500,7 +3503,7 @@ export class RemoteDataPanel {
                 valueRange: { min: selectedMin, max: selectedMax },
                 unit: param.units || '',
                 description: `Streamed from ${this._selectedServer}`,
-                group: 'Remote Streams',
+                ...STREAMS_GROUP,
                 // Frames over time play on the timeline
                 ...(timeRange && { timeRange }),
                 // Verbatim cascade snapshot — marks the dataset as
@@ -4585,7 +4588,7 @@ export class RemoteDataPanel {
                     depth: [0, 0],
                 },
                 unit: '',
-                group: 'Remote Streams',
+                ...STREAMS_GROUP,
             },
             wmsMetadata: {
                 serverUrl: param.wmsServerUrl || this._selectedServer || '',
@@ -4650,7 +4653,7 @@ export class RemoteDataPanel {
                     depth: [0, 0],
                 },
                 unit: '',
-                group: 'Remote Streams',
+                ...STREAMS_GROUP,
             },
             wfsMetadata: {
                 serverUrl: param.wfsServerUrl || this._selectedServer || '',
@@ -4810,7 +4813,7 @@ export class RemoteDataPanel {
                     dataSpec: DataSpec.GEO_TECTONIC,
                     dataSource: { type: 'remote' },
                     dataMetadata: {
-                        group: 'Remote Streams',
+                        ...STREAMS_GROUP,
                         description: `${features.length} features from ${serverUrl}`,
                         layerColor: '#ff4400',
                         colorQuantified: true,
@@ -4877,7 +4880,7 @@ export class RemoteDataPanel {
                     depth: [0, 0],
                 },
                 unit: '',
-                group: 'Remote Streams',
+                ...STREAMS_GROUP,
             },
             wcsMetadata: {
                 serverUrl: param.wcsServerUrl || this._selectedServer || '',
@@ -4971,7 +4974,7 @@ export class RemoteDataPanel {
                     depth: [0, 0],
                 },
                 unit: '',
-                group: 'Remote Streams',
+                ...STREAMS_GROUP,
             },
             sosMetadata: {
                 serverUrl: param.sosServerUrl || this._selectedServer || '',
@@ -5075,7 +5078,7 @@ export class RemoteDataPanel {
                     depth: [0, 0],
                 },
                 unit: '',
-                group: 'Remote Streams',
+                ...STREAMS_GROUP,
             },
             wmsMetadata: {
                 serverUrl: wmsPick.href,

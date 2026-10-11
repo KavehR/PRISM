@@ -12,7 +12,8 @@
           "files": ["data/MEDSEA/converted_daily_cur_hires/medsea_currents.json"]
         },
         "dataMetadata": {
-          "group": "CIESM C2"
+          "group": "CIESM C2",
+          "groupIcon": "globe"
         },
         "s111Metadata": {
           "display": {

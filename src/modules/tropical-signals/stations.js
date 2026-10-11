@@ -40,6 +40,7 @@ export function stationDataset(meta, jsonFile, { basePath = TS_BASE_PATH, defaul
         dataSource: { type: 'ts-station', jsonFile, basePath },
         dataMetadata: {
             group: meta.group || 'CIESM Tropical Signals',
+            groupIcon: 'palm',
             subgroup: meta.subgroup || null,
             country: meta.country || defaultCountry || 'Unknown',
             ribbonStation: !!meta.ribbonStation,

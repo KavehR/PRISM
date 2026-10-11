@@ -12,6 +12,7 @@
         },
         "dataMetadata": {
           "group": "USGS Earthquake Hazards",
+          "groupIcon": "globe",
           "layerColor": "#ff4400",
           "colorQuantified": true,
           "geoTectonicLayer": "USGS Global Earthquakes",

@@ -43,6 +43,44 @@ const PROJECT_VERSION = PROJECT_VERSION_V1;
 const PROJECT_FORMAT = PROJECT_FORMAT_V1;
 
 /**
+ * Files saved before datasets carried their group's icon and fold
+ * (dataMetadata.groupIcon, groupFlatten): what the Outliner showed for their
+ * group names then.
+ */
+const OLDER_GROUP_ICONS = Object.freeze({
+    'CNES / NASA': 'satellite',
+    'NASA GIBS (Global Imagery)': 'satellite',
+    'CIESM C1': 'globe',
+    'CIESM C2': 'globe',
+    'CIESM HMS': 'bird',
+    'IHO S-111': 'anchor',
+    'IHO S-102': 'anchor',
+    'IHO S-104': 'anchor',
+    'CIESM Tropical Signals': 'palm',
+    'CIESM Geosciences': 'globe',
+    'Imported Shapefiles': 'globe',
+    'Imported GeoPackages': 'globe',
+    'CIESM Malo Rio': 'globe',
+    'USGS Earthquake Hazards': 'globe',
+    'Remote Streams': 'stream',
+    'KEGG Metabolic Network': 'kegg',
+    Metacube: 'metacube',
+});
+const OLDER_FOLDED_GROUPS = new Set(['IHO S-111', 'IHO S-102', 'IHO S-104']);
+
+/** A project file's datasets and entries naming a group but no icon get the icon (and fold) it had then. */
+function olderFileGroups(file) {
+    const fill = (md) => {
+        const icon = md?.group && !md.groupIcon && OLDER_GROUP_ICONS[md.group];
+        if (!icon) return;
+        md.groupIcon = icon;
+        if (OLDER_FOLDED_GROUPS.has(md.group)) md.groupFlatten = true;
+    };
+    for (const dsData of file.datasets || []) fill(dsData.dataMetadata);
+    for (const entry of file.entries || []) fill(entry.source?.dataMetadata);
+}
+
+/**
  * ProjectManager - Singleton managing project state
  */
 class ProjectManager {
@@ -463,6 +501,7 @@ class ProjectManager {
         if (fmt && fmt !== PROJECT_FORMAT_V2 && fmt !== PROJECT_FORMAT_V1 && fmt !== 'prism-example/v1') {
             throw new Error(`Unsupported project format: ${fmt}`);
         }
+        olderFileGroups(manifest);
 
         // Restore embedded binary assets into the manifest's recipe steps
         // so downstream hydration can pick them up.
@@ -553,6 +592,7 @@ class ProjectManager {
         if (!Array.isArray(data.datasets)) {
             throw new Error('Invalid project file: missing datasets array');
         }
+        olderFileGroups(data);
 
         this.newProject();
         data.entries = [];
@@ -604,6 +644,7 @@ class ProjectManager {
         if (!data.datasets || !Array.isArray(data.datasets)) {
             throw new Error('Invalid project file: missing datasets array');
         }
+        olderFileGroups(data);
 
         const entries = unpackEntries(data.entries || [], files);
         let merged = 0;

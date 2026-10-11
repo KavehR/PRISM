@@ -477,6 +477,7 @@ export class TSRenderer {
                 dataSource: { type: 'ts-station', jsonFile, basePath: 'data/TS/converted/' },
                 dataMetadata: {
                     group: meta.group || 'CIESM Tropical Signals',
+                    groupIcon: 'palm',
                     subgroup: meta.subgroup || null,
                     country: meta.country || defaultCountry || 'Unknown',
                     ribbonStation: !!meta.ribbonStation,

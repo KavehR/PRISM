@@ -104,6 +104,8 @@ export function s111Dataset(grids, { name, dataSource, localData, visible = fals
         dataSource,
         dataMetadata: {
             group: 'IHO S-111',
+            groupIcon: 'anchor',
+            groupFlatten: true,
             description: `${grids.length} layers, Brittany coast`,
             unit: S111_SPEED_UNIT,
         },

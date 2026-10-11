@@ -17,7 +17,8 @@
             "lat": [-90, 90],
             "depth": [0, 0]
           },
-          "group": "NASA GIBS (Global Imagery)"
+          "group": "NASA GIBS (Global Imagery)",
+          "groupIcon": "satellite"
         },
         "wmsMetadata": {
           "serverUrl": "https://gibs.earthdata.nasa.gov/wms/epsg4326/best/wms.cgi",

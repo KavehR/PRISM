@@ -3,7 +3,7 @@
  * one layer per station (TSLayer.js), loaded by stations.js.
  */
 import { typeRegistry } from '../../types/TypeRegistry.js';
-import { PLANAR, elevationEntries, pick } from '../../types/common.js';
+import { GROUP_FIELDS, PLANAR, elevationEntries, pick } from '../../types/common.js';
 import { createTSLayer, tsLayerOf } from './TSLayer.js';
 import { stationListEntries } from './stations.js';
 
@@ -126,7 +126,7 @@ function saveStation(ds) {
     return {
         dataSource: { ...ds.dataSource },
         dataMetadata: pick(ds.dataMetadata, [
-            'group',
+            ...GROUP_FIELDS,
             'subgroup',
             'country',
             'ribbonStation',

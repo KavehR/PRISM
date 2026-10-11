@@ -13,6 +13,7 @@
         },
         "dataMetadata": {
           "group": "CIESM Malo Rio",
+          "groupIcon": "globe",
           "layerColor": "#3388cc",
           "geoTectonicLayer": "Squalus acanthias"
         }
@@ -33,6 +34,7 @@
         },
         "dataMetadata": {
           "group": "CIESM Malo Rio",
+          "groupIcon": "globe",
           "layerColor": "#4477aa",
           "geoTectonicLayer": "Bathy"
         }
@@ -53,6 +55,7 @@
         },
         "dataMetadata": {
           "group": "CIESM Malo Rio",
+          "groupIcon": "globe",
           "layerColor": "#66bb66",
           "geoTectonicLayer": "spr_mean"
         }
@@ -73,6 +76,7 @@
         },
         "dataMetadata": {
           "group": "CIESM Malo Rio",
+          "groupIcon": "globe",
           "layerColor": "#cc6644",
           "geoTectonicLayer": "mean_summer"
         }
@@ -93,6 +97,7 @@
         },
         "dataMetadata": {
           "group": "CIESM Malo Rio",
+          "groupIcon": "globe",
           "layerColor": "#cc9933",
           "geoTectonicLayer": "fall_mean"
         }
@@ -113,6 +118,7 @@
         },
         "dataMetadata": {
           "group": "CIESM Malo Rio",
+          "groupIcon": "globe",
           "layerColor": "#5599cc",
           "geoTectonicLayer": "mean_hiver"
         }

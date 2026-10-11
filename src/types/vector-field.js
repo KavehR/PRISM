@@ -1,5 +1,5 @@
 import { typeRegistry } from './TypeRegistry.js';
-import { PLANAR_SPHERICAL, elevationEntries, opacityControl, colorRampControl, pick } from './common.js';
+import { GROUP_FIELDS, PLANAR_SPHERICAL, elevationEntries, opacityControl, colorRampControl, pick } from './common.js';
 import { createS111Bridge } from '../ui/bridges/ControlBridges.js';
 import {
     createVectorFieldLayer,
@@ -70,7 +70,7 @@ function saveVectorField(ds, embed, { portable } = {}) {
         dataMetadata: pick(ds.dataMetadata, [
             'bounds',
             'description',
-            'group',
+            ...GROUP_FIELDS,
             'unit',
             'remoteQuery',
             'currentsMode',

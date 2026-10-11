@@ -12,7 +12,8 @@
         },
         "dataMetadata": {
           "description": "Yelkouan shearwater GPS tracking data",
-          "group": "CIESM HMS"
+          "group": "CIESM HMS",
+          "groupIcon": "bird"
         },
         "trackingMetadata": {
           "profile": "hms-seabirds"

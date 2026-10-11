@@ -13,6 +13,7 @@
         },
         "dataMetadata": {
           "group": "CIESM Malo Rio",
+          "groupIcon": "globe",
           "layerColor": "#de9090",
           "geoTectonicLayer": "GSA"
         }
