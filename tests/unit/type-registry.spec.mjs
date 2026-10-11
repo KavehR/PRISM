@@ -359,12 +359,12 @@ test('global rows and gradient editor follow the registrations', async ({ page }
         const gradients = [];
         const app = {
             controlPanel: { controls, _updateDropdownOptions() {}, getFolder: () => null, setValue() {} },
-            // Each DEM layer carries its own ramp
+            // Each DEM layer, each earthquake layer carries its own ramp
             layers: new Map([
                 ['gebco', { gradient: 'GEBCO' }],
                 ['dem-3', { gradient: 'DEM 3' }],
+                ['quakes', { gradient: 'SEISMIC' }],
             ]),
-            seismicityGradientAdapter: 'SEISMIC',
             loadGradientForDEM: (g) => gradients.push(g),
             switchVolumeGradient: (ds) => gradients.push(`volume:${ds.id}`),
             gradientManager: { panelElement: document.createElement('div') },
@@ -383,7 +383,9 @@ test('global rows and gradient editor follow the registrations', async ({ page }
             dem: state(new Dataset({ id: 'gebco', dataSpec: 'dem' })),
             wms: state(new Dataset({ dataSpec: 'wms' })),
             volume: state(new Dataset({ id: 'v1', dataSpec: 'volume' })),
-            quakes: state(new Dataset({ dataSpec: 'vector-features', dataMetadata: { colorQuantified: true } })),
+            quakes: state(
+                new Dataset({ id: 'quakes', dataSpec: 'vector-features', dataMetadata: { colorQuantified: true } })
+            ),
             coast: state(new Dataset({ dataSpec: 'coastlines' })),
         };
         app.currentProjection = 'spherical';

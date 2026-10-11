@@ -50,6 +50,7 @@ export function createGeoTectonicTooltipProvider(app, renderers) {
          */
         onScreenPick(event, camera, rect) {
             let bestDist = Infinity;
+            let bestRenderer = null;
             let bestLayer = null;
             let bestFeatureIdx = -1;
             let bestFeature = null;
@@ -104,6 +105,7 @@ export function createGeoTectonicTooltipProvider(app, renderers) {
                     const pickR = Math.max(PICK_MIN, ptSize / (2 * dpr) + PICK_PAD);
                     if (dist < pickR && dist < bestDist) {
                         bestDist = dist;
+                        bestRenderer = renderer;
                         bestLayer = layer;
                         bestFeatureIdx = featureIndices ? featureIndices[i] : i;
                         bestFeature = layer.data.features[bestFeatureIdx];
@@ -119,7 +121,10 @@ export function createGeoTectonicTooltipProvider(app, renderers) {
                 layerLabel: bestLayer.style.label || bestLayer.name,
                 layerName: bestLayer.name,
             });
-            return { html: _buildTooltipHTML(bestLayer, bestFeature, bestLayer.style), distance: bestDist };
+            return {
+                html: _buildTooltipHTML(bestRenderer, bestLayer, bestFeature, bestLayer.style),
+                distance: bestDist,
+            };
         },
 
         getTargets(raycaster, camDist) {
@@ -163,7 +168,7 @@ export function createGeoTectonicTooltipProvider(app, renderers) {
 
             const { layer, feature, style } = resolved;
             eventBus.emit('geotectonic:hover', { layerLabel: style.label || layer.name, layerName: layer.name });
-            return _buildTooltipHTML(layer, feature, style);
+            return _buildTooltipHTML(renderer, layer, feature, style);
         },
 
         onMiss() {
@@ -173,55 +178,29 @@ export function createGeoTectonicTooltipProvider(app, renderers) {
     };
 }
 
-// Magnitude → RGB color ramp (must match GeoTectonicRenderer's MAG_COLORS)
-const _MAG_COLORS = [
-    [4.0, 0.3, 0.8, 0.3], // M4 — green
-    [5.0, 1.0, 1.0, 0.2], // M5 — yellow
-    [6.0, 1.0, 0.7, 0.1], // M6 — orange
-    [7.0, 1.0, 0.3, 0.1], // M7 — red-orange
-    [8.0, 0.9, 0.1, 0.1], // M8 — red
-    [9.0, 0.6, 0.0, 0.1], // M9 — dark red
-];
-
-function _magnitudeColorHex(mag) {
-    const m = Math.max(4, mag || 4);
-    let r = 0.3,
-        g = 0.8,
-        b = 0.3;
-    for (let i = _MAG_COLORS.length - 1; i >= 0; i--) {
-        if (m >= _MAG_COLORS[i][0]) {
-            const lo = _MAG_COLORS[i];
-            const hi = _MAG_COLORS[i + 1] || lo;
-            if (lo !== hi) {
-                const t = Math.min(1, (m - lo[0]) / (hi[0] - lo[0]));
-                r = lo[1] + (hi[1] - lo[1]) * t;
-                g = lo[2] + (hi[2] - lo[2]) * t;
-                b = lo[3] + (hi[3] - lo[3]) * t;
-            } else {
-                r = lo[1];
-                g = lo[2];
-                b = lo[3];
-            }
-            break;
-        }
-    }
-    const toHex = (v) =>
-        Math.round(v * 255)
-            .toString(16)
-            .padStart(2, '0');
-    return '#' + toHex(r) + toHex(g) + toHex(b);
+/** '#rrggbb' of an [r, g, b] (0..1) colour */
+function _hex(rgb) {
+    return (
+        '#' +
+        rgb
+            .map((v) =>
+                Math.round(v * 255)
+                    .toString(16)
+                    .padStart(2, '0')
+            )
+            .join('')
+    );
 }
 
-function _buildTooltipHTML(layer, feature, style) {
+function _buildTooltipHTML(renderer, layer, feature, style) {
     const props = feature.properties || {};
     const g = feature.geometry;
 
-    // For seismicity features, use magnitude-based color matching the
-    // rendered dot color (GeoTectonicRenderer's MAG_COLORS ramp).
+    // Earthquakes: the colour of their dot (the dataset's own magnitude ramp)
     let colorHex;
     const mag = style.seismicity ? props.mag || props.Magnitude : null;
     if (mag != null) {
-        colorHex = _magnitudeColorHex(mag);
+        colorHex = _hex(renderer.magnitudeColor(mag));
     } else {
         const rawColor = style.color || 0xaaaaaa;
         const cr = (rawColor >> 16) & 0xff,

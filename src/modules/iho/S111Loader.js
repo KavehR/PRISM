@@ -8,6 +8,7 @@
  */
 
 import { createLogger } from '../../utils/Logger.js';
+import { S111_SPEED_UNIT } from './s111.js';
 
 const log = createLogger('S111Loader');
 
@@ -38,7 +39,8 @@ export async function loadS111(options = {}) {
     const speed = rawData.subarray(0, totalPerField);
     const direction = rawData.subarray(totalPerField, totalPerField * 2);
 
-    log.info(`Loaded S-111: ${nLon}x${nLat}, ${steps} steps, speed [${meta.speed.min.toFixed(1)}, ${meta.speed.max.toFixed(1)}] m/s`);
+    const unit = meta.speed.unit || S111_SPEED_UNIT;
+    log.info(`Loaded S-111: ${nLon}x${nLat}, ${steps} steps, speed [${meta.speed.min.toFixed(1)}, ${meta.speed.max.toFixed(1)}] ${unit}`);
 
     return { meta, speed, direction };
 }

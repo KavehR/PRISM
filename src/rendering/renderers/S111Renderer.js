@@ -12,6 +12,7 @@
 import * as THREE from 'three';
 import { createLogger } from '../../utils/Logger.js';
 import { GLOBE_R, STACK_OFFSET_M } from '../../utils/CoordinateTransforms.js';
+import { SPEED_STOPS, rampLUT } from '../../utils/gradientRamp.js';
 import { createS111LineMaterial } from './S111LineMaterial.js';
 import { S111ParticleLayer } from './S111ParticleLayer.js';
 import { S111ParticleLayer3D } from './S111ParticleLayer3D.js';
@@ -86,8 +87,7 @@ export class S111Renderer {
         this._smokeOptions = { count: 20000, pointSize: 5, colorMode: 0, trailPct: 0 };
         // Gradient LUT — 256-entry RGB (0-1) lookup table for speed→color.
         // All three modes (arrows, particles, smoke) sample from this.
-        this._gradientLUT = new Float32Array(256 * 3);
-        this._initDefaultGradientLUT();
+        this._gradientLUT = rampLUT(SPEED_STOPS);
         // Color normalization ceiling: set by the gradient adapter so
         // renderers normalize speed by the same range the LUT was built
         // for.  When null, falls back to per-layer meta.speed.max.
@@ -104,32 +104,6 @@ export class S111Renderer {
         this._diffusionVHRatio = 1 / 6; // Kv/Kh ratio — 1/6 per Schroeder/Marshall & Schott deep convection scaling
         // Bathymetric steering: GEBCO gradient repulsion near coast/seabed
         this._bathySteering = false;
-    }
-
-    /** Build the default blue→cyan→green→yellow→red speed ramp LUT. */
-    _initDefaultGradientLUT() {
-        const lut = this._gradientLUT;
-        for (let i = 0; i < 256; i++) {
-            const norm = i / 255;
-            const off = i * 3;
-            if (norm < 0.25) {
-                lut[off] = 0;
-                lut[off + 1] = norm * 4;
-                lut[off + 2] = 1;
-            } else if (norm < 0.5) {
-                lut[off] = 0;
-                lut[off + 1] = 1;
-                lut[off + 2] = 1 - (norm - 0.25) * 4;
-            } else if (norm < 0.75) {
-                lut[off] = (norm - 0.5) * 4;
-                lut[off + 1] = 1;
-                lut[off + 2] = 0;
-            } else {
-                lut[off] = 1;
-                lut[off + 1] = 1 - (norm - 0.75) * 4;
-                lut[off + 2] = 0;
-            }
-        }
     }
 
     /** Replace the gradient LUT (called by gradient adapter). */

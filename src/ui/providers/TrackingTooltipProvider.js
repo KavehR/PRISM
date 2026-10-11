@@ -36,6 +36,9 @@ export function createTrackingTooltipProvider(
             .replace('T', ' ')
             .replace(/\.\d+Z$/, ' UTC');
         const row = (label, text) => `<div><span style="color:#4fc3f7">${label}:</span> ${text}</div>`;
+        // Units as the import profile names them; none known, none shown
+        const units = tr.dataLoader.profile?.units || {};
+        const value = (v, unit) => (unit ? `${v.toFixed(1)} ${unit}` : v.toFixed(1));
 
         let html = `
             <div style="color:${color}; font-weight:bold; margin-bottom:4px; font-size:13px;">
@@ -45,8 +48,8 @@ export function createTrackingTooltipProvider(
             ${row('Lat', `${rec.lat.toFixed(5)}\u00b0`)}
             ${row('Lon', `${rec.lon.toFixed(5)}\u00b0`)}
         `;
-        if (rec.alt != null) html += row('Alt', `${rec.alt.toFixed(1)} m`);
-        if (rec.speed != null) html += row('Speed', `${rec.speed.toFixed(1)} km/h`);
+        if (rec.alt != null) html += row('Alt', value(rec.alt, units.altitude));
+        if (rec.speed != null) html += row('Speed', value(rec.speed, units.speed));
         if (rec.direction != null) html += row('Dir', `${rec.direction.toFixed(1)}\u00b0`);
         if (rec.extra) {
             for (const [key, val] of Object.entries(rec.extra)) {

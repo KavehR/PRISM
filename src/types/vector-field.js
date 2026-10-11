@@ -105,11 +105,12 @@ function restoreVectorField({ id, name, type, source, assets }) {
 /** Raw Data table: cells of the shown grids at their step (3-D: surface slice). */
 function vectorFieldRawData(APP, dataset) {
     const layer = vectorFieldLayerOf(APP, dataset.id);
+    const unit = dataset.dataMetadata?.unit;
     const columns = [
         { key: 'id', label: 'ID' },
         { key: 'lat', label: 'Lat (°)' },
         { key: 'lon', label: 'Lon (°)' },
-        { key: 'speed', label: 'Speed (m/s)' },
+        { key: 'speed', label: unit ? `Speed (${unit})` : 'Speed' },
         { key: 'direction', label: 'Direction (°)' },
     ];
     const rows = (layer?.cells() || []).map((cell, id) => ({

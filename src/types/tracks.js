@@ -140,6 +140,9 @@ function trackingRawData(APP, ds) {
     const individuals = tr.dataLoader.dataByIndividual;
     // Values a table does not give stay empty
     const cell = (v) => (v == null ? '' : +v.toFixed(1));
+    // Units as the import profile names them
+    const units = tr.dataLoader.profile?.units || {};
+    const label = (name, unit) => (unit ? `${name} (${unit})` : name);
 
     const columns = [
         { key: 'id', label: 'ID' },
@@ -147,8 +150,8 @@ function trackingRawData(APP, ds) {
         { key: 'datetime', label: 'Date/Time' },
         { key: 'lat', label: 'Lat (°)' },
         { key: 'lon', label: 'Lon (°)' },
-        { key: 'alt', label: 'Alt (m)' },
-        { key: 'speed', label: 'Speed' },
+        { key: 'alt', label: label('Alt', units.altitude) },
+        { key: 'speed', label: label('Speed', units.speed) },
         { key: 'direction', label: 'Direction (°)' },
     ];
 

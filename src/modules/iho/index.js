@@ -4,7 +4,7 @@
  */
 import { typeRegistry } from '../../types/TypeRegistry.js';
 import { s102Dataset, s104Dataset, s104Tile } from './surfaces.js';
-import { s111Dataset, s111Hierarchy } from './s111.js';
+import { S111_SPEED_UNIT, s111Dataset, s111Hierarchy } from './s111.js';
 
 /** A file's name without its folder and extension. */
 function stem(path) {
@@ -12,11 +12,13 @@ function stem(path) {
 }
 
 // What IHO files say, for datasets saved by their files alone: S-111
-// forecast-period folders from the grids' own times (once read), producer
-// and area from their names; S-104 areas and periods from their names.
+// speeds in knots, forecast-period folders from the grids' own times (once
+// read), producer and area from their names; S-104 areas and periods from
+// their names.
 typeRegistry.registerFormat({
     id: 's111',
     grids(dataset, grids) {
+        dataset.dataMetadata.unit ||= grids[0]?.meta?.speed?.unit || S111_SPEED_UNIT;
         const md = dataset.s111Metadata;
         if (Object.keys(md.hierarchy || {}).length) return;
         Object.assign(md, s111Hierarchy(grids));
@@ -96,7 +98,7 @@ typeRegistry.registerImporter({
                 c.icon = '\u{1F300}';
                 c.description =
                     `${meta.grid.nLon}x${meta.grid.nLat}, ${meta.time.steps} steps, ` +
-                    `max ${meta.speed.max.toFixed(1)} m/s`;
+                    `max ${meta.speed.max.toFixed(1)} ${meta.speed.unit || S111_SPEED_UNIT}`;
             } else if (meta.format === 's104') {
                 c.type = 'S-104 Water Level';
                 c.description =

@@ -17,9 +17,10 @@ import { createS111TooltipProvider } from '../ui/providers/S111TooltipProvider.j
 import { GLOBE_R, GLOBE_Y_PER_METER, metersToWorldY } from '../utils/CoordinateTransforms.js';
 import { MEMORY_CAPS } from '../utils/EngineConfig.js';
 import { dataUrl } from '../utils/appUrls.js';
+import { SPEED_STOPS, rampLUT } from '../utils/gradientRamp.js';
 import { createLogger } from '../utils/Logger.js';
 import { typeRegistry } from '../types/TypeRegistry.js';
-import { currentTiles, datasetBBox, datasetOpacity, parseTime, rampColour, shownDate, stepAt } from './common.js';
+import { currentTiles, datasetBBox, datasetOpacity, parseTime, shownDate, stepAt } from './common.js';
 
 const log = createLogger('VectorFieldLayer');
 
@@ -43,15 +44,6 @@ export const DEFAULT_DISPLAY = Object.freeze({
         bathySteering: false,
     }),
 });
-
-/** Colour ramp of current speed, slow to fast (the arrows' default). */
-export const SPEED_STOPS = Object.freeze([
-    { position: 0, color: '#0000ff' },
-    { position: 0.25, color: '#00ffff' },
-    { position: 0.5, color: '#00ff00' },
-    { position: 0.75, color: '#ffff00' },
-    { position: 1, color: '#ff0000' },
-]);
 
 /**
  * @param {Object} dataset
@@ -146,7 +138,7 @@ class VectorFieldLayer {
             if (what === 'holder') this.renderer.updatePositions();
         });
         this.gradient = this._speedRamp();
-        this._hover = createS111TooltipProvider(host.app ?? null, () => this.renderer.layers);
+        this._hover = createS111TooltipProvider(host.app ?? null, () => this.renderer.layers, dataset);
         /** Resolves true once the grids are drawn, false when they could not load. */
         this.ready = this._load().catch((err) => {
             if (!this._disposed) log.warn(`Grids of ${dataset.name} did not load: ${err?.message || err}`);
@@ -160,8 +152,10 @@ class VectorFieldLayer {
         const ds = this.dataset;
         const md = ds.s111Metadata;
         if (ds.dataSource?.format === 'currents') describeCurrents(ds, grids[0].meta);
-        // What the format knows from the grids once read (IHO S-111: forecast-period folders)
+        // What the format knows from the grids once read (IHO S-111: forecast-period folders, knots)
         typeRegistry.format(ds.dataSource?.format)?.grids?.(ds, grids);
+        // Their speed unit where neither the dataset nor its format gives one
+        ds.dataMetadata.unit ||= grids[0].meta?.speed?.unit || '';
         this.gradient ??= this._speedRamp();
         const labels = gridLabels(md.hierarchy);
         const eyes = gridEyes(md.hierarchy);
@@ -325,8 +319,8 @@ class VectorFieldLayer {
 
     /**
      * Colour ramp the gradient editor drives, for a field with a speed
-     * scale (s111Metadata.speedScale, m/s); without one each grid colours by
-     * its own peak and there is none.
+     * scale (s111Metadata.speedScale, in its speed unit); without one each
+     * grid colours by its own peak and there is none.
      */
     _speedRamp() {
         const md = this.dataset.s111Metadata;
@@ -334,7 +328,15 @@ class VectorFieldLayer {
         const layer = this;
         return {
             gradientStops: (md.gradientStops?.length ? md.gradientStops : SPEED_STOPS).map((s) => ({ ...s })),
-            settings: { normMin: 0, normMax: md.speedScale, title: 'Current Speed', unit: 'm/s' },
+            settings: {
+                normMin: 0,
+                normMax: md.speedScale,
+                title: 'Current Speed',
+                // The field's own speed unit, once its grids are read
+                get unit() {
+                    return layer.dataset.dataMetadata.unit || '';
+                },
+            },
             setGradientStops(stops) {
                 this.gradientStops = stops;
                 md.gradientStops = stops.map((s) => ({ ...s }));
@@ -347,14 +349,7 @@ class VectorFieldLayer {
         const md = this.dataset.s111Metadata;
         const stops = md.gradientStops?.length ? md.gradientStops : SPEED_STOPS;
         if (this.gradient) this.gradient.gradientStops = stops.map((s) => ({ ...s }));
-        const lut = new Float32Array(256 * 3);
-        for (let i = 0; i < 256; i++) {
-            const [cr, cg, cb] = rampColour(stops, i / 255);
-            lut[i * 3] = cr / 255;
-            lut[i * 3 + 1] = cg / 255;
-            lut[i * 3 + 2] = cb / 255;
-        }
-        this.renderer.setGradientLUT(lut);
+        this.renderer.setGradientLUT(rampLUT(stops));
         this.renderer.gradientNormMax = md.speedScale > 0 ? md.speedScale : null;
         this.renderer.updatePositions();
     }
@@ -455,12 +450,13 @@ class VectorFieldLayer {
 
 /**
  * What a converted currents file (format 'currents', e.g. MEDSEA) says and
- * the dataset does not: its speed scale, the 95th percentile speed, and its
- * grid.
+ * the dataset does not: its speed scale, the 95th percentile speed, its
+ * speed unit (CMEMS currents: m/s) and its grid.
  */
 function describeCurrents(ds, meta) {
     const md = ds.s111Metadata;
     if (!(md.speedScale > 0)) md.speedScale = +(meta.speed?.p95 || (meta.speed?.max || 1.4) * 0.32).toFixed(2);
+    ds.dataMetadata.unit ||= meta.speed?.unit || 'm/s';
     const g = meta.grid || {};
     const count = (n, what) => `${n} ${what}${n === 1 ? '' : 's'}`;
     const [depths, frames] = [count(g.nDepth || 1, 'depth'), count(meta.time?.steps ?? 1, 'frame')];

@@ -4,7 +4,7 @@
  * Stations are rendered as merged THREE.Points (one per sensor) with a
  * fixed screen-space pixel size. When the timeline scrubs, each station's
  * vertex color is updated from the nearest-in-time value of its cached
- * timeseries mapped through a built-in viridis-ish colormap. Hover is
+ * timeseries mapped through viridis (gradientRamp.js). Hover is
  * handled by `SOSTooltipProvider` against the same meshes.
  *
  * Planar mode applies the same (lon, lat) → (normX, normY) → scene
@@ -27,6 +27,7 @@
 import * as THREE from 'three';
 import { createLogger } from '../../utils/Logger.js';
 import { GLOBE_R, lonLatToSphere } from '../../utils/CoordinateTransforms.js';
+import { VIRIDIS_STOPS, rampColour } from '../../utils/gradientRamp.js';
 import { placedR, placedY } from '../../utils/placement.js';
 
 const log = createLogger('SOSStationRenderer');
@@ -44,26 +45,9 @@ const IN_VIEW_EPS = 1e-4; // normalized viewport units, as WFS
 const DEFAULT_OPACITY = 0.92;
 const MISSING_GREY = new THREE.Color(0x666666);
 
-// 8-stop viridis-ish LUT — cheap, readable, perceptually OK for v1.
-// Consumer code can swap this out via `setColormap(fn)` once PRISM's
-// global gradient manager hands out per-dataset textures. Until then
-// every SOS dataset shares this single palette.
-const DEFAULT_LUT = [
-    [0.267, 0.005, 0.329], // deep purple
-    [0.283, 0.141, 0.458],
-    [0.254, 0.265, 0.53],
-    [0.207, 0.372, 0.553],
-    [0.164, 0.471, 0.558],
-    [0.128, 0.567, 0.551],
-    [0.135, 0.659, 0.518],
-    [0.267, 0.749, 0.441], // green
-    [0.478, 0.821, 0.318], // yellow-green
-    [0.741, 0.873, 0.15],
-    [0.993, 0.906, 0.144], // yellow
-];
-
 /**
- * Map a normalized value in [0, 1] through the built-in LUT.
+ * Map a normalized value in [0, 1] through viridis (every SOS dataset
+ * shares it).
  * @private
  */
 function _lutLookup(v, out) {
@@ -71,15 +55,8 @@ function _lutLookup(v, out) {
         out.copy(MISSING_GREY);
         return;
     }
-    const t = Math.max(0, Math.min(1, v));
-    const n = DEFAULT_LUT.length - 1;
-    const idx = t * n;
-    const lo = Math.floor(idx);
-    const hi = Math.min(lo + 1, n);
-    const frac = idx - lo;
-    const a = DEFAULT_LUT[lo];
-    const b = DEFAULT_LUT[hi];
-    out.setRGB(a[0] + (b[0] - a[0]) * frac, a[1] + (b[1] - a[1]) * frac, a[2] + (b[2] - a[2]) * frac);
+    const [r, g, b] = rampColour(VIRIDIS_STOPS, Math.max(0, Math.min(1, v)));
+    out.setRGB(r / 255, g / 255, b / 255);
 }
 
 /**

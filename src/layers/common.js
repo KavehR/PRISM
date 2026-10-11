@@ -128,23 +128,3 @@ export function currentTiles(tiles, t) {
 function areaKey(b) {
     return [b.west, b.east, b.south, b.north].map((v) => v.toFixed(5)).join(',');
 }
-
-/** [r, g, b] (0..255) of a colour ramp at t (0..1), linear between stops. */
-export function rampColour(stops, t) {
-    if (!stops.length) return [128, 128, 128];
-    let lo = stops[0];
-    let hi = stops[stops.length - 1];
-    for (let i = 0; i < stops.length - 1; i++) {
-        if (t >= stops[i].position && t <= stops[i + 1].position) {
-            lo = stops[i];
-            hi = stops[i + 1];
-            break;
-        }
-    }
-    const span = hi.position - lo.position;
-    const f = span > 0 ? (t - lo.position) / span : 0;
-    const rgb = (hex) => [1, 3, 5].map((k) => parseInt(hex.slice(k, k + 2), 16));
-    const a = rgb(lo.color);
-    const b = rgb(hi.color);
-    return a.map((x, k) => Math.round(x + (b[k] - x) * f));
-}

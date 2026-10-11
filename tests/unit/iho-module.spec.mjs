@@ -85,7 +85,7 @@ test('vector-field hover labels come from its hierarchy, none without one; IHO r
         const THREE = await import('three');
         const { Dataset } = await import('../../src/project/Dataset.js');
         const { createVectorFieldLayer } = await import('../../src/layers/VectorFieldLayer.js');
-        const ramps = await import('../../src/modules/iho/ramps.js');
+        const ramps = await import('../../src/utils/gradientRamp.js');
         const host = {
             scene: new THREE.Scene(),
             projection: () => 'planar',
@@ -120,7 +120,7 @@ test('vector-field hover labels come from its hierarchy, none without one; IHO r
         return {
             plain: await labelsOf({}),
             iho: await labelsOf({ hierarchy: { s111: { label: 'S-111', periods: { p: period } } } }),
-            ramps: [ramps.BATHY_STOPS.length, ramps.WATER_LEVEL_STOPS.length],
+            ramps: [ramps.BATHYMETRY_STOPS.length, ramps.WATER_LEVEL_STOPS.length],
         };
     });
     expect(r).toEqual({

@@ -10,12 +10,14 @@
  * features stand where the dataset's Placement says (default: the surface;
  * earthquakes at their depth), on the reference terrain (host.terrain),
  * following its changes. Colour-quantified layers (earthquakes) reveal their
- * points with the timeline.
+ * points with the timeline and colour them by the dataset's own magnitude
+ * ramp (dataMetadata.gradientStops).
  */
 import { loadWfsFeatures } from '../data/loaders/WFSFeatureLoader.js';
 import { createGeoTectonicTooltipProvider } from '../ui/providers/GeoTectonicTooltipProvider.js';
 import { GLOBE_R } from '../utils/CoordinateTransforms.js';
 import { dataUrl } from '../utils/appUrls.js';
+import { MAGNITUDE_RAMP } from '../utils/gradientRamp.js';
 import { createLogger } from '../utils/Logger.js';
 import { datasetBBox, datasetOpacity, followTerrain, progressIn, shownDate } from './common.js';
 
@@ -71,9 +73,11 @@ class VectorFeaturesLayer {
             () => this.renderer?.place(),
             () => this._visible
         );
-        // Earthquake points are revealed by the timeline (declared by the type).
+        // Earthquake points are revealed by the timeline (declared by the type)
+        // and coloured by the dataset's magnitude ramp, which the gradient editor drives.
         if (dataset.dataMetadata?.colorQuantified) {
             this.setProgress = (progress) => this.renderer?.setTimeProgress(this.revealAt(progress));
+            this.gradient = magnitudeRamp(dataset, () => this.renderer);
         }
         /** Resolves true once the features are drawn, false when they could not load. */
         this.ready = this._load().catch((err) => {
@@ -98,6 +102,7 @@ class VectorFeaturesLayer {
         if (this._disposed) return false;
         const r = new GeoTectonicRenderer(this.host.app ?? null);
         r.terrain = this.host.terrain ?? null;
+        if (this.gradient) r.magnitudeStops = this.gradient.gradientStops;
         this.renderer = r;
         r.addToScene(this.host.scene);
         r.setProjection(this._mode);
@@ -300,6 +305,25 @@ class VectorFeaturesLayer {
         r.dispose();
         this.renderer = null;
     }
+}
+
+/**
+ * The magnitude ramp of an earthquake dataset, driven by the gradient editor
+ * like a DEM's (gradientStops, settings, setGradientStops): its own stops
+ * (dataMetadata.gradientStops, saved with it), else the default one.
+ */
+function magnitudeRamp(dataset, renderer) {
+    const md = dataset.dataMetadata;
+    const { min, max, title, unit, unitBefore, stops } = MAGNITUDE_RAMP;
+    return {
+        gradientStops: (md.gradientStops?.length ? md.gradientStops : stops).map((s) => ({ ...s })),
+        settings: { normMin: min, normMax: max, title, unit, unitBefore },
+        setGradientStops(next) {
+            this.gradientStops = next;
+            md.gradientStops = next.map((s) => ({ ...s }));
+            renderer()?.setMagnitudeStops(next);
+        },
+    };
 }
 
 /** GeoJSON features of a REST query (its requests merged), e.g. an earthquake catalogue. */

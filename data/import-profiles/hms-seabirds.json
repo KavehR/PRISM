@@ -12,6 +12,7 @@
     "speed": "speed_km_h",
     "direction": "direction_deg"
   },
+  "units": { "altitude": "m", "speed": "km/h" },
   "time": { "format": "DD/MM/YYYY HH:mm", "zone": "UTC" },
   "exclude": [
     { "west": 33.873, "east": 34.466, "south": 44.836, "north": 45.131 },

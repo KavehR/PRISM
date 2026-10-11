@@ -24,6 +24,7 @@ import {
     GLOBE_R,
 } from '../../utils/CoordinateTransforms.js';
 import { TODAY_FORMATS, hasFormat } from '../../utils/demPyramid.js';
+import { ELEVATION_STOPS } from '../../utils/gradientRamp.js';
 
 const log = createLogger('DEMTileRenderer');
 
@@ -128,14 +129,8 @@ export class DEMTileRenderer extends BaseRenderer {
         this._baseRescaleY = null; // set after metadata load
         this._baseSphericalRescaleY = null; // set after metadata load
 
-        // Gradient stops (default elevation colormap)
-        this.gradientStops = [
-            { position: 0, color: '#000080' }, // Deep ocean
-            { position: 0.25, color: '#0066cc' }, // Shallow ocean
-            { position: 0.5, color: '#00cc66' }, // Land low
-            { position: 0.75, color: '#ffcc00' }, // Land mid
-            { position: 1.0, color: '#ffffff' }, // Mountain peaks
-        ];
+        // Gradient stops until the metadata names its own
+        this.gradientStops = ELEVATION_STOPS.map((s) => ({ ...s }));
 
         // Worker pool for tile decompression
         this.workerPool = null;

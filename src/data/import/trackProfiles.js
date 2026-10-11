@@ -1,8 +1,9 @@
 /**
  * trackProfiles.js - Import profiles of tracks tables: what a family of
- * files says by convention — which column holds what, how its times are
- * written, which positions are known artefacts, the altitude range, the
- * Outliner group and the words for its individuals. Profiles are data
+ * files says by convention — which column holds what, the units of its
+ * altitudes and speeds, how its times are written, which positions are known
+ * artefacts, the altitude range, the Outliner group and the words for its
+ * individuals. Profiles are data
  * (data/import-profiles/<key>.json, listed by index.json); a table without
  * one is read neutrally (NEUTRAL_TRACK_PROFILE).
  *
@@ -26,9 +27,9 @@ export const ROLE_KEYS = Object.freeze({
 });
 
 /**
- * No rules: columns only as detected or bound, times without a zone read as
- * UTC, no excluded areas, no altitude range; folders by group only when a
- * group column is bound.
+ * No rules: columns only as detected or bound, no units known, times without
+ * a zone read as UTC, no excluded areas, no altitude range; folders by group
+ * only when a group column is bound.
  */
 export const NEUTRAL_TRACK_PROFILE = Object.freeze({
     format: PROFILE_FORMAT,

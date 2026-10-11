@@ -6,6 +6,9 @@
  */
 import { parseTime } from '../../layers/common.js';
 
+/** Speed unit of IHO S-111 currents: knots (the standard; each file's feature table says so). */
+export const S111_SPEED_UNIT = 'kn';
+
 // Organization lookup for IHO country codes
 const S111_ORG_MAP = { FR: 'SHOM', GB: 'UKHO', US: 'NOAA', DE: 'BSH', NO: 'NHS', JP: 'JHOD' };
 const MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
@@ -99,7 +102,11 @@ export function s111Dataset(grids, { name, dataSource, localData, visible = fals
         name: name || 'S-111 Surface Currents',
         dataSpec: 'vector-field',
         dataSource,
-        dataMetadata: { group: 'IHO S-111', description: `${grids.length} layers, Brittany coast` },
+        dataMetadata: {
+            group: 'IHO S-111',
+            description: `${grids.length} layers, Brittany coast`,
+            unit: S111_SPEED_UNIT,
+        },
         s111Metadata: { hierarchy, year, org, layerCount: grids.length },
         visualization: { visible, opacity: 1 },
         ...(localData && { localData }),

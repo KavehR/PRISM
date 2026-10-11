@@ -17,19 +17,11 @@ import { decodeCoverage } from '../data/decoders/GeoTIFFDecoder.js';
 import { FieldSurface, loadFieldShaders, noDataFloor } from '../rendering/renderers/FieldSurface.js';
 import { GLOBE_Y_PER_METER, WORLD_Y_PER_METER } from '../utils/CoordinateTransforms.js';
 import { dataUrl } from '../utils/appUrls.js';
+import { VIRIDIS_STOPS, rampColour } from '../utils/gradientRamp.js';
 import { createLogger } from '../utils/Logger.js';
-import { currentTiles, datasetBBox, datasetOpacity, parseTime, rampColour, shownDate, stepAt } from './common.js';
+import { currentTiles, datasetBBox, datasetOpacity, parseTime, shownDate, stepAt } from './common.js';
 
 const log = createLogger('FieldLayer');
-
-/** Colour ramp of a field that brings none (viridis). */
-export const DEFAULT_FIELD_STOPS = Object.freeze([
-    { position: 0, color: '#440154' },
-    { position: 0.25, color: '#3b528b' },
-    { position: 0.5, color: '#21918c' },
-    { position: 0.75, color: '#5ec962' },
-    { position: 1, color: '#fde725' },
-]);
 
 /**
  * @param {Object} dataset
@@ -78,7 +70,8 @@ class FieldLayer {
             for (const t of this.tiles) t.surface.setRamp(texture);
             fm.gradientStops = stops.map((s) => ({ ...s }));
         });
-        this.gradient.setGradientStops(fm.gradientStops?.length ? fm.gradientStops : DEFAULT_FIELD_STOPS);
+        // A field that brings no ramp: viridis
+        this.gradient.setGradientStops(fm.gradientStops?.length ? fm.gradientStops : VIRIDIS_STOPS);
         this._applyColours();
 
         if (isTimed(dataset)) this.setProgress = (progress) => this._showTime(progress);

@@ -20,12 +20,11 @@ typeRegistry.register({
     createLayer: createVectorFeaturesLayer,
     save: saveVectorFeatures,
     restore: restoreVectorFeatures,
-    // Colour-quantified layers show the seismicity ramp.
+    // Colour-quantified layers (earthquakes) show their own magnitude ramp.
     loadGradient(app, ds) {
-        if (!ds.dataMetadata?.colorQuantified) return false;
-        if (app.seismicityGradientAdapter && typeof app.loadGradientForDEM === 'function') {
-            app.loadGradientForDEM(app.seismicityGradientAdapter);
-        }
+        const ramp = ds.dataMetadata?.colorQuantified && app.layers?.get(ds.id)?.gradient;
+        if (!ramp || typeof app.loadGradientForDEM !== 'function') return false;
+        app.loadGradientForDEM(ramp);
         return true;
     },
     rawData: vectorFeaturesRawData,
@@ -83,6 +82,7 @@ function saveVectorFeatures(ds, embed, { portable } = {}) {
             'bounds',
             'layerColor',
             'colorQuantified',
+            'gradientStops',
             'geoTectonicLayer',
             'timeRange',
             'remoteQuery',

@@ -2,7 +2,7 @@
  * IHO surfaces as 2-D fields: names, groups, icons, ramps and relief of the
  * IHO products. The core 2-D field type draws them.
  */
-import { BATHY_STOPS, WATER_LEVEL_STOPS } from './ramps.js';
+import { BATHYMETRY_STOPS, WATER_LEVEL_STOPS } from '../../utils/gradientRamp.js';
 
 const MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
 
@@ -21,7 +21,7 @@ export function s102Dataset({ name, description, dataSource, localData, visible 
             unit: 'm',
             icon: { char: '⚓', color: '#4fc3f7' },
         },
-        fieldMetadata: { relief: 'depth', gradientStops: BATHY_STOPS.map((s) => ({ ...s })) },
+        fieldMetadata: { relief: 'depth', gradientStops: BATHYMETRY_STOPS.map((s) => ({ ...s })) },
         visualization: { visible, opacity: 1 },
         ...(localData && { localData }),
     };
