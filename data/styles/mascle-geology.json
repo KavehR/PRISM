@@ -1,0 +1,338 @@
+{
+  "format": "prism-style/v1",
+  "label": "Geological and Morpho-tectonic Map of the Mediterranean Domain (CCGM/CIESM 2012)",
+  "credits": "Mascle & Mascle, CCGM 2012 — FGDC/USGS symbology",
+  "categories": [
+    {
+      "title": "Tectonic Faults",
+      "styles": [
+        "TA_Chevauchements",
+        "T_Chevauchements",
+        "TS_Chevauchements",
+        "TA_Failles_Normales",
+        "T_Failles_Normales",
+        "TS_Failles_Normales",
+        "TA_Failles_Decrochantes",
+        "T_Failles_Decrochantes",
+        "TS_Failles_Decrochantes",
+        "TA_Failles_Inverses",
+        "T_Failles_Inverses",
+        "TS_Failles_Inverses"
+      ]
+    },
+    {
+      "title": "Folds",
+      "styles": ["TA_Anticlinals", "T_Anticlinals", "TS_Anticlinals", "TA_Synclinals", "T_Synclinals", "TS_Synclinals"]
+    },
+    {
+      "title": "Geological Domains",
+      "styles": [
+        "Axe_accretion",
+        "Croute_Oceanique",
+        "Croute_Continentale_Amincie",
+        "Sel_Messinien",
+        "Sel_MessinienCopy"
+      ]
+    },
+    {
+      "title": "Volcanism & Fluids",
+      "styles": [
+        "Volcans_Arriere_Arc",
+        "Volcans_d_Extension",
+        "mud_volcanoes",
+        "Diapirs_Saliferes",
+        "Sorties_Fluides",
+        "Brines"
+      ]
+    },
+    { "title": "Geohazards", "styles": ["landslide_deposits", "landslide_scart"] },
+    {
+      "title": "Seismicity",
+      "styles": ["Seismes_M4_M8_1974_2011", "Seismes_M5_M9_74_2011", "USGS_Global_Earthquakes"]
+    },
+    {
+      "title": "Survey & Reference",
+      "styles": [
+        "Canyons_Chenaux",
+        "dsdpsites",
+        "odpsites",
+        "Forages_ODP",
+        "Nav_total",
+        "PRISMED1",
+        "MULTITRACES",
+        "gebco_traits_cotes",
+        "Sens_Mouvement"
+      ]
+    }
+  ],
+  "styles": {
+    "TA_Failles_Normales": {
+      "label": "Normal Faults (Active)",
+      "color": "#111111",
+      "width": 1.5,
+      "decor": "tick",
+      "decorSpacing": 0.3,
+      "description": "Extensional — ticks on downthrown side"
+    },
+    "TA_Failles_Inverses": {
+      "label": "Reverse Faults (Active)",
+      "color": "#111111",
+      "width": 1.5,
+      "decor": "tooth",
+      "decorSpacing": 0.35,
+      "description": "Compressional — teeth on upper plate"
+    },
+    "TA_Failles_Decrochantes": {
+      "label": "Strike-Slip Faults (Active)",
+      "color": "#111111",
+      "width": 1.5,
+      "decor": "half-arrow",
+      "decorSpacing": 0.35,
+      "description": "Transform — half-arrows show lateral sense"
+    },
+    "TA_Chevauchements": {
+      "label": "Thrust Faults (Active)",
+      "color": "#111111",
+      "width": 2,
+      "decor": "tooth",
+      "decorSpacing": 0.25,
+      "description": "Convergent boundary — filled sawteeth on overriding plate"
+    },
+    "TA_Anticlinals": {
+      "label": "Anticlines (Active)",
+      "color": "#dd2266",
+      "width": 1.5,
+      "decor": "chevron-out",
+      "decorSpacing": 0.45,
+      "description": "Convex-up fold — arrows diverge from axis"
+    },
+    "TA_Synclinals": {
+      "label": "Synclines (Active)",
+      "color": "#2266dd",
+      "width": 1.5,
+      "decor": "chevron-in",
+      "decorSpacing": 0.45,
+      "description": "Concave-up fold — arrows converge to axis"
+    },
+    "T_Failles_Normales": {
+      "label": "Normal Faults (Tertiary)",
+      "color": "#333333",
+      "width": 1,
+      "decor": "tick",
+      "decorSpacing": 0.45,
+      "description": "Older extensional fault"
+    },
+    "T_Failles_Inverses": {
+      "label": "Reverse Faults (Tertiary)",
+      "color": "#333333",
+      "width": 1,
+      "decor": "tooth",
+      "decorSpacing": 0.45,
+      "description": "Older compressional fault"
+    },
+    "T_Failles_Decrochantes": {
+      "label": "Strike-Slip Faults (Tertiary)",
+      "color": "#333333",
+      "width": 1,
+      "decor": "half-arrow",
+      "decorSpacing": 0.45,
+      "description": "Older transform fault"
+    },
+    "T_Chevauchements": {
+      "label": "Thrust Faults (Tertiary)",
+      "color": "#333333",
+      "width": 1.5,
+      "decor": "tooth",
+      "decorSpacing": 0.35,
+      "description": "Older convergent boundary"
+    },
+    "T_Anticlinals": {
+      "label": "Anticlines (Tertiary)",
+      "color": "#aa4466",
+      "width": 1,
+      "decor": "chevron-out",
+      "decorSpacing": 0.55,
+      "description": "Older convex-up fold"
+    },
+    "T_Synclinals": {
+      "label": "Synclines (Tertiary)",
+      "color": "#4466aa",
+      "width": 1,
+      "decor": "chevron-in",
+      "decorSpacing": 0.55,
+      "description": "Older concave-up fold"
+    },
+    "TS_Failles_Normales": {
+      "label": "Normal Faults (Sub-surface)",
+      "color": "#555555",
+      "width": 0.8,
+      "decor": "tick",
+      "decorSpacing": 0.5,
+      "description": "Buried extensional fault"
+    },
+    "TS_Failles_Inverses": {
+      "label": "Reverse Faults (Sub-surface)",
+      "color": "#555555",
+      "width": 0.8,
+      "decor": "tooth",
+      "decorSpacing": 0.5,
+      "description": "Buried compressional fault"
+    },
+    "TS_Failles_Decrochantes": {
+      "label": "Strike-Slip Faults (Sub-surface)",
+      "color": "#555555",
+      "width": 0.8,
+      "decor": "half-arrow",
+      "decorSpacing": 0.5,
+      "description": "Buried transform fault"
+    },
+    "TS_Chevauchements": {
+      "label": "Thrust Faults (Sub-surface)",
+      "color": "#555555",
+      "width": 1,
+      "decor": "tooth",
+      "decorSpacing": 0.4,
+      "description": "Buried convergent boundary"
+    },
+    "TS_Anticlinals": {
+      "label": "Anticlines (Sub-surface)",
+      "color": "#885577",
+      "width": 0.8,
+      "decor": "chevron-out",
+      "decorSpacing": 0.6,
+      "description": "Buried convex-up fold"
+    },
+    "TS_Synclinals": {
+      "label": "Synclines (Sub-surface)",
+      "color": "#557788",
+      "width": 0.8,
+      "decor": "chevron-in",
+      "decorSpacing": 0.6,
+      "description": "Buried concave-up fold"
+    },
+    "Axe_accretion": {
+      "label": "Accretion Axes",
+      "color": "#dd2222",
+      "width": 2,
+      "decor": "spread",
+      "decorSpacing": 0.35,
+      "description": "Mid-ocean ridge — double outward arrows"
+    },
+    "Croute_Oceanique": {
+      "label": "Oceanic Crust",
+      "color": "#4477aa",
+      "width": 1,
+      "fill": "#335588",
+      "fillOpacity": 0.18,
+      "description": "Tethyan remnant oceanic lithosphere"
+    },
+    "Croute_Continentale_Amincie": {
+      "label": "Thinned Continental Crust",
+      "color": "#998866",
+      "width": 1,
+      "fill": "#887755",
+      "fillOpacity": 0.12,
+      "description": "Rifted and attenuated continental margin"
+    },
+    "Sel_Messinien": {
+      "label": "Messinian Salt",
+      "color": "#ccaa44",
+      "width": 1,
+      "fill": "#bbaa33",
+      "fillOpacity": 0.15,
+      "description": "Evaporite deposits from the Messinian Salinity Crisis (~5.96 Ma)"
+    },
+    "Sel_MessinienCopy": {
+      "label": "Messinian Salt (copy)",
+      "color": "#ccaa44",
+      "width": 1,
+      "fill": "#bbaa33",
+      "fillOpacity": 0.15
+    },
+    "mud_volcanoes": {
+      "label": "Mud Volcanoes",
+      "color": "#cc33cc",
+      "pointSize": 3,
+      "description": "Submarine mud extrusion structures"
+    },
+    "Volcans_Arriere_Arc": {
+      "label": "Back-Arc Volcanoes",
+      "color": "#ee2222",
+      "pointSize": 5,
+      "fill": "#cc1111",
+      "fillOpacity": 0.25,
+      "description": "Volcanic centers above subduction zones",
+      "legendSymbol": "triangle"
+    },
+    "Volcans_d_Extension": {
+      "label": "Extension Volcanoes",
+      "color": "#ff5500",
+      "pointSize": 5,
+      "fill": "#dd4400",
+      "fillOpacity": 0.25,
+      "description": "Volcanic centers in rifting environments",
+      "legendSymbol": "triangle"
+    },
+    "Diapirs_Saliferes": {
+      "label": "Salt Diapirs",
+      "color": "#ddaa33",
+      "pointSize": 2.5,
+      "description": "Buoyant salt intrusions piercing overlying sediment"
+    },
+    "Sorties_Fluides": {
+      "label": "Fluid Seeps",
+      "color": "#33aadd",
+      "pointSize": 2.5,
+      "description": "Cold seep sites — methane, brine, or hydrocarbons"
+    },
+    "Brines": {
+      "label": "Brine Pools",
+      "color": "#00cccc",
+      "pointSize": 4,
+      "fill": "#009999",
+      "fillOpacity": 0.25,
+      "description": "Deep hypersaline anoxic basins"
+    },
+    "landslide_deposits": {
+      "label": "Landslide Deposits",
+      "color": "#aa7733",
+      "width": 1,
+      "fill": "#886622",
+      "fillOpacity": 0.15,
+      "description": "Submarine mass-transport deposits"
+    },
+    "landslide_scart": {
+      "label": "Landslide Scarps",
+      "color": "#885522",
+      "width": 1.5,
+      "description": "Head scarps of submarine mass failures"
+    },
+    "Seismes_M4_M8_1974_2011": { "label": "Earthquakes M4-M8", "color": "#ffcc00", "pointSize": 2, "seismicity": true },
+    "Seismes_M5_M9_74_2011": { "label": "Earthquakes M5-M9", "color": "#ff4400", "pointSize": 4, "seismicity": true },
+    "USGS_Global_Earthquakes": { "label": "USGS Earthquakes (M4.5+)", "color": "#ff4400", "pointSize": 4, "seismicity": true },
+    "Nav_total": { "label": "Survey Navigation", "color": "#555566", "width": 0.5 },
+    "PRISMED1": { "label": "PRISMED1 Profiles", "color": "#666688", "width": 0.8 },
+    "MULTITRACES": { "label": "Multi-Trace Profiles", "color": "#666688", "width": 0.8 },
+    "gebco_traits_cotes": { "label": "GEBCO Coastlines", "color": "#777777", "width": 0.5 },
+    "Canyons_Chenaux": {
+      "label": "Canyons & Channels",
+      "color": "#4488aa",
+      "width": 1,
+      "description": "Submarine canyon and channel systems"
+    },
+    "Sens_Mouvement": { "label": "Movement Direction", "color": "#cc5555", "width": 1.5 },
+    "dsdpsites": {
+      "label": "DSDP Sites",
+      "color": "#9999bb",
+      "pointSize": 3,
+      "description": "Deep Sea Drilling Project boreholes (1968-1983)"
+    },
+    "odpsites": {
+      "label": "ODP Sites",
+      "color": "#99bb99",
+      "pointSize": 3,
+      "description": "Ocean Drilling Program boreholes (1985-2003)"
+    },
+    "Forages_ODP": { "label": "ODP Drill Sites", "color": "#99bb99", "pointSize": 3 }
+  }
+}

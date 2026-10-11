@@ -1,12 +1,11 @@
 /**
- * GeoTectonicRenderer.js — Renders vector geoscience features (faults, folds,
- * volcanoes, seismicity, etc.) from ESRI Shapefiles over the GEBCO DEM.
- *
- * Built for Prof. Jean Mascle's Geological and Morpho-tectonic Map of the
- * Mediterranean Domain (CCGM/CIESM, 2012, ~30 ArcGIS layers).
- *
- * Phase 2: FGDC geological symbology (tick marks, teeth, chevrons), earthquake
- * magnitude/depth visualization, semi-transparent polygon fills.
+ * GeoTectonicRenderer.js — Renders vector features (faults, folds, volcanoes,
+ * earthquakes, …): lines with FGDC geological decorations (tick marks,
+ * teeth, chevrons), points, semi-transparent polygon fills, earthquakes at
+ * their depth coloured and sized by magnitude. A layer takes the style a
+ * style file gives its name (data/styles, e.g. Prof. Jean Mascle's
+ * Geological and Morpho-tectonic Map of the Mediterranean Domain, CCGM/CIESM
+ * 2012), else a neutral look for its geometry.
  *
  * @license MIT
  */
@@ -21,227 +20,41 @@ import { MAGNITUDE_RAMP, magnitudeColour } from '../../utils/gradientRamp.js';
 import { GLOBE_R, LEGACY_PLANAR_Y, EARTH_RADIUS_KM, lonLatToSphere } from '../../utils/CoordinateTransforms.js';
 import { placedR, placedY, placementMetres } from '../../utils/placement.js';
 import { loadShapefile } from '../../data/loaders/ShapefileLoader.js';
+import { featureStyle } from '../../data/featureStyles.js';
 
 const log = createLogger('GeoTectonicRenderer');
 
 // ============================================================================
-// Decoration types — FGDC geological symbology
+// Decorations along fault and fold lines — FGDC geological symbology
 // ============================================================================
 
-/** Decoration enum: what markers to place along fault/fold lines. */
+/** The decorations a style may name (style files: decor). */
 const DECOR = {
-    NONE: 0,
-    TICK: 1, // Normal faults: short perpendicular tick on downthrown side
-    TOOTH: 2, // Thrust/reverse: filled triangle (tooth) on overriding plate
-    HALF_ARROW: 3, // Strike-slip: half-arrow showing lateral sense
-    CHEVRON_OUT: 4, // Anticline: outward-pointing chevron (diverging from axis)
-    CHEVRON_IN: 5, // Syncline: inward-pointing chevron (converging to axis)
-    SPREAD: 6, // Accretion axis: spreading ridge double arrows
+    NONE: 'none',
+    TICK: 'tick', // Normal faults: short perpendicular tick on downthrown side
+    TOOTH: 'tooth', // Thrust/reverse: filled triangle (tooth) on overriding plate
+    HALF_ARROW: 'half-arrow', // Strike-slip: half-arrow showing lateral sense
+    CHEVRON_OUT: 'chevron-out', // Anticline: outward-pointing chevron (diverging from axis)
+    CHEVRON_IN: 'chevron-in', // Syncline: inward-pointing chevron (converging to axis)
+    SPREAD: 'spread', // Accretion axis: spreading ridge double arrows
 };
-
-// ============================================================================
-// Layer style catalog — FGDC-inspired geoscience colors + decorations
-// ============================================================================
 
 /**
- * Standard geological map symbology (FGDC / CCGM / USGS conventions):
- *   - ALL faults: BLACK lines — type distinguished by decoration shape
- *   - Active faults: heavier weight (1.5px), Tertiary: medium (1.0), Sub-surface: lighter (0.8)
- *   - Thrust/reverse: filled black triangular teeth (sawteeth) on overriding plate
- *   - Normal: short perpendicular ticks on downthrown side
- *   - Strike-slip: half-arrows showing lateral sense
- *   - Anticlines: RED/magenta line with outward diverging arrows
- *   - Synclines: BLUE line with inward converging arrows
- *   - Spreading ridges: RED double arrows
- *   - Volcanoes: RED (active), MAGENTA (mud), ORANGE (back-arc)
- *   - Earthquakes: depth→color, magnitude→size (standard seismological convention)
+ * The style a style file gives a layer of that name, colours as numbers,
+ * without what only the legend reads; null when no file names it.
+ * @param {string} name - The layer's name
+ * @returns {Promise<Object|null>}
  */
-const STYLE_CATALOG = {
-    // === ACTIVE TECTONIC (TA_) — heavy black lines ===
-    TA_Failles_Normales: {
-        color: 0x111111,
-        width: 1.5,
-        label: 'Normal Faults (Active)',
-        decor: DECOR.TICK,
-        decorSpacing: 0.3,
-    },
-    TA_Failles_Inverses: {
-        color: 0x111111,
-        width: 1.5,
-        label: 'Reverse Faults (Active)',
-        decor: DECOR.TOOTH,
-        decorSpacing: 0.35,
-    },
-    TA_Failles_Decrochantes: {
-        color: 0x111111,
-        width: 1.5,
-        label: 'Strike-Slip Faults (Active)',
-        decor: DECOR.HALF_ARROW,
-        decorSpacing: 0.35,
-    },
-    TA_Chevauchements: {
-        color: 0x111111,
-        width: 2.0,
-        label: 'Thrust Faults (Active)',
-        decor: DECOR.TOOTH,
-        decorSpacing: 0.25,
-    },
-    TA_Anticlinals: {
-        color: 0xdd2266,
-        width: 1.5,
-        label: 'Anticlines (Active)',
-        decor: DECOR.CHEVRON_OUT,
-        decorSpacing: 0.45,
-    },
-    TA_Synclinals: {
-        color: 0x2266dd,
-        width: 1.5,
-        label: 'Synclines (Active)',
-        decor: DECOR.CHEVRON_IN,
-        decorSpacing: 0.45,
-    },
-    // === TERTIARY (T_) — medium black lines ===
-    T_Failles_Normales: {
-        color: 0x333333,
-        width: 1.0,
-        label: 'Normal Faults (Tertiary)',
-        decor: DECOR.TICK,
-        decorSpacing: 0.45,
-    },
-    T_Failles_Inverses: {
-        color: 0x333333,
-        width: 1.0,
-        label: 'Reverse Faults (Tertiary)',
-        decor: DECOR.TOOTH,
-        decorSpacing: 0.45,
-    },
-    T_Failles_Decrochantes: {
-        color: 0x333333,
-        width: 1.0,
-        label: 'Strike-Slip Faults (Tertiary)',
-        decor: DECOR.HALF_ARROW,
-        decorSpacing: 0.45,
-    },
-    T_Chevauchements: {
-        color: 0x333333,
-        width: 1.5,
-        label: 'Thrust Faults (Tertiary)',
-        decor: DECOR.TOOTH,
-        decorSpacing: 0.35,
-    },
-    T_Anticlinals: {
-        color: 0xaa4466,
-        width: 1.0,
-        label: 'Anticlines (Tertiary)',
-        decor: DECOR.CHEVRON_OUT,
-        decorSpacing: 0.55,
-    },
-    T_Synclinals: {
-        color: 0x4466aa,
-        width: 1.0,
-        label: 'Synclines (Tertiary)',
-        decor: DECOR.CHEVRON_IN,
-        decorSpacing: 0.55,
-    },
-    // === SUB-SURFACE (TS_) — lighter black/grey lines ===
-    TS_Failles_Normales: {
-        color: 0x555555,
-        width: 0.8,
-        label: 'Normal Faults (Sub-surface)',
-        decor: DECOR.TICK,
-        decorSpacing: 0.5,
-    },
-    TS_Failles_Inverses: {
-        color: 0x555555,
-        width: 0.8,
-        label: 'Reverse Faults (Sub-surface)',
-        decor: DECOR.TOOTH,
-        decorSpacing: 0.5,
-    },
-    TS_Failles_Decrochantes: {
-        color: 0x555555,
-        width: 0.8,
-        label: 'Strike-Slip Faults (Sub-surface)',
-        decor: DECOR.HALF_ARROW,
-        decorSpacing: 0.5,
-    },
-    TS_Chevauchements: {
-        color: 0x555555,
-        width: 1.0,
-        label: 'Thrust Faults (Sub-surface)',
-        decor: DECOR.TOOTH,
-        decorSpacing: 0.4,
-    },
-    TS_Anticlinals: {
-        color: 0x885577,
-        width: 0.8,
-        label: 'Anticlines (Sub-surface)',
-        decor: DECOR.CHEVRON_OUT,
-        decorSpacing: 0.6,
-    },
-    TS_Synclinals: {
-        color: 0x557788,
-        width: 0.8,
-        label: 'Synclines (Sub-surface)',
-        decor: DECOR.CHEVRON_IN,
-        decorSpacing: 0.6,
-    },
-    // === GEOLOGICAL DOMAINS ===
-    Axe_accretion: { color: 0xdd2222, width: 2.0, label: 'Accretion Axes', decor: DECOR.SPREAD, decorSpacing: 0.35 },
-    Croute_Oceanique: { color: 0x4477aa, width: 1.0, label: 'Oceanic Crust', fill: 0x335588, fillOpacity: 0.18 },
-    Croute_Continentale_Amincie: {
-        color: 0x998866,
-        width: 1.0,
-        label: 'Thinned Continental Crust',
-        fill: 0x887755,
-        fillOpacity: 0.12,
-    },
-    Sel_Messinien: { color: 0xccaa44, width: 1.0, label: 'Messinian Salt', fill: 0xbbaa33, fillOpacity: 0.15 },
-    Sel_MessinienCopy: {
-        color: 0xccaa44,
-        width: 1.0,
-        label: 'Messinian Salt (copy)',
-        fill: 0xbbaa33,
-        fillOpacity: 0.15,
-    },
-    // === VOLCANISM — red/magenta/orange tones ===
-    mud_volcanoes: { color: 0xcc33cc, pointSize: 3.0, label: 'Mud Volcanoes' },
-    Volcans_Arriere_Arc: {
-        color: 0xee2222,
-        pointSize: 5.0,
-        label: 'Back-Arc Volcanoes',
-        fill: 0xcc1111,
-        fillOpacity: 0.25,
-    },
-    Volcans_d_Extension: {
-        color: 0xff5500,
-        pointSize: 5.0,
-        label: 'Extension Volcanoes',
-        fill: 0xdd4400,
-        fillOpacity: 0.25,
-    },
-    Diapirs_Saliferes: { color: 0xddaa33, pointSize: 2.5, label: 'Salt Diapirs' },
-    Sorties_Fluides: { color: 0x33aadd, pointSize: 2.5, label: 'Fluid Seeps' },
-    Brines: { color: 0x00cccc, pointSize: 4.0, label: 'Brine Pools', fill: 0x009999, fillOpacity: 0.25 },
-    // === GEOHAZARDS — brown/tan tones ===
-    landslide_deposits: { color: 0xaa7733, width: 1.0, label: 'Landslide Deposits', fill: 0x886622, fillOpacity: 0.15 },
-    landslide_scart: { color: 0x885522, width: 1.5, label: 'Landslide Scarps' },
-    // === SEISMICITY — depth→color, magnitude→size (standard seismological) ===
-    Seismes_M4_M8_1974_2011: { color: 0xffcc00, pointSize: 2.0, label: 'Earthquakes M4-M8', seismicity: true },
-    Seismes_M5_M9_74_2011: { color: 0xff4400, pointSize: 4.0, label: 'Earthquakes M5-M9', seismicity: true },
-    USGS_Global_Earthquakes: { color: 0xff4400, pointSize: 4.0, label: 'USGS Earthquakes (M4.5+)', seismicity: true },
-    // === SURVEY DATA — muted tones ===
-    Nav_total: { color: 0x555566, width: 0.5, label: 'Survey Navigation' },
-    PRISMED1: { color: 0x666688, width: 0.8, label: 'PRISMED1 Profiles' },
-    MULTITRACES: { color: 0x666688, width: 0.8, label: 'Multi-Trace Profiles' },
-    gebco_traits_cotes: { color: 0x777777, width: 0.5, label: 'GEBCO Coastlines' },
-    Canyons_Chenaux: { color: 0x4488aa, width: 1.0, label: 'Canyons & Channels' },
-    Sens_Mouvement: { color: 0xcc5555, width: 1.5, label: 'Movement Direction' },
-    // === DRILL SITES — muted point markers ===
-    dsdpsites: { color: 0x9999bb, pointSize: 3.0, label: 'DSDP Sites' },
-    odpsites: { color: 0x99bb99, pointSize: 3.0, label: 'ODP Sites' },
-    Forages_ODP: { color: 0x99bb99, pointSize: 3.0, label: 'ODP Drill Sites' },
-};
+export async function fileStyle(name) {
+    const style = await featureStyle(name);
+    if (!style) return null;
+    delete style.description;
+    delete style.legendSymbol;
+    const toNumber = (c) => (typeof c === 'string' ? parseInt(c.replace('#', ''), 16) : c);
+    if (style.color != null) style.color = toNumber(style.color);
+    if (style.fill != null) style.fill = toNumber(style.fill);
+    return style;
+}
 
 const DEFAULT_LINE_STYLE = { color: 0xaaaaaa, width: 1.0, label: null };
 const DEFAULT_POINT_STYLE = { color: 0xcccccc, pointSize: 3.0, label: null };
@@ -274,7 +87,7 @@ function _magnitudeToSize(mag) {
  * (flat [x1,y1,z1, x2,y2,z2, ...]) for the decoration markers.
  *
  * @param {Array} coords - [[lon,lat], ...]
- * @param {number} decorType - DECOR enum
+ * @param {string} decorType - A DECOR name
  * @param {number} spacing - degrees between decorations
  * @param {Function} lonToX
  * @param {Function} latToZ
@@ -835,12 +648,9 @@ export class GeoTectonicRenderer {
 
     async loadLayer(name, files) {
         const data = await loadShapefile({ ...files, name });
-        const styleKey = _normalizeStyleKey(name);
-        const style = STYLE_CATALOG[styleKey]
-            ? { ...STYLE_CATALOG[styleKey] }
-            : data.geomType.includes('Point')
-              ? { ...DEFAULT_POINT_STYLE }
-              : { ...DEFAULT_LINE_STYLE };
+        const style =
+            (await fileStyle(name)) ??
+            (data.geomType.includes('Point') ? { ...DEFAULT_POINT_STYLE } : { ...DEFAULT_LINE_STYLE });
         if (!style.label) style.label = name;
 
         const layer = {
@@ -870,20 +680,19 @@ export class GeoTectonicRenderer {
      * Same as loadLayer but skips the shapefile fetch.
      * @param {string} name
      * @param {Object} data - {geomType, features, bbox?}
-     * @param {Object} [styleOverride] - Merged over the catalogue / default
-     *   style. `overlay: {y, sphereR}` draws a flat overlay: thin lines,
+     * @param {Object} [styleOverride] - Merged over the style file's /
+     *   neutral style. `overlay: {y, sphereR}` draws a flat overlay: thin lines,
      *   square points, no fill, always on top.
      */
     async loadLayerFromData(name, data, styleOverride = null) {
-        const styleKey = _normalizeStyleKey(name);
         const gt = (data.geomType || '').toUpperCase();
-        const style = STYLE_CATALOG[styleKey]
-            ? { ...STYLE_CATALOG[styleKey] }
-            : gt.includes('POINT')
-              ? { ...DEFAULT_POINT_STYLE }
-              : gt.includes('POLYGON')
-                ? { ...DEFAULT_POLYGON_STYLE }
-                : { ...DEFAULT_LINE_STYLE };
+        const style =
+            (await fileStyle(name)) ??
+            (gt.includes('POINT')
+                ? { ...DEFAULT_POINT_STYLE }
+                : gt.includes('POLYGON')
+                  ? { ...DEFAULT_POLYGON_STYLE }
+                  : { ...DEFAULT_LINE_STYLE });
         if (!style.label) style.label = name;
         if (styleOverride) Object.assign(style, styleOverride);
 
@@ -1802,15 +1611,6 @@ function _isDark(color) {
         g = (color >> 8) & 0xff,
         b = color & 0xff;
     return (r * 0.299 + g * 0.587 + b * 0.114) / 255 < 0.35;
-}
-
-function _normalizeStyleKey(name) {
-    return name
-        .normalize('NFD')
-        .replace(/[\u0300-\u036f]/g, '')
-        .replace(/[^a-zA-Z0-9_]/g, '_')
-        .replace(/_+/g, '_')
-        .replace(/^_|_$/g, '');
 }
 
 function _mergeGeometries(geoms) {

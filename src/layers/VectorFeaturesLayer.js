@@ -17,6 +17,7 @@ import { loadWfsFeatures } from '../data/loaders/WFSFeatureLoader.js';
 import { createGeoTectonicTooltipProvider } from '../ui/providers/GeoTectonicTooltipProvider.js';
 import { GLOBE_R } from '../utils/CoordinateTransforms.js';
 import { dataUrl } from '../utils/appUrls.js';
+import { eventBus } from '../utils/EventBus.js';
 import { MAGNITUDE_RAMP } from '../utils/gradientRamp.js';
 import { createLogger } from '../utils/Logger.js';
 import { datasetBBox, datasetOpacity, followTerrain, progressIn, shownDate } from './common.js';
@@ -77,7 +78,7 @@ class VectorFeaturesLayer {
         // and coloured by the dataset's magnitude ramp, which the gradient editor drives.
         if (dataset.dataMetadata?.colorQuantified) {
             this.setProgress = (progress) => this.renderer?.setTimeProgress(this.revealAt(progress));
-            this.gradient = magnitudeRamp(dataset, () => this.renderer);
+            this.gradient = magnitudeRamp(this);
         }
         /** Resolves true once the features are drawn, false when they could not load. */
         this.ready = this._load().catch((err) => {
@@ -126,7 +127,7 @@ class VectorFeaturesLayer {
         if (!this._wfs) md.description ||= featuresDescription(layer.data, md.remoteQuery);
         md.bounds ||= layer.data.bbox || featureBounds(layer.data.features);
         md.layerColor ||= '#' + (layer.style.color || 0x888888).toString(16).padStart(6, '0');
-        // A catalogue label names a layer still called after its file
+        // A style file's label names a layer still called after its file
         if (layer.style.label && ds.name === this.layerName) ds.name = layer.style.label;
 
         if (this._exag) r.exaggeration = { ...this._exag };
@@ -138,7 +139,13 @@ class VectorFeaturesLayer {
             this.setProgress(this.host.timeline?.progress?.() ?? 0);
             this.host.timeline?.register(this);
         }
+        if (this.gradient) this._reportRamp(this.gradient.gradientStops);
         return true;
+    }
+
+    /** Tell the legend the colours of this layer's earthquakes (null: they went). */
+    _reportRamp(stops) {
+        eventBus.emit('geotectonic:ramp', { layerName: this.layerName, stops });
     }
 
     /** @returns {Promise<Object|null>} The renderer's layer once the features are loaded */
@@ -254,8 +261,8 @@ class VectorFeaturesLayer {
         this.renderer.setSeismicityExaggeration(depth);
     }
 
-    // Opacity is a control of WFS feature types only; the others keep the
-    // catalogue's per-mesh opacities.
+    // Opacity is a control of WFS feature types only; the others keep their
+    // style's per-mesh opacities.
     setOpacity(opacity) {
         if (!this._wfs) return;
         this._opacity = opacity;
@@ -298,6 +305,7 @@ class VectorFeaturesLayer {
         this._abort.abort();
         this._follow.dispose();
         if (this.setProgress) this.host.timeline?.unregister(this);
+        if (this.gradient) this._reportRamp(null);
         const r = this.renderer;
         if (!r) return;
         this.host.scene.remove(r.groupPlanar);
@@ -311,9 +319,10 @@ class VectorFeaturesLayer {
  * The magnitude ramp of an earthquake dataset, driven by the gradient editor
  * like a DEM's (gradientStops, settings, setGradientStops): its own stops
  * (dataMetadata.gradientStops, saved with it), else the default one.
+ * @param {VectorFeaturesLayer} layer - Its layer: an edit recolours its earthquakes and tells the legend
  */
-function magnitudeRamp(dataset, renderer) {
-    const md = dataset.dataMetadata;
+function magnitudeRamp(layer) {
+    const md = layer.dataset.dataMetadata;
     const { min, max, title, unit, unitBefore, stops } = MAGNITUDE_RAMP;
     return {
         gradientStops: (md.gradientStops?.length ? md.gradientStops : stops).map((s) => ({ ...s })),
@@ -321,7 +330,8 @@ function magnitudeRamp(dataset, renderer) {
         setGradientStops(next) {
             this.gradientStops = next;
             md.gradientStops = next.map((s) => ({ ...s }));
-            renderer()?.setMagnitudeStops(next);
+            layer.renderer?.setMagnitudeStops(next);
+            layer._reportRamp(next);
         },
     };
 }

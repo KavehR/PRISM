@@ -1,10 +1,13 @@
 /**
- * LegendPanel.js — Geo-tectonic map legend with real-time hover highlight.
+ * LegendPanel.js — Map legend of the vector-feature styles, with real-time
+ * hover highlight.
  *
- * Displays all active geo-tectonic symbol types with canvas-drawn previews,
- * labels, and descriptions. When the user hovers a feature in the 3D viewport,
- * the corresponding legend entry highlights in real-time (synchronized with
- * the tooltip bubble via EventBus).
+ * Shows every style of the listed style files (data/styles, featureStyles.js)
+ * by category: a canvas-drawn symbol, the style's label and description; the
+ * files' credits in the footer. Earthquake styles show the magnitude ramp of
+ * their dataset (its own stops once its layer reports them, else the
+ * default). When the user hovers a feature in the 3D viewport, its style's
+ * entry highlights (synchronized with the tooltip bubble via EventBus).
  *
  * Dockable panel: Windows > "Legend" (shortcut 7 or Ctrl+Shift+7).
  *
@@ -13,354 +16,20 @@
 
 import { createLogger } from '../../utils/Logger.js';
 import { eventBus } from '../../utils/EventBus.js';
+import { styleFiles, styleKey } from '../../data/featureStyles.js';
+import { MAGNITUDE_RAMP, rampColour } from '../../utils/gradientRamp.js';
 
 const log = createLogger('LegendPanel');
 
-// ============================================================================
-// Legend entry definitions — matches GeoTectonicRenderer STYLE_CATALOG
-// ============================================================================
-
-const LEGEND_CATEGORIES = [
-    {
-        title: 'Tectonic Faults',
-        entries: [
-            {
-                key: 'thrust_active',
-                symbol: 'tooth',
-                color: '#111111',
-                weight: 2.0,
-                label: 'Thrust Fault (Active)',
-                desc: 'Convergent boundary — filled sawteeth on overriding plate',
-            },
-            {
-                key: 'thrust_tertiary',
-                symbol: 'tooth',
-                color: '#333333',
-                weight: 1.5,
-                label: 'Thrust Fault (Tertiary)',
-                desc: 'Older convergent boundary',
-            },
-            {
-                key: 'thrust_subsurface',
-                symbol: 'tooth',
-                color: '#555555',
-                weight: 1.0,
-                label: 'Thrust Fault (Sub-surface)',
-                desc: 'Buried convergent boundary',
-            },
-            {
-                key: 'normal_active',
-                symbol: 'tick',
-                color: '#111111',
-                weight: 1.5,
-                label: 'Normal Fault (Active)',
-                desc: 'Extensional — ticks on downthrown side',
-            },
-            {
-                key: 'normal_tertiary',
-                symbol: 'tick',
-                color: '#333333',
-                weight: 1.0,
-                label: 'Normal Fault (Tertiary)',
-                desc: 'Older extensional fault',
-            },
-            {
-                key: 'normal_subsurface',
-                symbol: 'tick',
-                color: '#555555',
-                weight: 0.8,
-                label: 'Normal Fault (Sub-surface)',
-                desc: 'Buried extensional fault',
-            },
-            {
-                key: 'strikeslip_active',
-                symbol: 'half_arrow',
-                color: '#111111',
-                weight: 1.5,
-                label: 'Strike-Slip Fault (Active)',
-                desc: 'Transform — half-arrows show lateral sense',
-            },
-            {
-                key: 'strikeslip_tertiary',
-                symbol: 'half_arrow',
-                color: '#333333',
-                weight: 1.0,
-                label: 'Strike-Slip Fault (Tertiary)',
-                desc: 'Older transform fault',
-            },
-            {
-                key: 'strikeslip_subsurface',
-                symbol: 'half_arrow',
-                color: '#555555',
-                weight: 0.8,
-                label: 'Strike-Slip Fault (Sub-surface)',
-                desc: 'Buried transform fault',
-            },
-            {
-                key: 'reverse_active',
-                symbol: 'tooth',
-                color: '#111111',
-                weight: 1.5,
-                label: 'Reverse Fault (Active)',
-                desc: 'Compressional — teeth on upper plate',
-            },
-        ],
-    },
-    {
-        title: 'Folds',
-        entries: [
-            {
-                key: 'anticline_active',
-                symbol: 'chevron_out',
-                color: '#dd2266',
-                weight: 1.5,
-                label: 'Anticline (Active)',
-                desc: 'Convex-up fold — arrows diverge from axis',
-            },
-            {
-                key: 'anticline_tertiary',
-                symbol: 'chevron_out',
-                color: '#aa4466',
-                weight: 1.0,
-                label: 'Anticline (Tertiary)',
-                desc: 'Older convex-up fold',
-            },
-            {
-                key: 'anticline_subsurface',
-                symbol: 'chevron_out',
-                color: '#885577',
-                weight: 0.8,
-                label: 'Anticline (Sub-surface)',
-                desc: 'Buried convex-up fold',
-            },
-            {
-                key: 'syncline_active',
-                symbol: 'chevron_in',
-                color: '#2266dd',
-                weight: 1.5,
-                label: 'Syncline (Active)',
-                desc: 'Concave-up fold — arrows converge to axis',
-            },
-            {
-                key: 'syncline_tertiary',
-                symbol: 'chevron_in',
-                color: '#4466aa',
-                weight: 1.0,
-                label: 'Syncline (Tertiary)',
-                desc: 'Older concave-up fold',
-            },
-            {
-                key: 'syncline_subsurface',
-                symbol: 'chevron_in',
-                color: '#557788',
-                weight: 0.8,
-                label: 'Syncline (Sub-surface)',
-                desc: 'Buried concave-up fold',
-            },
-        ],
-    },
-    {
-        title: 'Geological Domains',
-        entries: [
-            {
-                key: 'accretion',
-                symbol: 'spread',
-                color: '#dd2222',
-                weight: 2.0,
-                label: 'Accretion / Spreading Axis',
-                desc: 'Mid-ocean ridge — double outward arrows',
-            },
-            {
-                key: 'oceanic_crust',
-                symbol: 'fill',
-                color: '#335588',
-                weight: 1.0,
-                label: 'Oceanic Crust',
-                desc: 'Tethyan remnant oceanic lithosphere',
-            },
-            {
-                key: 'thinned_crust',
-                symbol: 'fill',
-                color: '#887755',
-                weight: 1.0,
-                label: 'Thinned Continental Crust',
-                desc: 'Rifted and attenuated continental margin',
-            },
-            {
-                key: 'messinian_salt',
-                symbol: 'fill',
-                color: '#bbaa33',
-                weight: 1.0,
-                label: 'Messinian Salt',
-                desc: 'Evaporite deposits from the Messinian Salinity Crisis (~5.96 Ma)',
-            },
-        ],
-    },
-    {
-        title: 'Volcanism & Fluids',
-        entries: [
-            {
-                key: 'volcano_backarc',
-                symbol: 'triangle',
-                color: '#ee2222',
-                label: 'Back-Arc Volcanoes',
-                desc: 'Volcanic centers above subduction zones',
-            },
-            {
-                key: 'volcano_extension',
-                symbol: 'triangle',
-                color: '#ff5500',
-                label: 'Extension Volcanoes',
-                desc: 'Volcanic centers in rifting environments',
-            },
-            {
-                key: 'mud_volcanoes',
-                symbol: 'circle',
-                color: '#cc33cc',
-                label: 'Mud Volcanoes',
-                desc: 'Submarine mud extrusion structures',
-            },
-            {
-                key: 'salt_diapirs',
-                symbol: 'circle',
-                color: '#ddaa33',
-                label: 'Salt Diapirs',
-                desc: 'Buoyant salt intrusions piercing overlying sediment',
-            },
-            {
-                key: 'fluid_seeps',
-                symbol: 'circle',
-                color: '#33aadd',
-                label: 'Fluid Seeps',
-                desc: 'Cold seep sites — methane, brine, or hydrocarbons',
-            },
-            {
-                key: 'brines',
-                symbol: 'fill',
-                color: '#009999',
-                label: 'Brine Pools',
-                desc: 'Deep hypersaline anoxic basins',
-            },
-        ],
-    },
-    {
-        title: 'Geohazards',
-        entries: [
-            {
-                key: 'landslide_deposit',
-                symbol: 'fill',
-                color: '#886622',
-                label: 'Landslide Deposits',
-                desc: 'Submarine mass-transport deposits',
-            },
-            {
-                key: 'landslide_scarp',
-                symbol: 'line',
-                color: '#885522',
-                weight: 1.5,
-                label: 'Landslide Scarps',
-                desc: 'Head scarps of submarine mass failures',
-            },
-        ],
-    },
-    {
-        title: 'Seismicity',
-        entries: [
-            {
-                key: 'eq_shallow',
-                symbol: 'depth_circle',
-                color: '#ff3333',
-                label: 'Shallow (0-33 km)',
-                desc: 'Crustal earthquakes — highest hazard',
-            },
-            {
-                key: 'eq_mid',
-                symbol: 'depth_circle',
-                color: '#66dd44',
-                label: 'Intermediate (33-150 km)',
-                desc: 'Upper mantle earthquakes',
-            },
-            {
-                key: 'eq_deep',
-                symbol: 'depth_circle',
-                color: '#3366ff',
-                label: 'Deep (150-700 km)',
-                desc: 'Subduction zone slab earthquakes',
-            },
-        ],
-    },
-    {
-        title: 'Survey & Reference',
-        entries: [
-            {
-                key: 'canyons',
-                symbol: 'line',
-                color: '#4488aa',
-                weight: 1.0,
-                label: 'Canyons & Channels',
-                desc: 'Submarine canyon and channel systems',
-            },
-            {
-                key: 'drill_dsdp',
-                symbol: 'circle',
-                color: '#9999bb',
-                label: 'DSDP Sites',
-                desc: 'Deep Sea Drilling Project boreholes (1968-1983)',
-            },
-            {
-                key: 'drill_odp',
-                symbol: 'circle',
-                color: '#99bb99',
-                label: 'ODP Sites',
-                desc: 'Ocean Drilling Program boreholes (1985-2003)',
-            },
-        ],
-    },
-];
-
-// Map layer style labels → legend entry keys for hover matching
-const LABEL_TO_KEY = {};
-function _buildLabelIndex() {
-    const map = {
-        'Thrust Faults (Active)': 'thrust_active',
-        'Thrust Faults (Tertiary)': 'thrust_tertiary',
-        'Thrust Faults (Sub-surface)': 'thrust_subsurface',
-        'Normal Faults (Active)': 'normal_active',
-        'Normal Faults (Tertiary)': 'normal_tertiary',
-        'Normal Faults (Sub-surface)': 'normal_subsurface',
-        'Strike-Slip Faults (Active)': 'strikeslip_active',
-        'Strike-Slip Faults (Tertiary)': 'strikeslip_tertiary',
-        'Strike-Slip Faults (Sub-surface)': 'strikeslip_subsurface',
-        'Reverse Faults (Active)': 'reverse_active',
-        'Reverse Faults (Tertiary)': 'reverse_tertiary',
-        'Reverse Faults (Sub-surface)': 'reverse_active',
-        'Anticlines (Active)': 'anticline_active',
-        'Anticlines (Tertiary)': 'anticline_tertiary',
-        'Anticlines (Sub-surface)': 'anticline_subsurface',
-        'Synclines (Active)': 'syncline_active',
-        'Synclines (Tertiary)': 'syncline_tertiary',
-        'Synclines (Sub-surface)': 'syncline_subsurface',
-        'Accretion Axes': 'accretion',
-        'Oceanic Crust': 'oceanic_crust',
-        'Thinned Continental Crust': 'thinned_crust',
-        'Messinian Salt': 'messinian_salt',
-        'Back-Arc Volcanoes': 'volcano_backarc',
-        'Extension Volcanoes': 'volcano_extension',
-        'Mud Volcanoes': 'mud_volcanoes',
-        'Salt Diapirs': 'salt_diapirs',
-        'Fluid Seeps': 'fluid_seeps',
-        'Brine Pools': 'brines',
-        'Landslide Deposits': 'landslide_deposit',
-        'Landslide Scarps': 'landslide_scarp',
-        'Earthquakes M4-M8': 'eq_shallow',
-        'Earthquakes M5-M9': 'eq_shallow',
-        'Canyons & Channels': 'canyons',
-        'DSDP Sites': 'drill_dsdp',
-        'ODP Sites': 'drill_odp',
-    };
-    Object.assign(LABEL_TO_KEY, map);
+/** The symbol a style shows: its own legend symbol, else its decoration, fill, points or line. */
+function legendSymbol(style) {
+    if (style.legendSymbol) return style.legendSymbol;
+    if (style.seismicity) return 'magnitude';
+    if (style.decor && style.decor !== 'none') return style.decor;
+    if (style.fill) return 'fill';
+    if (style.pointSize) return 'circle';
+    return 'line';
 }
-_buildLabelIndex();
 
 // ============================================================================
 // Symbol drawing (canvas)
@@ -387,7 +56,11 @@ function _roundRect(ctx, x, y, w, h, r) {
     ctx.closePath();
 }
 
-function _drawSymbol(ctx, symbol, color, weight, x, y, w, h) {
+/**
+ * @param {string} symbol - legendSymbol()
+ * @param {Object[]} [ramp] - Magnitude-ramp stops ('magnitude' symbol)
+ */
+function _drawSymbol(ctx, symbol, color, weight, x, y, w, h, ramp) {
     const cx = x + w / 2,
         cy = y + h / 2;
 
@@ -440,7 +113,7 @@ function _drawSymbol(ctx, symbol, color, weight, x, y, w, h) {
             }
             break;
         }
-        case 'half_arrow': {
+        case 'half-arrow': {
             // Line with half-arrows
             ctx.beginPath();
             ctx.moveTo(x + 4, cy);
@@ -455,7 +128,7 @@ function _drawSymbol(ctx, symbol, color, weight, x, y, w, h) {
             ctx.stroke();
             break;
         }
-        case 'chevron_out': {
+        case 'chevron-out': {
             // Line with outward V arrows
             ctx.beginPath();
             ctx.moveTo(x + 4, cy);
@@ -469,7 +142,7 @@ function _drawSymbol(ctx, symbol, color, weight, x, y, w, h) {
             ctx.stroke();
             break;
         }
-        case 'chevron_in': {
+        case 'chevron-in': {
             // Line with inward V arrows
             ctx.beginPath();
             ctx.moveTo(x + 4, cy);
@@ -529,14 +202,15 @@ function _drawSymbol(ctx, symbol, color, weight, x, y, w, h) {
             ctx.fill();
             break;
         }
-        case 'depth_circle': {
-            // Circle with depth-color ring
-            ctx.beginPath();
-            ctx.arc(cx, cy, 5, 0, Math.PI * 2);
-            ctx.fill();
-            ctx.strokeStyle = '#ffffff44';
-            ctx.lineWidth = 1;
-            ctx.stroke();
+        case 'magnitude': {
+            // The magnitude ramp, small (left) to great (right) earthquakes
+            const x0 = x + 4;
+            const span = w - 8;
+            for (let i = 0; i < span; i++) {
+                const [r, g, b] = rampColour(ramp || MAGNITUDE_RAMP.stops, i / (span - 1));
+                ctx.fillStyle = `rgb(${r}, ${g}, ${b})`;
+                ctx.fillRect(x0 + i, cy - 4, 1, 8);
+            }
             break;
         }
         case 'line': {
@@ -559,11 +233,14 @@ export class LegendPanel {
         this.container = container;
         this.visible = false;
         this._highlightKey = null;
-        this._entryElements = {}; // key → DOM element
+        this._entryElements = {}; // style key → row element
+        this._symbols = {}; // style key → {canvas, style}: rows drawn again when their ramp changes
+        this._ramps = new Map(); // style key → magnitude-ramp stops its dataset reported
 
         this._createPanel();
-        this._buildLegend();
         this._bindEvents();
+        /** Resolves once the legend shows the style files. */
+        this.ready = this._buildLegend();
 
         // Dockable panel interface
         this.panelId = 'legend-panel';
@@ -610,7 +287,7 @@ export class LegendPanel {
             </span>
         `;
         const closeBtn = document.createElement('span');
-        closeBtn.textContent = '\u00d7';
+        closeBtn.textContent = '×';
         closeBtn.style.cssText = 'color:#888; font-size:18px; cursor:pointer; padding:0 4px;';
         closeBtn.addEventListener('click', () => this.hide());
         header.appendChild(closeBtn);
@@ -627,9 +304,9 @@ export class LegendPanel {
         `;
         this.panel.appendChild(this._body);
 
-        // Attribution footer
-        const footer = document.createElement('div');
-        footer.style.cssText = `
+        // Attribution footer: the style files' credits
+        this._footer = document.createElement('div');
+        this._footer.style.cssText = `
             padding: 6px 14px;
             border-top: 1px solid #2a2a44;
             color: #556;
@@ -637,81 +314,110 @@ export class LegendPanel {
             font-style: italic;
             text-align: center;
         `;
-        footer.textContent = 'Mascle & Mascle, CCGM 2012 \u2014 FGDC/USGS symbology';
-        this.panel.appendChild(footer);
+        this.panel.appendChild(this._footer);
 
         this.container.appendChild(this.panel);
     }
 
-    _buildLegend() {
+    async _buildLegend() {
+        const files = await styleFiles();
         this._body.innerHTML = '';
         this._entryElements = {};
+        this._symbols = {};
 
-        for (const cat of LEGEND_CATEGORIES) {
-            // Category header
-            const catEl = document.createElement('div');
-            catEl.style.cssText = `
-                padding: 6px 14px 3px;
-                color: #80cbc4;
-                font-size: 11px;
-                font-weight: 600;
-                text-transform: uppercase;
-                letter-spacing: 1.2px;
-                margin-top: 4px;
-            `;
-            catEl.textContent = cat.title;
-            this._body.appendChild(catEl);
-
-            // Entries
-            for (const entry of cat.entries) {
-                const row = document.createElement('div');
-                row.style.cssText = `
-                    display: flex; align-items: center; gap: 8px;
-                    padding: 4px 14px;
-                    transition: background 0.2s, box-shadow 0.2s;
-                    border-left: 3px solid transparent;
-                    cursor: default;
+        for (const file of files) {
+            for (const cat of file.categories) {
+                // Category header
+                const catEl = document.createElement('div');
+                catEl.style.cssText = `
+                    padding: 6px 14px 3px;
+                    color: #80cbc4;
+                    font-size: 11px;
+                    font-weight: 600;
+                    text-transform: uppercase;
+                    letter-spacing: 1.2px;
+                    margin-top: 4px;
                 `;
-                row.dataset.legendKey = entry.key;
+                catEl.textContent = cat.title;
+                this._body.appendChild(catEl);
 
-                // Symbol canvas
-                const canvas = document.createElement('canvas');
-                canvas.width = 44;
-                canvas.height = 18;
-                canvas.style.cssText = 'flex-shrink:0; image-rendering:auto;';
-                const ctx = canvas.getContext('2d');
-                _drawSymbol(ctx, entry.symbol, entry.color, entry.weight, 0, 0, 44, 18);
-                row.appendChild(canvas);
-
-                // Label + description
-                const textDiv = document.createElement('div');
-                textDiv.style.cssText = 'flex:1; min-width:0;';
-                const labelEl = document.createElement('div');
-                labelEl.style.cssText = `color:#ddd; font-size:12px; white-space:nowrap; overflow:hidden; text-overflow:ellipsis;`;
-                labelEl.textContent = entry.label;
-                textDiv.appendChild(labelEl);
-                if (entry.desc) {
-                    const descEl = document.createElement('div');
-                    descEl.style.cssText = 'color:#667; font-size:10px; line-height:1.3; margin-top:1px;';
-                    descEl.textContent = entry.desc;
-                    textDiv.appendChild(descEl);
+                for (const key of cat.styles) {
+                    const style = file.styles[key];
+                    if (style) this._body.appendChild(this._entryRow(key, style));
                 }
-                row.appendChild(textDiv);
-
-                this._body.appendChild(row);
-                this._entryElements[entry.key] = row;
             }
         }
+        this._footer.textContent = files
+            .map((f) => f.credits)
+            .filter(Boolean)
+            .join(' · ');
+    }
+
+    /** A legend row: the style's symbol, label and description. */
+    _entryRow(key, style) {
+        const row = document.createElement('div');
+        row.style.cssText = `
+            display: flex; align-items: center; gap: 8px;
+            padding: 4px 14px;
+            transition: background 0.2s, box-shadow 0.2s;
+            border-left: 3px solid transparent;
+            cursor: default;
+        `;
+        row.dataset.legendKey = key;
+
+        // Symbol canvas
+        const canvas = document.createElement('canvas');
+        canvas.width = 44;
+        canvas.height = 18;
+        canvas.style.cssText = 'flex-shrink:0; image-rendering:auto;';
+        this._symbols[key] = { canvas, style };
+        this._drawEntry(key);
+        row.appendChild(canvas);
+
+        // Label + description
+        const textDiv = document.createElement('div');
+        textDiv.style.cssText = 'flex:1; min-width:0;';
+        const labelEl = document.createElement('div');
+        labelEl.style.cssText = `color:#ddd; font-size:12px; white-space:nowrap; overflow:hidden; text-overflow:ellipsis;`;
+        labelEl.textContent = style.label || key;
+        textDiv.appendChild(labelEl);
+        if (style.description) {
+            const descEl = document.createElement('div');
+            descEl.style.cssText = 'color:#667; font-size:10px; line-height:1.3; margin-top:1px;';
+            descEl.textContent = style.description;
+            textDiv.appendChild(descEl);
+        }
+        row.appendChild(textDiv);
+
+        this._entryElements[key] = row;
+        return row;
+    }
+
+    _drawEntry(key) {
+        const entry = this._symbols[key];
+        if (!entry) return;
+        const { canvas, style } = entry;
+        const symbol = legendSymbol(style);
+        const ctx = canvas.getContext('2d');
+        ctx.clearRect(0, 0, canvas.width, canvas.height);
+        const color = symbol === 'fill' ? style.fill : style.color;
+        _drawSymbol(ctx, symbol, color, style.width, 0, 0, canvas.width, canvas.height, this._ramps.get(key));
     }
 
     _bindEvents() {
-        // Listen for geo-tectonic hover events from tooltip provider
-        eventBus.on('geotectonic:hover', ({ layerLabel }) => {
-            const key = LABEL_TO_KEY[layerLabel] || null;
-            this._setHighlight(key);
+        // Hover from the tooltip provider: the entry of the hovered layer's style
+        eventBus.on('geotectonic:hover', ({ layerName }) => {
+            this._setHighlight(styleKey(layerName) || null);
         });
         eventBus.on('geotectonic:hover:clear', () => {
             this._setHighlight(null);
+        });
+        // An earthquake layer's magnitude ramp (null: its dataset went)
+        eventBus.on('geotectonic:ramp', ({ layerName, stops }) => {
+            const key = styleKey(layerName);
+            if (stops?.length) this._ramps.set(key, stops);
+            else this._ramps.delete(key);
+            this._drawEntry(key);
         });
     }
 
