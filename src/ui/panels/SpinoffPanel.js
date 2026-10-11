@@ -25,6 +25,7 @@ import { DEPTH_BOUNDS_KM } from '../../utils/CoordinateTransforms.js';
 import { PLAYBACK_DURATION_S } from '../../utils/EngineConfig.js';
 import { dataUrl } from '../../utils/appUrls.js';
 import { CLIP_CONTROL_LABELS } from '../../app/ClippingManager.js';
+import { NEUTRAL_PROFILE } from '../../app/profile.js';
 import { DEFAULT_MENUS } from '../components/MenuBar.js';
 import { resolveFormatter } from '../Formatters.js';
 
@@ -83,9 +84,10 @@ export class SpinoffPanel {
                 clipping: true,
                 camera: true,
             },
+            // The deployment profile's spin-off title and credits
             about: {
-                title: 'CIESM Prism 3D data visualization',
-                credits: '',
+                title: this._profile().spinoff.title,
+                credits: this._profile().spinoff.credits,
             },
             sections: {
                 menus: true,
@@ -1636,14 +1638,14 @@ export class SpinoffPanel {
                 .replace(/[^a-zA-Z0-9_\- ]/g, '')
                 .replace(/\s+/g, '_')
                 .substring(0, 60);
-            this._selections.about.publishPath = `programs/HMS/${safeName}.html`;
+            this._selections.about.publishPath = `${this._profile().spinoff.publishFolder}/${safeName}.html`;
         }
 
         const pathInput = document.createElement('input');
         pathInput.type = 'text';
         pathInput.className = 'spinoff-input';
         pathInput.value = this._selections.about.publishPath;
-        pathInput.placeholder = 'programs/HMS/My_Spinoff.html';
+        pathInput.placeholder = `${this._profile().spinoff.publishFolder}/My_Spinoff.html`;
         pathInput.addEventListener('input', () => {
             this._selections.about.publishPath = pathInput.value;
         });
@@ -1802,6 +1804,11 @@ export class SpinoffPanel {
     // CONFIG OUTPUT
     // ========================================================================
 
+    /** The deployment profile (data/profile.json) the app read. */
+    _profile() {
+        return this.appRef?.profile || NEUTRAL_PROFILE;
+    }
+
     /**
      * Get the current spin-off configuration
      * @returns {Object} Structured config for Phase 3 generation
@@ -1858,6 +1865,7 @@ export class SpinoffPanel {
                         : undefined,
             },
             about: { ...this._selections.about },
+            profile: this._profile(),
             menus: this._selections.menus || {},
             sections: { ...this._selections.sections },
             panels: { ...this._selections.panels },

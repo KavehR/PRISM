@@ -1,0 +1,15 @@
+{
+  "format": "prism-profile/v1",
+  "name": "PRISM",
+  "organisation": "CIESM",
+  "version": "1.0.0",
+  "expansion": ["Platform for Real-Time Interactive", "Multidisciplinary Scientific Visualization"],
+  "signing": [
+    "Developed by Kaveh Rassoulzadegan for CIESM, and dedicated to the memory of his father,",
+    "Professor of Microbiology Fereidoun Rassoulzadegan (1944–2026)."
+  ],
+  "copyright": "© 2026 CIESM. All rights reserved.",
+  "logo": { "splash": "logo/prism_logo_animated.mp4", "splashType": "video", "menu": "logo/prism_logo_64x64.png" },
+  "poweredBy": { "label": "PRISM", "url": "https://github.com/ciesm/prism" },
+  "spinoff": { "title": "CIESM Prism 3D data visualization", "credits": "", "publishFolder": "programs/HMS" }
+}

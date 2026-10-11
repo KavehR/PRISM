@@ -12,8 +12,9 @@
  *
  * const splash = new SplashScreen({
  *     logoUrl: 'logo/prism_logo_640x640.png',
+ *     logoType: 'image',
  *     title: 'PRISM',
- *     subtitle: 'Scientific Visualization Platform'
+ *     subtitle: 'First line<br>second line',
  * });
  *
  * splash.show();
@@ -55,8 +56,8 @@ export class SplashScreen {
         this.options = {
             logoUrl: options.logoUrl || 'logo/prism_logo_animated.mp4',
             logoType: options.logoType || 'video', // 'video' or 'image'
-            title: options.title || 'CIESM PRISM',
-            subtitle: options.subtitle || 'Portable Real-time Interactive<br>Scientific Multidisciplinary modeling',
+            title: options.title || 'PRISM',
+            subtitle: options.subtitle || '',
             fadeOutDuration: options.fadeOutDuration || 500,
         };
 

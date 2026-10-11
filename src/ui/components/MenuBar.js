@@ -176,11 +176,13 @@ export class MenuBar {
      * Create a MenuBar
      * @param {Object} [options={}] - Configuration options
      * @param {string} [options.logoUrl='logo/prism_logo_64x64.png'] - Logo image URL
+     * @param {string} [options.name='PRISM'] - The app's name (the logo's text)
      * @param {Object} [options.menus] - Custom menu structure (merges with defaults)
      */
     constructor(options = {}) {
         this.options = {
             logoUrl: options.logoUrl || 'logo/prism_logo_64x64.png',
+            name: options.name || 'PRISM',
             menus: { ...DEFAULT_MENUS, ...options.menus },
         };
 
@@ -256,7 +258,7 @@ export class MenuBar {
             const logo = document.createElement('img');
             logo.className = 'prism-menubar-logo';
             logo.src = this.options.logoUrl;
-            logo.alt = 'PRISM';
+            logo.alt = this.options.name;
             trigger.appendChild(logo);
         } else {
             trigger.textContent = menu.label;

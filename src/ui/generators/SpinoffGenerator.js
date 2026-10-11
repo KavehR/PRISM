@@ -15,6 +15,7 @@ import { typeRegistry } from '../../types/TypeRegistry.js';
 import { DEFAULT_MENUS } from '../components/MenuBar.js';
 import { WORLD_SIZE, DATA_EXTENTS, VOLUME_SCALE } from '../../utils/CoordinateTransforms.js';
 import { codeUrl, dataUrl } from '../../utils/appUrls.js';
+import { NEUTRAL_PROFILE, nameAndVersion } from '../../app/profile.js';
 
 // Root-relative code base of this install (here: /prism/).
 const BASE = new URL(codeUrl()).pathname;
@@ -129,6 +130,11 @@ export class SpinoffGenerator {
         return (str || '').replace(/\\/g, '\\\\').replace(/'/g, "\\'").replace(/\n/g, '\\n');
     }
 
+    /** The deployment profile the page is signed with (config.profile, else the name alone). */
+    _profile(config) {
+        return config.profile || NEUTRAL_PROFILE;
+    }
+
     // ========================================================================
     // DOCTYPE
     // ========================================================================
@@ -140,7 +146,7 @@ export class SpinoffGenerator {
     // HEAD: meta, CSS links, inline styles
     // ========================================================================
     _head(config) {
-        const title = this._escape(config.about?.title || 'PRISM Spin-off');
+        const title = this._escape(config.about?.title || this._profile(config).spinoff.title);
         const hasTracking = this._has(config, DataSpec.TRACKING_DATA);
 
         const cb = this._cacheBust;
@@ -163,7 +169,8 @@ export class SpinoffGenerator {
     // ========================================================================
     _bodyOpen(config) {
         const hasTracking = this._has(config, DataSpec.TRACKING_DATA);
-        const title = this._escape(config.about?.title || 'PRISM Spin-off');
+        const profile = this._profile(config);
+        const title = this._escape(config.about?.title || profile.spinoff.title);
         const credits = config.about?.credits || '';
         const loadingMsg = config.about?.title || 'Spin-off';
 
@@ -193,20 +200,33 @@ export class SpinoffGenerator {
 
         // Gradient editor — created dynamically by AppInitializer via GradientManager.ensureDOM()
 
-        // About modal (skip if section excluded)
+        // About modal (skip if section excluded): signed by the deployment profile
         if (config.sections?.about !== false) {
+            const expansion = profile.expansion.join(' ');
+            const signed = [nameAndVersion(profile), expansion].filter(Boolean).join(' — ');
+            const signing = profile.signing.map((line) => this._escape(line)).join('<br>\n                ');
+            const link = profile.poweredBy;
             html += `    <div id="about-modal">
         <div class="about-content">
             <h2>${title}</h2>
-            <p>${this._escape(credits) || 'PRISM v1.0.0 — Platform for Real-Time Interactive Multidisciplinary Scientific Visualization'}</p>
+            <p>${this._escape(credits) || this._escape(signed)}</p>`;
+            if (signing) {
+                html += `
             <p style="font-size: 11px; color: #999; margin-top: 8px;">
-                Developed by Kaveh Rassoulzadegan for CIESM, and dedicated to the memory of his father,<br>
-                Professor of Microbiology Fereidoun Rassoulzadegan (1944\u20132026).
-            </p>
-            <p style="font-size: 11px; color: #888; margin-top: 4px;">\u00A9 2026 CIESM. All rights reserved.</p>
+                ${signing}
+            </p>`;
+            }
+            if (profile.copyright) {
+                html += `
+            <p style="font-size: 11px; color: #888; margin-top: 4px;">${this._escape(profile.copyright)}</p>`;
+            }
+            if (link?.url) {
+                html += `
             <p style="font-size: 11px; color: #666; margin-top: 15px;">
-                Powered by <a href="https://github.com/ciesm/prism" style="color: #4fc3f7;">PRISM</a>
-            </p>
+                Powered by <a href="${this._escape(link.url)}" style="color: #4fc3f7;">${this._escape(link.label || profile.name)}</a>
+            </p>`;
+            }
+            html += `
             <button class="close-btn" onclick="document.getElementById('about-modal').classList.remove('visible')">Close</button>
         </div>
     </div>\n`;

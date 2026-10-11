@@ -10,7 +10,7 @@
 -->
 <html lang="en">
 <head>
-    <title>PRISM - Scientific Visualization Platform</title>
+    <title>PRISM</title>
     <!-- Spector.js — WebGL frame debugger (enable via console: _spector.displayUI()) -->
     <script src="libs/spectorjs/spector.bundle.js"></script>
     <script>
@@ -325,8 +325,8 @@
             "./src/rendering/controllers/TimelineAnimator.js":"./src/rendering/controllers/TimelineAnimator.js?v=2",
             "./src/ui/panels/OutlinerPanel.js":             "./src/ui/panels/OutlinerPanel.js?v=40",
             "./src/rendering/renderers/TrackingRenderer.js":"./src/rendering/renderers/TrackingRenderer.js?v=15",
-            "./src/ui/panels/SpinoffPanel.js":              "./src/ui/panels/SpinoffPanel.js?v=26",
-            "./src/ui/generators/SpinoffGenerator.js":      "./src/ui/generators/SpinoffGenerator.js?v=9",
+            "./src/ui/panels/SpinoffPanel.js":              "./src/ui/panels/SpinoffPanel.js?v=27",
+            "./src/ui/generators/SpinoffGenerator.js":      "./src/ui/generators/SpinoffGenerator.js?v=10",
             "./src/app/ViewportManager.js":                 "./src/app/ViewportManager.js?v=24",
             "./src/app/SceneFactory.js":                    "./src/app/SceneFactory.js?v=11",
             "./src/app/PrismOrbitControls.js":              "./src/app/PrismOrbitControls.js?v=11",
@@ -338,6 +338,7 @@
             "./src/app/DatasetEventRouter.js":              "./src/app/DatasetEventRouter.js?v=22",
             "./src/app/BundledData.js":                     "./src/app/BundledData.js?v=3",
             "./src/app/Bundles.js":                         "./src/app/Bundles.js?v=3",
+            "./src/app/profile.js":                         "./src/app/profile.js?v=1",
             "./src/simulation/MantleDynamics.js":           "./src/simulation/MantleDynamics.js?v=21",
             "./src/app/CornerLabels.js":                    "./src/app/CornerLabels.js?v=5",
             "./src/app/AppInitializer.js":                  "./src/app/AppInitializer.js?v=22",
@@ -412,7 +413,7 @@
             "./src/rendering/renderers/S111SmokeLayer.js": "./src/rendering/renderers/S111SmokeLayer.js?v=5",
             "./src/rendering/renderers/CoastlineRenderer.js":       "./src/rendering/renderers/CoastlineRenderer.js?v=4",
             "./src/rendering/renderers/CoastlineTileRenderer.js":   "./src/rendering/renderers/CoastlineTileRenderer.js?v=11",
-            "./src/ui/components/MenuBar.js":                  "./src/ui/components/MenuBar.js?v=6",
+            "./src/ui/components/MenuBar.js":                  "./src/ui/components/MenuBar.js?v=7",
             "./src/ui/examples/RecipeRunner.js":               "./src/ui/examples/RecipeRunner.js?v=11",
             "./src/project/RecipeSerializer.js":            "./src/project/RecipeSerializer.js?v=11",
             "./src/types/TypeRegistry.js":                  "./src/types/TypeRegistry.js?v=5",
@@ -471,6 +472,7 @@
 
         // PRISM UI
         import { SplashScreen } from './src/ui/components/SplashScreen.js';
+        import { aboutParagraphs, loadProfile, tabTitle } from './src/app/profile.js';
         import { MenuBar, examplesMenu } from './src/ui/components/MenuBar.js';
         import { ControlPanel } from './src/ui/components/ControlPanel.js';
         import { ControlFactory } from './src/ui/components/ControlFactory.js';
@@ -837,13 +839,15 @@
         };
 
         // ====================================================================
-        // SPLASH SCREEN
+        // SPLASH SCREEN — named and signed by the deployment profile
         // ====================================================================
+        APP.profile = await loadProfile();
+        document.title = tabTitle(APP.profile);
         const splash = new SplashScreen({
-            logoUrl: 'logo/prism_logo_animated.mp4',
-            logoType: 'video',
-            title: 'CIESM PRISM',
-            subtitle: 'Portable Real-time Interactive<br>Scientific Multidisciplinary modeling'
+            logoUrl: APP.profile.logo.splash,
+            logoType: APP.profile.logo.splashType,
+            title: [APP.profile.organisation, APP.profile.name].filter(Boolean).join(' '),
+            subtitle: APP.profile.expansion.join('<br>')
         });
 
         splash.show();
@@ -3632,7 +3636,8 @@
 
         function initMenuBar(examples) {
             APP.menuBar = new MenuBar({
-                logoUrl: 'logo/prism_logo_64x64.png',
+                logoUrl: APP.profile.logo.menu,
+                name: APP.profile.name,
                 menus: examples ? { examples: examplesMenu(examples, EXAMPLES_PATH) } : {},
             });
 
@@ -4931,16 +4936,7 @@
         }
 
         function showAboutDialog() {
-            alert(
-                'PRISM v1.0.0\n\n' +
-                'Platform for Real-Time Interactive\n' +
-                'Multidisciplinary Scientific Visualization\n\n' +
-                'Developed by Kaveh Rassoulzadegan for CIESM,\n' +
-                'and dedicated to the memory of his father,\n' +
-                'Professor of Microbiology\n' +
-                'Fereidoun Rassoulzadegan (1944\u20132026).\n\n' +
-                '\u00A9 2026 CIESM. All rights reserved.'
-            );
+            alert(aboutParagraphs(APP.profile).map((lines) => lines.join('\n')).join('\n\n'));
         }
 
         /**
