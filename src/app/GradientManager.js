@@ -10,6 +10,7 @@
 
 import * as THREE from 'three';
 import { createLogger } from '../utils/Logger.js';
+import { typeRegistry } from '../types/TypeRegistry.js';
 import {
     DEFAULT_VOLUME_GRADIENT,
     GRADIENT_WIDTH,
@@ -382,6 +383,30 @@ export class GradientManager {
     }
 
     /**
+     * Load the selected layer's ramp (or that of the one layer of the
+     * selected group), as its type does on selection. A selected layer
+     * without a ramp gets the neutral one, bound to no dataset, so an edit
+     * never lands on another layer's ramp; with nothing selected, the last
+     * volume's ramp.
+     */
+    _loadSelectedGradient() {
+        const APP = this.APP;
+        const pm = APP.projectManager;
+        const children = pm?.activeGroupChildren ?? [];
+        const id = pm?.activeDatasetId ?? (children.length === 1 ? children[0] : null);
+        const dataset = id ? pm.getDataset?.(id) : null;
+        if (dataset) {
+            if (typeRegistry.get(dataset.dataSpec)?.loadGradient?.(APP, dataset)) return;
+            APP._activeVolumeDataset = null;
+            this.restoreVolumeGradient();
+        } else if (APP._activeVolumeDataset) {
+            this.loadGradientForVolume(APP._activeVolumeDataset);
+        } else {
+            this.restoreVolumeGradient();
+        }
+    }
+
+    /**
      * Session 10: bind the editor to a specific volumetric Dataset so its
      * per-dataset stops + texture drive the grapick + VolumeRenderer slot.
      * Restores the dataset's saved curve (or the default on first
@@ -559,19 +584,13 @@ export class GradientManager {
             this.loadGradientForDEM(dem);
             if (APP.dockManager) APP.dockManager.recalculateLayout();
         };
-        // Window-menu toggle (Session 10): opening the editor restores the
-        // active dataset's curve; closing just hides the panel.
+        // Window-menu toggle: opening the editor shows the selected layer's
+        // own ramp, as selecting it does; closing just hides the panel.
         APP.restoreVolumeGradient = () => {
             const opening = !APP._gradientEditorVisible;
             container.style.display = opening ? 'flex' : 'none';
             APP._gradientEditorVisible = opening;
-            if (opening) {
-                if (APP._activeVolumeDataset) {
-                    this.loadGradientForVolume(APP._activeVolumeDataset);
-                } else {
-                    this.restoreVolumeGradient();
-                }
-            }
+            if (opening) this._loadSelectedGradient();
             if (APP.dockManager) APP.dockManager.recalculateLayout();
         };
         // ACTIVE_DATASET_CHANGED hook (Session 10): swap state without
