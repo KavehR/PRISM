@@ -414,6 +414,13 @@ export async function loadShapefile(files) {
 
         if (shape.type === 'Null') continue;
 
+        // A date split over Year / Month / Day columns (Mascle's earthquake
+        // catalogues): the one time (epoch ms) other sources carry
+        if (props.time == null) {
+            const time = splitDate(props);
+            if (time != null) props.time = time;
+        }
+
         const feature = { properties: props, geometry: null };
 
         if (shape.type === 'Point' || shape.type === 'PointZ') {
@@ -485,6 +492,21 @@ export async function loadShapefile(files) {
         bbox: { west: minLon, south: minLat, east: maxLon, north: maxLat },
         fields: dbfData ? dbfData.fields : [],
     };
+}
+
+/**
+ * @param {Object} props - A record's attributes
+ * @returns {number|null} Epoch ms (UTC) of its numeric Year / Month / Day, plus
+ *   Time_hhmms when present (HHMMSS.s, leading zeros dropped: 73947.3 =
+ *   07:39:47.3); null without such a date
+ */
+function splitDate(props) {
+    const { Year: y, Month: mo, Day: d } = props;
+    if (![y, mo, d].every(Number.isFinite) || mo < 1 || mo > 12 || d < 1 || d > 31) return null;
+    const hms = Number.isFinite(props.Time_hhmms) ? props.Time_hhmms : 0;
+    const h = Math.floor(hms / 10000);
+    const m = Math.floor(hms / 100) % 100;
+    return Date.UTC(y, mo - 1, d, h, m) + Math.round((hms % 100) * 1000);
 }
 
 async function _toArrayBuffer(source) {
