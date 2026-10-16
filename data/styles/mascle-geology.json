@@ -176,7 +176,7 @@
       "width": 0.8,
       "decor": "tooth",
       "decorSpacing": 0.5,
-      "description": "Buried compressional fault"
+      "description": "Buried compressional fault — its 2011 source file (TS_Failles_Inverses) holds no features"
     },
     "TS_Failles_Decrochantes": {
       "label": "Strike-Slip Faults (Sub-surface)",

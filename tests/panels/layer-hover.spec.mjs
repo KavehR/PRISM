@@ -63,3 +63,69 @@ test('the pointer over a vector line shows its tooltip', async ({ page }) => {
     await page.mouse.move(at.x, at.y - 150, { steps: 5 });
     await expect(tooltip).toBeHidden({ timeout: 10000 });
 });
+
+// A Mascle style of a dark colour: drawn as a thick line (LineSegments2)
+const FAULT = {
+    name: 'Hovered faults',
+    dataSpec: 'vector-features',
+    dataMetadata: { geoTectonicLayer: 'TA_Failles_Normales' },
+    localData: {
+        geomType: 'LineString',
+        features: [
+            {
+                type: 'Feature',
+                properties: { kind: 'test normal fault' },
+                geometry: {
+                    type: 'LineString',
+                    coordinates: [
+                        [10, 29.5],
+                        [14, 30],
+                    ],
+                },
+            },
+        ],
+    },
+};
+
+test('the pointer over a thick fault line shows its tooltip and lights its Legend row', async ({ page }) => {
+    await page.goto(`${APP_BASE}/prism-app.html?autoload=minimal`, { waitUntil: 'domcontentloaded' });
+    await page.waitForFunction(
+        () => typeof APP !== 'undefined' && !!APP.tooltipDispatcher && !!APP.terrainDem?.() && !!APP.legendPanel,
+        null,
+        { timeout: 60000 }
+    );
+    const at = await page.evaluate(async (line) => {
+        const { Dataset } = await import('./src/project/Dataset.js');
+        const THREE = await import('three');
+        await APP.legendPanel.ready;
+        const ds = new Dataset(structuredClone(line));
+        const layer = APP.layers.create(ds);
+        projectManager.addDataset(ds);
+        await layer.ready;
+        APP.navigationHelpers.navigateToGeoBounds(8, 16, 27, 32);
+        await new Promise((resolve) => setTimeout(resolve, 1500));
+        const mesh = [...layer.renderer.layers.values()][0].meshLines;
+        mesh.updateMatrixWorld(true);
+        // The middle of its one segment
+        const s = mesh.geometry.attributes.instanceStart;
+        const e = mesh.geometry.attributes.instanceEnd;
+        const p = new THREE.Vector3(s.getX(0) + e.getX(0), s.getY(0) + e.getY(0), s.getZ(0) + e.getZ(0)).multiplyScalar(0.5);
+        p.applyMatrix4(mesh.matrixWorld).project(APP.camera);
+        const rect = APP.renderer.domElement.getBoundingClientRect();
+        return {
+            x: rect.left + ((p.x + 1) / 2) * rect.width,
+            y: rect.top + ((1 - p.y) / 2) * rect.height,
+            thick: mesh.isLineSegments2 === true,
+        };
+    }, FAULT);
+    expect(at.thick).toBe(true);
+    const tooltip = page.locator('#prism-tooltip');
+    await page.mouse.move(at.x - 40, at.y - 40);
+    await page.mouse.move(at.x, at.y, { steps: 5 });
+    await expect(tooltip).toBeVisible({ timeout: 10000 });
+    await expect(tooltip).toContainText('Normal Faults (Active)');
+    const lit = await page.evaluate(
+        () => document.querySelector('[data-legend-key="TA_Failles_Normales"]')?.style.borderLeftColor
+    );
+    expect(lit).toBe('rgb(128, 203, 196)');
+});

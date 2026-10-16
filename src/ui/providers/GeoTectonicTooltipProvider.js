@@ -15,6 +15,27 @@ import * as THREE from 'three';
 
 const SKIP_FIELDS = new Set(['Id', 'FID_1', 'Rowid_', 'Rowid_1', 'Rowid_12', 'Shape_Leng', 'SHAPE_len', 'Shape_Leng']);
 const _v3 = new THREE.Vector3();
+const LINE2_PICK_PX = 6; // CSS pixels around a thick line's width that still hit it
+
+// Every vector-features layer has its own provider and each answers a pick:
+// the Legend lights the nearest answer of the pointer's move, after the
+// dispatcher cleared the one it had (the previous provider's onMiss)
+let legendPick = null; // {event, distance, hover}
+
+function lightLegend(event, distance, hover) {
+    if (legendPick?.event !== event) {
+        legendPick = { event, distance: Infinity, hover: null };
+        queueMicrotask(() => {
+            const pick = legendPick;
+            legendPick = null;
+            if (pick?.hover) eventBus.emit('geotectonic:hover', pick.hover);
+        });
+    }
+    if (distance < legendPick.distance) {
+        legendPick.distance = distance;
+        legendPick.hover = hover;
+    }
+}
 
 /**
  * Create a geo-tectonic tooltip provider.
@@ -117,7 +138,7 @@ export function createGeoTectonicTooltipProvider(app, renderers) {
 
             // Build tooltip HTML
             lastHit = { layer: bestLayer, feature: bestFeature, featureIndex: bestFeatureIdx, style: bestLayer.style };
-            eventBus.emit('geotectonic:hover', {
+            lightLegend(event, bestDist, {
                 layerLabel: bestLayer.style.label || bestLayer.name,
                 layerName: bestLayer.name,
             });
@@ -135,6 +156,8 @@ export function createGeoTectonicTooltipProvider(app, renderers) {
             const s = shown[0].groupPlanar.scale;
             const avgSc = Math.max(1e-6, (s.x + s.z) / 2);
             raycaster.params.Line.threshold = (0.008 * camDist) / avgSc;
+            // Thick lines (dark styles) are hit within their width and a few pixels
+            raycaster.params.Line2 = { threshold: LINE2_PICK_PX };
             const targets = [];
             for (const renderer of shown) {
                 for (const { mesh } of renderer.getRaycastTargets()) {
@@ -167,7 +190,7 @@ export function createGeoTectonicTooltipProvider(app, renderers) {
             lastHit = resolved;
 
             const { layer, feature, style } = resolved;
-            eventBus.emit('geotectonic:hover', { layerLabel: style.label || layer.name, layerName: layer.name });
+            lightLegend(event, 0, { layerLabel: style.label || layer.name, layerName: layer.name });
             return _buildTooltipHTML(renderer, layer, feature, style);
         },
 

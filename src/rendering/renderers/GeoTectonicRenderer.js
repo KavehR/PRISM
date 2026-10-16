@@ -591,6 +591,9 @@ export class GeoTectonicRenderer {
             } else {
                 mesh.geometry.attributes.position.needsUpdate = true;
             }
+            // A raycast tests the bounds first (thick lines a tight box): they follow the placed heights
+            mesh.geometry.computeBoundingBox();
+            mesh.geometry.computeBoundingSphere();
         }
 
         // Globe: each vertex moved along its radius
@@ -1550,7 +1553,8 @@ export class GeoTectonicRenderer {
         if (ud.type === 'points') {
             featureIndex = ud.featureIndices[hit.index];
         } else if (ud.type === 'lines') {
-            const segIdx = Math.floor(hit.index / 2);
+            // A thick line (LineSegments2) hit names its segment; a thin one its first vertex
+            const segIdx = hit.faceIndex ?? Math.floor(hit.index / 2);
             featureIndex = ud.featureIndices[segIdx];
         }
         if (featureIndex == null) return null;

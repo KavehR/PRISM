@@ -269,7 +269,10 @@ test('the legend is the style file', async ({ page }) => {
     expect(r.texts).toEqual([
         ['Thrust Faults (Active)', 'Convergent boundary — filled sawteeth on overriding plate'],
         ['Reverse Faults (Tertiary)', 'Older compressional fault'],
-        ['Reverse Faults (Sub-surface)', 'Buried compressional fault'],
+        [
+            'Reverse Faults (Sub-surface)',
+            'Buried compressional fault — its 2011 source file (TS_Failles_Inverses) holds no features',
+        ],
         ['Survey Navigation'],
     ]);
     expect(r.footer).toBe('Mascle & Mascle, CCGM 2012 — FGDC/USGS symbology');
