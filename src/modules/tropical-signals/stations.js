@@ -19,9 +19,11 @@ export const TS_BASE_PATH = 'data/TS/converted/';
  * @param {{basePath?: string, defaultCountry?: string}} [opts]
  */
 export function stationDataset(meta, jsonFile, { basePath = TS_BASE_PATH, defaultCountry } = {}) {
-    // Outliner period entries
+    // Outliner period entries in date order (a file may list them out of order);
+    // layerIndex: the period's place in the file
     const hierarchy = {};
-    meta.periods.forEach((pm, idx) => {
+    const inOrder = meta.periods.map((pm, idx) => ({ pm, idx })).sort((a, b) => a.pm.firstEpoch - b.pm.firstEpoch);
+    for (const { pm, idx } of inOrder) {
         hierarchy[pm.periodCode] = {
             label: pm.label,
             layerIndex: idx,
@@ -30,9 +32,12 @@ export function stationDataset(meta, jsonFile, { basePath = TS_BASE_PATH, defaul
             firstEpoch: pm.firstEpoch,
             lastEpoch: pm.lastEpoch,
         };
-    });
-    const first = meta.periods[0]?.firstEpoch || 0;
-    const last = meta.periods[meta.periods.length - 1]?.lastEpoch || 0;
+    }
+    // The station's span: its earliest start to its latest end
+    const starts = meta.periods.map((pm) => pm.firstEpoch).filter(Number.isFinite);
+    const ends = meta.periods.map((pm) => pm.lastEpoch).filter(Number.isFinite);
+    const first = starts.length ? Math.min(...starts) : 0;
+    const last = ends.length ? Math.max(...ends) : 0;
     const t = meta.temperature || {};
     return {
         name: meta.station.name,

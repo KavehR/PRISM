@@ -145,6 +145,9 @@ class TSLayer {
         this.meta = meta;
         this.periods = periods.filter(Boolean).sort((a, b) => a.startMs - b.startMs);
         if (!this.periods.length) return false;
+        // Its span from its own periods (a project saved before kept a span cut
+        // at the last-listed period's end)
+        if (this.dataset.tsMetadata) this.dataset.tsMetadata.timeRange = this.timeSpan();
         this._build(meta);
         this.setProgress(this.host.timeline?.progress?.() ?? 0);
         this.host.timeline?.register(this);
@@ -211,10 +214,10 @@ class TSLayer {
         this.host.requestRender?.();
     }
 
-    /** @returns {{min: number, max: number}} First period start → last period end (epoch ms) */
+    /** @returns {{min: number, max: number}} Earliest period start → latest period end (epoch ms) */
     timeSpan() {
         const ps = this.periods;
-        if (ps.length) return { min: ps[0].startMs, max: ps[ps.length - 1].endMs };
+        if (ps.length) return { min: ps[0].startMs, max: Math.max(...ps.map((p) => p.endMs)) };
         const tr = this.dataset.tsMetadata?.timeRange;
         return { min: tr?.min ?? 0, max: tr?.max ?? 0 };
     }

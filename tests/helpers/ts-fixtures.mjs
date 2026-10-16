@@ -5,7 +5,8 @@
  * scene units wide), and c with a winter and a summer period; every period
  * holds two frames a day apart over four depths. Conformance draws them at
  * the app's default exaggeration: at 1× a 20 m column is too thin for its
- * ray march seen from the harness camera.
+ * ray march seen from the harness camera. Station d lists its periods out
+ * of date order.
  */
 import { BOX } from './ogc-fixtures.mjs';
 
@@ -28,6 +29,17 @@ const STATIONS = {
         periods: [
             ['P1', 'Jan 2024', JAN, 0.03],
             ['P2', 'Jun 2024', JUN, 0.06],
+        ],
+    },
+    // Its file lists its periods out of order (like Ayvalik's)
+    d: {
+        name: 'Station d',
+        lon: 12,
+        lat: 44,
+        periods: [
+            ['P1', 'Jan 2024', JAN, 0.02],
+            ['P3', 'Jul 2024', JUL, 0.04],
+            ['P2', 'Jun 2024', JUN, 0.03],
         ],
     },
 };

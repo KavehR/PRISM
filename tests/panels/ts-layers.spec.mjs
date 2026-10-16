@@ -75,6 +75,49 @@ test('a selected station sets the timeline to its periods; every shown station p
     expect(r.at.junEnd).toEqual({ a: frame('a', 0, 0), c: frame('c', 1, 1) });
 });
 
+test('a station whose file lists its periods out of order spans them all, listed by date', async ({ page }) => {
+    const r = await page.evaluate(async (host) => {
+        const { loadStation } = await import('./src/modules/tropical-signals/stations.js');
+        const id = await loadStation(APP, 'd_wc.json', 'Testland', host);
+        projectManager.setActiveDataset(id);
+        const hierarchy = projectManager.getDataset(id).tsMetadata.hierarchy;
+        return {
+            range: { ...APP.timelinePanel.timeRange },
+            periods: Object.values(hierarchy).map((p) => [p.label, p.layerIndex]),
+        };
+    }, TS_HOST);
+    // Jan 2024 to the end of Jul 2024 (listed second, not last)
+    expect(r.range).toEqual({ min: START('d', 0), max: START('d', 1) + DAY });
+    // In date order, each with its place in the file
+    expect(r.periods).toEqual([
+        ['Jan 2024', 0],
+        ['Jun 2024', 2],
+        ['Jul 2024', 1],
+    ]);
+});
+
+test('a station saved with its span cut at its last-listed period gets its whole span back', async ({ page }) => {
+    const r = await page.evaluate(
+        async ({ host, file }) => {
+            const { Dataset } = await import('./src/project/Dataset.js');
+            const { stationDataset } = await import('./src/modules/tropical-signals/stations.js');
+            const options = stationDataset(file, 'd_wc.json', { basePath: host });
+            // As a project saved before kept it: up to the last-listed period's end
+            options.tsMetadata.timeRange = {
+                min: file.periods[0].firstEpoch * 1000,
+                max: file.periods[2].lastEpoch * 1000,
+            };
+            const ds = new Dataset(options);
+            await APP.layers.create(ds).ready;
+            const range = { ...ds.tsMetadata.timeRange };
+            APP.layers.remove(ds.id);
+            return range;
+        },
+        { host: TS_HOST, file: stationFile('d') }
+    );
+    expect(r).toEqual({ min: START('d', 0), max: START('d', 1) + DAY });
+});
+
 test('a group of stations sets the timeline to their span', async ({ page }) => {
     const ids = await addStations(page);
     await page.evaluate((ids) => projectManager.setActiveGroup('Testland', [ids.a, ids.c]), ids);
