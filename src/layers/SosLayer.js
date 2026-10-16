@@ -10,7 +10,7 @@ import { SOSStationRenderer } from '../rendering/renderers/SOSStationRenderer.js
 import { createSOSTooltipProvider } from '../ui/providers/SOSTooltipProvider.js';
 import { parseObservations } from '../data/parsers/sos/OmObservationParser.js';
 import { createLogger } from '../utils/Logger.js';
-import { placementMetres } from '../utils/placement.js';
+import { FinestGround, placementMetres } from '../utils/placement.js';
 import { datasetBBox, datasetOpacity, followTerrain, progressIn, shownDate } from './common.js';
 
 const log = createLogger('SosLayer');
@@ -196,9 +196,12 @@ class SosLayer {
     _place() {
         const terrain = this.host.terrain;
         const placement = this._placement;
-        this.renderer.setPlacement((lon, lat) => placementMetres(placement, terrain?.elevationAt(lon, lat)), {
-            ...this._exag,
-        });
+        const onGround = placement === 'surface' || placement === 'seabed';
+        const ground = (this._ground ??= new FinestGround());
+        this.renderer.setPlacement(
+            (lon, lat, i) => placementMetres(placement, onGround ? ground.at(terrain, i, lon, lat) : NaN),
+            { ...this._exag }
+        );
         this._follow?.placed();
     }
 

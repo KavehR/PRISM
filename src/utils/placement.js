@@ -27,6 +27,56 @@ export function placementMetres(placement, ground) {
     return 0;
 }
 
+const NOTHING = -2; // no height read yet (a height of unknown level is kept at -1)
+const READ = { level: -1 };
+
+/**
+ * The finest ground read so far at each point of one geometry. The terrain's
+ * tiles change level with the view and fall back to coarser ones while finer
+ * ones load, so a point keeps the height of the finest level it has read: a
+ * coarser or missing answer does not move it back. Another terrain starts over.
+ */
+export class FinestGround {
+    constructor() {
+        this._holder = undefined;
+        this._metres = new Float32Array(0);
+        this._level = new Int8Array(0);
+    }
+
+    /**
+     * @param {Object|null} terrain - host.terrain (Terrain.js)
+     * @param {number} k - The point's index in its geometry
+     * @param {number} lon - Degrees
+     * @param {number} lat - Degrees
+     * @returns {number} Signed metres; NaN while nothing is known there
+     */
+    at(terrain, k, lon, lat) {
+        const holder = terrain?.datasetId ?? null;
+        if (holder !== this._holder) {
+            this._holder = holder;
+            this._level.fill(NOTHING);
+        }
+        if (k >= this._level.length) this._grow(k + 1);
+        READ.level = -1;
+        const v = terrain ? terrain.elevationAt(lon, lat, READ) : NaN;
+        if (Number.isFinite(v) && READ.level >= this._level[k]) {
+            this._metres[k] = v;
+            this._level[k] = READ.level;
+        }
+        return this._level[k] === NOTHING ? NaN : this._metres[k];
+    }
+
+    _grow(n) {
+        const size = Math.max(n, this._level.length * 2);
+        const metres = new Float32Array(size);
+        const level = new Int8Array(size).fill(NOTHING);
+        metres.set(this._metres);
+        level.set(this._level);
+        this._metres = metres;
+        this._level = level;
+    }
+}
+
 /**
  * @param {number} metres - Signed altitude
  * @param {{surface: number, depth: number}} exaggeration

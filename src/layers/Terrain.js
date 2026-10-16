@@ -47,11 +47,12 @@ export class Terrain {
     /**
      * @param {number} lon - Degrees
      * @param {number} lat - Degrees
+     * @param {{level: number}|null} [out] - Receives the zoom level read (-1 when unknown)
      * @returns {number} Ground elevation in signed metres (+ above sea level), NaN where unknown
      */
-    elevationAt(lon, lat) {
+    elevationAt(lon, lat, out = null) {
         const layer = this.layer();
-        return layer ? layer.elevationAt(lon, lat) : NaN;
+        return layer ? layer.elevationAt(lon, lat, out) : NaN;
     }
 
     /** @returns {{west, east, south, north}|null} The holder's plane under the view, in degrees */

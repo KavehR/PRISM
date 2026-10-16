@@ -1169,9 +1169,10 @@ export class DEMTileRenderer extends BaseRenderer {
      * O(1) lookup — no assembled buffer needed. Falls back to parent tiles.
      * @param {number} mosaicX — mosaic pixel X at current zoom
      * @param {number} mosaicY — mosaic pixel Y at current zoom
+     * @param {{level: number}|null} [out] — receives the zoom level of the tile read
      * @returns {number} elevation in metres, or NaN if unavailable
      */
-    sampleAtMosaic(mosaicX, mosaicY) {
+    sampleAtMosaic(mosaicX, mosaicY, out = null) {
         const ts = this.tileSize;
         const folder = this.options.folder || 'dem';
 
@@ -1195,7 +1196,10 @@ export class DEMTileRenderer extends BaseRenderer {
         if (cached?.floatData) {
             const lx = Math.floor(mosaicX) - tileX * ts;
             const ly = Math.floor(mosaicY) - tileY * ts;
-            if (lx >= 0 && lx < ts && ly >= 0 && ly < ts) return cached.floatData[ly * ts + lx];
+            if (lx >= 0 && lx < ts && ly >= 0 && ly < ts) {
+                if (out) out.level = this.zoom;
+                return cached.floatData[ly * ts + lx];
+            }
         }
 
         // Walk up parent zoom levels
@@ -1210,7 +1214,10 @@ export class DEMTileRenderer extends BaseRenderer {
             if (pc?.floatData) {
                 const lx = Math.floor(pmx) - ptx * ts;
                 const ly = Math.floor(pmy) - pty * ts;
-                if (lx >= 0 && lx < ts && ly >= 0 && ly < ts) return pc.floatData[ly * ts + lx];
+                if (lx >= 0 && lx < ts && ly >= 0 && ly < ts) {
+                    if (out) out.level = z;
+                    return pc.floatData[ly * ts + lx];
+                }
             }
         }
         return NaN;

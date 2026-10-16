@@ -255,4 +255,42 @@ test.describe('demValueAt — bilinear (lon, lat) DEM sampling', () => {
         );
         expect(depth).toBeCloseTo(-2000, 1);
     });
+
+    test('reports the level it read; the assembled grid is read at its own level', async ({ page }) => {
+        const r = await page.evaluate(
+            async ({ url }) => {
+                const m = await import(url);
+                const metadata = { minX: 0, maxY: 0, resX: 1, resY: -1, width: 2, height: 2 };
+                // Tile cache at zoom 5: the west corners come from a coarser parent (level 3)
+                const atlas = {
+                    useAtlas: true,
+                    tileSize: 2,
+                    zoom: 5,
+                    metadata,
+                    sampleAtMosaic(mx, my, out) {
+                        if (out) out.level = mx <= 16 ? 3 : 5;
+                        return 100;
+                    },
+                };
+                const a = {};
+                const atlasValue = m.demValueAt(atlas, 0.5, -0.5, a);
+                // CPU grid: it holds level 0 while the live zoom already moved to 1
+                const cpu = {
+                    currentAssembledData: new Float32Array([-100, -200, -300, -400]),
+                    currentAssembledSize: 2,
+                    assemblyOriginX: 0,
+                    assemblyOriginY: 0,
+                    tileSize: 2,
+                    zoom: 1,
+                    _renderedZoom: 0,
+                    metadata,
+                };
+                const c = {};
+                const cpuValue = m.demValueAt(cpu, 0.5, -0.5, c);
+                return { atlasValue, atlasLevel: a.level, cpuValue, cpuLevel: c.level };
+            },
+            { url: HELPER_URL }
+        );
+        expect(r).toEqual({ atlasValue: 100, atlasLevel: 3, cpuValue: -250, cpuLevel: 0 });
+    });
 });

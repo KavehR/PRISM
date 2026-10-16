@@ -18,7 +18,7 @@ import { createLogger } from '../../utils/Logger.js';
 import { depthToTexFrac } from '../../utils/depthMapping.js';
 import { MAGNITUDE_RAMP, magnitudeColour } from '../../utils/gradientRamp.js';
 import { GLOBE_R, LEGACY_PLANAR_Y, EARTH_RADIUS_KM, lonLatToSphere } from '../../utils/CoordinateTransforms.js';
-import { placedR, placedY, placementMetres } from '../../utils/placement.js';
+import { FinestGround, placedR, placedY, placementMetres } from '../../utils/placement.js';
 import { loadShapefile } from '../../data/loaders/ShapefileLoader.js';
 import { featureStyle } from '../../data/featureStyles.js';
 
@@ -536,11 +536,14 @@ export class GeoTectonicRenderer {
     }
 
     /**
-     * Altitude (metres) a placement stands at over (lon, lat): the reference
-     * terrain's ground for surface / seabed, else sea level (placement.js).
+     * Altitude (metres) a placement stands at over (lon, lat), point k of a
+     * mesh: the finest reference-terrain ground read there for surface /
+     * seabed, else sea level (placement.js).
      */
-    _placedMetres(lon, lat, placement) {
-        return placementMetres(placement, this.terrain?.elevationAt(lon, lat));
+    _placedMetres(mesh, k, lon, lat, placement) {
+        if (placement !== 'surface' && placement !== 'seabed') return placementMetres(placement, NaN);
+        const ground = (mesh.userData.ground ??= new FinestGround());
+        return placementMetres(placement, ground.at(this.terrain, k, lon, lat));
     }
 
     /**
@@ -575,11 +578,13 @@ export class GeoTectonicRenderer {
             const mesh = layer[key];
             if (!mesh || ownDepth(key)) continue;
             const lift = key === 'meshFill' ? PLANAR_FILL_LIFT : PLANAR_LIFT;
-            const y = (lon, lat) => placedY(this._placedMetres(lon, lat, placement), exag) + lift;
             // LineSegments2 uses instanceStart/instanceEnd (interleaved)
             const start = mesh.geometry?.attributes?.instanceStart;
             const pos = start ? start.data.array : mesh.geometry.attributes.position.array;
-            for (let i = 0; i < pos.length; i += 3) pos[i + 1] = y(pos[i], -pos[i + 2]);
+            for (let i = 0; i < pos.length; i += 3) {
+                const metres = this._placedMetres(mesh, i / 3, pos[i], -pos[i + 2], placement);
+                pos[i + 1] = placedY(metres, exag) + lift;
+            }
             if (start) {
                 start.data.needsUpdate = true;
                 mesh.computeLineDistances();
@@ -598,7 +603,8 @@ export class GeoTectonicRenderer {
                 if (!(r > 0)) continue;
                 const lat = Math.asin(pos[i + 1] / r) * RAD2DEG;
                 const lon = Math.atan2(pos[i], pos[i + 2]) * RAD2DEG;
-                const s = (placedR(this._placedMetres(lon, lat, placement), exag) + GLOBE_LIFT) / r;
+                const metres = this._placedMetres(mesh, i / 3, lon, lat, placement);
+                const s = (placedR(metres, exag) + GLOBE_LIFT) / r;
                 pos[i] *= s;
                 pos[i + 1] *= s;
                 pos[i + 2] *= s;

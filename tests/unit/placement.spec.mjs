@@ -76,6 +76,37 @@ test('the placement rule', async ({ page }) => {
     expect(r).toEqual({ sea: [0, 0, 0], surface: [2000, 0, 0], seabed: [2000, -2000, 0], data: [0, 0, 0] });
 });
 
+test('a point keeps the finest ground it has read', async ({ page }) => {
+    await page.goto(`${APP_BASE}/tests/unit/harness.html`);
+    const r = await page.evaluate(async () => {
+        const { FinestGround } = await import('../../src/utils/placement.js');
+        // The terrain's answers as the view zooms in and out: [metres, level read]
+        const answers = [
+            [-1000, 5], // coarse tiles
+            [-1200, 7], // finer tiles in
+            [-1000, 5], // zoomed out: the coarse parent again
+            [NaN, -1], // tiles dropped from the cache
+            [-1210, 7], // the same level again
+            [-500, 4], // another terrain
+        ];
+        let next = 0;
+        const terrain = {
+            datasetId: 'a',
+            elevationAt(lon, lat, out) {
+                const [v, level] = answers[next++];
+                out.level = level;
+                return v;
+            },
+        };
+        const ground = new FinestGround();
+        const reads = answers.slice(0, 5).map(() => ground.at(terrain, 3, 10, 40));
+        terrain.datasetId = 'b';
+        return { reads, other: ground.at(terrain, 3, 10, 40) };
+    });
+    expect(r.reads).toEqual([-1000, -1200, -1200, -1200, -1210]);
+    expect(r.other).toBe(-500);
+});
+
 test.describe('placed layers', () => {
     test.beforeEach(async ({ page }) => {
         await page.route(HARNESS_URL, (route) =>

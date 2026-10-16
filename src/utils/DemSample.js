@@ -9,31 +9,37 @@
  *   - currentAssembledSize: integer (edge length in mosaic pixels)
  *   - assemblyOriginX / assemblyOriginY: top-left mosaic-pixel coords of the grid
  *   - tileSize: pixels per tile
- *   - zoom: active zoom level
+ *   - zoom: active zoom level; _renderedZoom: the level the assembled grid holds
  *   - metadata: { minX, maxY, resX, resY, width, height }  (pyramid JSON contract)
  *   - useAtlas + sampleAtMosaic(mx, my): tile-cache lookup (atlas path)
  *
  * Returns the pyramid's value in its own unit — for an elevation DEM, signed
  * metres (+ above sea level, − below). Returns NaN where it is unknown (no
  * dem, no data, out of the loaded range, or all 4 bilinear corners NaN).
+ * `out.level` receives the zoom level read (the coarsest of the corners
+ * used; the tile cache falls back to coarser tiles while finer ones load).
  */
 
 /**
  * @param {Object|null} dem - DEMTileRenderer-like object (see shape above)
  * @param {number} lon - geographic longitude in degrees
  * @param {number} lat - geographic latitude in degrees
+ * @param {{level: number}|null} [out] - Receives the zoom level read (-1 when unknown)
  * @returns {number} The value at (lon, lat), or NaN when unknown
  */
-export function demValueAt(dem, lon, lat) {
+export function demValueAt(dem, lon, lat, out = null) {
+    if (out) out.level = -1;
     if (!dem) return NaN;
     const meta = dem.metadata;
     if (!meta) return NaN;
     if (!Number.isFinite(lon) || !Number.isFinite(lat)) return NaN;
 
+    const useTileCache = dem.useAtlas && dem.sampleAtMosaic;
     const origW = meta.width;
     const origH = meta.height;
     const tileSize = dem.tileSize;
-    const zoom = dem.zoom;
+    // The assembled grid holds the level last drawn; the tile cache answers at the live zoom
+    const zoom = useTileCache ? dem.zoom : (dem._renderedZoom ?? dem.zoom);
     if (!origW || !origH || !tileSize || !Number.isFinite(zoom)) return NaN;
 
     const mosaicSize = tileSize * Math.pow(2, zoom);
@@ -55,15 +61,22 @@ export function demValueAt(dem, lon, lat) {
     const mosaicY = srcRow * scale + offsetY;
 
     // Bilinear sample — source depends on atlas vs CPU path
-    const useTileCache = dem.useAtlas && dem.sampleAtMosaic;
     const data = !useTileCache ? dem.currentAssembledData : null;
     const size = !useTileCache ? dem.currentAssembledSize : 0;
 
     if (!useTileCache && (!data || !size)) return NaN;
 
-    // Sample function: tile-cache-direct (atlas) or assembled buffer (CPU)
+    // Sample function: tile-cache-direct (atlas) or assembled buffer (CPU);
+    // levels[c] = the level corner c was read at
+    const levels = [zoom, zoom, zoom, zoom];
+    const read = { level: -1 };
     const sample = useTileCache
-        ? (mx, my) => dem.sampleAtMosaic(mx, my)
+        ? (mx, my, c) => {
+              read.level = -1;
+              const v = dem.sampleAtMosaic(mx, my, read);
+              levels[c] = read.level;
+              return v;
+          }
         : (mx, my) => {
               const lx = mx - (dem.assemblyOriginX || 0);
               const ly = my - (dem.assemblyOriginY || 0);
@@ -76,10 +89,10 @@ export function demValueAt(dem, lon, lat) {
     const fx = mosaicX - x0;
     const fy = mosaicY - y0;
 
-    const v00 = sample(x0, y0);
-    const v10 = sample(x0 + 1, y0);
-    const v01 = sample(x0, y0 + 1);
-    const v11 = sample(x0 + 1, y0 + 1);
+    const v00 = sample(x0, y0, 0);
+    const v10 = sample(x0 + 1, y0, 1);
+    const v01 = sample(x0, y0 + 1, 2);
+    const v11 = sample(x0 + 1, y0 + 1, 3);
     const ok00 = Number.isFinite(v00);
     const ok10 = Number.isFinite(v10);
     const ok01 = Number.isFinite(v01);
@@ -87,22 +100,26 @@ export function demValueAt(dem, lon, lat) {
     const okCount = (ok00 ? 1 : 0) + (ok10 ? 1 : 0) + (ok01 ? 1 : 0) + (ok11 ? 1 : 0);
     if (okCount === 0) return NaN;
     if (okCount === 4) {
+        if (out) out.level = Math.min(...levels);
         return v00 * (1 - fx) * (1 - fy) + v10 * fx * (1 - fy) + v01 * (1 - fx) * fy + v11 * fx * fy;
     }
 
     // Some corners missing: the nearest valid one
     let best = NaN;
     let bestD = Infinity;
-    const nearest = (ok, v, dx, dy) => {
+    let bestC = -1;
+    const nearest = (c, ok, v, dx, dy) => {
         const d = Math.hypot(dx, dy);
         if (ok && d < bestD) {
             bestD = d;
             best = v;
+            bestC = c;
         }
     };
-    nearest(ok00, v00, fx, fy);
-    nearest(ok10, v10, 1 - fx, fy);
-    nearest(ok01, v01, fx, 1 - fy);
-    nearest(ok11, v11, 1 - fx, 1 - fy);
+    nearest(0, ok00, v00, fx, fy);
+    nearest(1, ok10, v10, 1 - fx, fy);
+    nearest(2, ok01, v01, fx, 1 - fy);
+    nearest(3, ok11, v11, 1 - fx, 1 - fy);
+    if (out) out.level = levels[bestC];
     return best;
 }

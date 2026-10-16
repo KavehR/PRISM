@@ -244,11 +244,12 @@ class DemLayer {
     /**
      * @param {number} lon - Degrees
      * @param {number} lat - Degrees
+     * @param {{level: number}|null} [out] - Receives the zoom level read (DemSample.js)
      * @returns {number} The pyramid's value there from its loaded tiles (signed
      *   metres for an elevation DEM), NaN where unknown
      */
-    elevationAt(lon, lat) {
-        return this._loaded ? demValueAt(this.renderer, lon, lat) : NaN;
+    elevationAt(lon, lat, out = null) {
+        return this._loaded ? demValueAt(this.renderer, lon, lat, out) : NaN;
     }
 
     /** @returns {{west, east, south, north}|null} The plane under the view, in degrees */

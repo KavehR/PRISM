@@ -104,7 +104,7 @@ export class SOSStationRenderer {
         this._planarIndex = []; // planar vertex → station index (stations in view)
         this._vp = null; // { scaleX, scaleZ, lonMin, lonMax, latMin, latMax }
         this._datasetVisible = true;
-        this._altitudeAt = null; // (lon, lat) → metres the stations stand at (setPlacement); null: sea level
+        this._altitudeAt = null; // (lon, lat, i) → metres station i stands at (setPlacement); null: sea level
         this._exag = { surface: 1, depth: 1 };
 
         this._timeMin = 0;
@@ -161,9 +161,9 @@ export class SOSStationRenderer {
     }
 
     /**
-     * Where the stations stand: altitude in metres at (lon, lat), heights
-     * under surface / depth exaggeration (K07). Rebuilds both meshes.
-     * @param {(lon: number, lat: number) => number} altitudeAt
+     * Where the stations stand: altitude in metres of station i at (lon, lat),
+     * heights under surface / depth exaggeration (K07). Rebuilds both meshes.
+     * @param {(lon: number, lat: number, i: number) => number} altitudeAt
      * @param {{surface: number, depth: number}} exaggeration
      */
     setPlacement(altitudeAt, exaggeration) {
@@ -318,7 +318,7 @@ export class SOSStationRenderer {
                 continue;
             }
             this._planarIndex.push(i);
-            const y = this._altitudeAt ? placedY(this._altitudeAt(st.lon, st.lat), this._exag) : 0;
+            const y = this._altitudeAt ? placedY(this._altitudeAt(st.lon, st.lat, i), this._exag) : 0;
             positions.push((normX - 0.5) * vp.scaleX, y, (normY - 0.5) * vp.scaleZ);
         }
         const n = this._planarIndex.length;
@@ -342,7 +342,7 @@ export class SOSStationRenderer {
         const colors = new Float32Array(this._stationColors);
         for (let i = 0; i < n; i++) {
             const st = this._stations[i];
-            const r = this._altitudeAt ? placedR(this._altitudeAt(st.lon, st.lat), this._exag) + GLOBE_LIFT : _SPHERE_R;
+            const r = this._altitudeAt ? placedR(this._altitudeAt(st.lon, st.lat, i), this._exag) + GLOBE_LIFT : _SPHERE_R;
             lonLatToSphere(st.lon, st.lat, r, positions, i * 3);
         }
         const geom = new THREE.BufferGeometry();
