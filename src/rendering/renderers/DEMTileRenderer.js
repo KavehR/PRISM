@@ -5258,30 +5258,46 @@ export class DEMTileRenderer extends BaseRenderer {
      * @private
      */
     _enforceTileBudget() {
-        const CPU_TILE_BUDGET = 200; // ~50MB max CPU tile data
+        // This pyramid's tiles only: the cache is shared by every DEM on the
+        // engine, and another DEM's heights are not this one's to drop
+        const CPU_TILE_BUDGET = 200; // ~50MB of this pyramid's CPU tile data
+        const prefix = `${this.options.folder || 'dem'}/`;
         const cacheMap = this.tileCache.cache; // LRUCache wraps a Map
-        if (cacheMap.size <= CPU_TILE_BUDGET) return;
-
-        const toFree = [];
+        const held = [];
         for (const [key, val] of cacheMap) {
-            if (!val?.floatData) continue;
-            // Keep low-zoom tiles (z0-3) — essential LOD parents
-            const slashIdx = key.lastIndexOf('/');
-            const slash2 = key.lastIndexOf('/', slashIdx - 1);
-            const slash3 = key.lastIndexOf('/', slash2 - 1);
-            const z = parseInt(key.substring(slash3 + 1, slash2));
-            if (z <= 3) continue;
-            if (this._tileAtlas.has(key)) {
-                toFree.push(key);
+            if (val?.floatData && key.startsWith(prefix)) held.push(key);
+        }
+        let excess = held.length - CPU_TILE_BUDGET;
+        if (excess <= 0) return;
+
+        // Free oldest first (Map preserves insertion order), drawn on the GPU
+        // already; keep the LOD parents (z0-3) and the tiles under the drawn
+        // window (hover, Raw Data, placement read their heights)
+        const drawn = this._drawnTileKeys(prefix);
+        for (const key of held) {
+            if (excess <= 0) break;
+            const z = parseInt(key.slice(prefix.length));
+            if (z <= 3 || drawn.has(key) || !this._tileAtlas.has(key)) continue;
+            cacheMap.get(key).floatData = null;
+            excess--;
+        }
+    }
+
+    /** @returns {Set<string>} Cache keys of the tiles under the window last drawn (one tile of margin) */
+    _drawnTileKeys(prefix) {
+        const keys = new Set();
+        const z = this._renderedZoom;
+        const at = this._renderedOffset;
+        if (z == null || !at) return keys;
+        const { startX, endX, startY, endY, numTiles } = calculateVisibleTileRange(
+            z, at, this.planeSize, this.tileSize);
+        for (let y = startY - 1; y <= endY + 1; y++) {
+            for (let x = startX - 1; x <= endX + 1; x++) {
+                keys.add(`${prefix}${z}/${x}/${y}`);
+                keys.add(`${prefix}${z}/${((x % numTiles) + numTiles) % numTiles}/${y}`);
             }
         }
-
-        // Free oldest first (Map preserves insertion order)
-        const excess = cacheMap.size - CPU_TILE_BUDGET;
-        for (let i = 0; i < Math.min(excess, toFree.length); i++) {
-            const val = cacheMap.get(toFree[i]);
-            if (val) val.floatData = null;
-        }
+        return keys;
     }
 
     /**

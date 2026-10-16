@@ -170,6 +170,7 @@ class VolumeLayer {
             this.setProgress(this.host.timeline?.progress?.() ?? 0);
             this.host.timeline?.register(this);
         }
+        this.host.dataChanged?.(this.dataset.id);
         return true;
     }
 
@@ -381,6 +382,8 @@ class VolumeLayer {
         this._applyPlacement();
         this._applyClip();
         this.host.requestRender?.();
+        // Readers of its values (Raw Data) read the new window
+        this.host.dataChanged?.(this.dataset.id);
     }
 
     // ── Placement, clipping, visibility ─────────────────────────────────

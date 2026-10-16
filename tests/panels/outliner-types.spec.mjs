@@ -42,7 +42,7 @@ test('dataset and child-node icons render from the registrations', async ({ pris
     });
 });
 
-test('clicks: dataset node selects it, TS period shows on the timeline, other child nodes select nothing', async ({
+test('clicks: dataset node selects it, TS period shows on the timeline, a track row selects its track', async ({
     prismPage: page,
 }) => {
     await page.waitForFunction(STATION_LOADED, null, { timeout: 60000 });
@@ -68,11 +68,12 @@ test('clicks: dataset node selects it, TS period shows on the timeline, other ch
             afterDataset,
             timeline,
             period: { min: period.firstEpoch * 1000, max: period.lastEpoch * 1000 },
-            stillVolume: pm.activeDatasetId === bundledId('uup07'),
+            track: pm.activeDatasetId === bundledId('yelkouan'),
         };
     });
     expect(r.afterDataset).toBe(true);
     // The timeline narrows to the clicked period
     expect(r.timeline).toEqual(r.period);
-    expect(r.stillVolume).toBe(true);
+    // A child row of a type without its own click (a track's country) selects its dataset
+    expect(r.track).toBe(true);
 });

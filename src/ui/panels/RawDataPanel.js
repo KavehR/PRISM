@@ -231,7 +231,11 @@ export class RawDataPanel {
     // Data refresh
     // ========================================================================
 
-    _refresh() {
+    /**
+     * Read the selected layer's table.
+     * @param {boolean} [keep] - The same layer's values changed: keep its sort, columns and scroll
+     */
+    _refresh(keep = false) {
         const pm = this.APP.projectManager;
         const groupOfMany = !pm?.activeDatasetId && (pm?.activeGroupChildren?.length ?? 0) > 1;
         const result = groupOfMany ? null : extractDataForDataset(this.APP);
@@ -245,12 +249,21 @@ export class RawDataPanel {
             return;
         }
 
+        const sort = keep ? { key: this._sortKey, dir: this._sortDir } : null;
+        const checked = keep ? this._checkedCols : null;
+        const scrollTop = keep ? this._scrollContainer.scrollTop : 0;
         this._columns = result.columns;
         this._rows = result.rows;
         this._threshold = result.threshold;
         this._sortKey = null;
         this._sortDir = 0;
         this._selectedRows.clear();
+        this._hoverRow = -1;
+        if (sort?.dir) {
+            this._sortKey = sort.key;
+            this._sortDir = sort.dir;
+            this._sortRows();
+        }
 
         // Build grid-index → row-index map for DEM hover lookup
         this._gridToRow = null;
@@ -262,7 +275,8 @@ export class RawDataPanel {
         }
 
         // Default: all columns checked
-        this._checkedCols = new Set(this._columns.map(c => c.key));
+        const keys = this._columns.map((c) => c.key);
+        this._checkedCols = new Set(checked ? keys.filter((k) => checked.has(k)) : keys);
 
         // Update title
         const targetId = _targetDatasetId(pm);
@@ -273,13 +287,18 @@ export class RawDataPanel {
         this._statusBar.textContent = '';
 
         this._buildColumnHeaders();
-        this._resetScroll();
+        this._resetScroll(scrollTop);
     }
 
     _renderEmpty(msg) {
         this._titleEl.textContent = 'Raw Data';
         this._rowCountEl.textContent = '';
         this._colHeaderRow.innerHTML = '';
+        // From the top: a table scrolled by a hover would draw the message out of sight
+        this._scrollContainer.scrollTop = 0;
+        this._startIdx = 0;
+        this._hoverRow = -1;
+        this._rowsContainer.style.top = '0px';
         this._rowsContainer.innerHTML = `<div style="padding:30px; color:#667; text-align:center;">${msg}</div>`;
         this._innerSpacer.style.height = '100px';
         this._statusBar.textContent = '';
@@ -366,34 +385,38 @@ export class RawDataPanel {
             this._sortDir = 1;
         }
 
-        if (this._sortDir === 0) {
-            // Restore original order
-            this._rows.sort((a, b) => a.id - b.id);
-        } else {
-            const dir = this._sortDir;
-            this._rows.sort((a, b) => {
-                const va = a[key], vb = b[key];
-                if (va === vb) return 0;
-                if (va === '' || va == null) return 1;
-                if (vb === '' || vb == null) return -1;
-                if (typeof va === 'number' && typeof vb === 'number') return (va - vb) * dir;
-                return String(va).localeCompare(String(vb)) * dir;
-            });
-        }
-
+        this._sortRows();
         this._buildColumnHeaders();
         this._resetScroll();
+    }
+
+    /** Order the rows by the sort key and direction (none: their original order). */
+    _sortRows() {
+        if (this._sortDir === 0) {
+            this._rows.sort((a, b) => a.id - b.id);
+            return;
+        }
+        const key = this._sortKey;
+        const dir = this._sortDir;
+        this._rows.sort((a, b) => {
+            const va = a[key], vb = b[key];
+            if (va === vb) return 0;
+            if (va === '' || va == null) return 1;
+            if (vb === '' || vb == null) return -1;
+            if (typeof va === 'number' && typeof vb === 'number') return (va - vb) * dir;
+            return String(va).localeCompare(String(vb)) * dir;
+        });
     }
 
     // ========================================================================
     // Virtual scroll
     // ========================================================================
 
-    _resetScroll() {
+    _resetScroll(top = 0) {
         const totalH = this._rows.length * this._rowHeight;
         this._innerSpacer.style.height = totalH + 'px';
-        this._scrollContainer.scrollTop = 0;
-        this._startIdx = 0;
+        this._scrollContainer.scrollTop = top;
+        this._startIdx = Math.max(0, Math.floor(this._scrollContainer.scrollTop / this._rowHeight));
         this._renderVisibleRows();
     }
 
@@ -738,6 +761,19 @@ export class RawDataPanel {
     _updateSelectionStatus() {
         const n = this._selectedRows.size;
         this._statusBar.textContent = n > 0 ? `${n} voxel(s) selected for export` : '';
+    }
+
+    /**
+     * A layer's values changed (new tiles drawn, another volume window): the
+     * table re-reads them when it shows that layer, keeping its sort.
+     * @param {string} datasetId
+     */
+    dataChanged(datasetId) {
+        if (!this.visible || datasetId !== _targetDatasetId(this.APP.projectManager)) return;
+        clearTimeout(this._dataTimer);
+        this._dataTimer = setTimeout(() => {
+            if (this.visible) this._refresh(true);
+        }, 300);
     }
 
     show() {

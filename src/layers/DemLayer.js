@@ -425,6 +425,8 @@ class DemLayer {
             if (this._view) this._sync(false);
         }
         if (!r.planeMesh.visible && r._datasetVisible && r.projection === 'planar') r.planeMesh.visible = true;
+        // Readers of its values (Raw Data) read the new tiles
+        this.host.dataChanged?.(this.dataset.id);
     }
 
     setExaggeration(surface, depth) {

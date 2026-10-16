@@ -308,7 +308,7 @@
             "./src/ui/components/PerformanceMonitor.js":  "./src/ui/components/PerformanceMonitor.js?v=7",
             "./src/rendering/renderers/VolumeRenderer.js":"./src/rendering/renderers/VolumeRenderer.js?v=42",
             "./src/ui/tools/LassoTool.js":                "./src/ui/tools/LassoTool.js?v=42",
-            "./src/rendering/renderers/DEMTileRenderer.js":"./src/rendering/renderers/DEMTileRenderer.js?v=78",
+            "./src/rendering/renderers/DEMTileRenderer.js":"./src/rendering/renderers/DEMTileRenderer.js?v=79",
             "./src/rendering/TileAtlas.js":                 "./src/rendering/TileAtlas.js?v=2",
             "./src/rendering/renderers/DEMEngine.js":      "./src/rendering/renderers/DEMEngine.js?v=1",
             "./src/workers/WorkerPool.js":                  "./src/workers/WorkerPool.js?v=1",
@@ -323,7 +323,7 @@
             "./src/ui/mixins/DockablePanelMixin.js":        "./src/ui/mixins/DockablePanelMixin.js?v=11",
             "./src/ui/panels/TimelinePanel.js":             "./src/ui/panels/TimelinePanel.js?v=8",
             "./src/rendering/controllers/TimelineAnimator.js":"./src/rendering/controllers/TimelineAnimator.js?v=2",
-            "./src/ui/panels/OutlinerPanel.js":             "./src/ui/panels/OutlinerPanel.js?v=40",
+            "./src/ui/panels/OutlinerPanel.js":             "./src/ui/panels/OutlinerPanel.js?v=41",
             "./src/rendering/renderers/TrackingRenderer.js":"./src/rendering/renderers/TrackingRenderer.js?v=15",
             "./src/ui/panels/SpinoffPanel.js":              "./src/ui/panels/SpinoffPanel.js?v=27",
             "./src/ui/generators/SpinoffGenerator.js":      "./src/ui/generators/SpinoffGenerator.js?v=10",
@@ -357,7 +357,7 @@
             "./src/data/loaders/GeoPackageLoader.js":        "./src/data/loaders/GeoPackageLoader.js?v=2",
             "./src/ui/providers/GeoTectonicTooltipProvider.js":"./src/ui/providers/GeoTectonicTooltipProvider.js?v=9",
             "./src/ui/panels/LegendPanel.js":                "./src/ui/panels/LegendPanel.js?v=3",
-            "./src/ui/panels/RawDataPanel.js":               "./src/ui/panels/RawDataPanel.js?v=6",
+            "./src/ui/panels/RawDataPanel.js":               "./src/ui/panels/RawDataPanel.js?v=7",
             "./src/utils/PrismStorage.js":                  "./src/utils/PrismStorage.js?v=1",
             "./src/utils/DemSample.js":                     "./src/utils/DemSample.js?v=2",
             "./src/utils/placement.js":                     "./src/utils/placement.js?v=2",
@@ -430,7 +430,7 @@
             "./src/types/sos.js":                           "./src/types/sos.js?v=8",
             "./src/layers/LayerList.js":                    "./src/layers/LayerList.js?v=9",
             "./src/layers/Terrain.js":                      "./src/layers/Terrain.js?v=2",
-            "./src/layers/DemLayer.js":                     "./src/layers/DemLayer.js?v=7",
+            "./src/layers/DemLayer.js":                     "./src/layers/DemLayer.js?v=8",
             "./src/layers/LayerContract.js":                "./src/layers/LayerContract.js?v=2",
             "./src/layers/VectorFieldLayer.js":             "./src/layers/VectorFieldLayer.js?v=9",
             "./src/data/loaders/RemoteCurrentsLoader.js":   "./src/data/loaders/RemoteCurrentsLoader.js?v=1",
@@ -442,7 +442,7 @@
             "./src/layers/TrackLayer.js":                   "./src/layers/TrackLayer.js?v=4",
             "./src/layers/VectorFeaturesLayer.js":          "./src/layers/VectorFeaturesLayer.js?v=12",
             "./src/layers/FieldLayer.js":                   "./src/layers/FieldLayer.js?v=9",
-            "./src/layers/VolumeLayer.js":                  "./src/layers/VolumeLayer.js?v=8",
+            "./src/layers/VolumeLayer.js":                  "./src/layers/VolumeLayer.js?v=9",
             "./src/layers/DepthRuler.js":                   "./src/layers/DepthRuler.js?v=2",
             "./src/utils/gradientRamp.js":                  "./src/utils/gradientRamp.js?v=2",
             "./src/modules/iho/index.js":                   "./src/modules/iho/index.js?v=8",
@@ -3095,6 +3095,8 @@
             canvas: () => APP.renderer?.domElement,
             // More frames while a layer animates on its own (particle flow)
             requestRender: (frames) => APP.requestRender?.(frames),
+            // A layer's values changed (new tiles, another window): their readers follow
+            dataChanged: (datasetId) => APP.rawDataPanel?.dataChanged?.(datasetId),
             status: (text, level) => APP.remoteDataPanel?._setStatus?.(text, level),
         });
 

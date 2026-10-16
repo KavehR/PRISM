@@ -158,6 +158,54 @@ test('a clipping box cuts the drawn plane and the globe', async ({ page }) => {
     expect(r.globe).toEqual([0.5444, 0, 0, 1, 1, 1]);
 });
 
+test("a DEM's CPU tile budget drops only its own heights, never under its drawn window", async ({ page }) => {
+    const r = await page.evaluate(async (options) => {
+        const { Dataset } = await import('../../src/project/Dataset.js');
+        const { LayerList } = await import('../../src/layers/LayerList.js');
+        const conf = await import('../helpers/layer-conformance.mjs');
+        const h = conf.createHarness();
+        h.state.view = conf.makeView([0, 32, 36, 50]);
+        const list = new LayerList(h.host);
+        const layer = list.create(new Dataset(structuredClone(options)));
+        await layer.ready;
+        const dem = layer.renderer;
+        const t0 = performance.now();
+        while (dem._renderedZoom == null && performance.now() - t0 < 20000) {
+            await new Promise((resolve) => setTimeout(resolve, 100));
+        }
+        // The engine's cache is shared: 300 tiles of another pyramid, then 300
+        // of this one far from the view (all on the GPU already)
+        const cache = dem.tileCache.cache;
+        const other = Array.from({ length: 300 }, (_, i) => `https://dem.test/other/tiles/6/${i}/0`);
+        const far = Array.from({ length: 300 }, (_, i) => `${dem.options.folder}/6/${i}/60`);
+        for (const key of [...other, ...far]) cache.set(key, { floatData: new Float32Array(1) });
+        // The tiles under the drawn window that hold heights
+        const { calculateVisibleTileRange } = await import('../../src/utils/CoordinateTransforms.js');
+        const z = dem._renderedZoom;
+        const w = calculateVisibleTileRange(z, dem._renderedOffset, dem.planeSize, dem.tileSize);
+        const drawn = [];
+        for (let y = w.startY; y <= w.endY; y++) {
+            for (let x = w.startX; x <= w.endX; x++) {
+                const key = `${dem.options.folder}/${z}/${((x % w.numTiles) + w.numTiles) % w.numTiles}/${y}`;
+                if (cache.get(key)?.floatData) drawn.push(key);
+            }
+        }
+        const atlas = dem._tileAtlas;
+        dem._tileAtlas = { has: () => true };
+        dem._enforceTileBudget();
+        dem._tileAtlas = atlas;
+        const held = (keys) => keys.filter((k) => cache.get(k)?.floatData).length;
+        const own = [...cache.keys()].filter((k) => k.startsWith(`${dem.options.folder}/`));
+        const out = { other: held(other), drawn: held(drawn), drawnCount: drawn.length, own: held(own) };
+        list.clear();
+        return out;
+    }, DEM_DATASETS.dem.a);
+    expect(r.other).toBe(300);
+    expect(r.drawnCount).toBeGreaterThan(0);
+    expect(r.drawn).toBe(r.drawnCount);
+    expect(r.own).toBe(200);
+});
+
 test('a clip set while the next zoom level loads keeps the drawn plane', async ({ page }) => {
     const r = await page.evaluate(async (options) => {
         const { Dataset } = await import('../../src/project/Dataset.js');

@@ -534,9 +534,11 @@ export class OutlinerPanel {
                     // Dataset node
                     self._onDatasetSelected(d.datasetId);
                 } else if (d.datasetId) {
-                    // Child node of a dataset: its type may react (registration outliner.activate)
+                    // Child node of a dataset (a bird, a country): its type may react
+                    // (registration outliner.activate), else it selects its dataset
                     const type = typeRegistry.get(projectManager.getDataset(d.datasetId)?.dataSpec);
-                    type?.outliner?.activate?.(d, node);
+                    if (type?.outliner?.activate) type.outliner.activate(d, node);
+                    else self._onDatasetSelected(d.datasetId);
                 }
             },
             dblclick: (event, data) => {
