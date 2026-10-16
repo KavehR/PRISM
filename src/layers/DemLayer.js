@@ -128,6 +128,7 @@ class DemLayer {
         this._view = null;
         this._exag = { surface: 1, depth: 1 };
         this._clip = null;
+        this._drawn = null; // {zoom, x, y, size} of the window the shown tiles were drawn in
         this._center = null; // view centre of the last tile render
         this._lonRange = 0;
         this._lastRender = 0;
@@ -409,6 +410,10 @@ class DemLayer {
     _tilesRendered() {
         const r = this.renderer;
         this.root.visible = true;
+        // The window these tiles were drawn in: on a zoom change the renderer
+        // re-bases its offset on the new level before the new tiles land
+        const at = r._renderedOffset;
+        if (at) this._drawn = { zoom: r._renderedZoom, x: at.x, y: at.y, size: r.planeSize };
         // The clip box follows the window the tiles were drawn in
         this._applyClip();
         if (!r.planeMesh) return;
@@ -460,18 +465,17 @@ class DemLayer {
     _planarClip(c) {
         const r = this.renderer;
         const m = r.metadata;
-        const zoom = r._renderedZoom;
-        const at = r._renderedOffset;
-        if (zoom == null || !at) return null;
-        const mosaicSize = r.tileSize * Math.pow(2, zoom);
+        const drawn = this._drawn;
+        if (drawn?.zoom == null) return null;
+        const mosaicSize = r.tileSize * Math.pow(2, drawn.zoom);
         const scale = mosaicSize / m.width;
         const offsetY = (mosaicSize - m.height * scale) / 2;
         // Mosaic pixels of the drawn window's west and north edges
-        const left = -at.x;
-        const top = -at.y;
+        const left = -drawn.x;
+        const top = -drawn.y;
         const unit = (x) => Math.min(1, Math.max(0, x));
-        const u = (lon) => unit((((lon - m.minX) / m.resX) * scale - left) / r.planeSize);
-        const v = (lat) => unit(1 - (((lat - m.maxY) / m.resY) * scale + offsetY - top) / r.planeSize);
+        const u = (lon) => unit((((lon - m.minX) / m.resX) * scale - left) / drawn.size);
+        const v = (lat) => unit(1 - (((lat - m.maxY) / m.resY) * scale + offsetY - top) / drawn.size);
         return [u(c.west), v(c.south), 0, u(c.east), v(c.north), 1];
     }
 

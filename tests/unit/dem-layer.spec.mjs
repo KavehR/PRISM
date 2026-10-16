@@ -157,3 +157,40 @@ test('a clipping box cuts the drawn plane and the globe', async ({ page }) => {
     expect(r.clipped).toEqual({ west: 0, east: r.whole.east });
     expect(r.globe).toEqual([0.5444, 0, 0, 1, 1, 1]);
 });
+
+test('a clip set while the next zoom level loads keeps the drawn plane', async ({ page }) => {
+    const r = await page.evaluate(async (options) => {
+        const { Dataset } = await import('../../src/project/Dataset.js');
+        const { LayerList } = await import('../../src/layers/LayerList.js');
+        const conf = await import('../helpers/layer-conformance.mjs');
+        const h = conf.createHarness();
+        h.state.view = conf.makeView([0, 32, 36, 50]);
+        const list = new LayerList(h.host);
+        const layer = list.create(new Dataset(structuredClone(options)));
+        await layer.ready;
+        const dem = layer.renderer;
+        const t0 = performance.now();
+        while (dem._renderedZoom == null && performance.now() - t0 < 20000) {
+            await new Promise((resolve) => setTimeout(resolve, 100));
+        }
+        const lit = () => {
+            const img = h.render();
+            let n = 0;
+            for (let i = 0; i < img.length; i += 4) if (img[i] | img[i + 1] | img[i + 2] | img[i + 3]) n++;
+            return n;
+        };
+        const before = lit();
+        // Zoom out one level, same centre: its tiles are not in yet, and a
+        // keyboard zoom clips to the view on every frame meanwhile
+        const wide = conf.makeView([-16, 48, 29, 57]);
+        layer.setViewport(wide);
+        const loading = dem.zoom !== dem._renderedZoom;
+        layer.setClipping({ west: wide.lonMin, east: wide.lonMax, south: wide.latMin, north: wide.latMax });
+        const during = lit();
+        list.clear();
+        return { before, loading, during };
+    }, DEM_DATASETS.dem.a);
+    expect(r.before).toBeGreaterThan(0);
+    expect(r.loading).toBe(true);
+    expect(r.during).toBeGreaterThan(0);
+});
