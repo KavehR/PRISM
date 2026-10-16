@@ -596,7 +596,7 @@ export class DataAnalysisPanel {
         if (!found?.samples?.length) return null;
         const vr = volumeUnitInfo(this.APP.projectManager?.getDataset?.(found.datasetId));
         const samples = found.samples.map((smp) => ({ ...smp, value: normToPhysical(smp.norm, vr) }));
-        return { samples, unit: vr.unit, dataType: found.dataType };
+        return { samples, unit: vr.unit, dataType: found.dataType, datasetId: found.datasetId };
     }
 
     /* ================================================================
@@ -1521,6 +1521,7 @@ export class DataAnalysisPanel {
                 unit: sting.unit,
                 depthRange: sting.depthRange || null,
                 dataType: sting.dataType,
+                datasetId: sting.datasetId,
             });
         }
 
@@ -1532,6 +1533,7 @@ export class DataAnalysisPanel {
                 name: 'Live',
                 unit: this._hoverSamples.unit,
                 dataType: this._hoverSamples.dataType,
+                datasetId: this._hoverSamples.datasetId,
             });
         }
 
@@ -1611,17 +1613,21 @@ export class DataAnalysisPanel {
         ctx.lineTo(pad.left + gw, pad.top + gh);
         ctx.stroke();
 
-        // R7: read the volume threshold range so we can dim out-of-range segments.
-        // Probe graph now matches what the raymarcher actually renders.
-        const vr = this.APP?.volumeRenderer;
-        const rangeMin = vr?.params?.rangeMin ?? 0.0;
-        const rangeMax = vr?.params?.rangeMax ?? 1.0;
-        const thresholdActive = rangeMin > 0.0 || rangeMax < 1.0;
-        const inRange = (s) => s.norm >= rangeMin && s.norm <= rangeMax;
+        // Each probed volume's own threshold window (its material), so the graph
+        // dims and dashes what the raymarcher hides
+        for (const set of allSets) {
+            const u =
+                set.dataType === 'Volume' ? this.APP?.layers?.get?.(set.datasetId)?.slot?.materialPlanar?.uniforms : null;
+            const min = u?.rangeMin?.value ?? 0;
+            const max = u?.rangeMax?.value ?? 1;
+            set.threshold = min > 0 || max < 1 ? { min, max } : null;
+        }
+        const inRange = (s, t) => s.norm >= t.min && s.norm <= t.max;
 
         // Threshold reference lines for Volume sets
-        if (thresholdActive && allSets.some((s) => s.dataType === 'Volume')) {
-            const volSet = allSets.find((s) => s.dataType === 'Volume');
+        const volSet = allSets.find((s) => s.threshold);
+        if (volSet) {
+            const { min: rangeMin, max: rangeMax } = volSet.threshold;
             let minPhys = null,
                 maxPhys = null;
             for (const s of volSet.samples) {
@@ -1674,8 +1680,8 @@ export class DataAnalysisPanel {
 
         // Draw each data set
         for (const set of allSets) {
-            const { samples, color, alpha, name, unit, depthRange, dataType } = set;
-            const applyThreshold = thresholdActive && dataType === 'Volume';
+            const { samples, color, alpha, name, unit, depthRange, threshold } = set;
+            const applyThreshold = !!threshold;
             const gradTex = this.APP?.gradientTexture;
             // Use gradient for: live hover (color===null), drag, or TS stings (always gradient)
             const useGradient = (!color || depthRange) && gradTex;
@@ -1702,7 +1708,7 @@ export class DataAnalysisPanel {
                     const gc = sampleGradient(gradTex, s0.norm);
                     ctx.strokeStyle = `rgb(${gc.r},${gc.g},${gc.b})`;
                     ctx.lineWidth = 2;
-                    const bothInside = !applyThreshold || (inRange(s0) && inRange(s1));
+                    const bothInside = !applyThreshold || (inRange(s0, threshold) && inRange(s1, threshold));
                     ctx.globalAlpha = bothInside ? alpha : alpha * 0.25;
                     ctx.setLineDash(bothInside ? [] : [3, 3]);
                     ctx.beginPath();
@@ -1729,7 +1735,7 @@ export class DataAnalysisPanel {
                     const y0 = pad.top + gh - ((s0.value - globalMin) / valRange) * gh;
                     const x1 = pad.left + s1.depth * gw;
                     const y1 = pad.top + gh - ((s1.value - globalMin) / valRange) * gh;
-                    const bothInside = inRange(s0) && inRange(s1);
+                    const bothInside = inRange(s0, threshold) && inRange(s1, threshold);
                     ctx.globalAlpha = bothInside ? alpha : alpha * 0.25;
                     ctx.setLineDash(bothInside ? [] : [3, 3]);
                     ctx.beginPath();
