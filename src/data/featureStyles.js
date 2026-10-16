@@ -54,6 +54,8 @@ async function readStyleFiles() {
             files.push({ key, categories: [], styles: {}, ...file });
         } catch (err) {
             log.warn(`Style file ${key} skipped: ${err.message}`);
+            // Lost (a request among many): the next reader reads them again
+            reading = null;
         }
     }
     return files;

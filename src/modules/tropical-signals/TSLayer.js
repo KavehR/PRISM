@@ -28,6 +28,28 @@ const COLUMN_WIDTH = 0.008; // world units
 const SEAFLOOR_M = 20.9; // a station file without its seafloor depth
 const STATION_DEG = 0.02; // a station's point as a box, for the bounds
 
+// Stations reading their files at once: a project reopened holds hundreds,
+// and their requests started together run the browser out of connections
+const LOADING_MAX = 24;
+let loading = 0;
+const waiting = [];
+
+/** @returns {Promise<void>} Once a loading slot is free */
+function takeSlot() {
+    if (loading < LOADING_MAX) {
+        loading++;
+        return Promise.resolve();
+    }
+    return new Promise((resolve) => waiting.push(resolve));
+}
+
+/** The next station waiting takes the slot. */
+function freeSlot() {
+    const next = waiting.shift();
+    if (next) next();
+    else loading--;
+}
+
 /** @param {Object} host - LayerList host */
 export function createTSLayer(dataset, host) {
     return new TSLayer(dataset, host);
@@ -115,13 +137,29 @@ class TSLayer {
         // The default volume ramp, the stations' colours since they exist
         this.gradientTexture = gradientTexture(gradientPixels(parseGradientCss(DEFAULT_VOLUME_GRADIENT), null));
         /** Resolves true once the column is drawn, false when the station could not load. */
-        this.ready = this._load().catch((err) => {
-            if (!this._disposed) log.warn(`${dataset.name} did not load: ${err?.message || err}`);
+        this.ready = this._read();
+    }
+
+    /** Read the station's files; a failed read is tried again when the station is shown again. */
+    _read() {
+        return this._load().catch((err) => {
+            if (this._disposed) return false;
+            log.warn(`${this.dataset.name} did not load: ${err?.message || err}`);
+            this._failed = true;
             return false;
         });
     }
 
     async _load() {
+        await takeSlot();
+        try {
+            return this._disposed ? false : await this._loadFiles();
+        } finally {
+            freeSlot();
+        }
+    }
+
+    async _loadFiles() {
         const src = this.dataset.dataSource || {};
         const base = src.basePath || TS_BASE_PATH;
         const signal = this._abort.signal;
@@ -263,6 +301,11 @@ class TSLayer {
 
     setVisible(visible) {
         this._visible = !!visible;
+        // Its files could not be read (a request lost among many): read them again
+        if (this._visible && this._failed) {
+            this._failed = false;
+            this.ready = this._read();
+        }
         this._applyShown();
     }
 

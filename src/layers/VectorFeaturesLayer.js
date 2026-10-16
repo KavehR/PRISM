@@ -84,10 +84,7 @@ class VectorFeaturesLayer {
             this.gradient = magnitudeRamp(this);
         }
         /** Resolves true once the features are drawn, false when they could not load. */
-        this.ready = this._load().catch((err) => {
-            if (!this._disposed) log.warn(`Features of ${dataset.name} did not load: ${err?.message || err}`);
-            return false;
-        });
+        this.ready = this._read();
     }
 
     /** Reveal threshold (0..1 over the features' own times) at the shown date of `progress`. */
@@ -99,6 +96,16 @@ class VectorFeaturesLayer {
     /** The loaded layer's style (label, color, …), or null before load. */
     get style() {
         return this.renderer?.layers.get(this.layerName)?.style ?? null;
+    }
+
+    /** Read the features; a failed read is tried again when the layer is shown again. */
+    _read() {
+        return this._load().catch((err) => {
+            if (this._disposed) return false;
+            log.warn(`Features of ${this.dataset.name} did not load: ${err?.message || err}`);
+            this._failed = true;
+            return false;
+        });
     }
 
     async _load() {
@@ -213,6 +220,12 @@ class VectorFeaturesLayer {
 
     setVisible(visible) {
         this._visible = !!visible;
+        // Its features could not be read (a request lost among many): read them again
+        if (this._visible && this._failed) {
+            this._failed = false;
+            this._dropRenderer();
+            this.ready = this._read();
+        }
         this.renderer?.setVisible(this._visible);
         if (this._visible) this._follow.show();
     }
@@ -309,6 +322,10 @@ class VectorFeaturesLayer {
         this._follow.dispose();
         if (this.setProgress) this.host.timeline?.unregister(this);
         if (this.gradient) this._reportRamp(null);
+        this._dropRenderer();
+    }
+
+    _dropRenderer() {
         const r = this.renderer;
         if (!r) return;
         this.host.scene.remove(r.groupPlanar);
