@@ -348,7 +348,11 @@ export class AppInitializer {
         if (!APP.renderer) return;
         APP.tooltipDispatcher = new TooltipDispatcher(APP, 'prism-tooltip');
         if (hasS111 && APP.s111Renderer) {
-            APP.tooltipDispatcher.register(createS111TooltipProvider(APP, APP.s111Renderer));
+            // The grids drawn now (a getter) and the dataset naming the tooltip
+            const grids = () => APP.s111Renderer.layers;
+            APP.tooltipDispatcher.register(
+                createS111TooltipProvider(APP, grids, projectManager.getDataset(APP.s111DatasetId))
+            );
         }
         if (hasTracking && APP.trackingRenderer) {
             APP.tooltipDispatcher.register(createTrackingTooltipProvider(APP));
