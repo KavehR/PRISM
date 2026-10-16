@@ -67,6 +67,10 @@ export class RawDataPanel {
         this._sortDir = 0;              // 0=none, 1=asc, -1=desc
         this._checkedCols = new Set();  // column keys selected for export
         this._selectedRows = new Set(); // row indices selected for export
+        this._tableId = null;           // dataset whose rows these are
+        this._rowById = null;           // row id (a voxel's index) → row index, after any sort
+        this._gridToRow = null;         // DEM grid cell → row index
+        this._demSize = null;
 
         // Virtual scroll state
         this._startIdx = 0;
@@ -243,6 +247,9 @@ export class RawDataPanel {
             this._columns = [];
             this._rows = [];
             this._threshold = null;
+            this._tableId = null;
+            this._rowById = null;
+            this._gridToRow = null;
             this._renderEmpty(
                 groupOfMany ? 'Select one layer of this group to see its values' : 'No data available for this dataset'
             );
@@ -265,14 +272,10 @@ export class RawDataPanel {
             this._sortRows();
         }
 
-        // Build grid-index → row-index map for DEM hover lookup
-        this._gridToRow = null;
-        if (result._demSize) {
-            this._gridToRow = new Map();
-            for (let i = 0; i < this._rows.length; i++) {
-                if (this._rows[i]._gridIdx != null) this._gridToRow.set(this._rows[i]._gridIdx, i);
-            }
-        }
+        // Where each row sits: hover and pins find their row after any sort
+        this._demSize = result._demSize ?? null;
+        this._tableId = _targetDatasetId(pm);
+        this._indexRows();
 
         // Default: all columns checked
         const keys = this._columns.map((c) => c.key);
@@ -385,9 +388,30 @@ export class RawDataPanel {
             this._sortDir = 1;
         }
 
+        // The selection follows its rows to their new places
+        const selected = [...this._selectedRows].map((i) => this._rows[i]?.id);
         this._sortRows();
+        this._indexRows();
+        this._selectedRows = new Set(selected.map((id) => this._rowById?.[id] ?? -1).filter((i) => i >= 0));
+        this._hoverRow = -1;
         this._buildColumnHeaders();
         this._resetScroll();
+    }
+
+    /** Where the rows sit now (after a sort): by row id (a voxel's index) and by DEM grid cell. */
+    _indexRows() {
+        const rows = this._rows;
+        let maxId = -1;
+        for (const row of rows) if (row.id > maxId) maxId = row.id;
+        this._rowById = new Int32Array(maxId + 1).fill(-1);
+        for (let i = 0; i < rows.length; i++) this._rowById[rows[i].id] = i;
+        this._gridToRow = null;
+        if (this._demSize) {
+            this._gridToRow = new Map();
+            for (let i = 0; i < rows.length; i++) {
+                if (rows[i]._gridIdx != null) this._gridToRow.set(rows[i]._gridIdx, i);
+            }
+        }
     }
 
     /** Order the rows by the sort key and direction (none: their original order). */
@@ -695,11 +719,12 @@ export class RawDataPanel {
      * Scroll to and highlight the row corresponding to a hovered volume voxel.
      * This is a transient highlight — does not affect persistent selection.
      */
-    highlightVoxel(ix, iy, iz, W, H) {
+    highlightVoxel(ix, iy, iz, W, H, datasetId = null) {
         if (!this.visible || !this._rows.length) return;
-        const rowIdx = iz * W * H + iy * W + ix;
-        if (rowIdx < 0 || rowIdx >= this._rows.length) return;
-        if (rowIdx === this._hoverRow) return;
+        // Only in the hovered volume's own table
+        if (datasetId && datasetId !== this._tableId) return;
+        const rowIdx = this._rowById?.[iz * W * H + iy * W + ix] ?? -1;
+        if (rowIdx < 0 || rowIdx === this._hoverRow) return;
 
         this._hoverRow = rowIdx;
 
@@ -744,10 +769,11 @@ export class RawDataPanel {
     /**
      * Persistently select (pin) a voxel row. Additive — click again to unpin.
      */
-    pinVoxel(ix, iy, iz, W, H) {
+    pinVoxel(ix, iy, iz, W, H, datasetId = null) {
         if (!this._rows.length) return;
-        const rowIdx = iz * W * H + iy * W + ix;
-        if (rowIdx < 0 || rowIdx >= this._rows.length) return;
+        if (datasetId && datasetId !== this._tableId) return;
+        const rowIdx = this._rowById?.[iz * W * H + iy * W + ix] ?? -1;
+        if (rowIdx < 0) return;
 
         if (this._selectedRows.has(rowIdx)) {
             this._selectedRows.delete(rowIdx);

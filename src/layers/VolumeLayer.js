@@ -763,6 +763,23 @@ class VolumeLayer {
         };
     }
 
+    /**
+     * Longitude and latitude of a voxel's centre and the depth of its level
+     * (km down), in the planar texture: what its Raw Data row reads.
+     */
+    geoAtVoxel(ix, iy, iz) {
+        const img = this.planarTex?.image;
+        const W = img?.width || 1;
+        const H = img?.height || 1;
+        const D = img?.depth || 1;
+        const b = this.textureBox;
+        return {
+            lon: b.west + ((ix + 0.5) / W) * (b.east - b.west),
+            lat: b.north - ((iy + 0.5) / H) * (b.north - b.south),
+            depthKm: volumeDepthKm(this.dataset, D > 1 ? iz / (D - 1) : 0),
+        };
+    }
+
     /** Longitude, latitude and depth (km down) of a world point in this volume's frame (sting labels). */
     geoAt(point) {
         if (this._mode === 'spherical') {

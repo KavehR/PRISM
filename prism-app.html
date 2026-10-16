@@ -357,7 +357,7 @@
             "./src/data/loaders/GeoPackageLoader.js":        "./src/data/loaders/GeoPackageLoader.js?v=2",
             "./src/ui/providers/GeoTectonicTooltipProvider.js":"./src/ui/providers/GeoTectonicTooltipProvider.js?v=9",
             "./src/ui/panels/LegendPanel.js":                "./src/ui/panels/LegendPanel.js?v=3",
-            "./src/ui/panels/RawDataPanel.js":               "./src/ui/panels/RawDataPanel.js?v=7",
+            "./src/ui/panels/RawDataPanel.js":               "./src/ui/panels/RawDataPanel.js?v=8",
             "./src/utils/PrismStorage.js":                  "./src/utils/PrismStorage.js?v=1",
             "./src/utils/DemSample.js":                     "./src/utils/DemSample.js?v=2",
             "./src/utils/placement.js":                     "./src/utils/placement.js?v=2",
@@ -419,7 +419,7 @@
             "./src/types/TypeRegistry.js":                  "./src/types/TypeRegistry.js?v=5",
             "./src/types/coreTypes.js":                     "./src/types/coreTypes.js?v=6",
             "./src/types/common.js":                        "./src/types/common.js?v=7",
-            "./src/types/volume.js":                        "./src/types/volume.js?v=11",
+            "./src/types/volume.js":                        "./src/types/volume.js?v=12",
             "./src/types/dem.js":                           "./src/types/dem.js?v=8",
             "./src/types/tracks.js":                        "./src/types/tracks.js?v=12",
             "./src/types/coastlines.js":                    "./src/types/coastlines.js?v=7",
@@ -442,7 +442,7 @@
             "./src/layers/TrackLayer.js":                   "./src/layers/TrackLayer.js?v=4",
             "./src/layers/VectorFeaturesLayer.js":          "./src/layers/VectorFeaturesLayer.js?v=12",
             "./src/layers/FieldLayer.js":                   "./src/layers/FieldLayer.js?v=9",
-            "./src/layers/VolumeLayer.js":                  "./src/layers/VolumeLayer.js?v=9",
+            "./src/layers/VolumeLayer.js":                  "./src/layers/VolumeLayer.js?v=10",
             "./src/layers/DepthRuler.js":                   "./src/layers/DepthRuler.js?v=2",
             "./src/utils/gradientRamp.js":                  "./src/utils/gradientRamp.js?v=2",
             "./src/modules/iho/index.js":                   "./src/modules/iho/index.js?v=8",
@@ -2447,7 +2447,7 @@
                     if (!APP.tooltipDispatcher?._activeProvider) {
                         _showVoxelTooltip(e, layer, ix, iy, iz, W, H, D, u, v, w, norm);
                     }
-                    APP.rawDataPanel?.highlightVoxel(ix, iy, iz, W, H);
+                    APP.rawDataPanel?.highlightVoxel(ix, iy, iz, W, H, layer.dataset.id);
                     return;
                 }
                 APP.volumeRenderer.setDebugVoxel(null);
@@ -2483,7 +2483,7 @@
                 } else {
                     _pinnedVoxels.set(key, v);
                 }
-                APP.rawDataPanel?.pinVoxel(v.ix, v.iy, v.iz, v.W, v.H);
+                APP.rawDataPanel?.pinVoxel(v.ix, v.iy, v.iz, v.W, v.H, v.layer.dataset.id);
                 _updatePinnedMesh();
             });
             // Unlock the debug voxel on mouseup (window-level so it
@@ -2685,7 +2685,8 @@
             const vMax = meta?.valueRange?.max ?? 1;
             const unit = meta?.unit || '';
             const phys = vMin + norm * (vMax - vMin);
-            const { lon, lat, depthKm } = layer.geoAtUVW(u, v, w);
+            // The voxel's centre and level, as its Raw Data row
+            const { lon, lat, depthKm } = layer.geoAtVoxel(ix, iy, iz);
             const dsName = ds?.name ?? 'Volume';
             // Header color from the volume's own ramp
             let hdrColor = '#4fc3f7';

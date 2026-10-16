@@ -135,15 +135,17 @@ function volumeRawData(APP, dataset) {
         { key: 'value', label: unit ? `Value (${unit})` : 'Value' },
     ];
 
+    // Id = the voxel's index; lon / lat at the cell's centre, depth at its level
+    // (as VolumeLayer.geoAtVoxel, the voxel tooltip)
     const rows = [];
     let id = 0;
     for (let z = 0; z < D; z++) {
         // Altitude of the slice's own depth level (m)
         const depth = -volumeDepthKm(dataset, D > 1 ? z / (D - 1) : 0) * 1000;
         for (let y = 0; y < H; y++) {
-            const lat = box.north - (y / (H - 1)) * latRange;
+            const lat = box.north - ((y + 0.5) / H) * latRange;
             for (let x = 0; x < W; x++) {
-                const lon = box.west + (x / (W - 1)) * lonRange;
+                const lon = box.west + ((x + 0.5) / W) * lonRange;
                 const norm = data[z * W * H + y * W + x];
                 const value = valRange.min + norm * (valRange.max - valRange.min);
                 rows.push({
