@@ -148,7 +148,8 @@ const BEFORE = {
     },
     Sel_Messinien: { color: 0xccaa44, width: 1, label: 'Messinian Salt', fill: 0xbbaa33, fillOpacity: 0.15 },
     Sel_MessinienCopy: { color: 0xccaa44, width: 1, label: 'Messinian Salt (copy)', fill: 0xbbaa33, fillOpacity: 0.15 },
-    mud_volcanoes: { color: 0xcc33cc, pointSize: 3, label: 'Mud Volcanoes' },
+    // 3 in the 3acfcf03 catalogue: hardly visible
+    mud_volcanoes: { color: 0xcc33cc, pointSize: 6, label: 'Mud Volcanoes' },
     Volcans_Arriere_Arc: {
         color: 0xee2222,
         pointSize: 5,

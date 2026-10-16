@@ -252,7 +252,7 @@
     "mud_volcanoes": {
       "label": "Mud Volcanoes",
       "color": "#cc33cc",
-      "pointSize": 3,
+      "pointSize": 6,
       "description": "Submarine mud extrusion structures"
     },
     "Volcans_Arriere_Arc": {
