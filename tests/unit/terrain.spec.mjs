@@ -107,6 +107,19 @@ test('the first elevation DEM holds the role; a DEM of other values never does',
     expect(r.tilesFromGravity).toBe(false);
 });
 
+test('a WMS overlay asks for a frame when its tiles land', async ({ page }) => {
+    const asked = await page.evaluate(async (wms) => {
+        const { list, until, Dataset } = window.T;
+        const frames = [];
+        list.host.requestRender = (n) => frames.push(n);
+        list.create(new Dataset(wms));
+        const ok = await until(() => frames.length > 0, 30000);
+        list.clear();
+        return ok;
+    }, OGC_DATASETS.wms.b);
+    expect(asked).toBe(true);
+});
+
 test('a draped WMS overlay paints on the DEM holding the role', async ({ page }) => {
     const wms = structuredClone(OGC_DATASETS.wms.b);
     wms.wmsMetadata.drapeOnTerrain = true;

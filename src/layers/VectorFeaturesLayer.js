@@ -71,7 +71,10 @@ class VectorFeaturesLayer {
         this._hover = createGeoTectonicTooltipProvider(host.app ?? null, () => (this.renderer ? [this.renderer] : []));
         this._follow = followTerrain(
             host.terrain,
-            () => this.renderer?.place(),
+            () => {
+                this.renderer?.place();
+                host.requestRender?.(2);
+            },
             () => this._visible
         );
         // Earthquake points are revealed by the timeline (declared by the type)

@@ -77,6 +77,44 @@ test("a pyramid's last level fills views narrower than it covers", async ({ page
     expect(r).toEqual({ zoom: 4, centre: 800 });
 });
 
+test('tiles ask for a frame when they land; a jump inside the render throttle still gets its tiles', async ({
+    page,
+}) => {
+    const r = await page.evaluate(async (options) => {
+        const { Dataset } = await import('../../src/project/Dataset.js');
+        const { LayerList } = await import('../../src/layers/LayerList.js');
+        const conf = await import('../helpers/layer-conformance.mjs');
+        const h = conf.createHarness();
+        const frames = [];
+        h.host.requestRender = (n) => frames.push(n);
+        h.state.view = conf.makeView([0, 32, 36, 50]);
+        const list = new LayerList(h.host);
+        const layer = list.create(new Dataset(structuredClone(options)));
+        await layer.ready;
+        const dem = layer.renderer;
+        const t0 = performance.now();
+        while (dem._renderedZoom == null && performance.now() - t0 < 20000) {
+            await new Promise((resolve) => setTimeout(resolve, 100));
+        }
+        const asked = frames.length;
+        // Two jumps in a row at the same zoom: the second lands inside the throttle
+        const fetched = [];
+        const renderTiles = dem.renderTiles.bind(dem);
+        dem.renderTiles = () => {
+            fetched.push(Math.round(dem._getCurrentCenter().lon));
+            return renderTiles();
+        };
+        layer.setViewport(conf.makeView([40, 72, 36, 50]));
+        layer.setViewport(conf.makeView([80, 112, 36, 50]));
+        await new Promise((resolve) => setTimeout(resolve, 1000));
+        list.clear();
+        return { asked, last: fetched.at(-1) };
+    }, DEM_DATASETS.dem.a);
+    expect(r.asked).toBeGreaterThan(0);
+    // The view the jumps ended on was fetched
+    expect(r.last).toBe(96);
+});
+
 test('a clipping box cuts the drawn plane and the globe', async ({ page }) => {
     const r = await page.evaluate(async (options) => {
         const { Dataset } = await import('../../src/project/Dataset.js');

@@ -131,6 +131,7 @@ class DemLayer {
         this._center = null; // view centre of the last tile render
         this._lonRange = 0;
         this._lastRender = 0;
+        this._renderTimer = null; // a throttled render of the view a move ended on
 
         const src = dataset.dataSource || {};
         const r = new DEMTileRenderer(this.root, {
@@ -143,7 +144,11 @@ class DemLayer {
         });
         r.init();
         r.onTilesRendered = () => this._tilesRendered();
-        r.onRenderComplete = () => host.terrain?.rendered(this);
+        r.onRenderComplete = () => {
+            host.terrain?.rendered(this);
+            // Tiles land after the input that asked for them: the idle loop must draw them
+            host.requestRender?.(2);
+        };
         r._datasetVisible = false;
         r.setVisible(false);
         this.renderer = r;
@@ -344,12 +349,8 @@ class DemLayer {
         r._skipNextRender = true; // renders are scheduled below
         r.centerOnLatLon(centerLat, centerLon);
         if (force || moved || resized) {
-            const now = performance.now();
             // A hidden DEM fetches nothing; it renders when shown
-            if (r._datasetVisible && (force || now - this._lastRender >= RENDER_THROTTLE_MS)) {
-                this._lastRender = now;
-                r.renderTiles();
-            }
+            if (r._datasetVisible) this._render(force);
             this._center = { lon: centerLon, lat: centerLat };
             this._lonRange = lonRange;
         }
@@ -371,6 +372,28 @@ class DemLayer {
             delta.dy * (scaleZ / r.planeSize)
         );
         r.setViewportClipping(true, -view.scaleX / 2, view.scaleX / 2, -view.scaleZ / 2, view.scaleZ / 2);
+    }
+
+    /**
+     * Render the tiles now, or when the throttle allows: a view reached
+     * inside it (a jump right after a draw) still gets its tiles.
+     */
+    _render(force) {
+        const wait = force ? 0 : RENDER_THROTTLE_MS - (performance.now() - this._lastRender);
+        if (wait <= 0) {
+            clearTimeout(this._renderTimer);
+            this._renderTimer = null;
+            this._lastRender = performance.now();
+            this.renderer.renderTiles();
+            return;
+        }
+        this._renderTimer ??= setTimeout(() => {
+            this._renderTimer = null;
+            const r = this.renderer;
+            if (this._disposed || !r._datasetVisible || r.projection === 'spherical') return;
+            this._lastRender = performance.now();
+            r.renderTiles();
+        }, wait);
     }
 
     /** Pan released: the next view change renders the tiles at once. */
@@ -466,6 +489,7 @@ class DemLayer {
 
     dispose() {
         this._disposed = true;
+        clearTimeout(this._renderTimer);
         this.renderer.dispose();
         this.host.scene.remove(this.root);
     }

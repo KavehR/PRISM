@@ -41,6 +41,8 @@ class WmsLayer {
             // CMEMS overlays: GetMap authenticates through credentialManager.
             authContext: dataset.dataSource?.authContext || null,
         });
+        // Images arrive after the input that asked for them: the idle loop must draw them
+        this.renderer.onDrawn = () => host.requestRender?.(2);
 
         this.draped = !!wm.drapeOnTerrain;
         this._dem = null; // the terrain renderer the overlay is painted on

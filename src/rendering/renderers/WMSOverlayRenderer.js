@@ -244,6 +244,9 @@ export class WMSOverlayRenderer {
         // Callback for drape-on-terrain mode: called with the CanvasTexture
         // after each tile composite so the DEM shader can use it as an overlay.
         this.onTileComposite = null;
+        // Called when a new image or tile composite is ready to draw (it lands
+        // after the input that asked for it: the host must draw a frame).
+        this.onDrawn = null;
         // Drape mode: when true, setViewport() only stores _vp without
         // scheduling its own refresh timer. The DEM render pipeline drives
         // compositing via refreshFromDEM() — guaranteed sync, no timer gap.
@@ -840,6 +843,7 @@ export class WMSOverlayRenderer {
                 prevSphere.dispose();
             } catch {}
         }
+        this.onDrawn?.();
     }
 
     // ─── Tile mode methods ───────────────────────────────────────────
@@ -1561,6 +1565,7 @@ export class WMSOverlayRenderer {
             };
             this.onTileComposite(this._compositeTexture, compositeBounds);
         }
+        this.onDrawn?.();
     }
 
     /**

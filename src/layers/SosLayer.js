@@ -62,7 +62,10 @@ class SosLayer {
         this._hover = createSOSTooltipProvider(host.app ?? null, () => [{ dataset, renderer: this.renderer }]);
         this._follow = followTerrain(
             host.terrain,
-            () => this._place(),
+            () => {
+                this._place();
+                host.requestRender?.(2);
+            },
             () => this._visible
         );
         this._place();
