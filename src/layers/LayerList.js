@@ -14,9 +14,7 @@ import { Terrain } from './Terrain.js';
 
 export class LayerList {
     /**
-     * @param {Object} host - Handed to createLayer: `scene`, `projection()`,
-     *   `view()`, `exaggeration()` → {surface, depth}, plus the services the
-     *   types document.
+     * @param {Object} host - Handed to createLayer (contract: src/app/HostContract.js)
      */
     constructor(host) {
         /** The reference terrain: the elevation DEM the other layers read the ground from */
