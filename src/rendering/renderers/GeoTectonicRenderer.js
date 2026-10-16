@@ -17,7 +17,13 @@ import { LineMaterial } from 'three/addons/lines/LineMaterial.js';
 import { createLogger } from '../../utils/Logger.js';
 import { depthToTexFrac } from '../../utils/depthMapping.js';
 import { MAGNITUDE_RAMP, magnitudeColour } from '../../utils/gradientRamp.js';
-import { GLOBE_R, LEGACY_PLANAR_Y, EARTH_RADIUS_KM, lonLatToSphere } from '../../utils/CoordinateTransforms.js';
+import {
+    GLOBE_R,
+    LEGACY_PLANAR_Y,
+    EARTH_RADIUS_KM,
+    lonLatToSphere,
+    metersToWorldY,
+} from '../../utils/CoordinateTransforms.js';
 import { FinestGround, placedR, placedY, placementMetres } from '../../utils/placement.js';
 import { loadShapefile } from '../../data/loaders/ShapefileLoader.js';
 import { featureStyle } from '../../data/featureStyles.js';
@@ -333,13 +339,11 @@ function _triangulatePlanar(ring, lonToX, latToZ) {
 // ============================================================================
 
 export class GeoTectonicRenderer {
-    /**
-     * @param {Object} [APP] - Global APP object (exaggeration, quake depths)
-     */
-    constructor(APP) {
-        this._APP = APP || null;
+    constructor() {
         this.terrain = null; // the reference terrain features are placed on ({elevationAt}), set by the layer
-        this.exaggeration = null; // {surface, depth}, set by the layer (else the app's)
+        this.exaggeration = null; // {surface, depth}, set by the layer
+        // () → {levelsKm, topM, bottomM} of the volume earthquake dots line up with, or null; set by the layer
+        this.depthReference = null;
         this.magnitudeStops = MAGNITUDE_RAMP.stops; // earthquake colours: the dataset's own stops, set by the layer
         this.layers = new Map();
         this.groupPlanar = new THREE.Group();
@@ -528,11 +532,9 @@ export class GeoTectonicRenderer {
         this.groupPlanar.updateMatrixWorld(true);
     }
 
-    /** Surface and depth exaggeration: the layer's, else the app's. */
+    /** Surface and depth exaggeration: the layer's, else none. */
     _exaggeration() {
-        if (this.exaggeration) return this.exaggeration;
-        const APP = this._APP;
-        return { surface: APP?.elevationExaggerationSurface || 1, depth: APP?.elevationExaggerationDepth || 1 };
+        return this.exaggeration ?? { surface: 1, depth: 1 };
     }
 
     /**
@@ -819,37 +821,27 @@ export class GeoTectonicRenderer {
      * that otherwise makes physical-depth Y and visual-depth Y diverge.
      *
      * Returns world-Y WITHOUT exaggeration — the caller multiplies by
-     * _seismicityExag, which tracks the Elevation folder's depth exag.
+     * _seismicityExag, the layer's depth exaggeration.
      */
     _depthToWorldY(depthKm) {
-        const APP = this._APP;
-        if (!APP || !APP.WORLD_Y_PER_METER) return PLANAR_Y;
-
         // Texture-fraction mapping through the reference volume's depth levels
-        const ref = APP.volumeDepthReference?.();
+        const ref = this.depthReference?.();
         if (ref?.levelsKm?.length > 1) {
             const texFrac = depthToTexFrac(depthKm, ref.levelsKm);
-            const topY = ref.topM * APP.WORLD_Y_PER_METER;
-            const botY = ref.bottomM * APP.WORLD_Y_PER_METER;
+            const topY = metersToWorldY(ref.topM);
+            const botY = metersToWorldY(ref.bottomM);
             return topY + (botY - topY) * texFrac;
         }
 
         // Fallback: linear physical depth
-        return -Math.abs(depthKm) * 1000 * APP.WORLD_Y_PER_METER;
+        return metersToWorldY(-Math.abs(depthKm) * 1000);
     }
 
-    /** Place the planar earthquake dots again, after the reference volume changed (APP.volumeDepthReference). */
+    /** Place the planar earthquake dots again, after the reference volume changed (depthReference). */
     refreshSeismicDepths() {
         for (const layer of this.layers.values()) {
             if (layer.meshPoints && layer.placement === 'data') this._placeQuakesPlanar(layer.meshPoints);
         }
-    }
-
-    /** Read the live depth exaggeration from the Elevation folder. */
-    _currentVolumeExag() {
-        const APP = this._APP;
-        if (!APP) return this._seismicityExag || 1;
-        return Number.isFinite(APP.elevationExaggerationDepth) ? APP.elevationExaggerationDepth : 1;
     }
 
     /** Check if a world-space point falls within the data viewport bounds. */
@@ -935,14 +927,6 @@ export class GeoTectonicRenderer {
         const hasFill = style.fill != null;
         const decorType = style.decor || DECOR.NONE;
         const decorSpacing = style.decorSpacing || 0.5;
-
-        // Sync seismicity exag with the live volume slot at build time
-        // so dots land at the correct depth even if the exag slider
-        // fired before this layer existed.
-        if (isSeismicity) {
-            const liveExag = this._currentVolumeExag();
-            if (liveExag !== this._seismicityExag) this._seismicityExag = liveExag;
-        }
 
         for (let fi = 0; fi < features.length; fi++) {
             const f = features[fi];

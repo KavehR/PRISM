@@ -138,7 +138,7 @@ class VectorFieldLayer {
             if (what === 'holder') this.renderer.updatePositions();
         });
         this.gradient = this._speedRamp();
-        this._hover = createS111TooltipProvider(host.app ?? null, () => this.renderer.layers, dataset);
+        this._hover = createS111TooltipProvider(null, () => this.renderer.layers, dataset);
         /** Resolves true once the grids are drawn, false when they could not load. */
         this.ready = this._load().catch((err) => {
             if (!this._disposed) log.warn(`Grids of ${dataset.name} did not load: ${err?.message || err}`);
@@ -428,11 +428,11 @@ class VectorFieldLayer {
 
     /**
      * Seabed depth under (lon, lat) in positive metres from the reference
-     * terrain (land: 0); Infinity where unknown or masking is off (APP
-     * seabedMaskingEnabled), where nothing is culled.
+     * terrain (land: 0); Infinity where unknown or masking is off (host
+     * seabedMasking), where nothing is culled.
      */
     _seabedAt(lon, lat) {
-        if (this.host.app?.seabedMaskingEnabled === false) return Infinity;
+        if (this.host.seabedMasking?.() === false) return Infinity;
         const elevation = this.host.terrain?.elevationAt(lon, lat);
         return Number.isFinite(elevation) ? Math.max(0, -elevation) : Infinity;
     }

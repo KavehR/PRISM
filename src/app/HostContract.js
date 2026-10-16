@@ -33,7 +33,8 @@ export const HOST_SERVICES = Object.freeze({
     localGeoJson: { kind: 'function' }, // (datasetId, filename) → features of a GeoJSON on the user's disk
     dems: { kind: 'object' }, // the engine DEM layers share (DEMEngine); else one per scene
     volumes: { kind: 'object' }, // the engine volume layers take a slot in (VolumeRenderer); else one per scene
-    app: { kind: 'object' }, // the app itself, for renderers that still read its state
+    depthReference: { kind: 'function' }, // () → {levelsKm, topM, bottomM} earthquake dots line up with, or null
+    seabedMasking: { kind: 'function' }, // () → false when vector fields keep what lies below the sea floor
 });
 
 /** Added by LayerList to the host its layers get. */

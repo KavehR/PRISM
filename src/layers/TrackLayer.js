@@ -58,7 +58,7 @@ class TrackLayer {
         this._view = null;
         this._opacity = null; // materials take the layer's opacity once made
         this._order = null;
-        this._hover = createTrackingTooltipProvider(host.app ?? null, () => (this.renderer ? [this.renderer] : []));
+        this._hover = createTrackingTooltipProvider(null, () => (this.renderer ? [this.renderer] : []));
         /** Resolves true once the tracks are drawn, false when they could not load. */
         this.ready = this._load().catch((err) => {
             if (!this._disposed) log.warn(`Tracks of ${dataset.name} did not load: ${err?.message || err}`);

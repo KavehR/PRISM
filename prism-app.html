@@ -338,6 +338,7 @@
             "./src/app/DatasetEventRouter.js":              "./src/app/DatasetEventRouter.js?v=22",
             "./src/app/BundledData.js":                     "./src/app/BundledData.js?v=3",
             "./src/app/Bundles.js":                         "./src/app/Bundles.js?v=3",
+            "./src/app/Host.js":                            "./src/app/Host.js?v=1",
             "./src/app/profile.js":                         "./src/app/profile.js?v=1",
             "./src/simulation/MantleDynamics.js":           "./src/simulation/MantleDynamics.js?v=21",
             "./src/app/CornerLabels.js":                    "./src/app/CornerLabels.js?v=5",
@@ -353,9 +354,9 @@
             "./src/project/DatasetEntries.js":              "./src/project/DatasetEntries.js?v=4",
             "./src/project/Dataset.js":                     "./src/project/Dataset.js?v=32",
             "./src/data/loaders/ShapefileLoader.js":          "./src/data/loaders/ShapefileLoader.js?v=2",
-            "./src/rendering/renderers/GeoTectonicRenderer.js":"./src/rendering/renderers/GeoTectonicRenderer.js?v=34",
+            "./src/rendering/renderers/GeoTectonicRenderer.js":"./src/rendering/renderers/GeoTectonicRenderer.js?v=35",
             "./src/data/loaders/GeoPackageLoader.js":        "./src/data/loaders/GeoPackageLoader.js?v=2",
-            "./src/ui/providers/GeoTectonicTooltipProvider.js":"./src/ui/providers/GeoTectonicTooltipProvider.js?v=10",
+            "./src/ui/providers/GeoTectonicTooltipProvider.js":"./src/ui/providers/GeoTectonicTooltipProvider.js?v=11",
             "./src/ui/panels/LegendPanel.js":                "./src/ui/panels/LegendPanel.js?v=3",
             "./src/ui/panels/RawDataPanel.js":               "./src/ui/panels/RawDataPanel.js?v=9",
             "./src/utils/PrismStorage.js":                  "./src/utils/PrismStorage.js?v=1",
@@ -432,15 +433,15 @@
             "./src/layers/Terrain.js":                      "./src/layers/Terrain.js?v=2",
             "./src/layers/DemLayer.js":                     "./src/layers/DemLayer.js?v=8",
             "./src/layers/LayerContract.js":                "./src/layers/LayerContract.js?v=2",
-            "./src/layers/VectorFieldLayer.js":             "./src/layers/VectorFieldLayer.js?v=9",
+            "./src/layers/VectorFieldLayer.js":             "./src/layers/VectorFieldLayer.js?v=10",
             "./src/data/loaders/RemoteCurrentsLoader.js":   "./src/data/loaders/RemoteCurrentsLoader.js?v=1",
             "./src/data/loaders/RemoteVolumeLoader.js":     "./src/data/loaders/RemoteVolumeLoader.js?v=1",
             "./src/layers/CoastlineLayer.js":               "./src/layers/CoastlineLayer.js?v=1",
             "./src/layers/common.js":                       "./src/layers/common.js?v=5",
             "./src/layers/WmsLayer.js":                     "./src/layers/WmsLayer.js?v=3",
-            "./src/layers/SosLayer.js":                     "./src/layers/SosLayer.js?v=6",
-            "./src/layers/TrackLayer.js":                   "./src/layers/TrackLayer.js?v=4",
-            "./src/layers/VectorFeaturesLayer.js":          "./src/layers/VectorFeaturesLayer.js?v=13",
+            "./src/layers/SosLayer.js":                     "./src/layers/SosLayer.js?v=7",
+            "./src/layers/TrackLayer.js":                   "./src/layers/TrackLayer.js?v=5",
+            "./src/layers/VectorFeaturesLayer.js":          "./src/layers/VectorFeaturesLayer.js?v=14",
             "./src/layers/FieldLayer.js":                   "./src/layers/FieldLayer.js?v=9",
             "./src/layers/VolumeLayer.js":                  "./src/layers/VolumeLayer.js?v=11",
             "./src/layers/DepthRuler.js":                   "./src/layers/DepthRuler.js?v=2",
@@ -534,13 +535,13 @@
 
         // Yelkouan Tracking Features
         import { DEMTileRenderer } from './src/rendering/renderers/DEMTileRenderer.js';
-        import { DEMEngine } from './src/rendering/renderers/DEMEngine.js';
         import {
             vectorFieldLayerOf, DEFAULT_DISPLAY as DEFAULT_VECTOR_DISPLAY,
         } from './src/layers/VectorFieldLayer.js';
         import { coastlineLayers } from './src/layers/CoastlineLayer.js';
         import { demLayerOf, demLayers, firstDemLayer } from './src/layers/DemLayer.js';
         import { LayerList } from './src/layers/LayerList.js';
+        import { createHost } from './src/app/Host.js';
         import { trackRendererOf } from './src/layers/TrackLayer.js';
         import { vectorFeatureLayers, vectorFeaturesLayerOf } from './src/layers/VectorFeaturesLayer.js';
         import { fieldLayers } from './src/layers/FieldLayer.js';
@@ -3062,44 +3063,7 @@
 
         // Dataset layers (src/layers): one per dataset whose type registers
         // createLayer. The fan-outs loop over them.
-        APP.layers = new LayerList({
-            get scene() {
-                return APP.scene;
-            },
-            projection: () => APP.currentProjection || 'planar',
-            view: () => viewportManager.getSubRectDims(),
-            exaggeration: () => ({ surface: APP.elevationExaggerationSurface, depth: APP.elevationExaggerationDepth }),
-            // The engine every DEM layer shares (workers, tile cache, GPU atlas)
-            get dems() {
-                return (APP.demEngine ??= new DEMEngine({ renderer: APP.renderer }));
-            },
-            timeline: {
-                register: (adapter) => APP.timelineAnimator?.registerRenderer(adapter),
-                unregister: (adapter) => APP.timelineAnimator?.unregisterRenderer(adapter),
-                setTimeRange: (range) => APP.timelinePanel?.setTimeRange(range),
-                progress: () => APP.timelineAnimator?.progress ?? 0,
-                // The range the timeline shows ({min, max} epoch ms)
-                range: () => APP.timelinePanel?.timeRange ?? null,
-                // 'sync' (each track's campaign from its start) or 'chrono' (dates)
-                mode: () => (APP.timelinePanel?.showAllCampaigns === false ? 'chrono' : 'sync'),
-            },
-            // The shared volume engine (volume layers each own a slot)
-            get volumes() {
-                return APP.volumeRenderer;
-            },
-            // Renderers that still read app state (vector features: terrain drape, quake depths)
-            app: APP,
-            // A GeoJSON saved to the user's disk (Convert to Static): stored handle or file picker
-            localGeoJson: (datasetId, filename) => APP._readGeoJsonFile?.(datasetId, filename),
-            // What the user sees through, for screen-space sizes.
-            camera: () => APP.camera,
-            canvas: () => APP.renderer?.domElement,
-            // More frames while a layer animates on its own (particle flow)
-            requestRender: (frames) => APP.requestRender?.(frames),
-            // A layer's values changed (new tiles, another window): their readers follow
-            dataChanged: (datasetId) => APP.rawDataPanel?.dataChanged?.(datasetId),
-            status: (text, level) => APP.remoteDataPanel?._setStatus?.(text, level),
-        });
+        APP.layers = new LayerList(createHost(APP));
 
         // The reference terrain travels with .prism files
         projectManager.registerExtension('terrain', {

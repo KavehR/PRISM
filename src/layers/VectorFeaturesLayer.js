@@ -29,8 +29,9 @@ const WFS_RENDER_ORDER = 1000; // above WMS planes (999)
 /**
  * @param {Object} dataset
  * @param {Object} host - LayerList host; `terrain` the features stand on,
- *   `app` for quake depths, `timeline` {register, unregister, progress},
- *   `localGeoJson(datasetId, filename)` → features of a file on the user's disk
+ *   `depthReference()` the volume quakes line up with, `timeline` {register,
+ *   unregister, progress}, `localGeoJson(datasetId, filename)` → features of
+ *   a file on the user's disk, `camera()` and `canvas()` for hover
  */
 export function createVectorFeaturesLayer(dataset, host) {
     return new VectorFeaturesLayer(dataset, host);
@@ -68,7 +69,7 @@ class VectorFeaturesLayer {
         this._opacity = null;
         this._exag = null;
         this._placement = featuresPlacement(dataset);
-        this._hover = createGeoTectonicTooltipProvider(host.app ?? null, () => (this.renderer ? [this.renderer] : []));
+        this._hover = createGeoTectonicTooltipProvider(host, () => (this.renderer ? [this.renderer] : []));
         this._follow = followTerrain(
             host.terrain,
             () => {
@@ -111,8 +112,9 @@ class VectorFeaturesLayer {
     async _load() {
         const { GeoTectonicRenderer } = await import('../rendering/renderers/GeoTectonicRenderer.js');
         if (this._disposed) return false;
-        const r = new GeoTectonicRenderer(this.host.app ?? null);
+        const r = new GeoTectonicRenderer();
         r.terrain = this.host.terrain ?? null;
+        r.depthReference = () => this.host.depthReference?.() ?? null;
         if (this.gradient) r.magnitudeStops = this.gradient.gradientStops;
         this.renderer = r;
         r.addToScene(this.host.scene);

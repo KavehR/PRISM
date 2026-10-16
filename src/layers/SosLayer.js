@@ -59,7 +59,7 @@ class SosLayer {
             opacity: datasetOpacity(dataset, 0.92),
             projection: host.projection(),
         });
-        this._hover = createSOSTooltipProvider(host.app ?? null, () => [{ dataset, renderer: this.renderer }]);
+        this._hover = createSOSTooltipProvider(null, () => [{ dataset, renderer: this.renderer }]);
         this._follow = followTerrain(
             host.terrain,
             () => {

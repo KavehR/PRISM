@@ -39,11 +39,12 @@ function lightLegend(event, distance, hover) {
 
 /**
  * Create a geo-tectonic tooltip provider.
- * @param {Object} app - APP global (camera, renderer)
+ * @param {{camera: () => Object, canvas: () => Element}} screen - What the user
+ *   sees through and the canvas drawn into (the layer host)
  * @param {() => Object[]} renderers - The GeoTectonicRenderers to hover
  * @returns {Object} Provider conforming to TooltipDispatcher contract
  */
-export function createGeoTectonicTooltipProvider(app, renderers) {
+export function createGeoTectonicTooltipProvider(screen, renderers) {
     /** The renderers given that draw something now. */
     const shownRenderers = () =>
         renderers().filter(
@@ -55,6 +56,26 @@ export function createGeoTectonicTooltipProvider(app, renderers) {
     const PICK_MIN = 6; // minimum pick radius in CSS pixels
     const LINE_SCREEN_MAX = 20; // max CSS-pixel distance for line hits
     const owner = new Map(); // raycast target → its renderer
+
+    /**
+     * Screen-space distance guard: geometry lives in lon/lat local space
+     * where the group transform makes the 3D threshold (degrees) much
+     * coarser than screen pixels. Project the hit point (closest point ON
+     * the line segment) to screen: far from the cursor is no hit. Without
+     * the host's camera and canvas, every hit counts.
+     */
+    function farFromCursor(point, event) {
+        const cam = screen?.camera?.();
+        const canvas = screen?.canvas?.();
+        if (!cam || !canvas) return false;
+        const rect = canvas.getBoundingClientRect();
+        _v3.copy(point).project(cam);
+        const sx = ((1 + _v3.x) * rect.width) / 2;
+        const sy = ((1 - _v3.y) * rect.height) / 2;
+        const mouseX = event.clientX - rect.left;
+        const mouseY = event.clientY - rect.top;
+        return (sx - mouseX) ** 2 + (sy - mouseY) ** 2 > LINE_SCREEN_MAX ** 2;
+    }
 
     return {
         id: 'geotectonic',
@@ -171,19 +192,7 @@ export function createGeoTectonicTooltipProvider(app, renderers) {
         onHit(hit, event) {
             const renderer = owner.get(hit.object);
             if (!renderer || !renderer.isPointInViewport(hit.point)) return null;
-            // Screen-space distance guard: geometry lives in lon/lat local
-            // space where the group transform makes the 3D threshold
-            // (degrees) much coarser than screen pixels. Project the
-            // hit point (closest point ON the line segment) to screen
-            // and reject if it is far from the cursor.
-            const cam = app.camera;
-            const rect = app.renderer.domElement.getBoundingClientRect();
-            _v3.copy(hit.point).project(cam);
-            const sx = ((1 + _v3.x) * rect.width) / 2;
-            const sy = ((1 - _v3.y) * rect.height) / 2;
-            const mouseX = event.clientX - rect.left;
-            const mouseY = event.clientY - rect.top;
-            if ((sx - mouseX) ** 2 + (sy - mouseY) ** 2 > LINE_SCREEN_MAX ** 2) return null;
+            if (farFromCursor(hit.point, event)) return null;
 
             const resolved = renderer.resolveHit(hit);
             if (!resolved) return null;
