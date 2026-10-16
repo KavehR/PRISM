@@ -183,12 +183,15 @@ export class RawDataPanel {
             background: rgba(25, 25, 50, 0.95);
             border-bottom: 1px solid #2a2a44;
             overflow: hidden;
+            scrollbar-gutter: stable;
         `;
         tableArea.appendChild(this._colHeaderRow);
 
         // Scroll container
         this._scrollContainer = document.createElement('div');
-        this._scrollContainer.style.cssText = 'flex: 1; overflow-y: auto; position: relative; min-height: 0;';
+        // The gutter on both keeps the column names over their columns at any horizontal scroll
+        this._scrollContainer.style.cssText =
+            'flex: 1; overflow-y: auto; position: relative; min-height: 0; scrollbar-gutter: stable;';
         this._scrollContainer.addEventListener('scroll', () => this._onScroll());
 
         // Inner spacer (gives full-height scrollbar)
@@ -314,6 +317,7 @@ export class RawDataPanel {
     _buildColumnHeaders() {
         this._colHeaderRow.innerHTML = '';
         const colW = this._colWidth();
+        this._headerColW = colW;
 
         for (const col of this._columns) {
             const cell = document.createElement('div');
@@ -368,6 +372,7 @@ export class RawDataPanel {
 
             this._colHeaderRow.appendChild(cell);
         }
+        this._colHeaderRow.scrollLeft = this._scrollContainer.scrollLeft;
     }
 
     _colWidth() {
@@ -445,6 +450,8 @@ export class RawDataPanel {
     }
 
     _onScroll() {
+        // The column names scroll sideways with the values
+        this._colHeaderRow.scrollLeft = this._scrollContainer.scrollLeft;
         const scrollTop = this._scrollContainer.scrollTop;
         const newStart = Math.max(0, Math.floor(scrollTop / this._rowHeight));
         if (newStart !== this._startIdx) {
@@ -457,6 +464,8 @@ export class RawDataPanel {
         const start = this._startIdx;
         const end = Math.min(start + WINDOW_SIZE, this._rows.length);
         const colW = this._colWidth();
+        // The panel was resized: the column names take the new width too
+        if (colW !== this._headerColW && this._columns.length) this._buildColumnHeaders();
 
         this._rowsContainer.innerHTML = '';
         this._rowsContainer.style.top = (start * this._rowHeight) + 'px';
