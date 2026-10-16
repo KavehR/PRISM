@@ -31,6 +31,28 @@ test.describe('Geographic Clipping', () => {
         expect(visible).toBe(false);
     });
 
+    test('Top / Bottom depth are greyed for a DEM, live for a volume', async ({ prismPage: page }) => {
+        const depthSliders = () =>
+            page.evaluate(() =>
+                ['Top Depth (km)', 'Bottom Depth (km)'].map((name) => {
+                    const el = APP.controlPanel.controls.get(name)?.element;
+                    return { disabled: !!el?.disabled, title: el?.closest('.prism-control-row')?.title ?? null };
+                })
+            );
+        await activateDataset(page, 'gebco');
+        await page.waitForTimeout(500);
+        const dem = await depthSliders();
+        await activateDataset(page, 'uup07');
+        await page.waitForTimeout(500);
+        const volume = await depthSliders();
+        expect(dem.map((s) => s.disabled)).toEqual([true, true]);
+        expect(dem[0].title).toContain('do not cut this layer');
+        expect(volume).toEqual([
+            { disabled: false, title: '' },
+            { disabled: false, title: '' },
+        ]);
+    });
+
     test('clipping checkbox exists and returns boolean', async ({ prismPage: page }) => {
         await activateDataset(page, 'uup07');
         await page.waitForTimeout(500);

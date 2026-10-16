@@ -603,20 +603,24 @@ export class ControlPanel {
     }
 
     /**
-     * Enable or disable a control
+     * Enable or disable a control: a disabled one is greyed and not editable
+     * (its value box included), `reason` shows on hovering its row
      * @param {string} name - Control name
      * @param {boolean} enabled - Whether the control should be enabled
+     * @param {string} [reason] - Why it is disabled
      */
-    setControlEnabled(name, enabled) {
+    setControlEnabled(name, enabled, reason = '') {
         const control = this.controls.get(name);
-        if (!control) return;
+        const element = control?.element;
+        if (!element) return;
 
-        const element = control.element;
-        if (element) {
-            element.disabled = !enabled;
-            element.style.opacity = enabled ? '1' : '0.5';
-            element.style.pointerEvents = enabled ? '' : 'none';
-        }
+        element.disabled = !enabled;
+        const row = element.closest?.('.prism-control-row') ?? element;
+        const widget = row.querySelector?.('.prism-control-widget') ?? row;
+        row.style.opacity = enabled ? '' : '0.5';
+        widget.style.pointerEvents = enabled ? '' : 'none';
+        if (enabled) row.removeAttribute('title');
+        else if (reason) row.title = reason;
     }
 }
 

@@ -282,9 +282,9 @@ export class Dataset {
 
     /**
      * Visualization aptitudes from the type registration: render modes,
-     * projections, and clipping / lasso / timeline support.
+     * projections, and clipping (in depth too) / lasso / timeline support.
      * @returns {{renderModes: Object[], projections: Object[], supportsClipping: boolean,
-     *   supportsLasso: boolean, supportsTimeline: boolean}}
+     *   clipsDepth: boolean, supportsLasso: boolean, supportsTimeline: boolean}}
      */
     getVisualizationAptitudes() {
         const type = typeRegistry.get(this.dataSpec);
@@ -294,6 +294,7 @@ export class Dataset {
             renderModes: [...(type?.renderModes || [])],
             projections: [...(type?.projections || [])],
             supportsClipping: !!type?.supportsClipping,
+            clipsDepth: !!type?.clipsDepth,
             supportsLasso: !!type?.supportsLasso,
             supportsTimeline: typeof timeline === 'function' ? !!timeline(this) : !!timeline,
         };

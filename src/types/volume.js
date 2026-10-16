@@ -21,6 +21,8 @@ typeRegistry.register({
     renderModes: RENDER_MODES,
     projections: PLANAR_SPHERICAL,
     supportsClipping: true,
+    // Top / Bottom cut it (km down), not only West / East / South / North
+    clipsDepth: true,
     supportsLasso: true,
     // Frames over a time span (streams, MEDSEA series)
     supportsTimeline: isTimed,

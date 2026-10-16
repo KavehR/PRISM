@@ -728,6 +728,13 @@ export class ClippingManager {
             cp.setValue('Bottom Depth (km)', depthBucket.bottom);
         }
 
+        // Top / Bottom cut only layers that clip in depth (volumes): greyed for the others (DEMs)
+        const apt = dataset?.getVisualizationAptitudes?.();
+        const depthClip = !apt || apt.clipsDepth;
+        const why = 'Top / Bottom do not cut this layer yet';
+        cp.setControlEnabled?.('Top Depth (km)', depthClip, why);
+        cp.setControlEnabled?.('Bottom Depth (km)', depthClip, why);
+
         // Reflect the active dataset's sync-participation flag in the header.
         const clipFolder = cp.getFolder?.('Geographic Clipping');
         clipFolder?.setHeaderCheckboxValue(allSync);
