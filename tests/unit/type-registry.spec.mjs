@@ -164,9 +164,11 @@ test('aptitudes come from the registrations', async ({ page }) => {
         const opt = (list) => list.map((o) => `${o.value}:${o.label}`);
         const table = {};
         const keys = new Set();
+        const deep = [];
         for (const { id } of typeRegistry.all()) {
             const a = new Dataset({ name: id, dataSpec: id }).getVisualizationAptitudes();
             Object.keys(a).forEach((k) => keys.add(k));
+            if (a.clipsDepth) deep.push(id);
             table[id] = [
                 opt(a.renderModes),
                 opt(a.projections),
@@ -181,10 +183,19 @@ test('aptitudes come from the registrations', async ({ page }) => {
             new Dataset({ dataSpec: 'vector-features', dataMetadata: { colorQuantified: true } }),
             new Dataset({ dataSpec: '2d-field', fieldMetadata: { timeRange: { min: 0, max: 1 } } }),
         ].map((ds) => ds.getVisualizationAptitudes().supportsTimeline);
-        return { table, keys: [...keys].sort(), timeline };
+        return { table, keys: [...keys].sort(), deep, timeline };
     });
     expect(r.table).toEqual(APTITUDES);
-    expect(r.keys).toEqual(['projections', 'renderModes', 'supportsClipping', 'supportsLasso', 'supportsTimeline']);
+    expect(r.keys).toEqual([
+        'clipsDepth',
+        'projections',
+        'renderModes',
+        'supportsClipping',
+        'supportsLasso',
+        'supportsTimeline',
+    ]);
+    // Top / Bottom cut volumes only
+    expect(r.deep).toEqual(['volume']);
     // A WMS time dimension is the Time dropdown, not the timeline (K09.a).
     expect(r.timeline).toEqual([true, false, true, true]);
 });
