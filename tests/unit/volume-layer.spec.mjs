@@ -127,7 +127,7 @@ test('frames follow the timeline by time; a hidden volume catches up when shown'
     expect(out).toEqual({ mid: 0.2, hidden: 0.2, shown: 0.3, back: 0.1, frames: 3 });
 });
 
-test('clipping in the texture box within the view; the globe keeps true proportions', async ({ page }) => {
+test('clipping in the texture box within the view, on the globe in its own box; true proportions', async ({ page }) => {
     await setup(page);
     const out = await page.evaluate(async () => {
         const { volume, view } = window.T;
@@ -155,11 +155,31 @@ test('clipping in the texture box within the view; the globe keeps true proporti
     });
     // Planar: west/east cut by the view (lon 10..15 of 10..20), lat 42..48 of 40..50, half the depth
     expect(out.planar).toEqual([0, 0.2, 0, 0.5, 0.8, 0.5]);
-    // Globe: the whole sphere's frame
-    expect(out.globe).toEqual([0.5, 0.233, 0, 0.583, 0.267, 0.5]);
+    // Globe: the box the shell maps the grid into (lon 10..20, lat 40..50), not the view
+    expect(out.globe).toEqual([0, 0.2, 0, 1, 0.8, 0.5]);
     expect(out.radii).toEqual([1, 0.999]);
     expect(out.afterExag).toEqual(out.radii);
     expect(out.box).toEqual([10, 20, 40, 50]);
+});
+
+test('a regional volume clipped by its view keeps its whole box on the globe', async ({ page }) => {
+    await setup(page);
+    const out = await page.evaluate(async () => {
+        const { volume } = window.T;
+        const { layer } = await volume({
+            dataMetadata: {
+                dimensions: { x: 2, y: 2, z: 2 },
+                // MEDSEA's box
+                bounds: { lon: [-6, 36.29], lat: [30.19, 45.98], depth: [0, -5000] },
+            },
+            localData: { frames: [{ data: new Float32Array(8).fill(0.5) }] },
+        });
+        layer.setProjection('spherical');
+        // Its example's view, which the projection switch copies into the globe clip
+        layer.setClipping({ west: -6.24, east: 36.2, south: 30.17, north: 46.12 });
+        return [...layer.slot.clipValues].map((v) => +v.toFixed(3));
+    });
+    expect(out).toEqual([0, 0, 0, 0.998, 1, 1]);
 });
 
 test('the probe samples the volume along a ray, plane and globe', async ({ page }) => {

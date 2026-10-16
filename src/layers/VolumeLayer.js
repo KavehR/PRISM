@@ -447,7 +447,7 @@ class VolumeLayer {
         const u = this.slot.materialSpherical.uniforms;
         u.outerRadius.value = 1 + topM / EARTH_R_M;
         u.innerRadius.value = 1 + bottomM / EARTH_R_M;
-        const b = this._grid?.world ? WORLD : this._bounds();
+        const b = this._globeBox();
         u.geoLonMin.value = b.west * DEG;
         u.geoLonMax.value = b.east * DEG;
         u.geoLatMin.value = b.south * DEG;
@@ -455,9 +455,15 @@ class VolumeLayer {
         this._applyShown();
     }
 
+    /** The globe's frame: the whole sphere for a world grid, else the grid's own box. */
+    _globeBox() {
+        return this._grid?.world ? WORLD : this._bounds();
+    }
+
     /**
      * Clipping in the texture's own coordinates (planar: its box, within the
-     * view; globe: the whole sphere), depth in km down over the dataset's span.
+     * view; globe: the box the shell maps the grid into), depth in km down
+     * over the dataset's span.
      */
     _applyClip() {
         const d0 = -this.alt.topM / 1000;
@@ -487,10 +493,13 @@ class VolumeLayer {
             out[1] = clamp((box.north - north) / latR, 0, 1);
             out[4] = clamp((box.north - south) / latR, 0, 1);
         } else {
-            out[0] = (west + 180) / 360;
-            out[3] = (east + 180) / 360;
-            out[1] = (90 - north) / 180;
-            out[4] = (90 - south) / 180;
+            const box = this._globeBox();
+            const lonR = box.east - box.west || 1;
+            const latR = box.north - box.south || 1;
+            out[0] = clamp((west - box.west) / lonR, 0, 1);
+            out[3] = clamp((east - box.west) / lonR, 0, 1);
+            out[1] = clamp((box.north - north) / latR, 0, 1);
+            out[4] = clamp((box.north - south) / latR, 0, 1);
         }
         if (Number.isFinite(c.topDepth)) out[2] = clamp((c.topDepth - dMin) / dRange, 0, 1);
         if (Number.isFinite(c.bottomDepth)) out[5] = clamp((c.bottomDepth - dMin) / dRange, 0, 1);
