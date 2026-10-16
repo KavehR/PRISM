@@ -119,3 +119,25 @@ test('tracks keep campaign time in Sync and follow the shown date in Chrono', as
     // Chrono over the birds' own span: 01:00, two fixes each
     expect(r.chronoBirds).toEqual([2, 2]);
 });
+
+test('the handle shows its date at the start while the pointer is over the slider, before 1970 too', async ({
+    page,
+}) => {
+    await page.evaluate(() => {
+        const p = APP.timelinePanel;
+        p.show();
+        p.setTimeRange({ min: Date.UTC(1960, 0, 1), max: Date.UTC(1961, 0, 1) });
+        p.setProgress(0);
+    });
+    const r = await page.evaluate(() => {
+        const p = APP.timelinePanel;
+        const shown = () => p.playheadLabel.style.display !== 'none';
+        const idle = shown();
+        p.slider.dispatchEvent(new PointerEvent('pointerenter'));
+        const over = shown();
+        const text = p.playheadLabel.textContent;
+        p.slider.dispatchEvent(new PointerEvent('pointerleave'));
+        return { idle, over, text, left: shown() };
+    });
+    expect(r).toEqual({ idle: false, over: true, text: expect.stringContaining('01 Jan 1960'), left: false });
+});

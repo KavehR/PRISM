@@ -434,6 +434,14 @@ export class TimelinePanel {
             this.togglePlay();
         });
 
+        // The handle's date shows while the pointer is over the slider (at its start too)
+        const hovering = (over) => {
+            this._overSlider = over;
+            this._updatePlayheadLabel();
+        };
+        this.slider.addEventListener('pointerenter', () => hovering(true));
+        this.slider.addEventListener('pointerleave', () => hovering(false));
+
         // Slider input
         this.slider.addEventListener('input', (e) => {
             this.progress = e.target.value / 1000;
@@ -586,14 +594,16 @@ export class TimelinePanel {
      * @private
      */
     _updatePlayheadLabel() {
-        if (!this.playheadLabel || !this.timeRange || this.timeRange.max <= 0) {
+        // No range yet: no date (dates before 1970 are dates too)
+        if (!this.playheadLabel || !(this.timeRange?.max > this.timeRange?.min)) {
             if (this.playheadLabel) this.playheadLabel.style.display = 'none';
             return;
         }
 
         const rawTime = this.timeRange.min + this.progress * (this.timeRange.max - this.timeRange.min);
         const currentTime = this.snapToHour ? Math.floor(rawTime / 3600000) * 3600000 : rawTime;
-        if (currentTime <= 0 || this.progress <= 0) {
+        // An idle timeline at its start shows no date, unless the pointer is over the slider
+        if (this.progress <= 0 && !this._overSlider) {
             this.playheadLabel.style.display = 'none';
             return;
         }
