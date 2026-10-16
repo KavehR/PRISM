@@ -29,6 +29,7 @@ export class DataImportPanel {
         this.onImport = options.onImport || null;
         this.visible = false;
         this.candidates = [];
+        this._scanSeq = 0; // the latest folder / file scan
 
         this._createPanel();
         this._createFileInput();
@@ -213,16 +214,28 @@ export class DataImportPanel {
     async _browseFolder() {
         if (window.showDirectoryPicker) {
             // Modern API — single dialog, no scary "upload" wording
+            let dirHandle;
             try {
-                const dirHandle = await window.showDirectoryPicker({ mode: 'read' });
+                dirHandle = await window.showDirectoryPicker({ mode: 'read' });
+            } catch (err) {
+                // Dismissed: the list stays as it was
+                if (err.name !== 'AbortError') this._listError('Folder selection failed', err);
+                return;
+            }
+            // A later pick supersedes this one; the list says it is reading
+            const scan = ++this._scanSeq;
+            this._listMessage(`Reading ${dirHandle.name}…`);
+            try {
                 const fileMap = new Map();
                 await this._readDirHandle(dirHandle, '', fileMap);
-                this._scanFiles(fileMap);
+                if (scan === this._scanSeq) this._scanFiles(fileMap, scan);
             } catch (err) {
-                if (err.name !== 'AbortError') log.warn('Folder selection failed:', err);
+                if (scan === this._scanSeq) this._listError(`Could not read ${dirHandle.name}`, err);
             }
         } else {
-            // Firefox fallback — only used when modern API is unavailable
+            // Firefox fallback — only used when modern API is unavailable;
+            // reset so picking the same folder again fires 'change'
+            this.fileInput.value = '';
             this.fileInput.click();
         }
     }
@@ -249,7 +262,12 @@ export class DataImportPanel {
         }
     }
 
-    _scanFiles(fileMap) {
+    /**
+     * List the datasets the files hold.
+     * @param {Map<string, File>} fileMap
+     * @param {number} [scan] - This scan's number: a later one supersedes it
+     */
+    _scanFiles(fileMap, scan = ++this._scanSeq) {
         // Every registered importer scans the files (in importer order)
         this.candidates = [];
         const importers = typeRegistry.importers().sort((a, b) => (a.order ?? 99) - (b.order ?? 99));
@@ -264,17 +282,25 @@ export class DataImportPanel {
         }
 
         // Async: importers read the files to refine their candidates
-        this._validateCandidates().then(() => this._renderCandidates());
+        const candidates = this.candidates;
+        if (candidates.length) this._listMessage(`Reading ${candidates.length} datasets…`);
+        this._validateCandidates(candidates)
+            .then(() => {
+                if (scan === this._scanSeq) this._renderCandidates();
+            })
+            .catch((err) => {
+                if (scan === this._scanSeq) this._listError('Could not read these files', err);
+            });
 
         log.info(`Scanned ${fileMap.size} files, found ${this.candidates.length} candidates`);
     }
 
-    async _validateCandidates() {
+    async _validateCandidates(candidates = this.candidates) {
         // Two-phase so siblings (one per extra sheet / layer) can join the
         // list without invalidating the primary pass's iterator.
         const appendAfter = [];
         const ctx = { appendAfter, xlsx: () => this._ensureXLSX() };
-        for (const c of this.candidates) {
+        for (const c of candidates) {
             const importer = typeRegistry.importer(c.importer);
             if (!importer?.sniff) continue;
             const before = appendAfter.length;
@@ -283,8 +309,23 @@ export class DataImportPanel {
         }
 
         if (appendAfter.length > 0) {
-            this.candidates.push(...appendAfter);
+            candidates.push(...appendAfter);
         }
+    }
+
+    /** A line in the list in place of the candidates (nothing to import meanwhile). */
+    _listMessage(text, color = '#888') {
+        this.listEl.innerHTML = '';
+        const line = document.createElement('div');
+        line.style.cssText = `padding:15px;color:${color};text-align:center;`;
+        line.textContent = text;
+        this.listEl.appendChild(line);
+        this.importBtn.disabled = true;
+    }
+
+    _listError(what, err) {
+        log.warn(`${what}:`, err);
+        this._listMessage(`${what}: ${err?.message || err}`, '#ef5350');
     }
 
     /**
