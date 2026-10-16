@@ -339,6 +339,7 @@
             "./src/app/BundledData.js":                     "./src/app/BundledData.js?v=3",
             "./src/app/Bundles.js":                         "./src/app/Bundles.js?v=3",
             "./src/app/Host.js":                            "./src/app/Host.js?v=1",
+            "./src/app/Prism.js":                           "./src/app/Prism.js?v=1",
             "./src/app/profile.js":                         "./src/app/profile.js?v=1",
             "./src/simulation/MantleDynamics.js":           "./src/simulation/MantleDynamics.js?v=21",
             "./src/app/CornerLabels.js":                    "./src/app/CornerLabels.js?v=5",
@@ -510,7 +511,7 @@
         import { NavigationHelpers } from './src/app/NavigationHelpers.js';
         import { DatasetEventRouter } from './src/app/DatasetEventRouter.js';
         import { bundledDataset } from './src/app/BundledData.js';
-        import { Bundles, readBootMode } from './src/app/Bundles.js';
+        import { PRISM, applyView, selectBundled } from './src/app/Prism.js';
         import { MantleDynamics } from './src/simulation/MantleDynamics.js';
         import { CornerLabels } from './src/app/CornerLabels.js';
         import { LayerSync } from './src/app/LayerSync.js';
@@ -540,8 +541,6 @@
         } from './src/layers/VectorFieldLayer.js';
         import { coastlineLayers } from './src/layers/CoastlineLayer.js';
         import { demLayerOf, demLayers, firstDemLayer } from './src/layers/DemLayer.js';
-        import { LayerList } from './src/layers/LayerList.js';
-        import { createHost } from './src/app/Host.js';
         import { trackRendererOf } from './src/layers/TrackLayer.js';
         import { vectorFeatureLayers, vectorFeaturesLayerOf } from './src/layers/VectorFeaturesLayer.js';
         import { fieldLayers } from './src/layers/FieldLayer.js';
@@ -933,175 +932,188 @@
             ERDDAPStreamLoader.enableFixture(_fixtureKeyUrl);
         }
 
-        async function initialize() {
-            try {
-                splash.setProgress(10, 'Loading Three.js...');
-                await sleep(200);
+        /**
+         * prism-app's parts of the shared boot (src/app/Prism.js): its
+         * start-up steps, each at its place in the boot, the effects of its
+         * bundles, and its per-frame work.
+         */
+        function bootPage() {
+            return {
+                app: APP,
+                progress: (percent, text) => splash.setProgress(percent, text),
+                effects: BUNDLE_EFFECTS,
+                // An example selects its own dataset
+                selects: !!_exampleKey,
+                steps: {
+                    async begin() {
+                        splash.setProgress(10, 'Loading Three.js...');
+                        await sleep(200);
 
-                splash.setProgress(20, 'Creating renderer...');
-                // Scene, cameras, renderer, controls, lighting handled by SceneFactory (module scope)
-                await sleep(100);
+                        splash.setProgress(20, 'Creating renderer...');
+                        // Scene, cameras, renderer, controls, lighting handled by SceneFactory (module scope)
+                        await sleep(100);
 
-                splash.setProgress(35, 'Setting up scene...');
-                await sleep(100);
+                        splash.setProgress(35, 'Setting up scene...');
+                        await sleep(100);
 
-                splash.setProgress(50, 'Creating gradient textures...');
-                initTextures();
-                await sleep(100);
+                        splash.setProgress(50, 'Creating gradient textures...');
+                        initTextures();
+                        await sleep(100);
 
-                splash.setProgress(60, 'Initializing volume renderer...');
-                initVolumeRenderer();
-                await sleep(100);
+                        splash.setProgress(60, 'Initializing volume renderer...');
+                        initVolumeRenderer();
+                        await sleep(100);
+                    },
+                    async scene() {
+                        await sleep(100);
 
-                // This mode's bundles (read first), view and selection (data/autoload.json)
-                const _boot = await _readBoot(AUTOLOAD_MODE);
-                const _bootList = _boot.bundles;
+                        splash.setProgress(80, 'Setting up lasso tool...');
+                        initLassoTool();
+                        await sleep(100);
 
-                splash.setProgress(70, 'Loading coastlines...');
-                await _bootLoad(_bootList, 'scene');
-                await sleep(100);
+                        splash.setProgress(88, 'Creating control panel...');
+                        initControlPanel();
+                        await sleep(100);
 
-                splash.setProgress(80, 'Setting up lasso tool...');
-                initLassoTool();
-                await sleep(100);
+                        splash.setProgress(95, 'Setting up menu bar...');
+                        initMenuBar(await _readExamplesIndex());
+                        await sleep(100);
 
-                splash.setProgress(88, 'Creating control panel...');
-                initControlPanel();
-                await sleep(100);
+                        // Initialize Performance Monitor (hidden by default)
+                        initPerformanceMonitor();
 
-                splash.setProgress(95, 'Setting up menu bar...');
-                initMenuBar(await _readExamplesIndex());
-                await sleep(100);
+                        // Initialize Data Analysis Panel (hidden by default)
+                        initDataAnalysisPanel();
 
-                // Initialize Performance Monitor (hidden by default)
-                initPerformanceMonitor();
+                        // Initialize Legend Panel (hidden by default)
+                        initLegendPanel();
 
-                // Initialize Data Analysis Panel (hidden by default)
-                initDataAnalysisPanel();
+                        // Initialize Raw Data Panel (hidden by default)
+                        initRawDataPanel();
 
-                // Initialize Legend Panel (hidden by default)
-                initLegendPanel();
+                        // Initialize History Panel (hidden by default)
+                        initHistoryPanel();
 
-                // Initialize Raw Data Panel (hidden by default)
-                initRawDataPanel();
+                        // Initialize Outliner Panel (hidden by default)
+                        initOutlinerPanel();
 
-                // Initialize History Panel (hidden by default)
-                initHistoryPanel();
+                        // Initialize Dock Manager
+                        initDockManager();
 
-                // Initialize Outliner Panel (hidden by default)
-                initOutlinerPanel();
+                        splash.setProgress(96, 'Wiring DEM helpers...');
+                        initDEMHelpers();
+                    },
+                    async terrain() {
+                        // M9: Unified tooltip dispatcher — single mousemove, single raycaster;
+                        // it asks the layers that hover (K09)
+                        APP.tooltipDispatcher = new TooltipDispatcher(APP, 'prism-tooltip');
 
-                // Initialize Dock Manager
-                initDockManager();
+                        splash.setProgress(98, 'Setting up timeline...');
+                        initTimelineComponents();
+                        // Restore saved dock layout (overrides defaults if user previously rearranged)
+                        if (APP.dockManager) {
+                            APP.dockManager.restoreLayout();
+                            APP.dockManager.resumeSaving();
+                        }
+                        await sleep(100);
+                    },
+                    tracks() {
+                        // Setup project event listeners
+                        initProjectEventListeners();
 
-                splash.setProgress(96, 'Wiring DEM helpers...');
-                initDEMHelpers();
-                // The DEMs now, their layers held hidden: their tiles once
-                // autoload has settled (earlier they would race the boot)
-                const _heldDems = _bootLoad(_bootList, 'terrain', { hold: true });
+                        // Pass WebGL context + Three.js renderer to performance monitor
+                        if (APP.perfMonitor && APP.renderer) {
+                            APP.perfMonitor.setWebGLContext(APP.renderer.getContext(), APP.renderer);
+                        }
+                    },
+                    running() {
+                        // Initialize corner labels and keyboard controls
+                        createCornerLabels();
+                        setupKeyboardControls();
+                    },
+                    async loaded() {
+                        // Push stored exaggeration values so every layer matches the
+                        // UI sliders at load, without a slider nudge.
+                        _fanOutElevationExaggeration();
 
-                // M9: Unified tooltip dispatcher — single mousemove, single raycaster;
-                // it asks the layers that hover (K09)
-                APP.tooltipDispatcher = new TooltipDispatcher(APP, 'prism-tooltip');
+                        // Scenario dispatch: `?example=<key>` resolves to
+                        // `data/examples/<key>.prism`, validates as
+                        // `prism-example/v1`, then walks the recipe via the
+                        // shared RecipeRunner.
+                        if (_exampleKey) {
+                            try {
+                                log.info(`Booting example: ${_exampleKey}`);
+                                await new Promise((r) => setTimeout(r, 50));
+                                const url = `${EXAMPLES_PATH}${encodeURIComponent(_exampleKey)}.prism`;
+                                await _fetchAndRunExample(url, `${_exampleKey}.prism`);
+                            } catch (err) {
+                                log.error(`Example "${_exampleKey}" failed:`, err);
+                                PrismDialog.show({
+                                    title: 'Example Failed',
+                                    message: `Could not run example "${_exampleKey}".\n\n${err.message}`,
+                                    level: 'error',
+                                });
+                            }
+                        }
 
-                splash.setProgress(98, 'Setting up timeline...');
-                initTimelineComponents();
-                // Restore saved dock layout (overrides defaults if user previously rearranged)
-                if (APP.dockManager) {
-                    APP.dockManager.restoreLayout();
-                    APP.dockManager.resumeSaving();
-                }
-                await sleep(100);
+                        APP.handleExampleLoad = async function handleExampleLoad(filePath) {
+                            if (!filePath) {
+                                log.warn('handleExampleLoad called without file path');
+                                return;
+                            }
+                            try {
+                                const fileName = String(filePath).split('/').pop();
+                                await _fetchAndRunExample(filePath, fileName);
+                            } catch (err) {
+                                log.error(`Example "${filePath}" failed:`, err);
+                                PrismDialog.show({
+                                    title: 'Example Failed',
+                                    message: err.message || String(err),
+                                    buttons: [{ label: 'OK', value: null, primary: true }],
+                                });
+                            }
+                        };
 
-                // Tracks before the project listeners
-                if (await _bootHas(_bootList, 'tracks')) {
-                    splash.setProgress(99, 'Loading tracking data...');
-                    await _bootLoad(_bootList, 'tracks');
-                }
+                        // Override the early-binding fallback now that _fetchAndRunExample
+                        // is available (handles both JSON v1 and ZIP v2 example files).
+                        APP.loadExample = (key) => _fetchAndRunExample(
+                            `${EXAMPLES_PATH}${encodeURIComponent(key)}.prism`, `${key}.prism`
+                        );
+                    },
+                    async ready() {
+                        splash.setProgress(100, 'Ready!');
+                        await sleep(300);
+                        await splash.hide();
+                    },
+                },
+                frame: {
+                    // Input and animation state, every frame
+                    input() {
+                        processKeyboardInput();
+                        _tickCameraAnimation();
+                        if (!_cameraAnim) APP.controls.update();
+                    },
+                    busy: () => !!_cameraAnim,
+                    draw(now) {
+                        // Debug: sync orbit-target crosshair
+                        if (APP._debugTargetMarker?.visible) {
+                            APP._debugTargetMarker.position.copy(APP.controls.target);
+                        }
 
-                // Setup project event listeners
-                initProjectEventListeners();
+                        // Sting gizmo screen-space sizing
+                        if (APP.dataAnalysisPanel) APP.dataAnalysisPanel.updateGizmoScale();
 
-                // Pass WebGL context + Three.js renderer to performance monitor
-                if (APP.perfMonitor && APP.renderer) {
-                    APP.perfMonitor.setWebGLContext(APP.renderer.getContext(), APP.renderer);
-                }
-
-                startRenderLoop();
-
-                // Initialize corner labels and keyboard controls
-                createCornerLabels();
-                setupKeyboardControls();
-
-                log.info('PRISM Application initialized');
-
-                // ── The rest of the boot list, in its order ─────────────
-                await _bootLoad(_bootList, 'rest');
-                // The mode's view, before the held tiles are fetched
-                if (_boot.view) _applyView(_boot.view);
-
-                // The bundled DEMs show as their eyes say once autoload has
-                // settled: earlier, GEBCO's tile fetches would race the boot.
-                for (const ds of await _heldDems) APP.layers.setVisible(ds.id, ds.visualization.visible);
-                // Push stored exaggeration values so every layer matches the
-                // UI sliders at load, without a slider nudge.
-                _fanOutElevationExaggeration();
-
-                // Scenario dispatch: `?example=<key>` resolves to
-                // `data/examples/<key>.prism`, validates as
-                // `prism-example/v1`, then walks the recipe via the
-                // shared RecipeRunner.
-                if (_exampleKey) {
-                    try {
-                        log.info(`Booting example: ${_exampleKey}`);
-                        await new Promise((r) => setTimeout(r, 50));
-                        const url = `${EXAMPLES_PATH}${encodeURIComponent(_exampleKey)}.prism`;
-                        await _fetchAndRunExample(url, `${_exampleKey}.prism`);
-                    } catch (err) {
-                        log.error(`Example "${_exampleKey}" failed:`, err);
-                        PrismDialog.show({
-                            title: 'Example Failed',
-                            message: `Could not run example "${_exampleKey}".\n\n${err.message}`,
-                            level: 'error',
-                        });
-                    }
-                }
-
-                APP.handleExampleLoad = async function handleExampleLoad(filePath) {
-                    if (!filePath) {
-                        log.warn('handleExampleLoad called without file path');
-                        return;
-                    }
-                    try {
-                        const fileName = String(filePath).split('/').pop();
-                        await _fetchAndRunExample(filePath, fileName);
-                    } catch (err) {
-                        log.error(`Example "${filePath}" failed:`, err);
-                        PrismDialog.show({
-                            title: 'Example Failed',
-                            message: err.message || String(err),
-                            buttons: [{ label: 'OK', value: null, primary: true }],
-                        });
-                    }
-                };
-
-                // Override the early-binding fallback now that _fetchAndRunExample
-                // is available (handles both JSON v1 and ZIP v2 example files).
-                APP.loadExample = (key) => _fetchAndRunExample(
-                    `${EXAMPLES_PATH}${encodeURIComponent(key)}.prism`, `${key}.prism`
-                );
-
-                // The mode's selection (an example selects its own)
-                if (!_exampleKey) _selectBundled(_boot.select);
-
-                splash.setProgress(100, 'Ready!');
-                await sleep(300);
-                await splash.hide();
-
-            } catch (error) {
-                log.error('Initialization failed:', error);
-                splash.setStatus(`Error: ${error.message}`);
-            }
+                        // Volume debug voxel, pinned voxels and voxel tooltip
+                        if (APP.volumeRenderer) {
+                            APP.volumeRenderer.tickDebugVoxelTime(now * 0.001);
+                            for (const m of _pinnedMeshes) m.material.uniforms.uTime.value = now * 0.001;
+                            _tickVoxelTooltip();
+                        }
+                    },
+                    after: _updateStatusBar,
+                },
+                failed: (error) => splash.setStatus(`Error: ${error.message}`),
+            };
         }
 
         function sleep(ms) {
@@ -3061,114 +3073,20 @@
             return coastlineLayers(APP).find((l) => !l.tiled)?.renderer ?? null;
         }
 
-        // Dataset layers (src/layers): one per dataset whose type registers
-        // createLayer. The fan-outs loop over them.
-        APP.layers = new LayerList(createHost(APP));
-
         // The reference terrain travels with .prism files
         projectManager.registerExtension('terrain', {
             serialize: () => APP.layers.terrain.datasetId ?? undefined,
             deserialize: (datasetId) => APP.layers.terrain.use(datasetId),
         });
 
-        // The data shipped with PRISM (data/bundles/<key>.json): one loader
-        APP.bundles = new Bundles({
-            projectManager,
-            layers: APP.layers,
-            loading: APP.loading,
-            failed: (bundle) =>
-                PrismDialog.show({
-                    title: 'Data Not Loaded',
-                    message: `${bundle.label} could not be loaded.`,
-                    buttons: [
-                        { label: 'Retry', value: true, primary: true },
-                        { label: 'Skip', value: false },
-                    ],
-                }),
-            after: (key, datasets) => BUNDLE_EFFECTS[key]?.after?.(datasets),
-        });
-
-        /**
-         * Boot phases by what a dataset is: coastlines with the scene, DEMs
-         * early with their tiles held until the list is done, tracks before
-         * the project listeners, the rest after them in the list's order.
-         */
-        const BOOT_PHASES = { coastlines: 'scene', dem: 'terrain', tracks: 'tracks' };
-        const _bootPhase = (entry) => BOOT_PHASES[entry.type] ?? 'rest';
-
-        /**
-         * A boot mode (data/autoload.json): the bundles it lists, each read
-         * (those that cannot be are left out), its view and selection.
-         * Nothing when the manifest cannot be read.
-         */
-        async function _readBoot(mode) {
-            let boot = {};
-            try {
-                boot = await readBootMode(mode);
-            } catch (e) {
-                log.warn('Boot list not read:', e.message);
-            }
-            const list = boot.bundles || [];
-            const read = await Promise.allSettled(list.map((key) => APP.bundles.read(key)));
-            read.forEach((r, i) => r.status === 'rejected' && log.warn(`Bundle ${list[i]}: ${r.reason?.message}`));
-            return { ...boot, bundles: list.filter((_, i) => read[i].status === 'fulfilled') };
-        }
-
-        /**
-         * A view in the saved-project format (project files, boot and example
-         * manifests): camera, projection, exaggeration and data viewport, each
-         * when given; the viewport comes back cell for cell.
-         */
+        /** A view in the saved-project format (project files, boot and example manifests). */
         function _applyView(view) {
-            if (view.camera) {
-                const pos = view.camera.position;
-                const tgt = view.camera.target;
-                const up = view.camera.up;
-                if (Array.isArray(pos) && pos.length === 3 && APP.camera) {
-                    APP.camera.position.set(pos[0], pos[1], pos[2]);
-                }
-                if (Array.isArray(tgt) && tgt.length === 3 && APP.controls) {
-                    APP.controls.target.set(tgt[0], tgt[1], tgt[2]);
-                }
-                if (Array.isArray(up) && up.length === 3 && APP.camera) {
-                    APP.camera.up.set(up[0], up[1], up[2]);
-                }
-                if (APP.camera) APP.camera.lookAt(APP.controls.target);
-                if (APP.controls) APP.controls.update();
-            }
-            // Projection through the control panel dropdown (the full switch cascade)
-            if (view.currentProjection && view.currentProjection !== APP.currentProjection) {
-                const label = view.currentProjection === 'spherical' ? 'Spherical' : 'Planar';
-                if (APP.controlPanel) APP.controlPanel.setValue('Projection', label);
-            }
-            if (view.elevationExaggerationSurface != null) APP.setSurfaceExaggeration(view.elevationExaggerationSurface);
-            if (view.elevationExaggerationDepth != null) APP.setDepthExaggeration(view.elevationExaggerationDepth);
-            // Data viewport (pan/zoom from arrow keys and +/-)
-            if (view.viewport) {
-                const vp = view.viewport;
-                viewportManager.setViewportToRange(vp.lonMin, vp.lonMax, vp.latMin, vp.latMax);
-                viewportManager.recreateTexture();
-            }
+            applyView(APP, view);
         }
 
         /** Select the bundled dataset of that key (BundledData), if it is in the project. */
         function _selectBundled(key) {
-            const ds = key ? bundledDataset(projectManager, key) : null;
-            if (ds) projectManager.setActiveDataset(ds.id);
-        }
-
-        /** Load one boot phase of the listed bundles. @returns {Promise<Object[]>} The datasets added */
-        async function _bootLoad(list, phase, options = {}) {
-            const added = [];
-            const only = (entry) => _bootPhase(entry) === phase;
-            for (const key of list) added.push(...(await APP.bundles.load(key, { ...options, only })));
-            return added;
-        }
-
-        /** Whether the listed bundles hold datasets of that boot phase. */
-        async function _bootHas(list, phase) {
-            for (const key of list) if ((await APP.bundles.read(key)).entries.some((e) => _bootPhase(e) === phase)) return true;
-            return false;
+            selectBundled(APP, key);
         }
 
         /**
@@ -5144,104 +5062,9 @@
         };
 
         // ====================================================================
-        // RENDER LOOP  (activity-based idle detection)
-        //
-        // Renders continuously while the user is active (mouse, keyboard,
-        // touch, resize). After IDLE_TIMEOUT ms of zero input the loop
-        // skips renderer.render(), dropping GPU to near-zero. Continuous
-        // animations (timeline, smoke, particles, camera anim) bypass the
-        // timeout. APP.requestRender() covers async completions that
-        // arrive after user input stops (data loads, worker results).
+        // STATUS BAR  (every frame, after the shared render loop's work)
         // ====================================================================
-        const IDLE_TIMEOUT = 3000; // ms after last input before going idle
-        let _lastActivityTime = performance.now();
-        let _renderBudget = 0; // for async completions after input stops
-
-        function _onUserActivity() { _lastActivityTime = performance.now(); }
-        document.addEventListener('mousemove', _onUserActivity, { passive: true });
-        document.addEventListener('mousedown', _onUserActivity, { passive: true });
-        document.addEventListener('keydown', _onUserActivity, { passive: true });
-        document.addEventListener('wheel', _onUserActivity, { passive: true });
-        document.addEventListener('touchstart', _onUserActivity, { passive: true });
-        window.addEventListener('resize', _onUserActivity, { passive: true });
-
-        /** Request N rendered frames for async events (data load, worker). */
-        APP.requestRender = function (frames) {
-            _renderBudget = Math.max(_renderBudget, frames ?? 2);
-        };
-
-        function startRenderLoop() {
-            APP.running = true;
-            APP.lastFpsUpdate = performance.now();
-            _lastActivityTime = performance.now(); // ensure first frames render
-            animate();
-            log.info('Render loop started');
-        }
-        APP.startRenderLoop = startRenderLoop;
-
-        function animate() {
-            if (!APP.running) return;
-            requestAnimationFrame(animate);
-
-            // Performance monitor begin
-            if (APP.perfMonitor) APP.perfMonitor.begin();
-
-            const now = performance.now();
-
-            // ── Always-run: input + animation state ──────────────────
-            processKeyboardInput();
-            _tickCameraAnimation();
-            if (!_cameraAnim) APP.controls.update();
-
-            // ── Decide whether to render this frame ──────────────────
-            const userActive = (now - _lastActivityTime) < IDLE_TIMEOUT;
-            const shouldRender = userActive
-                || _renderBudget > 0
-                || !!_cameraAnim
-                || APP.timelineAnimator?.isPlaying;
-
-            if (shouldRender) {
-                if (_renderBudget > 0) _renderBudget--;
-
-                // Debug: sync orbit-target crosshair
-                if (APP._debugTargetMarker?.visible) {
-                    APP._debugTargetMarker.position.copy(APP.controls.target);
-                }
-
-                // Per-frame layer work (screen-space arrows, particle and smoke flow)
-                APP.layers.tick();
-
-                // Sting gizmo screen-space sizing
-                if (APP.dataAnalysisPanel) APP.dataAnalysisPanel.updateGizmoScale();
-
-                // Volume debug voxel, pinned voxels and voxel tooltip
-                if (APP.volumeRenderer) {
-                    APP.volumeRenderer.tickDebugVoxelTime(now * 0.001);
-                    for (const m of _pinnedMeshes) m.material.uniforms.uTime.value = now * 0.001;
-                    _tickVoxelTooltip();
-                }
-
-                // Render scene
-                if (APP.perfMonitor) {
-                    APP.perfMonitor.beginRender();
-                    APP.perfMonitor.beginGpuTimer();
-                }
-                APP.renderer.render(APP.scene, APP.camera);
-                if (APP.perfMonitor) {
-                    APP.perfMonitor.endGpuTimer();
-                    APP.perfMonitor.endRender();
-                }
-
-                // CSS2D labels
-                if (APP.labelRenderer) {
-                    APP.labelRenderer.render(APP.scene, APP.camera);
-                }
-
-                // FPS counts only rendered frames
-                APP.frameCount++;
-            }
-
-            // ── Always-run: status bar ───────────────────────────────
+        function _updateStatusBar(now) {
             if (now - APP.lastFpsUpdate > 1000) {
                 const fps = Math.round(APP.frameCount * 1000 / (now - APP.lastFpsUpdate));
                 document.getElementById('fps-value').textContent = fps;
@@ -5267,15 +5090,12 @@
             const _ts = _dem?.planarSegments;
             const _tv = _ts != null ? _ts + 1 : '-';
             document.getElementById('tess-value').textContent = `${_tv}×${_tv}`;
-
-            // Performance monitor end
-            if (APP.perfMonitor) APP.perfMonitor.end();
         }
 
         // ====================================================================
-        // START APPLICATION
+        // START APPLICATION  (the shared boot, src/app/Prism.js)
         // ====================================================================
-        initialize();
+        PRISM.boot(AUTOLOAD_MODE, bootPage());
 
     </script>
 </body>
