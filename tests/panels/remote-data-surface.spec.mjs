@@ -139,7 +139,10 @@ async function reopen(page, buffer) {
     const chooser = page.waitForEvent('filechooser');
     await page.keyboard.press('Control+o');
     await (await chooser).setFiles({ name: 'rds-surface.prism', mimeType: 'application/zip', buffer });
-    await expect.poll(() => page.evaluate(() => APP.layers.size), { timeout: 60000 }).toBeGreaterThan(0);
+    // A restored dataset joins the project once its layer has read its data
+    await expect
+        .poll(() => page.evaluate(() => projectManager.getAllDatasets().length), { timeout: 60000 })
+        .toBeGreaterThan(0);
 }
 
 test('Stream Surface makes a 2-D field holding its frames', async ({ page }) => {

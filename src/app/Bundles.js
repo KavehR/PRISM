@@ -6,11 +6,12 @@
  * (registration `listEntries`, e.g. station files). One loader adds a
  * bundle's datasets in order, each once its layer has read its data, and
  * skips those the project already reads from the same source (BundledData.js).
+ * The same loader restores a project's or a manifest's own entries (restore).
  * Recipe steps of older files (`bundle.volume`, …) name bundles through
  * OLDER_STEPS. The boot manifest (data/autoload.json) lists the bundles each
  * boot mode loads.
  */
-import { entryDataset } from '../project/DatasetEntries.js';
+import { entryDataset, replayState } from '../project/DatasetEntries.js';
 import { typeRegistry } from '../types/TypeRegistry.js';
 import { dataUrl } from '../utils/appUrls.js';
 import { createLogger } from '../utils/Logger.js';
@@ -115,7 +116,9 @@ export class Bundles {
     /**
      * @param {Object} host - {projectManager, layers (LayerList), loading?
      *   ({show, update, hide}), failed?(bundle) → Promise<boolean> (retry?),
-     *   after?(key, datasets): what loading it also does}
+     *   after?(key, datasets): what loading it also does, bridgeFor?(dataset)
+     *   (the controls bridge restored entries replay their values through),
+     *   notLoaded?(label, entries, total) → Promise<boolean> (retry those?)}
      */
     constructor(host) {
         this.host = host;
@@ -142,30 +145,10 @@ export class Bundles {
      * @returns {Promise<Object[]>} The datasets added
      */
     async load(key, { hold = false, only = null } = {}) {
-        const { projectManager, loading } = this.host;
         const bundle = await this.read(key);
-        const todo = bundle.entries.filter((e) => (!only || only(e)) && !loadedFrom(projectManager, e));
+        const todo = bundle.entries.filter((e) => (!only || only(e)) && !loadedFrom(this.host.projectManager, e));
         if (!todo.length) return [];
-        loading?.show(`Loading ${bundle.label}...`);
-        const added = [];
-        try {
-            for (let i = 0; i < todo.length; i += BATCH) {
-                if (todo.length > 1) loading?.update(`${bundle.label} (${i + 1}/${todo.length})`);
-                const batch = todo.slice(i, i + BATCH).map((entry) => this._start(entry, hold));
-                for (const { dataset, ready } of batch) {
-                    if (await ready) {
-                        projectManager.addDataset(dataset);
-                        added.push(dataset);
-                    } else if (dataset) {
-                        this.host.layers.remove(dataset.id);
-                    }
-                }
-            }
-        } finally {
-            loading?.hide();
-        }
-        const lost = todo.length - added.length;
-        if (lost) log.warn(`${bundle.label}: ${lost} of ${todo.length} did not load`);
+        const { added } = await this._load(bundle.label, todo, { hold });
         if (!added.length) {
             // Not awaited: a boot or recipe goes on; a retry loads later
             Promise.resolve(this.host.failed?.(bundle)).then((retry) => retry && this.load(key, { hold, only }));
@@ -173,6 +156,76 @@ export class Bundles {
         }
         await this.host.after?.(key, added);
         return added;
+    }
+
+    /**
+     * A project's or a manifest's own entries: those whose ids the project
+     * lacks, in order, each once its layer has read its data, then their
+     * control values replayed (host bridgeFor). Those that do not load are
+     * named at once (askAgain) unless the caller names them later.
+     * @param {string} label - What they are (the loading line, the dialog)
+     * @param {Object[]} entries
+     * @param {{hold?: boolean, ask?: boolean}} [options] - hold: their layers
+     *   stay hidden; ask: false when the caller names the failed ones itself
+     * @returns {Promise<{added: Object[], failed: Object[]}>} The datasets added, the entries that did not load
+     */
+    async restore(label, entries, { hold = false, ask = true } = {}) {
+        const todo = entries.filter((e) => !(e.id && this.host.projectManager.getDataset(e.id)));
+        const result = todo.length ? await this._load(label, todo, { hold, replay: true }) : { added: [], failed: [] };
+        if (ask) this.askAgain(label, result.failed, todo.length);
+        return result;
+    }
+
+    /**
+     * Name the entries that did not load in one dialog (host notLoaded);
+     * Retry restores them again. Not awaited: what loaded goes on.
+     * @param {string} label
+     * @param {Object[]} failed
+     * @param {number} total - Of how many
+     */
+    askAgain(label, failed, total) {
+        if (!failed.length) return;
+        Promise.resolve(this.host.notLoaded?.(label, failed, total)).then(
+            (retry) => retry && this.restore(label, failed)
+        );
+    }
+
+    /** Add the entries' datasets in batches; those whose layers do not read their data are dropped. */
+    async _load(label, todo, { hold, replay = false }) {
+        const { projectManager, loading } = this.host;
+        loading?.show(`Loading ${label}...`);
+        const added = [];
+        const failed = [];
+        try {
+            for (let i = 0; i < todo.length; i += BATCH) {
+                if (todo.length > 1) loading?.update(`${label} (${i + 1}/${todo.length})`);
+                const batch = todo.slice(i, i + BATCH).map((entry) => ({ entry, ...this._start(entry, hold) }));
+                for (const { entry, dataset, ready } of batch) {
+                    if (await ready) {
+                        projectManager.addDataset(dataset);
+                        if (replay) this._replay(entry, dataset);
+                        added.push(dataset);
+                    } else {
+                        if (dataset) this.host.layers.remove(dataset.id);
+                        failed.push(entry);
+                    }
+                }
+            }
+        } finally {
+            loading?.hide();
+        }
+        if (failed.length) log.warn(`${label}: ${failed.length} of ${todo.length} did not load`);
+        return { added, failed };
+    }
+
+    /** A restored entry's control values through its bridge; one that fails leaves the others. */
+    _replay(entry, dataset) {
+        if (!this.host.bridgeFor) return;
+        try {
+            replayState(entry, dataset, this.host.bridgeFor(dataset));
+        } catch (err) {
+            log.warn(`${dataset.name}: control values not replayed (${err.message})`);
+        }
     }
 
     /** An entry's dataset and layer, reading its data. */

@@ -104,6 +104,20 @@ export function entryDataset(entry) {
 }
 
 /**
+ * Replay an entry's control values through the type's bridge, so renderer
+ * and controls agree.
+ * @param {Object} entry
+ * @param {Object} dataset - Its dataset (entryDataset)
+ * @param {{applyValue(id, value)}} bridge
+ */
+export function replayState(entry, dataset, bridge) {
+    const state = entry.state || {};
+    for (const id of controlFields(typeRegistry.get(entry.type), dataset).keys()) {
+        if (id in state) bridge.applyValue(id, state[id]);
+    }
+}
+
+/**
  * Recreate an entry's dataset and layer, then replay its control values
  * through the type's bridge.
  * @param {Object} entry
@@ -112,11 +126,8 @@ export function entryDataset(entry) {
  */
 export function restoreEntry(entry, { projectManager, layers, bridgeFor }) {
     const dataset = entryDataset(entry);
-    const state = entry.state || {};
-    const fields = controlFields(typeRegistry.get(entry.type), dataset);
     layers.create(dataset);
     projectManager.addDataset(dataset);
-    const bridge = bridgeFor(dataset);
-    for (const id of fields.keys()) if (id in state) bridge.applyValue(id, state[id]);
+    replayState(entry, dataset, bridgeFor(dataset));
     return dataset;
 }

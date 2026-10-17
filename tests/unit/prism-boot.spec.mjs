@@ -1,9 +1,11 @@
 /**
  * The shared boot (D4, PRISM.boot in src/app/Prism.js): it loads the
- * manifest's bundles by boot phase around the page's own start-up steps,
- * applies the view, selects, and runs the render loop, which renders while
- * the user is active, while the page animates and for requested frames, and
- * idles otherwise. A failing step stops the boot and is reported.
+ * manifest's bundles and its own entries by boot phase around the page's own
+ * start-up steps, applies the view, selects, and runs the render loop, which
+ * renders while the user is active, while the page animates and for requested
+ * frames, and idles otherwise. A failing step stops the boot and is reported.
+ * The manifest comes as an object, a JSON script element or a URL
+ * (src/app/Manifest.js); its entries that do not load are named in one dialog.
  */
 import { test, expect } from '@playwright/test';
 import { APP_BASE } from '../helpers/app-base.mjs';
@@ -239,4 +241,139 @@ test('the loop renders while the user is active, the page animates or frames are
     expect(r.calls.draw).toBe(r.renders);
     expect(r.frameCount).toBe(r.renders);
     expect(r.calls.after).toBeGreaterThan(r.renders);
+});
+
+test("a manifest's own entries load in their boot phases; it selects by id, keeps its profile and shell", async ({
+    page,
+}) => {
+    const r = await page.evaluate(async (entries) => {
+        const { PRISM } = await import('../../src/app/Prism.js');
+        const { projectManager } = window.T;
+        const log = [];
+        const manifest = {
+            entries: entries.map((e, i) => ({ ...e, id: `own-${i}` })),
+            select: 'own-0',
+            profile: { name: 'Probe PRISM' },
+            spinoff: { about: { title: 'Probe page' } },
+        };
+        const app = await PRISM.boot(manifest, window.T.page(log));
+        const out = {
+            steps: log.filter((e) => e.step).map((e) => [e.step, e.datasets]),
+            active: projectManager.activeDatasetId,
+            profile: app.profile?.name,
+            title: app.manifest.spinoff.about.title,
+            label: app.manifest.label,
+        };
+        app.running = false;
+        for (const ds of projectManager.getAllDatasets()) projectManager.removeDataset(ds.id);
+        app.layers.clear();
+        return out;
+    }, PROBE_BUNDLE.entries);
+    expect(r.steps).toEqual([
+        ['begin', []],
+        ['scene', ['Coastlines']],
+        ['terrain', ['Coastlines']],
+        ['tracks', ['Coastlines']],
+        ['running', ['Coastlines']],
+        ['loaded', ['Coastlines', 'WMS probe']],
+        ['ready', ['Coastlines', 'WMS probe']],
+    ]);
+    // Its own selection by id, not the last dataset added
+    expect(r.active).toBe('own-0');
+    expect(r).toMatchObject({ profile: 'Probe PRISM', title: 'Probe page', label: 'Probe page' });
+});
+
+test('a manifest is read from a JSON script element or a URL; a file of another format boots nothing', async ({
+    page,
+}) => {
+    const file = (entry) => ({ format: 'prism-manifest/v1', entries: [entry] });
+    await page.route('**/probe.manifest.json', (route) => route.fulfill({ json: file(PROBE_BUNDLE.entries[1]) }));
+    await page.route('**/not-a-manifest.json', (route) => route.fulfill({ json: PROBE_BUNDLE }));
+    const r = await page.evaluate(async (element) => {
+        const { PRISM } = await import('../../src/app/Prism.js');
+        const { projectManager } = window.T;
+        // The datasets a boot added, cleared after
+        const names = async (source) => {
+            const app = await PRISM.boot(source, window.T.page([]));
+            app.running = false;
+            const added = projectManager.getAllDatasets().map((d) => d.name);
+            for (const ds of projectManager.getAllDatasets()) projectManager.removeDataset(ds.id);
+            app.layers.clear();
+            return added;
+        };
+        const script = document.createElement('script');
+        script.type = 'application/json';
+        script.id = 'manifest';
+        script.textContent = JSON.stringify(element);
+        document.body.appendChild(script);
+        return {
+            element: await names('#manifest'),
+            url: await names('probe.manifest.json'),
+            other: await names('not-a-manifest.json'),
+        };
+    }, file(PROBE_BUNDLE.entries[0]));
+    expect(r).toEqual({ element: ['Coastlines'], url: ['WMS probe'], other: [] });
+});
+
+test('entries that do not load are named in one dialog, whatever their phase; Retry restores them again', async ({
+    page,
+}) => {
+    let served = false;
+    await page.route('**/data/missing-coast.json', (route) =>
+        served ? route.fulfill({ json: [LINES] }) : route.fulfill({ status: 404, body: '' })
+    );
+    const { name: _name, dataSpec: _type, ...wfs } = OGC_DATASETS.wfs.b;
+    const lost = [
+        {
+            type: 'coastlines',
+            id: 'lost-coast',
+            name: 'Lost coast',
+            source: { dataSource: { type: 'file', path: 'data/missing-coast.json', format: 'json' } },
+            state: { visible: true },
+        },
+        // No such service: a WFS of the rest phase
+        {
+            type: 'wfs',
+            id: 'lost-features',
+            name: 'Lost features',
+            source: { ...wfs, wfsMetadata: { ...wfs.wfsMetadata, serverUrl: `${wfs.wfsMetadata.serverUrl}-gone` } },
+            state: { visible: true },
+        },
+    ];
+    const names = () => page.evaluate(() => window.T.projectManager.getAllDatasets().map((d) => d.name));
+    const booted = await page.evaluate(
+        async ({ entries, lost }) => {
+            const { PRISM } = await import('../../src/app/Prism.js');
+            const { PrismDialog } = await import('../../src/ui/components/PrismDialog.js');
+            // The dialog: its message kept, its answer given by the test
+            window.T.asked = [];
+            PrismDialog.show = ({ message }) =>
+                new Promise((resolve) => window.T.asked.push({ message, answer: resolve }));
+            const manifest = {
+                spinoff: { about: { title: 'Probe page' } },
+                entries: [{ ...entries[0], id: 'coast' }, lost[0], { ...entries[1], id: 'wms' }, lost[1]],
+            };
+            window.T.app = await PRISM.boot(manifest, window.T.page([]));
+            return window.T.asked.map((a) => a.message);
+        },
+        { entries: PROBE_BUNDLE.entries, lost }
+    );
+    const loaded = await names();
+    // The coast file is there now: Retry
+    served = true;
+    await page.evaluate(() => window.T.asked[0].answer(true));
+    await expect.poll(() => page.evaluate(() => window.T.asked.length), { timeout: 30000 }).toBe(2);
+    const retried = await names();
+    const again = await page.evaluate(() => {
+        window.T.asked[1].answer(false);
+        const { app, projectManager } = window.T;
+        app.running = false;
+        for (const ds of projectManager.getAllDatasets()) projectManager.removeDataset(ds.id);
+        app.layers.clear();
+        return window.T.asked[1].message;
+    });
+    expect(booted).toEqual(['2 of 4 datasets (Lost coast, Lost features) of Probe page could not be loaded.']);
+    expect(loaded).toEqual(['Coastlines', 'WMS probe']);
+    expect(retried).toEqual(['Coastlines', 'WMS probe', 'Lost coast']);
+    expect(again).toBe('1 of 2 datasets (Lost features) of Probe page could not be loaded.');
 });

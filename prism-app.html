@@ -337,9 +337,10 @@
             "./src/app/NavigationHelpers.js":               "./src/app/NavigationHelpers.js?v=14",
             "./src/app/DatasetEventRouter.js":              "./src/app/DatasetEventRouter.js?v=22",
             "./src/app/BundledData.js":                     "./src/app/BundledData.js?v=3",
-            "./src/app/Bundles.js":                         "./src/app/Bundles.js?v=3",
+            "./src/app/Bundles.js":                         "./src/app/Bundles.js?v=4",
             "./src/app/Host.js":                            "./src/app/Host.js?v=2",
-            "./src/app/Prism.js":                           "./src/app/Prism.js?v=1",
+            "./src/app/Prism.js":                           "./src/app/Prism.js?v=2",
+            "./src/app/Manifest.js":                        "./src/app/Manifest.js?v=1",
             "./src/app/profile.js":                         "./src/app/profile.js?v=1",
             "./src/simulation/MantleDynamics.js":           "./src/simulation/MantleDynamics.js?v=21",
             "./src/app/CornerLabels.js":                    "./src/app/CornerLabels.js?v=5",
@@ -352,7 +353,7 @@
             "./src/ui/components/ControlFactory.js":         "./src/ui/components/ControlFactory.js?v=5",
             "./src/ui/Formatters.js":                          "./src/ui/Formatters.js?v=3",
             "./src/project/ProjectManager.js":              "./src/project/ProjectManager.js?v=10",
-            "./src/project/DatasetEntries.js":              "./src/project/DatasetEntries.js?v=4",
+            "./src/project/DatasetEntries.js":              "./src/project/DatasetEntries.js?v=5",
             "./src/project/Dataset.js":                     "./src/project/Dataset.js?v=32",
             "./src/data/loaders/ShapefileLoader.js":          "./src/data/loaders/ShapefileLoader.js?v=2",
             "./src/rendering/renderers/GeoTectonicRenderer.js":"./src/rendering/renderers/GeoTectonicRenderer.js?v=35",
@@ -484,7 +485,6 @@
         import { RemoteDataPanel, RemoteDataEvents } from './src/ui/panels/RemoteDataPanel.js';
         import { EXAMPLES_PATH, loadExampleFile, loadExamplesIndex, runExample } from './src/ui/examples/RecipeRunner.js';
         import { estimateSize, reconcileVizState } from './src/project/RecipeSerializer.js';
-        import { restoreEntry } from './src/project/DatasetEntries.js';
         import { ERDDAPStreamLoader } from './src/data/loaders/ERDDAPStreamLoader.js';
         import { SpinoffPanel } from './src/ui/panels/SpinoffPanel.js';
         import { DataImportPanel } from './src/ui/panels/DataImportPanel.js';
@@ -511,7 +511,7 @@
         import { NavigationHelpers } from './src/app/NavigationHelpers.js';
         import { DatasetEventRouter } from './src/app/DatasetEventRouter.js';
         import { bundledDataset } from './src/app/BundledData.js';
-        import { PRISM, applyView, selectBundled } from './src/app/Prism.js';
+        import { PRISM, applyView, select } from './src/app/Prism.js';
         import { MantleDynamics } from './src/simulation/MantleDynamics.js';
         import { CornerLabels } from './src/app/CornerLabels.js';
         import { LayerSync } from './src/app/LayerSync.js';
@@ -3086,9 +3086,9 @@
             applyView(APP, view);
         }
 
-        /** Select the bundled dataset of that key (BundledData), if it is in the project. */
+        /** Select a dataset of the project: by its id, or the bundled dataset of that key (BundledData). */
         function _selectBundled(key) {
-            selectBundled(APP, key);
+            select(APP, key);
         }
 
         /**
@@ -3699,12 +3699,20 @@
         }
 
         // ── Shared post-recipe reconciliation ─────────────────────────
-        // After recipes complete, reconcile saved viz state, camera/
-        // projection view, and extension state onto the recipe-created
+        // After recipes complete: the camera/projection view, the file's
+        // entries, then saved viz state and extension state onto the
         // datasets. Used by handleOpenProject, handleExampleLoad, and
         // the ?example= boot path.
-        function _applyPostRecipeState(loaded) {
-            _restoreEntries(loaded);
+        async function _applyPostRecipeState(loaded) {
+            // The view first: the entries' layers start from it while they load
+            if (loaded?._pendingView) {
+                projectManager.view = { ...projectManager.view, ...loaded._pendingView };
+                if (typeof projectManager._onApplyView === 'function') {
+                    try { projectManager._onApplyView(loaded._pendingView); }
+                    catch (ve) { log.warn('View restore failed:', ve.message); }
+                }
+            }
+            await _restoreEntries(loaded, projectManager.filePath || 'the project');
             if (loaded?.datasets) {
                 reconcileVizState(projectManager, loaded.datasets);
                 // Push reconciled viz state into live renderers — reconcileVizState
@@ -3725,13 +3733,6 @@
                     }
                 }
             }
-            if (loaded?._pendingView) {
-                projectManager.view = { ...projectManager.view, ...loaded._pendingView };
-                if (typeof projectManager._onApplyView === 'function') {
-                    try { projectManager._onApplyView(loaded._pendingView); }
-                    catch (ve) { log.warn('View restore failed:', ve.message); }
-                }
-            }
             if (loaded?._pendingExtensions) {
                 for (const [key, ext] of projectManager._extensions) {
                     if (typeof ext.deserialize === 'function' &&
@@ -3743,22 +3744,17 @@
             }
         }
 
-        /** Restore the datasets a loaded file keeps as entries (DatasetEntries.js). */
-        function _restoreEntries(loaded) {
+        /**
+         * Restore the datasets a loaded file keeps as entries (DatasetEntries.js)
+         * through the bundle loader: batched, each once its data is read; those
+         * that do not load are named in one Retry dialog.
+         */
+        async function _restoreEntries(loaded, label) {
             const entries = loaded?.entries || [];
-            for (const entry of entries) {
-                try {
-                    restoreEntry(entry, {
-                        projectManager,
-                        layers: APP.layers,
-                        bridgeFor: (ds) => createBridgeForDataset(APP, ds),
-                    });
-                } catch (e) {
-                    log.warn(`Could not restore ${entry?.name || entry?.id}: ${e.message}`);
-                }
-            }
-            if (entries.some((e) => e.id === loaded.activeDatasetId)) {
-                projectManager.setActiveDataset(loaded.activeDatasetId);
+            await APP.bundles.restore(label, entries);
+            const active = loaded?.activeDatasetId;
+            if (entries.some((e) => e.id === active) && projectManager.getDataset(active)) {
+                projectManager.setActiveDataset(active);
             }
         }
 
@@ -3825,7 +3821,7 @@
             if (Array.isArray(loaded?.recipes) && loaded.recipes.length > 0) {
                 await runExample(APP, loaded);
             }
-            _applyPostRecipeState(loaded);
+            await _applyPostRecipeState(loaded);
             _selectBundled(loaded?.select);
         }
 
@@ -3852,7 +3848,7 @@
                         if (Array.isArray(data?.recipes) && data.recipes.length > 0) {
                             await runExample(APP, data);
                         }
-                        _applyPostRecipeState(data);
+                        await _applyPostRecipeState(data);
                         log.info('Project loaded successfully');
                     } catch (error) {
                         log.error('Failed to load project:', error);
@@ -3876,7 +3872,7 @@
                 if (file) {
                     try {
                         const { merged, entries } = await projectManager.mergeProject(file);
-                        _restoreEntries({ entries });
+                        await _restoreEntries({ entries }, file.name);
                         log.info(`Merged ${merged + entries.length} dataset(s) from ${file.name}`);
                     } catch (error) {
                         log.error('Failed to merge project:', error);
