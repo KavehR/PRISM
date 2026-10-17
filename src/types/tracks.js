@@ -158,9 +158,10 @@ function trackingRawData(APP, ds) {
     const rows = [];
     let id = 0;
     for (const [key, indiv] of Object.entries(individuals)) {
-        for (const rec of indiv.records) {
+        for (const [i, rec] of indiv.records.entries()) {
             rows.push({
                 id: id++,
+                _key: `${key}:${i}`, // its individual and fix (as its hover)
                 bird: key,
                 datetime: rec.datetime || '',
                 lat: +rec.lat.toFixed(4),

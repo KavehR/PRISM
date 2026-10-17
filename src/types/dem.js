@@ -99,14 +99,14 @@ function demRawData(APP, ds) {
                 if (isNaN(val)) continue;
                 rows.push({
                     id: id++,
-                    _gridIdx: y * cpuSize + x,
+                    _key: y * cpuSize + x, // its grid cell
                     lat: +lat.toFixed(4),
                     lon: +lon.toFixed(4),
                     depth: +val.toFixed(1),
                 });
             }
         }
-        return { columns, rows, threshold: null, _demSize: cpuSize };
+        return { columns, rows, threshold: null };
     }
 
     // GPU atlas path — sample a grid via sampleAtMosaic
@@ -130,14 +130,14 @@ function demRawData(APP, ds) {
                 if (val == null || isNaN(val)) continue;
                 rows.push({
                     id: id++,
-                    _gridIdx: y * GRID + x,
+                    _key: y * GRID + x, // its grid cell
                     lat: +lat.toFixed(4),
                     lon: +lon.toFixed(4),
                     depth: +val.toFixed(1),
                 });
             }
         }
-        return { columns, rows, threshold: null, _demSize: GRID };
+        return { columns, rows, threshold: null };
     }
 
     return null;

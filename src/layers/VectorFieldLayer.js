@@ -422,8 +422,14 @@ class VectorFieldLayer {
         return this._hover.onRefresh();
     }
 
+    // Its answer is the one shown: the cell's Raw Data row lights up
+    hoverShown() {
+        this.host.hovered?.({ datasetId: this.dataset.id, key: this._hover.key() });
+    }
+
     hoverEnd() {
         this._hover.onMiss();
+        this.host.hovered?.({ datasetId: this.dataset.id, key: null });
     }
 
     /**

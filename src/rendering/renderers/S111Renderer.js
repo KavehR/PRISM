@@ -26,9 +26,10 @@ const FALLBACK_FRAME_PX = 400; // arrow sizing without a camera: the frame spans
 /**
  * Valid cells of one step from a layer's 2-D speed/direction frames (the
  * surface slice for 3-D streams). Same validity rule as the arrows: no-data
- * sentinel and the 0.1 mm/s floor for below-seabed zeros.
+ * sentinel and the 0.1 mm/s floor for below-seabed zeros. Each cell's key
+ * names its layer and place (as the hover of its arrow, getArrowData).
  */
-function _surfaceCells(meta, speed, direction, step) {
+function _surfaceCells(meta, speed, direction, step, layerIndex) {
     const { nLon, nLat } = meta.grid;
     const { west, east, south, north } = meta.bounds;
     const offset = step * nLon * nLat;
@@ -40,7 +41,7 @@ function _surfaceCells(meta, speed, direction, step) {
             const spd = speed[i];
             if (!(spd > meta.noDataValue + 1) || spd < 1e-4) continue;
             const lon = west + (c / Math.max(nLon - 1, 1)) * (east - west);
-            cells.push({ lat, lon, speed: spd, direction: direction[i] });
+            cells.push({ lat, lon, speed: spd, direction: direction[i], key: `${layerIndex}:${r * nLon + c}` });
         }
     }
     return cells;
@@ -963,7 +964,7 @@ export class S111Renderer {
             _depthAxis: extras3D?.depthAxis || null,
             // Raw Data rows: valid cells of the current step (surface slice)
             getCells() {
-                return _surfaceCells(meta, speed, direction, currentStep);
+                return _surfaceCells(meta, speed, direction, currentStep, layerIndex);
             },
             // Tooltip data accessors
             vPerArrow,
@@ -993,6 +994,8 @@ export class S111Renderer {
                     ? new Date(t0.getTime() + currentStep * (meta.time.intervalSeconds || 900) * 1000)
                     : null;
                 return {
+                    // Its Raw Data row's key (rows: the surface slice)
+                    key: z === 0 ? `${layerIndex}:${inSlice}` : null,
                     lat: lats[row],
                     lon: lons[col],
                     depth: nDepth > 1 ? depthAxis[z] : null,
@@ -1065,7 +1068,7 @@ export class S111Renderer {
                 return null;
             },
             getCells() {
-                return _surfaceCells(meta, speed, direction, currentStep);
+                return _surfaceCells(meta, speed, direction, currentStep, layerIndex);
             },
         };
         self._layers.push(layerObj);

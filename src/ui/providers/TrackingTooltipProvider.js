@@ -17,6 +17,7 @@ export function createTrackingTooltipProvider(
     renderers = () => (app?.trackingRenderer ? [app.trackingRenderer] : [])
 ) {
     const owner = new Map(); // hover target → its TrackingRenderer
+    let lastKey = null; // the fix its last answer described: 'individual:record'
 
     function shown() {
         return renderers().filter((tr) => tr.dataLoaded && tr.root?.visible);
@@ -95,13 +96,22 @@ export function createTrackingTooltipProvider(
         onHit(hit) {
             const tr = owner.get(hit.object);
             if (!tr || !tr.inFrame(hit.point)) return null;
-            if (hit.object === tr._arrowMesh) {
-                const info = tr.getArrowBirdInfo(hit.index);
-                return info ? formatRecord(tr, info.key, info.recordIndex) : null;
-            }
-            return formatRecord(tr, hit.object.userData.individualKey, hit.index);
+            const fix =
+                hit.object === tr._arrowMesh
+                    ? tr.getArrowBirdInfo(hit.index)
+                    : { key: hit.object.userData.individualKey, recordIndex: hit.index };
+            const html = fix ? formatRecord(tr, fix.key, fix.recordIndex) : null;
+            lastKey = html ? `${fix.key}:${fix.recordIndex}` : null;
+            return html;
         },
 
-        onMiss() {},
+        onMiss() {
+            lastKey = null;
+        },
+
+        /** Raw Data row key of the fix its last answer described (tracks rawData), or null. */
+        key() {
+            return lastKey;
+        },
     };
 }

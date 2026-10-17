@@ -139,5 +139,10 @@ export function createS111TooltipProvider(app, grids, dataset = null) {
             if (lastHitVertex < 0 || !lastGrid?.mesh.visible) return null;
             return formatHit(lastGrid, lastHitVertex);
         },
+
+        /** Raw Data row key of the cell its last answer described (vector-field rawData), or null. */
+        key() {
+            return lastHitVertex < 0 ? null : (lastGrid?.getArrowData(lastHitVertex)?.key ?? null);
+        },
     };
 }

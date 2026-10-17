@@ -30,8 +30,9 @@ export const LAYER_METHODS = Object.freeze([
  * one priority answer together, the nearest wins). hoverTargets(raycaster,
  * camDist) → objects to raycast; hoverInfo(hit, event) → tooltip HTML or
  * null. A layer may add hoverPick(event, camera, rect) → {html, distance}
- * (screen-space picking, asked first), hoverRefresh() → HTML (live values)
- * and hoverEnd() (the pointer left it).
+ * (screen-space picking, asked first), hoverRefresh() → HTML (live values),
+ * hoverShown() (its last answer is the one shown: it reports the item,
+ * host.hovered) and hoverEnd() (the pointer left it).
  */
 export const LAYER_CAPABILITIES = Object.freeze({
     timeline: { declaredBy: 'supportsTimeline', methods: ['setProgress'] },

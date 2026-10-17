@@ -158,8 +158,14 @@ class TrackLayer {
         return this._hover.onHit(hit, event);
     }
 
+    // Its answer is the one shown: the fix's Raw Data row lights up
+    hoverShown() {
+        this.host.hovered?.({ datasetId: this.dataset.id, key: this._hover.key() });
+    }
+
     hoverEnd() {
         this._hover.onMiss();
+        this.host.hovered?.({ datasetId: this.dataset.id, key: null });
     }
 
     setProjection(mode) {

@@ -115,6 +115,7 @@ function vectorFieldRawData(APP, dataset) {
     ];
     const rows = (layer?.cells() || []).map((cell, id) => ({
         id,
+        _key: cell.key,
         lat: +cell.lat.toFixed(4),
         lon: +cell.lon.toFixed(4),
         speed: +cell.speed.toFixed(3),

@@ -46,6 +46,8 @@ export function createHost(app) {
         requestRender: (frames) => app.requestRender?.(frames),
         // A layer's values changed (new tiles, another window): their readers follow
         dataChanged: (datasetId) => app.rawDataPanel?.dataChanged?.(datasetId),
+        // The item under the pointer: its Raw Data row lights up
+        hovered: (item) => app.rawDataPanel?.hovered?.(item),
         status: (text, level) => app.remoteDataPanel?._setStatus?.(text, level),
         // The volume earthquake dots line up with ({levelsKm, topM, bottomM}), else null
         depthReference: () => app.volumeDepthReference?.() ?? null,

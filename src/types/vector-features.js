@@ -168,9 +168,10 @@ function vectorFeaturesRawData(APP, ds) {
     const allFeatures = [];
     for (const layer of gtr.layers.values()) {
         if (!layer.data?.features) continue;
-        for (const f of layer.data.features) {
+        for (const [i, f] of layer.data.features.entries()) {
             if (f.properties) Object.keys(f.properties).forEach((k) => propKeys.add(k));
-            allFeatures.push({ feature: f, layerName: layer.name });
+            // Key: its layer and place there (as its hover)
+            allFeatures.push({ feature: f, layerName: layer.name, key: `${layer.name}:${i}` });
         }
     }
 
@@ -187,7 +188,7 @@ function vectorFeaturesRawData(APP, ds) {
 
     const rows = [];
     let id = 0;
-    for (const { feature, layerName } of allFeatures) {
+    for (const { feature, layerName, key } of allFeatures) {
         const coords = feature.geometry?.coordinates;
         let lon = NaN,
             lat = NaN,
@@ -216,6 +217,7 @@ function vectorFeaturesRawData(APP, ds) {
         }
         const row = {
             id: id++,
+            _key: key,
             _layer: layerName,
             lat: isNaN(lat) ? '' : +lat.toFixed(4),
             lon: isNaN(lon) ? '' : +lon.toFixed(4),

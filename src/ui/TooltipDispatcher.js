@@ -15,7 +15,8 @@
  *     onHit:         (hit, event) => string | null,
  *     onMiss:        () => void,
  *     onScreenPick?: (event, camera, rect) => string | {html, distance} | null,
- *     onRefresh?:    () => string | null
+ *     onRefresh?:    () => string | null,
+ *     onShown?:      () => void          // its last answer is the one shown
  *   }
  * Sources of one priority answer together: the nearest screen pick, else
  * the nearest raycast hit among all their targets.
@@ -146,6 +147,7 @@ export class TooltipDispatcher {
                 this._activeProvider.onMiss();
             }
             this._activeProvider = provider;
+            provider.onShown?.();
             this._tooltip.show(html, e.clientX, e.clientY);
         } else {
             this._hideHoverTooltip();
@@ -299,6 +301,7 @@ export class TooltipDispatcher {
                 onMiss: () => layer.hoverEnd?.(),
                 onScreenPick: layer.hoverPick ? (event, camera, rect) => layer.hoverPick(event, camera, rect) : null,
                 onRefresh: layer.hoverRefresh ? () => layer.hoverRefresh() : null,
+                onShown: layer.hoverShown ? () => layer.hoverShown() : null,
             };
             this._layerSources.set(layer, source);
         }

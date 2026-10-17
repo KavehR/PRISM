@@ -207,6 +207,11 @@ export function createGeoTectonicTooltipProvider(screen, renderers) {
             lastHit = null;
             eventBus.emit('geotectonic:hover:clear');
         },
+
+        /** Raw Data row key of the feature its last answer described (vector-features rawData), or null. */
+        key() {
+            return lastHit ? `${lastHit.layer.name}:${lastHit.featureIndex}` : null;
+        },
     };
 }
 
