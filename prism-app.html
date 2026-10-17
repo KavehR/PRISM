@@ -343,6 +343,7 @@
             "./src/app/Manifest.js":                        "./src/app/Manifest.js?v=1",
             "./src/app/CameraMotion.js":                    "./src/app/CameraMotion.js?v=2",
             "./src/app/ControlFolders.js":                  "./src/app/ControlFolders.js?v=1",
+            "./src/app/PanelDock.js":                       "./src/app/PanelDock.js?v=1",
             "./src/app/profile.js":                         "./src/app/profile.js?v=1",
             "./src/simulation/MantleDynamics.js":           "./src/simulation/MantleDynamics.js?v=21",
             "./src/app/CornerLabels.js":                    "./src/app/CornerLabels.js?v=5",
@@ -480,7 +481,6 @@
         import { MenuBar, examplesMenu } from './src/ui/components/MenuBar.js';
         import { PerformanceMonitor } from './src/ui/components/PerformanceMonitor.js';
         import { HistoryPanel } from './src/ui/panels/HistoryPanel.js';
-        import { OutlinerPanel } from './src/ui/panels/OutlinerPanel.js';
         import { RemoteDataPanel, RemoteDataEvents } from './src/ui/panels/RemoteDataPanel.js';
         import { EXAMPLES_PATH, loadExampleFile, loadExamplesIndex, runExample } from './src/ui/examples/RecipeRunner.js';
         import { estimateSize, reconcileVizState } from './src/project/RecipeSerializer.js';
@@ -499,7 +499,6 @@
             WORLD_SIZE, DATA_EXTENTS, VOLUME_SCALE, SCENE_DEPTH_METERS, WORLD_Y_PER_METER, metersToWorldY, STACK_OFFSET_M,
             LEGACY_PLANAR_Y,
         } from './src/utils/CoordinateTransforms.js';
-        import { DockManager } from './src/ui/DockManager.js';
         import { applyDockableBehavior } from './src/ui/mixins/DockablePanelMixin.js';
         import { createBridgeForDataset, createMergedBridge, mergeGroupSchemas, syncGlobalControls } from './src/ui/bridges/ControlBridges.js';
         import { ViewportManager } from './src/app/ViewportManager.js';
@@ -512,6 +511,7 @@
         import { PRISM, applyView, select } from './src/app/Prism.js';
         import { createCameraMotion } from './src/app/CameraMotion.js';
         import { controlExclusions, createControlFolders, setOrbitMode } from './src/app/ControlFolders.js';
+        import { createPanelDock } from './src/app/PanelDock.js';
         import { MantleDynamics } from './src/simulation/MantleDynamics.js';
         import { CornerLabels } from './src/app/CornerLabels.js';
         import { LayerSync } from './src/app/LayerSync.js';
@@ -990,11 +990,11 @@
                         // Initialize History Panel (hidden by default)
                         initHistoryPanel();
 
-                        // Initialize Outliner Panel (hidden by default)
-                        initOutlinerPanel();
+                        // The Outliner and the dock, with the page's own panels
+                        initDock();
 
-                        // Initialize Dock Manager
-                        initDockManager();
+                        // Ctrl/Cmd+N, O, S: New, Open, Save Project
+                        initProjectShortcuts();
 
                         splash.setProgress(96, 'Wiring DEM helpers...');
                         initDEMHelpers();
@@ -1006,11 +1006,8 @@
 
                         splash.setProgress(98, 'Setting up timeline...');
                         initTimelineComponents();
-                        // Restore saved dock layout (overrides defaults if user previously rearranged)
-                        if (APP.dockManager) {
-                            APP.dockManager.restoreLayout();
-                            APP.dockManager.resumeSaving();
-                        }
+                        // The dock layout (saved, or the spin-off's) over the defaults, every panel in
+                        panelDock.restore();
                         await sleep(100);
                     },
                     tracks() {
@@ -3513,14 +3510,9 @@
         }
 
         // ====================================================================
-        // OUTLINER PANEL
+        // PROJECT SHORTCUTS
         // ====================================================================
-        function initOutlinerPanel() {
-            APP.outlinerPanel = new OutlinerPanel(document.body);
-            APP.outlinerPanel.terrain = APP.layers.terrain;
-            log.info('OutlinerPanel initialized (press 1 or Windows > Outliner to show)');
-
-            // Add keyboard shortcuts for project operations
+        function initProjectShortcuts() {
             document.addEventListener('keydown', (e) => {
                 const isMac = navigator.platform.indexOf('Mac') !== -1;
                 const mod = isMac ? e.metaKey : e.ctrlKey;
@@ -3550,20 +3542,14 @@
         }
 
         // ====================================================================
-        // DOCK MANAGER
+        // OUTLINER AND DOCK (shared: src/app/PanelDock.js)
         // ====================================================================
-        function initDockManager() {
-            APP.dockManager = new DockManager('canvas-container', onWindowResize);
+        // add(panel, edge?) for the panels made later; restore() once every panel is in
+        let panelDock = null;
 
-            // Suppress saves during init — default dockPanel() calls below would
-            // otherwise overwrite persistence before restoreLayout() runs.
-            APP.dockManager.suspendSaving();
-
-            // Register with ProjectManager so dock layout travels with .prism files (R11)
-            projectManager.registerExtension('dockLayout', {
-                serialize: () => APP.dockManager.getLayoutState(),
-                deserialize: (state) => APP.dockManager.applyLayoutState(state),
-            });
+        /** The Outliner and the dock, then the panels only this page has */
+        function initDock() {
+            panelDock = createPanelDock(APP, { resize: onWindowResize });
 
             // Timeline panel state (shockwave mode, ripple radius) travels with .prism files
             projectManager.registerExtension('timelineState', {
@@ -3605,19 +3591,6 @@
                 },
             });
 
-            // Register and apply dockable behavior to ControlPanel
-            APP.dockManager.registerPanel(APP.controlPanel);
-            applyDockableBehavior(APP.controlPanel, APP.dockManager);
-            // Dock control panel to right by default
-            APP.dockManager.dockPanel(APP.controlPanel, 'right');
-
-            // Register and apply dockable behavior to OutlinerPanel
-            APP.dockManager.registerPanel(APP.outlinerPanel);
-            applyDockableBehavior(APP.outlinerPanel, APP.dockManager);
-            // Outliner starts docked on the left, visible by default
-            APP.dockManager.dockPanel(APP.outlinerPanel, 'left');
-            APP.outlinerPanel.show();
-
             // Initialize Remote Data Stream Panel (replaces ERDDAP Connector)
             APP.remoteDataPanel = new RemoteDataPanel(document.body, {
                 onImport: (dataset, schema) => {
@@ -3630,23 +3603,15 @@
                 }
             });
             APP.erddapPanel = APP.remoteDataPanel;   // backward compat alias
-            APP.dockManager.registerPanel(APP.remoteDataPanel);
-            applyDockableBehavior(APP.remoteDataPanel, APP.dockManager);
             // Remote Data panel starts hidden (floating)
+            panelDock.add(APP.remoteDataPanel);
 
             // Initialize Spin-off Panel
             APP.spinoffPanel = new SpinoffPanel(document.body, {
                 appRef: APP
             });
-            APP.dockManager.registerPanel(APP.spinoffPanel);
-            applyDockableBehavior(APP.spinoffPanel, APP.dockManager);
             // Spin-off panel starts hidden (floating)
-
-            // Register gradient editor as dockable panel
-            if (APP.gradientManager) {
-                APP.dockManager.registerPanel(APP.gradientManager);
-                applyDockableBehavior(APP.gradientManager, APP.dockManager);
-            }
+            panelDock.add(APP.spinoffPanel);
 
             /**
              * Add a dataset an importer described: its layer loads the data,
@@ -3677,32 +3642,7 @@
                     }
                 }
             });
-            APP.dockManager.registerPanel(APP.dataImportPanel);
-            applyDockableBehavior(APP.dataImportPanel, APP.dockManager);
-
-            // Register and apply dockable behavior to PerformanceMonitor
-            if (APP.perfMonitor) {
-                APP.perfMonitor._dockManager = APP.dockManager;
-                APP.dockManager.registerPanel(APP.perfMonitor);
-                applyDockableBehavior(APP.perfMonitor, APP.dockManager);
-            }
-
-            // Register and apply dockable behavior to DataAnalysisPanel
-            if (APP.dataAnalysisPanel) {
-                APP.dataAnalysisPanel._dockManager = APP.dockManager;
-                APP.dockManager.registerPanel(APP.dataAnalysisPanel);
-                applyDockableBehavior(APP.dataAnalysisPanel, APP.dockManager);
-            }
-
-            if (APP.legendPanel) {
-                APP.dockManager.registerPanel(APP.legendPanel);
-                applyDockableBehavior(APP.legendPanel, APP.dockManager);
-            }
-
-            if (APP.rawDataPanel) {
-                APP.dockManager.registerPanel(APP.rawDataPanel);
-                applyDockableBehavior(APP.rawDataPanel, APP.dockManager);
-            }
+            panelDock.add(APP.dataImportPanel);
 
             log.info('DockManager initialized');
         }
