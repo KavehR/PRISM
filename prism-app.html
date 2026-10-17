@@ -333,7 +333,7 @@
             "./src/app/ClippingManager.js":                 "./src/app/ClippingManager.js?v=16",
             "./src/ui/components/PrismDialog.js":           "./src/ui/components/PrismDialog.js?v=4",
             "./src/ui/components/ContextMenu.js":           "./src/ui/components/ContextMenu.js?v=1",
-            "./src/app/GradientManager.js":                 "./src/app/GradientManager.js?v=16",
+            "./src/app/GradientManager.js":                 "./src/app/GradientManager.js?v=17",
             "./src/app/NavigationHelpers.js":               "./src/app/NavigationHelpers.js?v=14",
             "./src/app/DatasetEventRouter.js":              "./src/app/DatasetEventRouter.js?v=23",
             "./src/app/BundledData.js":                     "./src/app/BundledData.js?v=3",
@@ -502,7 +502,7 @@
         import { ViewportManager } from './src/app/ViewportManager.js';
         import { createScene } from './src/app/SceneFactory.js';
         import { ClippingManager } from './src/app/ClippingManager.js';
-        import { GradientManager } from './src/app/GradientManager.js';
+        import { createGradientEditor } from './src/app/GradientManager.js';
         import { NavigationHelpers } from './src/app/NavigationHelpers.js';
         import { DatasetEventRouter } from './src/app/DatasetEventRouter.js';
         import { bundledDataset } from './src/app/BundledData.js';
@@ -1373,8 +1373,6 @@
 
         const clippingManager = new ClippingManager(APP, viewportManager);
         APP.clippingManager = clippingManager;
-        const gradientManager = new GradientManager(APP);
-        APP.gradientManager = gradientManager;
         const cornerLabels = new CornerLabels(APP, viewportManager);
         // NOTE: do NOT overwrite APP.cornerLabels here — the CornerLabels
         // class methods read/write APP.cornerLabels as an array of
@@ -1670,10 +1668,11 @@
         }
 
         // ====================================================================
-        // TEXTURES & GRADIENT EDITOR (shared GradientManager)
+        // TEXTURES & GRADIENT EDITOR (shared: src/app/GradientManager.js)
         // ====================================================================
+        /** The gradient editor (APP.gradientManager), on this page's own markup */
         function initTextures() {
-            gradientManager.init();
+            createGradientEditor(APP);
             log.info('Gradient editor initialized');
         }
 

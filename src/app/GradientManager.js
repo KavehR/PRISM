@@ -3,7 +3,8 @@
  * mode switching (volume/DEM), labels, drag/resize, and toggle.
  *
  * Used by both prism-app.html and spin-off generated HTML so that gradient
- * logic is never duplicated.
+ * logic is never duplicated; createGradientEditor(app) is the one start-up
+ * call every page makes.
  *
  * @license MIT
  */
@@ -773,4 +774,19 @@ export class GradientManager {
             wrapper.style.setProperty('right', 'auto', 'important');
         }
     }
+}
+
+/**
+ * The gradient editor every page makes at start (app.gradientManager), hidden
+ * until a dataset with a colour ramp is selected: the page's own markup, or
+ * made here, on the default ramp (datasets bring their own). The page loads
+ * Grapick (a classic script) first.
+ * @param {Object} app
+ * @returns {GradientManager}
+ */
+export function createGradientEditor(app) {
+    GradientManager.ensureDOM();
+    app.gradientManager = new GradientManager(app);
+    app.gradientManager.init();
+    return app.gradientManager;
 }
