@@ -341,6 +341,7 @@
             "./src/app/Host.js":                            "./src/app/Host.js?v=2",
             "./src/app/Prism.js":                           "./src/app/Prism.js?v=2",
             "./src/app/Manifest.js":                        "./src/app/Manifest.js?v=1",
+            "./src/app/CameraMotion.js":                    "./src/app/CameraMotion.js?v=1",
             "./src/app/profile.js":                         "./src/app/profile.js?v=1",
             "./src/simulation/MantleDynamics.js":           "./src/simulation/MantleDynamics.js?v=21",
             "./src/app/CornerLabels.js":                    "./src/app/CornerLabels.js?v=5",
@@ -512,6 +513,7 @@
         import { DatasetEventRouter } from './src/app/DatasetEventRouter.js';
         import { bundledDataset } from './src/app/BundledData.js';
         import { PRISM, applyView, select } from './src/app/Prism.js';
+        import { createCameraMotion } from './src/app/CameraMotion.js';
         import { MantleDynamics } from './src/simulation/MantleDynamics.js';
         import { CornerLabels } from './src/app/CornerLabels.js';
         import { LayerSync } from './src/app/LayerSync.js';
@@ -1090,10 +1092,10 @@
                     // Input and animation state, every frame
                     input() {
                         processKeyboardInput();
-                        _tickCameraAnimation();
-                        if (!_cameraAnim) APP.controls.update();
+                        cameraMotion.tick();
+                        if (!cameraMotion.busy) APP.controls.update();
                     },
-                    busy: () => !!_cameraAnim,
+                    busy: () => cameraMotion.busy,
                     draw(now) {
                         // Debug: sync orbit-target crosshair
                         if (APP._debugTargetMarker?.visible) {
@@ -2881,129 +2883,14 @@
         }
 
         // ====================================================================
-        // SMOOTH CAMERA ANIMATION SYSTEM
+        // CAMERA MOTION (shared: src/app/CameraMotion.js)
         // ====================================================================
-        let _cameraAnim = null; // active animation state
-
-        /**
-         * Animate camera smoothly to a target state.
-         * @param {Object} opts
-         * @param {THREE.Vector3} [opts.position]   - end camera position (null = keep current)
-         * @param {THREE.Vector3} [opts.target]     - end orbit target (null = keep current)
-         * @param {THREE.Vector3} [opts.up]         - end up vector (null = keep current)
-         * @param {number}        [opts.duration]   - ms (default 300)
-         * @param {boolean}       [opts.enableRotate] - set controls.enableRotate on completion
-         * @param {Function}      [opts.onComplete] - called when animation finishes
-         */
-        function animateCameraTo(opts) {
-            const cam = APP.camera;
-            const ctrl = APP.controls;
-
-            // Cancel any in-progress animation
-            _cameraAnim = {
-                startPos: cam.position.clone(),
-                endPos: opts.position ? opts.position.clone() : cam.position.clone(),
-                startTarget: ctrl.target.clone(),
-                endTarget: opts.target ? opts.target.clone() : ctrl.target.clone(),
-                startUp: cam.up.clone(),
-                endUp: opts.up ? opts.up.clone() : cam.up.clone(),
-                startTime: performance.now(),
-                duration: opts.duration ?? 300,
-                enableRotate: opts.enableRotate,
-                onComplete: opts.onComplete,
-            };
-
-            // Disable user interaction during animation
-            ctrl.enabled = false;
-        }
-
-        /** Tick the camera animation (called each frame from animate loop) */
-        function _tickCameraAnimation() {
-            if (!_cameraAnim) return;
-            const a = _cameraAnim;
-            const elapsed = performance.now() - a.startTime;
-            const t = Math.min(1, elapsed / a.duration);
-            // Ease-in-out quadratic
-            const ease = t < 0.5 ? 2 * t * t : 1 - Math.pow(-2 * t + 2, 2) / 2;
-
-            APP.camera.position.lerpVectors(a.startPos, a.endPos, ease);
-            APP.controls.target.lerpVectors(a.startTarget, a.endTarget, ease);
-            APP.camera.up.lerpVectors(a.startUp, a.endUp, ease).normalize();
-            APP.camera.lookAt(APP.controls.target);
-
-            if (t >= 1) {
-                // Set final values exactly
-                APP.camera.position.copy(a.endPos);
-                APP.controls.target.copy(a.endTarget);
-                APP.camera.up.copy(a.endUp).normalize();
-                APP.camera.lookAt(APP.controls.target);
-
-                // Restore interaction
-                APP.controls.enabled = true;
-                if (a.enableRotate !== undefined) {
-                    APP.controls.enableRotate = a.enableRotate;
-                }
-                APP.controls.update();
-                if (a.onComplete) a.onComplete();
-                _cameraAnim = null;
-            }
-        }
-
-        // ====================================================================
-        // CAMERA VIEW SWITCHING
-        // ====================================================================
-        function switchCameraView(view) {
-            log.info(`Switching camera view to: ${view}`);
-            APP.currentView = view;
-
-            // Preserve current orbit target and camera distance
-            const target = APP.controls.target.clone();
-            const dist = APP.camera.position.distanceTo(target);
-
-            // View direction unit vectors (pointing from target toward camera)
-            const viewDirs = {
-                persp:  new THREE.Vector3(1, 0.75, 1).normalize(),
-                top:    new THREE.Vector3(0, 1, 0),
-                bottom: new THREE.Vector3(0, -1, 0),
-                front:  new THREE.Vector3(0, 0, 1),
-                rear:   new THREE.Vector3(0, 0, -1),
-                left:   new THREE.Vector3(-1, 0, 0),
-                right:  new THREE.Vector3(1, 0, 0),
-            };
-            const upVectors = {
-                persp:  new THREE.Vector3(0, 1, 0),
-                top:    new THREE.Vector3(0, 0, -1),
-                bottom: new THREE.Vector3(0, 0, 1),
-                front:  new THREE.Vector3(0, 1, 0),
-                rear:   new THREE.Vector3(0, 1, 0),
-                left:   new THREE.Vector3(0, 1, 0),
-                right:  new THREE.Vector3(0, 1, 0),
-            };
-
-            const dir = viewDirs[view] || viewDirs.persp;
-            const endPos = target.clone().addScaledVector(dir, dist);
-            const endUp = (upVectors[view] || upVectors.persp).clone();
-
-            // Update ortho frustum if in orthographic mode to preserve apparent size
-            if (APP.isOrthographic) {
-                const fovRad = APP.perspCamera.fov * Math.PI / 180;
-                const frustumSize = 2 * dist * Math.tan(fovRad / 2);
-                updateOrthoCameraFrustum(frustumSize);
-            }
-
-            const enableRotate = view === 'persp';
-
-            animateCameraTo({
-                position: endPos,
-                target: target,  // orbit target stays the same
-                up: endUp,
-                duration: 400,
-                enableRotate,
-                onComplete: () => {
-                    if (APP.lassoTool) APP.lassoTool.setCurrentView(view);
-                },
-            });
-        }
+        // Animated moves to a pose and to the named views; the lasso follows the view
+        const cameraMotion = createCameraMotion(APP, {
+            viewChanged: (view) => APP.lassoTool?.setCurrentView(view),
+        });
+        const animateCameraTo = cameraMotion.animateTo;
+        const switchCameraView = cameraMotion.switchView;
 
         // Expose camera functions for testing and external access
         APP.switchCameraView = switchCameraView;
