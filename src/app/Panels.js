@@ -1,0 +1,213 @@
+/**
+ * Panels.js - The optional panels and the menu bar that opens them. The
+ * panels, each hidden until opened: the Performance Monitor (with the GPU's
+ * figures and the video memory the layers hold), Data Analysis, the Legend,
+ * Raw Data and History. The menu bar does what any page can (each panel, the
+ * Outliner, Visualization Controls, the gradient editor, full screen, About)
+ * and the actions its page hands over. A spin-off's manifest turns panels
+ * off (panelsOf) and keeps the menus its author chose, showing only what its
+ * page can do (spinoffMenus).
+ */
+import * as THREE from 'three';
+import { demLayers } from '../layers/DemLayer.js';
+import { fieldLayers } from '../layers/FieldLayer.js';
+import { volumeLayers } from '../layers/VolumeLayer.js';
+import { DEFAULT_MENUS, MenuBar } from '../ui/components/MenuBar.js';
+import { PerformanceMonitor } from '../ui/components/PerformanceMonitor.js';
+import { DataAnalysisPanel } from '../ui/panels/DataAnalysisPanel.js';
+import { HistoryPanel } from '../ui/panels/HistoryPanel.js';
+import { LegendPanel } from '../ui/panels/LegendPanel.js';
+import { RawDataPanel } from '../ui/panels/RawDataPanel.js';
+import { createLogger } from '../utils/Logger.js';
+import { aboutParagraphs } from './profile.js';
+
+const log = createLogger('Panels');
+
+/** The optional panels, by their manifest key (spinoff.panels) */
+const PANELS = Object.freeze(['perfMonitor', 'dataAnalysis', 'legend', 'rawData', 'history']);
+
+/**
+ * The optional panels a manifest's page has: every one, but those a
+ * spin-off's manifest turns off (spinoff.panels[key] === false).
+ * @param {Object} [manifest] - As read (Manifest.js)
+ * @returns {{perfMonitor: boolean, dataAnalysis: boolean, legend: boolean, rawData: boolean, history: boolean}}
+ */
+export function panelsOf(manifest) {
+    const chosen = manifest?.spinoff?.panels ?? {};
+    return Object.fromEntries(PANELS.map((key) => [key, chosen[key] !== false]));
+}
+
+/**
+ * A spin-off's menus: the app's as its author left them (spinoff.menus: a
+ * menu {included: false} out, an item {items: {[action]: false}} out), never
+ * the logo menu or Create > Spin-off, and only the items its page can do; a
+ * menu left without items goes. No menu bar when its Menus section is off.
+ * @param {Object} spinoff - The manifest's spinoff block
+ * @param {Function} can - (action) => whether the page can do it
+ * @returns {Object|null} Every menu by id, null for one left out (MenuBar
+ *   menus); null for no menu bar
+ */
+export function spinoffMenus(spinoff, can) {
+    if (spinoff.sections?.menus === false) return null;
+    const chosen = spinoff.menus ?? {};
+    const menus = {};
+    for (const [id, menu] of Object.entries(DEFAULT_MENUS)) {
+        const pick = chosen[id];
+        const kept = (item) =>
+            item.type === 'separator' ||
+            (!item.disabled &&
+                item.action !== 'create:spinoff' &&
+                pick?.items?.[item.action] !== false &&
+                can(item.action));
+        const items = menu.isLogo || pick?.included === false ? [] : separated(menu.items.filter(kept));
+        menus[id] = items.length ? { ...menu, items } : null;
+    }
+    return menus;
+}
+
+/** Separators only between items: none first, last or twice */
+function separated(items) {
+    const out = [];
+    for (const item of items) {
+        if (item.type === 'separator' && (!out.length || out.at(-1).type === 'separator')) continue;
+        out.push(item);
+    }
+    while (out.at(-1)?.type === 'separator') out.pop();
+    return out;
+}
+
+/**
+ * Make the page's optional panels (hidden) and its menu bar (app.menuBar).
+ * @param {Object} app - renderer, controlPanel, profile, manifest, and what
+ *   the panels read (DataAnalysisPanel, RawDataPanel); outlinerPanel,
+ *   restoreVolumeGradient when the page has them
+ * @param {Object} [page]
+ * @param {Object} [page.menus] - The page's own menus by id (the app's Examples)
+ * @param {Object} [page.actions] - The page's own menu actions, {action: (item) => void}
+ * @returns {{tick: Function}} tick() for every rendered frame
+ */
+export function createPanels(app, page = {}) {
+    const has = panelsOf(app.manifest);
+
+    // What any page can do (the gradient editor where the page has one), then the page's own
+    const actions = {
+        'window:outliner': () => app.outlinerPanel?.toggle(),
+        'window:controls': () => app.controlPanel?.toggle(),
+        ...(app.restoreVolumeGradient && { 'window:gradient': () => app.restoreVolumeGradient() }),
+        'window:fullscreen': toggleFullscreen,
+        'about:prism': () => showAbout(app),
+        'about:dialog': () => showAbout(app),
+        ...(has.perfMonitor && { 'window:performance': () => app.perfMonitor.toggle() }),
+        ...(has.dataAnalysis && { 'window:analysis': () => app.dataAnalysisPanel.toggle() }),
+        ...(has.legend && { 'window:legend': () => app.legendPanel.toggle() }),
+        ...(has.rawData && { 'window:raw-data': () => app.rawDataPanel.toggle() }),
+        ...(has.history && { 'window:history': () => app.historyPanel.toggle() }),
+        ...page.actions,
+    };
+
+    // The app's menus, with the page's own; a spin-off's as its author chose
+    const spinoff = app.manifest?.spinoff;
+    const menus = spinoff ? spinoffMenus(spinoff, (action) => action in actions) : (page.menus ?? {});
+    if (menus) {
+        app.menuBar = new MenuBar({ logoUrl: app.profile.logo.menu, name: app.profile.name, menus });
+        app.menuBar.mount(document.body);
+        app.menuBar.on('action', ({ action, item }) => {
+            log.debug('Menu action:', action);
+            if (actions[action]) actions[action](item);
+            else log.debug('Unhandled action:', action);
+        });
+    }
+
+    if (has.perfMonitor) {
+        app.perfMonitor = new PerformanceMonitor({ position: 'top-right', mode: 'all' });
+        app.perfMonitor.mount(document.body);
+        app.perfMonitor.hide(); // Hidden by default
+        app.perfMonitor.setWebGLContext(app.renderer.getContext(), app.renderer);
+        trackVRAM(app);
+    }
+    if (has.dataAnalysis) app.dataAnalysisPanel = new DataAnalysisPanel(document.body, { APP: app });
+    if (has.legend) app.legendPanel = new LegendPanel(document.body);
+    if (has.rawData) app.rawDataPanel = new RawDataPanel(document.body, { APP: app });
+    if (has.history) app.historyPanel = new HistoryPanel(document.body);
+
+    return {
+        /** A rendered frame: the Data Analysis sting gizmo keeps its size on screen */
+        tick: () => app.dataAnalysisPanel?.updateGizmoScale(),
+    };
+}
+
+/** Full screen, or back */
+function toggleFullscreen() {
+    if (document.fullscreenElement) {
+        document.exitFullscreen();
+    } else {
+        document.documentElement.requestFullscreen();
+    }
+}
+
+/** About: the deployment profile's paragraphs (profile.js) */
+function showAbout(app) {
+    alert(
+        aboutParagraphs(app.profile)
+            .map((lines) => lines.join('\n'))
+            .join('\n\n')
+    );
+}
+
+/**
+ * Wire VRAM tracking callback — the performance monitor calls this
+ * every stats cycle (~100ms) to refresh GPU allocation data.
+ */
+function trackVRAM(app) {
+    const pm = app.perfMonitor;
+    if (!pm) return;
+    pm._vramCallback = () => {
+        // DEM atlas (one, shared by every DEM) + displacement textures
+        const atlas = app.demEngine?.atlas;
+        pm.reportVRAM('dem-atlas', atlas ? atlas.maxLayers * atlas.layerSize * atlas.layerSize * 4 : 0);
+        let disp = 0;
+        for (const layer of demLayers(app)) {
+            const dm = layer.renderer.planeMaterial?.uniforms?.displacementMap?.value;
+            if (dm?.image) disp += dm.image.width * dm.image.height * 4;
+        }
+        pm.reportVRAM('dem-disp', disp);
+
+        // Volume textures (planar + spherical), every volume
+        {
+            const bytes = (tex) => {
+                const img = tex?.image;
+                if (!img) return 0;
+                const bpp = tex.type === THREE.FloatType ? 4 : tex.type === THREE.HalfFloatType ? 2 : 1;
+                const channels = tex.format === THREE.RGBAFormat ? 4 : tex.format === THREE.RedFormat ? 1 : 4;
+                return img.width * img.height * (img.depth || 1) * bpp * channels;
+            };
+            let planar = 0;
+            let spherical = 0;
+            for (const layer of volumeLayers(app)) {
+                planar += bytes(layer.planarTex);
+                spherical += bytes(layer.sphericalTex);
+            }
+            pm.reportVRAM('vol-planar', planar);
+            pm.reportVRAM('vol-spherical', spherical);
+        }
+
+        // 2-D field value textures
+        pm.reportVRAM(
+            'field-values',
+            fieldLayers(app).reduce((sum, layer) => sum + layer.textureBytes, 0)
+        );
+
+        // DEM plane geometry (vertex buffers)
+        let geomBytes = 0;
+        for (const layer of demLayers(app)) {
+            const geometry = layer.renderer.planeMesh?.geometry;
+            if (!geometry) continue;
+            for (const a of Object.values(geometry.attributes)) {
+                geomBytes += a.count * a.itemSize * (a.array?.BYTES_PER_ELEMENT || 4);
+            }
+            const idx = geometry.index;
+            if (idx) geomBytes += idx.count * (idx.array?.BYTES_PER_ELEMENT || 2);
+        }
+        pm.reportVRAM('dem-geom', geomBytes);
+    };
+}

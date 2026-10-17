@@ -346,6 +346,7 @@
             "./src/app/PanelDock.js":                       "./src/app/PanelDock.js?v=1",
             "./src/app/Timeline.js":                        "./src/app/Timeline.js?v=1",
             "./src/app/Hover.js":                           "./src/app/Hover.js?v=1",
+            "./src/app/Panels.js":                          "./src/app/Panels.js?v=1",
             "./src/app/profile.js":                         "./src/app/profile.js?v=1",
             "./src/simulation/MantleDynamics.js":           "./src/simulation/MantleDynamics.js?v=21",
             "./src/app/CornerLabels.js":                    "./src/app/CornerLabels.js?v=5",
@@ -479,17 +480,14 @@
 
         // PRISM UI
         import { SplashScreen } from './src/ui/components/SplashScreen.js';
-        import { aboutParagraphs, loadProfile, tabTitle } from './src/app/profile.js';
-        import { MenuBar, examplesMenu } from './src/ui/components/MenuBar.js';
-        import { PerformanceMonitor } from './src/ui/components/PerformanceMonitor.js';
-        import { HistoryPanel } from './src/ui/panels/HistoryPanel.js';
+        import { loadProfile, tabTitle } from './src/app/profile.js';
+        import { examplesMenu } from './src/ui/components/MenuBar.js';
         import { RemoteDataPanel, RemoteDataEvents } from './src/ui/panels/RemoteDataPanel.js';
         import { EXAMPLES_PATH, loadExampleFile, loadExamplesIndex, runExample } from './src/ui/examples/RecipeRunner.js';
         import { estimateSize, reconcileVizState } from './src/project/RecipeSerializer.js';
         import { ERDDAPStreamLoader } from './src/data/loaders/ERDDAPStreamLoader.js';
         import { SpinoffPanel } from './src/ui/panels/SpinoffPanel.js';
         import { DataImportPanel } from './src/ui/panels/DataImportPanel.js';
-        import { DataAnalysisPanel } from './src/ui/panels/DataAnalysisPanel.js';
         import { PrismDialog } from './src/ui/components/PrismDialog.js';
         import { CredentialDialog } from './src/ui/components/CredentialDialog.js';
         import { credentialManager } from './src/utils/CredentialManager.js';
@@ -514,6 +512,7 @@
         import { createPanelDock } from './src/app/PanelDock.js';
         import { createTimeline } from './src/app/Timeline.js';
         import { createHover } from './src/app/Hover.js';
+        import { createPanels } from './src/app/Panels.js';
         import { MantleDynamics } from './src/simulation/MantleDynamics.js';
         import { CornerLabels } from './src/app/CornerLabels.js';
         import { LayerSync } from './src/app/LayerSync.js';
@@ -540,10 +539,7 @@
         import { coastlineLayers } from './src/layers/CoastlineLayer.js';
         import { activeDemLayer, demLayerOf, demLayers } from './src/layers/DemLayer.js';
         import { vectorFeatureLayers } from './src/layers/VectorFeaturesLayer.js';
-        import { fieldLayers } from './src/layers/FieldLayer.js';
         import { normalisedValues, volumeLayerOf, volumeLayers } from './src/layers/VolumeLayer.js';
-        import { LegendPanel } from './src/ui/panels/LegendPanel.js';
-        import { RawDataPanel } from './src/ui/panels/RawDataPanel.js';
 
         setLogLevel(LogLevel.WARN);
         const log = createLogger('PRISM-App');
@@ -969,23 +965,9 @@
                         await sleep(100);
 
                         splash.setProgress(95, 'Setting up menu bar...');
-                        initMenuBar(await _readExamplesIndex());
+                        // The menu bar and the optional panels, each hidden until opened
+                        initPanels(await _readExamplesIndex());
                         await sleep(100);
-
-                        // Initialize Performance Monitor (hidden by default)
-                        initPerformanceMonitor();
-
-                        // Initialize Data Analysis Panel (hidden by default)
-                        initDataAnalysisPanel();
-
-                        // Initialize Legend Panel (hidden by default)
-                        initLegendPanel();
-
-                        // Initialize Raw Data Panel (hidden by default)
-                        initRawDataPanel();
-
-                        // Initialize History Panel (hidden by default)
-                        initHistoryPanel();
 
                         // The Outliner and the dock, with the page's own panels
                         initDock();
@@ -1006,11 +988,6 @@
                     tracks() {
                         // Setup project event listeners
                         initProjectEventListeners();
-
-                        // Pass WebGL context + Three.js renderer to performance monitor
-                        if (APP.perfMonitor && APP.renderer) {
-                            APP.perfMonitor.setWebGLContext(APP.renderer.getContext(), APP.renderer);
-                        }
                     },
                     running() {
                         // Initialize corner labels and keyboard controls
@@ -1087,7 +1064,7 @@
                         }
 
                         // Sting gizmo screen-space sizing
-                        if (APP.dataAnalysisPanel) APP.dataAnalysisPanel.updateGizmoScale();
+                        panels.tick();
 
                         // Volume debug voxel, pinned voxels and voxel tooltip
                         hover.tick(now);
@@ -1868,7 +1845,7 @@
         // (createBridgeForDataset, syncGlobalControls)
 
         // ====================================================================
-        // MENU BAR
+        // PANELS AND MENU BAR (shared: src/app/Panels.js)
         // ====================================================================
         /** The Examples menu as data (data/examples/index.json); null when it cannot be read. */
         async function _readExamplesIndex() {
@@ -1880,162 +1857,62 @@
             }
         }
 
-        function initMenuBar(examples) {
-            APP.menuBar = new MenuBar({
-                logoUrl: APP.profile.logo.menu,
-                name: APP.profile.name,
+        // The panels' per-frame work (tick)
+        let panels = null;
+
+        /** The optional panels and the menu bar, with the menu actions only this page has */
+        function initPanels(examples) {
+            panels = createPanels(APP, {
                 menus: examples ? { examples: examplesMenu(examples, EXAMPLES_PATH) } : {},
-            });
-
-            APP.menuBar.mount(document.body);
-
-            APP.menuBar.on('action', ({ action, item }) => {
-                handleMenuAction(action, item);
+                actions: {
+                    // Project operations
+                    'file:new': () => handleNewProject(),
+                    'file:open': () => handleOpenProject(),
+                    'file:save': () => handleSaveProject(),
+                    'file:save-as': () => handleSaveProjectAs(),
+                    'file:merge': () => handleMergeProject(),
+                    'file:import': () => openFileImport(),
+                    'file:load-folder': () => APP.dataImportPanel?.show(),
+                    'file:remote-data': () => APP.remoteDataPanel?.toggle(),
+                    'window:remote-data': () => APP.remoteDataPanel?.toggle(),
+                    'create:spinoff': () => APP.spinoffPanel?.show(),
+                    'about:shortcuts': () => _toggleShortcutHelp(),
+                    'window:timeline': () => _toggleTimeline(),
+                    'edit:undo': () => projectManager.undo(),
+                    'edit:redo': () => projectManager.redo(),
+                    // Every Examples entry: `item.file` points at a
+                    // `data/examples/<key>.prism` file; `APP.handleExampleLoad`
+                    // decides whether to run in-place or navigate to a matching
+                    // scenario URL based on the file's `boot` field.
+                    'examples:load': (item) => {
+                        if (typeof APP.handleExampleLoad === 'function') {
+                            APP.handleExampleLoad(item?.file);
+                        } else {
+                            log.warn('handleExampleLoad not wired yet');
+                        }
+                    },
+                },
             });
         }
 
-        function handleMenuAction(action, item) {
-            log.debug('Menu action:', action);
-
-            switch (action) {
-                // Project operations
-                case 'file:new':
-                    handleNewProject();
-                    break;
-
-                case 'file:open':
-                    handleOpenProject();
-                    break;
-
-                case 'file:save':
-                    handleSaveProject();
-                    break;
-
-                case 'file:save-as':
-                    handleSaveProjectAs();
-                    break;
-
-                case 'file:merge':
-                    handleMergeProject();
-                    break;
-
-                case 'file:import':
-                    openFileImport();
-                    break;
-
-                case 'file:load-folder':
-                    if (APP.dataImportPanel) APP.dataImportPanel.show();
-                    break;
-
-                case 'file:remote-data':
-                    if (APP.remoteDataPanel) {
-                        APP.remoteDataPanel.toggle();
-                    }
-                    break;
-
-                case 'create:spinoff':
-                    if (APP.spinoffPanel) {
-                        APP.spinoffPanel.show();
-                    }
-                    break;
-
-                case 'window:fullscreen':
-                    toggleFullscreen();
-                    break;
-
-                case 'about:shortcuts':
-                    _toggleShortcutHelp();
-                    break;
-
-                case 'about:prism':
-                case 'about:dialog':
-                    showAboutDialog();
-                    break;
-
-                case 'window:layers':
-                case 'window:properties':
-                    APP.controlPanel.toggle();
-                    break;
-
-                case 'window:outliner':
-                    if (APP.outlinerPanel) APP.outlinerPanel.toggle();
-                    break;
-
-                case 'window:controls':
-                    if (APP.controlPanel) APP.controlPanel.toggle();
-                    break;
-
-                case 'window:performance':
-                    if (APP.perfMonitor) APP.perfMonitor.toggle();
-                    break;
-
-                case 'window:gradient':
-                    if (APP.restoreVolumeGradient) APP.restoreVolumeGradient();
-                    break;
-
-                case 'window:timeline':
-                    if (APP.timelinePanel) {
-                        if (APP.timelinePanel.visible) {
-                            APP.timelinePanel.hide();
-                        } else {
-                            // Sync controls for the active dataset/group so Mantle Dynamics,
-                            // shockwave toggles, etc. appear correctly on re-open
-                            const pm = APP.projectManager;
-                            const der = APP.datasetEventRouter;
-                            if (der && pm?.activeGroupId) {
-                                der.syncTimelineForGroup(pm.activeGroupId, pm.activeGroupChildren);
-                            } else if (der && pm?.getActiveDataset?.()) {
-                                der.syncTimelineForDataset(pm.getActiveDataset());
-                            } else {
-                                APP.timelinePanel.show();
-                            }
-                        }
-                    }
-                    break;
-
-                case 'window:history':
-                    if (APP.historyPanel) APP.historyPanel.toggle();
-                    break;
-
-                case 'window:analysis':
-                    if (APP.dataAnalysisPanel) APP.dataAnalysisPanel.toggle();
-                    break;
-
-                case 'window:legend':
-                    if (APP.legendPanel) APP.legendPanel.toggle();
-                    break;
-
-                case 'window:remote-data':
-                    if (APP.remoteDataPanel) APP.remoteDataPanel.toggle();
-                    break;
-
-                case 'window:raw-data':
-                    if (APP.rawDataPanel) APP.rawDataPanel.toggle();
-                    break;
-
-                case 'edit:undo':
-                    projectManager.undo();
-                    break;
-
-                case 'edit:redo':
-                    projectManager.redo();
-                    break;
-
-                case 'examples:load':
-                    // Single dispatch for every Examples menu entry.
-                    // `item.file` points at a `data/examples/<key>.prism`
-                    // file; `APP.handleExampleLoad` decides whether to
-                    // run in-place or navigate to a matching scenario
-                    // URL based on the file's `boot` field.
-                    if (typeof APP.handleExampleLoad === 'function') {
-                        APP.handleExampleLoad(item?.file);
+        /** Windows > Timeline: hide it, or show it with the rows of the selection */
+        function _toggleTimeline() {
+            if (APP.timelinePanel) {
+                if (APP.timelinePanel.visible) {
+                    APP.timelinePanel.hide();
+                } else {
+                    // Sync controls for the active dataset/group so Mantle Dynamics,
+                    // shockwave toggles, etc. appear correctly on re-open
+                    const pm = APP.projectManager;
+                    const der = APP.datasetEventRouter;
+                    if (der && pm?.activeGroupId) {
+                        der.syncTimelineForGroup(pm.activeGroupId, pm.activeGroupChildren);
+                    } else if (der && pm?.getActiveDataset?.()) {
+                        der.syncTimelineForDataset(pm.getActiveDataset());
                     } else {
-                        log.warn('handleExampleLoad not wired yet');
+                        APP.timelinePanel.show();
                     }
-                    break;
-
-                default:
-                    log.debug('Unhandled action:', action);
+                }
             }
         }
 
@@ -2329,45 +2206,6 @@
         }
 
         // ====================================================================
-        // PERFORMANCE MONITOR
-        // ====================================================================
-        function initPerformanceMonitor() {
-            APP.perfMonitor = new PerformanceMonitor({
-                position: 'top-right',
-                mode: 'all'
-            });
-            APP.perfMonitor.mount(document.body);
-            APP.perfMonitor.hide(); // Hidden by default
-            log.info('PerformanceMonitor initialized (press 3 or Windows > Performance Monitor to show)');
-        }
-
-        // ====================================================================
-        // DATA ANALYSIS PANEL
-        // ====================================================================
-        function initDataAnalysisPanel() {
-            APP.dataAnalysisPanel = new DataAnalysisPanel(document.body, { APP });
-            log.info('DataAnalysisPanel initialized (press 6 or Windows > Data Analysis to show)');
-        }
-
-        function initLegendPanel() {
-            APP.legendPanel = new LegendPanel(document.body);
-            log.info('LegendPanel initialized (press 7 or Windows > Legend to show)');
-        }
-
-        function initRawDataPanel() {
-            APP.rawDataPanel = new RawDataPanel(document.body, { APP });
-            log.info('RawDataPanel initialized (press 8 or Windows > Raw Data to show)');
-        }
-
-        // ====================================================================
-        // HISTORY PANEL
-        // ====================================================================
-        function initHistoryPanel() {
-            APP.historyPanel = new HistoryPanel(document.body);
-            log.info('HistoryPanel initialized (press 2 or Windows > History to show)');
-        }
-
-        // ====================================================================
         // PROJECT SHORTCUTS
         // ====================================================================
         function initProjectShortcuts() {
@@ -2472,7 +2310,7 @@
         APP.updateClippingUniforms = updateClippingUniforms;
         // APP.xToLon and APP.yToLat are set by ViewportManager constructor
 
-        /** Console helpers (on the selected DEM, else the terrain) and VRAM accounting of the DEM layers. */
+        /** Console helpers (on the selected DEM, else the terrain). */
         function initDEMHelpers() {
             // ---- Atlas diagnostic helpers (console: atlasFlip(), atlasDiag()) ----
             window.atlasFlip = () => {
@@ -2497,63 +2335,6 @@
                     const filled = lm.slice(0, total).filter(v => v >= 0).length;
                     console.log(`[DIAG] layerMap: ${filled}/${total} filled, ${total - filled} missing`);
                 }
-            };
-
-            _wireVRAMTracking();
-        }
-
-        /**
-         * Wire VRAM tracking callback — the performance monitor calls this
-         * every stats cycle (~100ms) to refresh GPU allocation data.
-         */
-        function _wireVRAMTracking() {
-            const pm = APP.perfMonitor;
-            if (!pm) return;
-            pm._vramCallback = () => {
-                // DEM atlas (one, shared by every DEM) + displacement textures
-                const atlas = APP.demEngine?.atlas;
-                pm.reportVRAM('dem-atlas', atlas ? atlas.maxLayers * atlas.layerSize * atlas.layerSize * 4 : 0);
-                let disp = 0;
-                for (const layer of demLayers(APP)) {
-                    const dm = layer.renderer.planeMaterial?.uniforms?.displacementMap?.value;
-                    if (dm?.image) disp += dm.image.width * dm.image.height * 4;
-                }
-                pm.reportVRAM('dem-disp', disp);
-
-                // Volume textures (planar + spherical), every volume
-                {
-                    const bytes = (tex) => {
-                        const img = tex?.image;
-                        if (!img) return 0;
-                        const bpp = tex.type === THREE.FloatType ? 4 : tex.type === THREE.HalfFloatType ? 2 : 1;
-                        const channels = tex.format === THREE.RGBAFormat ? 4 : tex.format === THREE.RedFormat ? 1 : 4;
-                        return img.width * img.height * (img.depth || 1) * bpp * channels;
-                    };
-                    let planar = 0;
-                    let spherical = 0;
-                    for (const layer of volumeLayers(APP)) {
-                        planar += bytes(layer.planarTex);
-                        spherical += bytes(layer.sphericalTex);
-                    }
-                    pm.reportVRAM('vol-planar', planar);
-                    pm.reportVRAM('vol-spherical', spherical);
-                }
-
-                // 2-D field value textures
-                pm.reportVRAM('field-values', fieldLayers(APP).reduce((sum, layer) => sum + layer.textureBytes, 0));
-
-                // DEM plane geometry (vertex buffers)
-                let geomBytes = 0;
-                for (const layer of demLayers(APP)) {
-                    const geometry = layer.renderer.planeMesh?.geometry;
-                    if (!geometry) continue;
-                    for (const a of Object.values(geometry.attributes)) {
-                        geomBytes += a.count * a.itemSize * (a.array?.BYTES_PER_ELEMENT || 4);
-                    }
-                    const idx = geometry.index;
-                    if (idx) geomBytes += idx.count * (idx.array?.BYTES_PER_ELEMENT || 2);
-                }
-                pm.reportVRAM('dem-geom', geomBytes);
             };
         }
 
@@ -3047,18 +2828,6 @@
         // ====================================================================
         // UTILITY FUNCTIONS
         // ====================================================================
-        function toggleFullscreen() {
-            if (document.fullscreenElement) {
-                document.exitFullscreen();
-            } else {
-                document.documentElement.requestFullscreen();
-            }
-        }
-
-        function showAboutDialog() {
-            alert(aboutParagraphs(APP.profile).map((lines) => lines.join('\n')).join('\n\n'));
-        }
-
         /**
          * Debug function to diagnose DEM-coastline alignment
          * Call from console: debugDEMAlignment()
