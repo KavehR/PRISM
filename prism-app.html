@@ -345,6 +345,7 @@
             "./src/app/ControlFolders.js":                  "./src/app/ControlFolders.js?v=1",
             "./src/app/PanelDock.js":                       "./src/app/PanelDock.js?v=1",
             "./src/app/Timeline.js":                        "./src/app/Timeline.js?v=1",
+            "./src/app/Hover.js":                           "./src/app/Hover.js?v=1",
             "./src/app/profile.js":                         "./src/app/profile.js?v=1",
             "./src/simulation/MantleDynamics.js":           "./src/simulation/MantleDynamics.js?v=21",
             "./src/app/CornerLabels.js":                    "./src/app/CornerLabels.js?v=5",
@@ -512,6 +513,7 @@
         import { controlExclusions, createControlFolders, setOrbitMode } from './src/app/ControlFolders.js';
         import { createPanelDock } from './src/app/PanelDock.js';
         import { createTimeline } from './src/app/Timeline.js';
+        import { createHover } from './src/app/Hover.js';
         import { MantleDynamics } from './src/simulation/MantleDynamics.js';
         import { CornerLabels } from './src/app/CornerLabels.js';
         import { LayerSync } from './src/app/LayerSync.js';
@@ -540,7 +542,6 @@
         import { vectorFeatureLayers } from './src/layers/VectorFeaturesLayer.js';
         import { fieldLayers } from './src/layers/FieldLayer.js';
         import { normalisedValues, volumeLayerOf, volumeLayers } from './src/layers/VolumeLayer.js';
-        import { TooltipDispatcher } from './src/ui/TooltipDispatcher.js';
         import { LegendPanel } from './src/ui/panels/LegendPanel.js';
         import { RawDataPanel } from './src/ui/panels/RawDataPanel.js';
 
@@ -962,6 +963,8 @@
                         await sleep(100);
 
                         splash.setProgress(88, 'Creating control panel...');
+                        // Tooltips, voxel and DEM hover; the orbit modes take its pivot
+                        hover = createHover(APP);
                         initControlPanel();
                         await sleep(100);
 
@@ -994,10 +997,6 @@
                         initDEMHelpers();
                     },
                     async terrain() {
-                        // M9: Unified tooltip dispatcher — single mousemove, single raycaster;
-                        // it asks the layers that hover (K09)
-                        APP.tooltipDispatcher = new TooltipDispatcher(APP, 'prism-tooltip');
-
                         splash.setProgress(98, 'Setting up timeline...');
                         initTimeline();
                         // The dock layout (saved, or the spin-off's) over the defaults, every panel in
@@ -1091,11 +1090,7 @@
                         if (APP.dataAnalysisPanel) APP.dataAnalysisPanel.updateGizmoScale();
 
                         // Volume debug voxel, pinned voxels and voxel tooltip
-                        if (APP.volumeRenderer) {
-                            APP.volumeRenderer.tickDebugVoxelTime(now * 0.001);
-                            for (const m of _pinnedMeshes) m.material.uniforms.uTime.value = now * 0.001;
-                            _tickVoxelTooltip();
-                        }
+                        hover.tick(now);
                     },
                     after: _updateStatusBar,
                 },
@@ -1634,536 +1629,16 @@
         // All handled by shared SceneFactory.createScene()
         const { onWindowResize } = createScene(APP);
 
-        // Surface-pivot raycast targets (orbit pivot + zoom-toward-surface).
-        // Returns visible data meshes; grid floor is always-on fallback.
-        APP.controls.pivotOnGroundPlane = true;
-        APP.controls.getRaycastTargets = () => {
-            const t = [];
-            for (const layer of demLayers(APP)) if (layer.renderer.planeMesh) t.push(layer.renderer.planeMesh);
-            for (const layer of volumeLayers(APP)) if (layer.slot.meshPlanar.visible) t.push(layer.slot.meshPlanar);
-            if (APP._gridFloor) t.push(APP._gridFloor);
-            return t;
-        };
-
-        // Volume-aware pivot: march the nearest shown volume to its first
-        // visible voxel (threshold-filtered iso-surface), just like
-        // DataAnalysisPanel's sting ray. Falls back to mesh surface.
-        const _pivotRaycaster = new THREE.Raycaster();
-        const _pivotNdc = new THREE.Vector2(0, 0);
-        let _lastPivot = null;       // {layer, uvw}: the voxel last found by a volume march
-        let _dbgVoxelLocked = false; // true while left button is down
-        // Tooltip avoidance — tracks the voxel's screen-projected position
-        // so the tooltip smoothly dodges the highlighted voxel during rotation.
-        const _voxProj = new THREE.Vector3();
-        let _voxTipX = 0, _voxTipY = 0; // current lerped position
-        let _voxTipQuad = 0;             // sticky quadrant (0=BR,1=BL,2=TR,3=TL)
-
-        /** The first clearly visible voxel the ray meets in the nearest shown volume, with its layer. */
-        function _pickVoxel(raycaster) {
-            let best = null;
-            for (const layer of volumeLayers(APP)) {
-                const hit = layer.voxelAt(raycaster);
-                if (hit && (!best || hit.distance < best.distance)) best = { ...hit, layer };
-            }
-            return best;
-        }
-
-        APP.controls.findPivot = (camera, ndc) => {
-            // Always lock hover detection during rotation — even if no
-            // volume voxel is found, the debug highlight must not keep
-            // cycling candidates while the user drags.
-            _dbgVoxelLocked = true;
-
-            // Free mode: skip pivot search entirely — orbit around current target
-            if (APP.controls.focusMode === 'free') {
-                APP.controls._convActive = false;
-                return null;
-            }
-
-            _pivotRaycaster.setFromCamera(ndc || _pivotNdc, camera);
-            const found = _pickVoxel(_pivotRaycaster);
-            if (found) {
-                _lastPivot = { layer: found.layer, uvw: found.uvw };
-                APP.volumeRenderer?.setDebugVoxel(found.uvw, found.layer.dataset.id);
-                // Start rotation-driven convergence: target
-                // stays put now, slides toward the voxel as
-                // the user drags (~30° for full convergence).
-                APP.controls._convStart.copy(APP.controls.target);
-                APP.controls._convEnd.copy(found.point);
-                APP.controls._convProgress = 0;
-                APP.controls._convCamVoxelDist = APP.camera.position.distanceTo(found.point);
-                APP.controls._convActive = true;
-                // Auto-Center XZ: lock camera + target Y for entire drag
-                if (APP.controls.focusMode === 'auto-center-xz') {
-                    APP.controls._lockedCamY = APP.camera.position.y;
-                    APP.controls._lockedTgtY = APP.controls.target.y;
-                }
-                return null;
-            }
-
-            // Click landed outside volume data — keep the current orbit
-            // target as-is. No repositioning avoids degenerate cases
-            // (near-horizontal view → infinite depth) and eliminates jumps.
-            APP.volumeRenderer?.setDebugVoxel(null);
-            APP.controls._convActive = false;
-            return null;
-        };
-
-        // =================================================================
-        // Pinned voxels — click-to-select for Raw Data export
-        // =================================================================
-        const _pinnedVoxels = new Map(); // "datasetId:iz_iy_ix" → {layer, ix,iy,iz,W,H,D,u,v,w}
-        const _pinnedMeshes = [];        // THREE.Points of pinned voxel markers, one per volume
-        let _lastHoverVoxel = null;      // cached from mousemove for click handler
-        let _voxClickDownX = 0, _voxClickDownY = 0;
-
-        function _updatePinnedMesh() {
-            for (const m of _pinnedMeshes) {
-                m.geometry.dispose();
-                m.material.dispose();
-                m.parent?.remove(m);
-            }
-            _pinnedMeshes.length = 0;
-            const byLayer = new Map();
-            for (const [key, v] of _pinnedVoxels) {
-                if (APP.layers.get(v.layer.dataset.id) !== v.layer) {
-                    _pinnedVoxels.delete(key); // its volume is gone
-                    continue;
-                }
-                if (!byLayer.has(v.layer)) byLayer.set(v.layer, []);
-                // UVW → volume local coords (-0.5 to 0.5)
-                byLayer.get(v.layer).push(v.u - 0.5, v.v - 0.5, v.w - 0.5);
-            }
-            for (const [layer, verts] of byLayer) {
-                const geom = new THREE.BufferGeometry();
-                geom.setAttribute('position', new THREE.Float32BufferAttribute(verts, 3));
-                const mat = new THREE.ShaderMaterial({
-                    uniforms: { uTime: { value: 0 } },
-                    vertexShader: `
-                        uniform float uTime;
-                        void main() {
-                            vec4 mv = modelViewMatrix * vec4(position, 1.0);
-                            float pulse = 8.0 + 4.0 * sin(uTime * 4.0);
-                            gl_PointSize = pulse;
-                            gl_Position = projectionMatrix * mv;
-                        }
-                    `,
-                    fragmentShader: `
-                        uniform float uTime;
-                        void main() {
-                            float r = length(gl_PointCoord - vec2(0.5));
-                            if (r > 0.5) discard;
-                            float ring = smoothstep(0.50, 0.42, r);
-                            float inner = smoothstep(0.36, 0.26, r);
-                            float pulse = 0.7 + 0.3 * sin(uTime * 4.0);
-                            vec3 col = mix(vec3(1.0), vec3(0.3, 0.9, 1.0), inner);
-                            gl_FragColor = vec4(col, ring * pulse);
-                        }
-                    `,
-                    transparent: true,
-                    depthTest: false,
-                    depthWrite: false,
-                });
-                const points = new THREE.Points(geom, mat);
-                points.renderOrder = 9998;
-                points.frustumCulled = false;
-                // Parent to the volume mesh so it inherits its transform
-                layer.slot.meshPlanar.add(points);
-                _pinnedMeshes.push(points);
-            }
-        }
-
-        // Listen for voxel relocation from Raw Data panel edits
-        eventBus.on('rawdata:voxel:moved', ({ oldId, newId, row }) => {
-            // Raw Data edits the selected volume; update its pins
-            const layer = volumeLayerOf(APP, projectManager.activeDatasetId);
-            const volTex = layer?.planarTex;
-            if (!volTex) return;
-            const W = volTex.image.width, H = volTex.image.height, D = volTex.image.depth;
-
-            // Find by old index and re-key
-            for (const [key, v] of _pinnedVoxels) {
-                if (v.layer !== layer) continue;
-                const flatIdx = v.iz * v.W * v.H + v.iy * v.W + v.ix;
-                if (flatIdx === oldId) {
-                    _pinnedVoxels.delete(key);
-                    // Compute new grid coords
-                    const nix = newId % W;
-                    const niy = Math.floor(newId / W) % H;
-                    const niz = Math.floor(newId / (W * H));
-                    const nv = { ...v, ix: nix, iy: niy, iz: niz,
-                        u: (nix + 0.5) / W, v: (niy + 0.5) / H, w: (niz + 0.5) / D };
-                    _pinnedVoxels.set(`${layer.dataset.id}:${niz}_${niy}_${nix}`, nv);
-                    _updatePinnedMesh();
-                    break;
-                }
-            }
-        });
-
-        // =================================================================
-        // Debug: highlight hovered pivot-candidate voxel with rainbow
-        // =================================================================
-        const _dbgRaycaster = new THREE.Raycaster();
-        const _dbgNdc = new THREE.Vector2();
-        {
-            const canvas = document.getElementById('canvas-container');
-            canvas.addEventListener('mousemove', (e) => {
-                // While rotating, keep the locked voxel highlighted
-                if (_dbgVoxelLocked) return;
-                if (!volumeLayers(APP).some((l) => l.slot.meshPlanar.visible)) {
-                    APP.volumeRenderer?.setDebugVoxel(null);
-                    return;
-                }
-
-                const rect = APP.renderer.domElement.getBoundingClientRect();
-                _dbgNdc.x = ((e.clientX - rect.left) / rect.width) * 2 - 1;
-                _dbgNdc.y = -((e.clientY - rect.top) / rect.height) * 2 + 1;
-                _dbgRaycaster.setFromCamera(_dbgNdc, APP.camera);
-
-                const hit = _pickVoxel(_dbgRaycaster);
-                if (hit) {
-                    const { layer, ix, iy, iz, W, H, D, u, v, w, norm } = hit;
-                    APP.volumeRenderer.setDebugVoxel({ x: u, y: v, z: w }, layer.dataset.id);
-                    // Pivot UVW at the voxel centre (as the pivot march)
-                    _lastPivot = { layer, uvw: hit.uvw };
-                    _lastHoverVoxel = { layer, ix, iy, iz, W, H, D, u, v, w };
-                    _updateStatusGeo(layer, u, v, w);
-                    // Yield tooltip to dispatcher providers (earthquakes, etc.)
-                    if (!APP.tooltipDispatcher?._activeProvider) {
-                        _showVoxelTooltip(e, layer, ix, iy, iz, W, H, D, u, v, w, norm);
-                    }
-                    // Its Raw Data row: the voxel's index
-                    APP.layers.host.hovered({ datasetId: layer.dataset.id, key: iz * W * H + iy * W + ix });
-                    return;
-                }
-                APP.volumeRenderer.setDebugVoxel(null);
-                // Only the voxel's row goes dark (another layer's item may be lit)
-                if (_lastHoverVoxel) APP.layers.host.hovered({ datasetId: _lastHoverVoxel.layer.dataset.id, key: null });
-                _lastHoverVoxel = null;
-                _hideVoxelTooltip();
-                _clearStatusGeo();
-            });
-            canvas.addEventListener('mouseleave', () => {
-                if (!_dbgVoxelLocked) APP.volumeRenderer?.setDebugVoxel(null);
-                _hideVoxelTooltip();
-                _lastHoverVoxel = null;
-                _clearStatusGeo();
-                _hideDemDisc();
-                APP.layers.host.hovered(null);
-            });
-            // Track mousedown for click-vs-drag detection
-            canvas.addEventListener('mousedown', (e) => {
-                _voxClickDownX = e.clientX;
-                _voxClickDownY = e.clientY;
-            });
-            // Click-to-pin: toggle voxel selection for export
-            canvas.addEventListener('click', (e) => {
-                const dx = e.clientX - _voxClickDownX;
-                const dy = e.clientY - _voxClickDownY;
-                if (dx * dx + dy * dy > 25) return; // was a drag, not a click
-                if (!_lastHoverVoxel) return;
-
-                const v = _lastHoverVoxel;
-                const key = `${v.layer.dataset.id}:${v.iz}_${v.iy}_${v.ix}`;
-                if (_pinnedVoxels.has(key)) {
-                    _pinnedVoxels.delete(key);
-                } else {
-                    _pinnedVoxels.set(key, v);
-                }
-                APP.rawDataPanel?.pinVoxel(v.ix, v.iy, v.iz, v.W, v.H, v.layer.dataset.id);
-                _updatePinnedMesh();
-            });
-            // Unlock the debug voxel on mouseup (window-level so it
-            // fires even if the pointer drifts outside the canvas)
-            window.addEventListener('mouseup', (e) => {
-                if (e.button === 0 && _dbgVoxelLocked) {
-                    _dbgVoxelLocked = false;
-                    _hideVoxelTooltip();
-                }
-            });
-        }
-
-        // Status bar geo readout — updated on voxel hover
-        const _statusGeo = document.getElementById('status-geo');
-        const _statusLat = document.getElementById('status-lat');
-        const _statusLon = document.getElementById('status-lon');
-        const _statusDepth = document.getElementById('status-depth');
-        const _statusDepthLabel = document.getElementById('status-depth-label');
-
-        // Position and depth of the hovered voxel, in its volume's own frame and depth levels
-        function _updateStatusGeo(layer, u, v, w, mouseEvent) {
-            const { lon, lat, depthKm } = layer.geoAtUVW(u, v, w);
-            _statusLat.textContent = lat.toFixed(2) + '\u00b0';
-            _statusLon.textContent = lon.toFixed(2) + '\u00b0';
-            _statusDepthLabel.textContent = 'Depth';
-            _statusDepth.textContent = depthKm.toFixed(1) + ' km';
-            _statusGeo.style.display = '';
-
-            if (mouseEvent) {
-                _demCursorLabel.innerHTML =
-                    `Lat ${lat.toFixed(4)}\u00b0<br>Lon ${lon.toFixed(4)}\u00b0<br>Depth ${depthKm.toFixed(1)} km`;
-                _demCursorLabel.style.left = (mouseEvent.clientX + 14) + 'px';
-                _demCursorLabel.style.top = (mouseEvent.clientY + 14) + 'px';
-                _demCursorLabel.style.display = 'block';
-            }
-        }
-        function _clearStatusGeo() {
-            _statusGeo.style.display = 'none';
-            _demCursorLabel.style.display = 'none';
-        }
-
-        // =================================================================
-        // DEM hover — disc gizmo + Raw Data + status bar geo
-        // =================================================================
-        const _demRaycaster = new THREE.Raycaster();
-        const _demNdc = new THREE.Vector2();
-        let _demDiscMesh = null;
-
-        let _demNormalLine = null;
-        function _ensureDemDisc() {
-            if (_demDiscMesh) return _demDiscMesh;
-            const geom = new THREE.CircleGeometry(1.0, 32);
-            const mat = new THREE.MeshBasicMaterial({
-                color: 0x44ccff, transparent: true, opacity: 0.55,
-                side: THREE.DoubleSide, depthTest: false, depthWrite: false,
-            });
-            _demDiscMesh = new THREE.Mesh(geom, mat);
-            _demDiscMesh.renderOrder = 9999;
-            _demDiscMesh.visible = false;
-            APP.scene.add(_demDiscMesh);
-
-            // Normal line — unit length along local +Z, scaled with disc
-            const lineGeom = new THREE.BufferGeometry().setFromPoints([
-                new THREE.Vector3(0, 0, 0),
-                new THREE.Vector3(0, 0, 1.5),
-            ]);
-            const lineMat = new THREE.LineBasicMaterial({
-                color: 0x44ccff, depthTest: false, depthWrite: false,
-            });
-            _demNormalLine = new THREE.Line(lineGeom, lineMat);
-            _demNormalLine.renderOrder = 10000;
-            _demDiscMesh.add(_demNormalLine); // child of disc — inherits transform + scale
-
-            return _demDiscMesh;
-        }
-
-        // Cursor-following geo label
-        const _demCursorLabel = document.createElement('div');
-        _demCursorLabel.style.cssText = 'position:fixed;pointer-events:none;z-index:10001;display:none;'
-            + 'background:rgba(0,0,0,0.75);color:#8cf;font:9px monospace;padding:3px 5px;'
-            + 'border-radius:3px;line-height:1.3;white-space:nowrap;';
-        document.body.appendChild(_demCursorLabel);
-
-        // Pre-allocated plane for Y=0 ray intersection (avoids raycasting 4M triangles)
-        const _demPlane = new THREE.Plane(new THREE.Vector3(0, 1, 0), 0);
-        const _demHitPt = new THREE.Vector3();
-        {
-            const canvas = document.getElementById('canvas-container');
-            canvas.addEventListener('mousemove', (e) => {
-                // Only when a DEM dataset is active
-                const pm = APP.projectManager;
-                const dsId = pm?.activeDatasetId;
-                const ds = dsId ? pm.getDataset(dsId) : null;
-                if (!ds || ds.dataSpec !== DataSpec.DEM_TILED) return;
-
-                const demLayer = demLayerOf(APP, dsId);
-                const dem = demLayer?.renderer;
-                if (!dem) return;
-                const demMesh = APP.currentProjection === 'spherical'
-                    ? dem.sphereMesh : dem.planeMesh;
-                if (!demMesh?.visible) { _hideDemDisc(); return; }
-
-                const rect = APP.renderer.domElement.getBoundingClientRect();
-                _demNdc.x = ((e.clientX - rect.left) / rect.width) * 2 - 1;
-                _demNdc.y = -((e.clientY - rect.top) / rect.height) * 2 + 1;
-                _demRaycaster.setFromCamera(_demNdc, APP.camera);
-
-                // O(1) ray–plane intersection at Y=0 instead of raycasting 4M triangles
-                const ray = _demRaycaster.ray;
-                if (Math.abs(ray.direction.y) < 1e-8) { _hideDemDisc(); return; }
-                const t = -ray.origin.y / ray.direction.y;
-                if (t < 0) { _hideDemDisc(); return; }
-                _demHitPt.copy(ray.direction).multiplyScalar(t).add(ray.origin);
-                const worldX = _demHitPt.x, worldZ = _demHitPt.z;
-
-                // World coords → UV via mesh transform
-                const mu = dem.planeMaterial.uniforms;
-                const ps = mu.planeSize.value;
-                const sc = demMesh.scale?.x || dem.coordinateScale;
-                const u = (worldX / sc + ps / 2) / ps;
-                const v = (-worldZ / sc + ps / 2) / ps;
-                if (u < 0 || u > 1 || v < 0 || v > 1) { _hideDemDisc(); return; }
-
-                // Sample elevation
-                const ox = mu.mosaicOrigin.value.x;
-                const oy = mu.mosaicOrigin.value.y;
-                const elev = dem.sampleAtMosaic(ox + u * ps, oy + (1 - v) * ps);
-                if (elev == null || isNaN(elev)) { _hideDemDisc(); return; }
-
-                // Geo coords from viewport source region
-                const vm = APP.viewportManager;
-                const sr = vm?.sourceRegion;
-                let lon = 0, lat = 0;
-                if (sr && APP.xToLon) {
-                    const lonMin = APP.xToLon(sr.offsetX);
-                    const lonMax = APP.xToLon(sr.offsetX + sr.sizeX - 1);
-                    const latMax = APP.yToLat(sr.offsetY);
-                    const latMin = APP.yToLat(sr.offsetY + sr.sizeY - 1);
-                    lon = lonMin + u * (lonMax - lonMin);
-                    lat = latMax - (1 - v) * (latMax - latMin);
-                }
-                // Metres read as depth; other values by their unit
-                const word = demLayer.isElevation ? 'Depth' : 'Value';
-                const value = elev.toFixed(1) + (demLayer.unit ? ' ' + demLayer.unit : '');
-                _statusLat.textContent = lat.toFixed(2) + '\u00b0';
-                _statusLon.textContent = lon.toFixed(2) + '\u00b0';
-                _statusDepthLabel.textContent = word;
-                _statusDepth.textContent = value;
-                _statusGeo.style.display = '';
-
-                // Cursor-following label
-                _demCursorLabel.innerHTML =
-                    `Lat ${lat.toFixed(4)}\u00b0<br>Lon ${lon.toFixed(4)}\u00b0<br>${word} ${value}`;
-                _demCursorLabel.style.left = (e.clientX + 14) + 'px';
-                _demCursorLabel.style.top = (e.clientY + 14) + 'px';
-                _demCursorLabel.style.display = 'block';
-
-                // Its Raw Data row: the cell of the 256×256 grid (DEM rawData, GPU atlas path)
-                const GRID = 256;
-                const demCol = Math.max(0, Math.min(GRID - 1, Math.floor(u * GRID)));
-                const demRow = Math.max(0, Math.min(GRID - 1, Math.floor((1 - v) * GRID)));
-                APP.layers.host.hovered({ datasetId: dsId, key: demRow * GRID + demCol });
-
-                // Disc gizmo at displaced surface point
-                const ry = dem.settings.rescaleY;
-                const disc = _ensureDemDisc();
-                disc.position.set(worldX, elev * ry, worldZ);
-
-                // Surface normal from elevation gradient (3-point central difference)
-                const eps = 0.002;
-                const eR = dem.sampleAtMosaic(ox + (u + eps) * ps, oy + (1 - v) * ps) || elev;
-                const eU = dem.sampleAtMosaic(ox + u * ps, oy + (1 - (v + eps)) * ps) || elev;
-                const hStep = eps * ps * sc; // world-space horizontal step
-                const dYdx = (eR - elev) * ry / hStep;
-                const dYdz = (eU - elev) * ry / hStep;
-                const normal = new THREE.Vector3(-dYdx, 1, -dYdz).normalize();
-                disc.quaternion.setFromUnitVectors(new THREE.Vector3(0, 0, 1), normal);
-
-                const camDist = APP.camera.position.distanceTo(disc.position);
-                const s = camDist * 0.01;
-                disc.scale.set(s, s, s);
-                disc.visible = true;
-            });
-        }
-
-        function _hideDemDisc() {
-            if (_demDiscMesh) _demDiscMesh.visible = false;
-            _demCursorLabel.style.display = 'none';
-        }
-
-        // Voxel data tooltip (driven by "Show Data details" checkbox)
-        const _voxTip = document.getElementById('prism-tooltip');
-        function _showVoxelTooltip(e, layer, ix, iy, iz, W, H, D, u, v, w, norm) {
-            if (!APP.showDataDetails) { _hideVoxelTooltip(); return; }
-            // Physical value, in the hovered volume's own range (raw 0..1 without one)
-            const ds = layer.dataset;
-            const meta = ds?.dataMetadata;
-            const vMin = meta?.valueRange?.min ?? 0;
-            const vMax = meta?.valueRange?.max ?? 1;
-            const unit = meta?.unit || '';
-            const phys = vMin + norm * (vMax - vMin);
-            // The voxel's centre and level, as its Raw Data row
-            const { lon, lat, depthKm } = layer.geoAtVoxel(ix, iy, iz);
-            const dsName = ds?.name ?? 'Volume';
-            // Header color from the volume's own ramp
-            let hdrColor = '#4fc3f7';
-            const gt = layer.gradientTexture;
-            if (gt?.image?.data) {
-                const gw = gt.image.width;
-                const gi = Math.max(0, Math.min(gw - 1, Math.round(norm * (gw - 1)))) * 4;
-                const r = gt.image.data[gi], g = gt.image.data[gi + 1], b = gt.image.data[gi + 2];
-                hdrColor = `rgb(${r},${g},${b})`;
-            }
-            const html =
-                `<div style="color:${hdrColor};font-weight:bold;margin-bottom:4px">${dsName}</div>` +
-                `<b>Voxel</b> [${ix}, ${iy}, ${iz}] <span style="color:#888">of ${W}&times;${H}&times;${D}</span><br>` +
-                `<b>UVW</b> ${u.toFixed(4)}, ${v.toFixed(4)}, ${w.toFixed(4)}<br>` +
-                `<b>Value</b> ${phys.toFixed(1)} ${unit} <span style="color:#888">(norm ${norm.toFixed(4)})</span><br>` +
-                `<b>Lon</b> ${lon.toFixed(4)}° <b>Lat</b> ${lat.toFixed(4)}°<br>` +
-                `<b>Depth</b> ${depthKm.toFixed(1)} km`;
-            _voxTip.innerHTML = html;
-            const wasHidden = _voxTip.style.display === 'none';
-            _voxTip.style.display = 'block';
-            _voxTip.dataset.voxelLock = '1';
-            // Position is handled by _tickVoxelTooltip (projects voxel to screen).
-            // On first show, snap immediately so the tooltip doesn't fly from (0,0).
-            if (wasHidden) _tickVoxelTooltip(true);
-        }
-        // Compute tooltip position that avoids the voxel screen point.
-        // Sticky quadrant: prefers the last-used quadrant to prevent zigzag.
-        function _placeVoxelTooltip(vx, vy) {
-            const PAD = 24;
-            const tw = _voxTip.offsetWidth, th = _voxTip.offsetHeight;
-            const ww = window.innerWidth, wh = window.innerHeight;
-            const quads = [
-                { x: vx + PAD, y: vy + PAD },          // 0 BR
-                { x: vx - tw - PAD, y: vy + PAD },      // 1 BL
-                { x: vx + PAD, y: vy - th - PAD },      // 2 TR
-                { x: vx - tw - PAD, y: vy - th - PAD }, // 3 TL
-            ];
-            const fits = (c) => c.x >= 0 && c.x + tw <= ww && c.y >= 0 && c.y + th <= wh;
-            // Prefer current quadrant — only switch when it no longer fits
-            if (fits(quads[_voxTipQuad])) return quads[_voxTipQuad];
-            for (let i = 0; i < 4; i++) {
-                if (fits(quads[i])) { _voxTipQuad = i; return quads[i]; }
-            }
-            return { x: Math.max(0, Math.min(vx + PAD, ww - tw)), y: Math.max(0, Math.min(vy + PAD, wh - th)) };
-        }
-        // Called from the animate loop AND on first-show (snap=true).
-        // Projects the voxel to screen and smoothly positions the tooltip
-        // next to it — works identically for hover and rotation.
-        function _tickVoxelTooltip(snap) {
-            if (!_voxTip || _voxTip.style.display === 'none') return;
-            if (!_lastPivot) return;
-            const mesh = _lastPivot.layer.slot.meshPlanar;
-            // Project voxel UVW → screen
-            const uvw = _lastPivot.uvw;
-            _voxProj.set(uvw.x - 0.5, uvw.y - 0.5, uvw.z - 0.5);
-            _voxProj.applyMatrix4(mesh.matrixWorld);
-            _voxProj.project(APP.camera);
-            const rect = APP.renderer.domElement.getBoundingClientRect();
-            const sx = ((_voxProj.x + 1) / 2) * rect.width + rect.left;
-            const sy = ((-_voxProj.y + 1) / 2) * rect.height + rect.top;
-            const tgt = _placeVoxelTooltip(sx, sy);
-            if (snap) {
-                _voxTipX = tgt.x; _voxTipY = tgt.y;
-            } else {
-                _voxTipX += (tgt.x - _voxTipX) * 0.18;
-                _voxTipY += (tgt.y - _voxTipY) * 0.18;
-            }
-            _voxTip.style.left = Math.round(_voxTipX) + 'px';
-            _voxTip.style.top  = Math.round(_voxTipY) + 'px';
-        }
-        function _hideVoxelTooltip() {
-            if (_voxTip) {
-                delete _voxTip.dataset.voxelLock;
-                if (_voxTip.style.display !== 'none' && !APP.tooltipDispatcher?._activeProvider) {
-                    _voxTip.style.display = 'none';
-                }
-            }
-        }
+        // ====================================================================
+        // HOVER (shared: src/app/Hover.js)
+        // ====================================================================
+        // Tooltips, voxel and DEM hover (made in steps.scene); its pivot goes to the orbit modes
+        let hover = null;
 
         // ====================================================================
         // ORBIT MODES (shared: src/app/ControlFolders.js)
         // ====================================================================
-        // The page's pivot finder, handed to every Prism orbit (Orbit Mode)
-        const _pivotWiring = {
-            pivotOnGroundPlane: APP.controls.pivotOnGroundPlane,
-            getRaycastTargets: APP.controls.getRaycastTargets,
-            findPivot: APP.controls.findPivot,
-        };
-
-        // The stock orbit at once (Orbit Mode: Standard)
+        // The stock orbit at once (Orbit Mode: Standard); the Prism orbits get the hover's pivot
         setOrbitMode(APP, 'Standard');
 
         // ====================================================================
@@ -2383,7 +1858,7 @@
             // Its folders and the selected dataset's controls: shared with spin-offs
             createControlFolders(APP, {
                 motion: cameraMotion,
-                pivot: _pivotWiring,
+                pivot: hover.pivot,
                 labels: cornerLabels,
                 labelsChanged: updateCornerLabels,
             });
