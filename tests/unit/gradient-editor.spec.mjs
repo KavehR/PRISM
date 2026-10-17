@@ -3,7 +3,8 @@
  * createGradientEditor, step 5 piece 6): on a page without its markup the
  * markup is made; a page's own is kept; it starts hidden, on the default
  * ramp, docks as 'gradient-editor', and the Windows menu's toggle opens and
- * closes it.
+ * closes it; a cleared scene puts it back on the default ramp, tied to no
+ * dataset.
  */
 import { test, expect } from '@playwright/test';
 import { APP_BASE } from '../helpers/app-base.mjs';
@@ -83,4 +84,25 @@ test("a page's own markup is kept", async ({ page }) => {
         };
     });
     expect(r).toEqual({ boxes: 1, own: 'yes' });
+});
+
+test('a cleared scene puts it back on the default ramp, tied to no dataset', async ({ page }) => {
+    const r = await page.evaluate(async () => {
+        const { createGradientEditor } = await import('../../src/app/GradientManager.js');
+        const app = {};
+        const gm = createGradientEditor(app);
+        // Another ramp, tied to datasets since removed
+        gm.grapick.setValue('linear-gradient(90deg, rgb(0,255,0) 0%, rgb(0,0,255) 100%)');
+        app._activeVolumeDataset = { name: 'removed volume', dataMetadata: {} };
+        app.activeGradientMode = 'dem';
+        app.activeDEMRenderer = {};
+        gm.resetToDefaults();
+        return {
+            volume: app._activeVolumeDataset,
+            mode: app.activeGradientMode,
+            dem: app.activeDEMRenderer,
+            defaultRamp: gm.grapick.getValue() === app.defaultVolumeGradient,
+        };
+    });
+    expect(r).toEqual({ volume: null, mode: 'volume', dem: null, defaultRamp: true });
 });

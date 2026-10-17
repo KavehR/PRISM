@@ -384,6 +384,15 @@ export class GradientManager {
     }
 
     /**
+     * Back to the default ramp, tied to no dataset: a cleared scene (File >
+     * New Project) keeps no dataset whose ramp the editor could show or edit.
+     */
+    resetToDefaults() {
+        this.APP._activeVolumeDataset = null;
+        this.restoreVolumeGradient();
+    }
+
+    /**
      * Load the selected layer's ramp (or that of the one layer of the
      * selected group), as its type does on selection. A selected layer
      * without a ramp gets the neutral one, bound to no dataset, so an edit

@@ -1,7 +1,8 @@
 /**
  * The gradient editor in a spin-off (step 5 piece 6, Kaveh's "Always,
  * hidden"): the page makes it at start, hidden even when it holds no dataset
- * with a colour ramp, and Windows > Gradient Editor opens it.
+ * with a colour ramp, and Windows > Gradient Editor opens it; File > New
+ * Project puts it back on the default ramp, tied to no dataset.
  */
 import fs from 'node:fs';
 import { test, expect } from '@playwright/test';
@@ -46,4 +47,36 @@ test('a spin-off without a colour ramp still has the gradient editor, hidden; Wi
         return { ...made, opened: box.style.display };
     });
     expect(r).toEqual({ editor: true, hidden: 'none', opened: 'flex' });
+});
+
+test('File > New Project puts the editor back on the default ramp, tied to no dataset', async ({ page }) => {
+    await page.goto(`${APP_BASE}/prism-app.html?autoload=minimal`, { waitUntil: 'domcontentloaded' });
+    await page.waitForFunction(
+        () =>
+            typeof APP !== 'undefined' &&
+            !!APP.datasetEventRouter &&
+            !!APP.terrainDem?.() &&
+            !document.querySelector('.prism-splash'),
+        null,
+        { timeout: 120000 }
+    );
+    const r = await page.evaluate(() => {
+        // GEBCO selected: the editor holds its ramp
+        const gebco = projectManager.getAllDatasets().find((d) => d.dataSpec === 'dem');
+        projectManager.setActiveDataset(gebco.id);
+        const before = { mode: APP.activeGradientMode, dem: !!APP.activeDEMRenderer };
+        projectManager.isDirty = false;
+        projectManager.newProject();
+        return {
+            before,
+            after: {
+                mode: APP.activeGradientMode,
+                dem: APP.activeDEMRenderer,
+                volume: APP._activeVolumeDataset ?? null,
+                defaultRamp: APP.grapick.getValue() === APP.defaultVolumeGradient,
+            },
+        };
+    });
+    expect(r.before).toEqual({ mode: 'dem', dem: true });
+    expect(r.after).toEqual({ mode: 'volume', dem: null, volume: null, defaultRamp: true });
 });
