@@ -589,6 +589,7 @@ test('Data Info rows, Raw Data tables and probe support come from the registrati
     expect(r.rawData).toEqual(['volume', 'dem', 'tracks', 'vector-field', 'vector-features', 'metagenome']);
     expect(r.probe).toEqual(['volume', 'ts-water-column']);
     expect(r.tracksRow).toEqual({
+        _key: 'b1:0',
         id: 0,
         bird: 'b1',
         datetime: 't',
