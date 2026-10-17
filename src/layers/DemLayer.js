@@ -103,6 +103,11 @@ export function demLayerOf(app, datasetId) {
     return layer instanceof DemLayer ? layer : null;
 }
 
+/** @returns {Object|null} The DEM the per-DEM rows act on: the selected one, else the terrain, else the first */
+export function activeDemLayer(app) {
+    return demLayerOf(app, app.projectManager.activeDatasetId) ?? app.layers?.terrain.layer() ?? firstDemLayer(app);
+}
+
 function engineOf(host) {
     if (host.dems) return host.dems;
     let engine = engines.get(host.scene);

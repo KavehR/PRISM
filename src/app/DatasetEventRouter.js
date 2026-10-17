@@ -35,6 +35,8 @@ export class DatasetEventRouter {
      * @param {Function} opts.ensureShockwaveToggle
      * @param {Function} opts.ensureMantleDynamicsToggle
      * @param {Function} opts.updateCornerLabels
+     * @param {Object} [opts.exclusions] - The dataset controls a spin-off
+     *   leaves out (ControlFolders.js controlExclusions)
      */
     constructor(APP, opts) {
         this.APP = APP;
@@ -50,6 +52,12 @@ export class DatasetEventRouter {
         this._ensureShockwaveToggle = opts.ensureShockwaveToggle;
         this._ensureMantleDynamicsToggle = opts.ensureMantleDynamicsToggle;
         this._updateCornerLabels = opts.updateCornerLabels;
+        this._exclusions = opts.exclusions ?? null;
+    }
+
+    /** The selection's control schema without what a spin-off leaves out */
+    _schema(schema, datasets) {
+        return this._exclusions ? this._exclusions.schema(schema, datasets) : schema;
     }
 
     // ================================================================
@@ -339,12 +347,13 @@ export class DatasetEventRouter {
         if (APP.controlFactory) {
             const bridge = this._createBridgeForDataset(APP, dataset);
             APP.controlFactory.clearSchemaFolders();
-            const schema = dataset._inferredSchema || dataset.getControlSchema();
+            const schema = this._schema(dataset._inferredSchema || dataset.getControlSchema(), [dataset]);
             APP.controlFactory.buildFromSchema(schema, dataset, bridge);
             APP.navigationHelpers?.attachElevationSyncCheckbox();
         }
 
         this._syncGlobalControls(APP, dataset);
+        this._exclusions?.clipping(APP.controlPanel, [dataset]);
         APP.navigationHelpers?.updateDataInfo(dataset);
         APP.navigationHelpers?.updateGoToBar();
         this.syncTimelineForDataset(dataset);
@@ -366,27 +375,29 @@ export class DatasetEventRouter {
             const child = childDatasets[0];
             this._activateVolume(child);
             if (APP.controlFactory) {
-                const schema = child._inferredSchema || child.getControlSchema();
+                const schema = this._schema(child._inferredSchema || child.getControlSchema(), [child]);
                 const bridge = this._createBridgeForDataset(APP, child);
                 APP.controlFactory.buildFromSchema(schema, child, bridge);
                 APP.navigationHelpers?.attachElevationSyncCheckbox();
             }
             this._syncGlobalControls(APP, child);
+            this._exclusions?.clipping(APP.controlPanel, [child]);
             APP.navigationHelpers?.updateDataInfo(child);
             APP.navigationHelpers?.updateGoToBar();
             this.syncTimelineForDataset(child);
             return;
         }
 
-        // Multi-child group — merged controls
+        // Multi-child group — merged controls, without what any child leaves out
         if (childDatasets.length > 0 && APP.controlFactory) {
             const firstChild = childDatasets[0];
-            const schema = this._mergeGroupSchemas(childDatasets);
+            const schema = this._schema(this._mergeGroupSchemas(childDatasets), childDatasets);
             const mergedBridge = this._createMergedBridge(APP, childDatasets);
             APP.controlFactory.buildFromSchema(schema, firstChild, mergedBridge);
             APP.navigationHelpers?.attachElevationSyncCheckbox();
             APP.navigationHelpers?.showGroupHeader(groupKey, childDatasets.length);
             this._syncGlobalControls(APP, firstChild);
+            this._exclusions?.clipping(APP.controlPanel, childDatasets);
         } else {
             APP.navigationHelpers?.showGroupPlaceholder(groupKey, childIds);
         }

@@ -206,10 +206,9 @@ export function applyView(app, view) {
         if (app.camera) app.camera.lookAt(app.controls.target);
         if (app.controls) app.controls.update();
     }
-    // Projection through the control panel dropdown (the full switch cascade)
+    // The projection switch the Projection dropdown runs (ControlFolders.js)
     if (view.currentProjection && view.currentProjection !== app.currentProjection) {
-        const label = view.currentProjection === 'spherical' ? 'Spherical' : 'Planar';
-        if (app.controlPanel) app.controlPanel.setValue('Projection', label);
+        app.setProjection?.(view.currentProjection);
     }
     if (view.elevationExaggerationSurface != null) app.setSurfaceExaggeration(view.elevationExaggerationSurface);
     if (view.elevationExaggerationDepth != null) app.setDepthExaggeration(view.elevationExaggerationDepth);

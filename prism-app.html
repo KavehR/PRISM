@@ -304,7 +304,7 @@
             "three/addons/": "./libs/three.js-master/examples/jsm/",
             "xlsx": "./node_modules/xlsx/xlsx.mjs",
             "fflate": "./node_modules/fflate/esm/browser.js",
-            "./src/ui/components/ControlPanel.js":        "./src/ui/components/ControlPanel.js?v=12",
+            "./src/ui/components/ControlPanel.js":        "./src/ui/components/ControlPanel.js?v=13",
             "./src/ui/components/PerformanceMonitor.js":  "./src/ui/components/PerformanceMonitor.js?v=7",
             "./src/rendering/renderers/VolumeRenderer.js":"./src/rendering/renderers/VolumeRenderer.js?v=42",
             "./src/ui/tools/LassoTool.js":                "./src/ui/tools/LassoTool.js?v=42",
@@ -335,13 +335,14 @@
             "./src/ui/components/ContextMenu.js":           "./src/ui/components/ContextMenu.js?v=1",
             "./src/app/GradientManager.js":                 "./src/app/GradientManager.js?v=16",
             "./src/app/NavigationHelpers.js":               "./src/app/NavigationHelpers.js?v=14",
-            "./src/app/DatasetEventRouter.js":              "./src/app/DatasetEventRouter.js?v=22",
+            "./src/app/DatasetEventRouter.js":              "./src/app/DatasetEventRouter.js?v=23",
             "./src/app/BundledData.js":                     "./src/app/BundledData.js?v=3",
             "./src/app/Bundles.js":                         "./src/app/Bundles.js?v=4",
             "./src/app/Host.js":                            "./src/app/Host.js?v=2",
-            "./src/app/Prism.js":                           "./src/app/Prism.js?v=2",
+            "./src/app/Prism.js":                           "./src/app/Prism.js?v=3",
             "./src/app/Manifest.js":                        "./src/app/Manifest.js?v=1",
-            "./src/app/CameraMotion.js":                    "./src/app/CameraMotion.js?v=1",
+            "./src/app/CameraMotion.js":                    "./src/app/CameraMotion.js?v=2",
+            "./src/app/ControlFolders.js":                  "./src/app/ControlFolders.js?v=1",
             "./src/app/profile.js":                         "./src/app/profile.js?v=1",
             "./src/simulation/MantleDynamics.js":           "./src/simulation/MantleDynamics.js?v=21",
             "./src/app/CornerLabels.js":                    "./src/app/CornerLabels.js?v=5",
@@ -434,7 +435,7 @@
             "./src/types/sos.js":                           "./src/types/sos.js?v=8",
             "./src/layers/LayerList.js":                    "./src/layers/LayerList.js?v=9",
             "./src/layers/Terrain.js":                      "./src/layers/Terrain.js?v=2",
-            "./src/layers/DemLayer.js":                     "./src/layers/DemLayer.js?v=8",
+            "./src/layers/DemLayer.js":                     "./src/layers/DemLayer.js?v=9",
             "./src/layers/LayerContract.js":                "./src/layers/LayerContract.js?v=3",
             "./src/layers/VectorFieldLayer.js":             "./src/layers/VectorFieldLayer.js?v=11",
             "./src/data/loaders/RemoteCurrentsLoader.js":   "./src/data/loaders/RemoteCurrentsLoader.js?v=1",
@@ -467,7 +468,6 @@
         // IMPORTS
         // ====================================================================
         import * as THREE from 'three';
-        import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
         import { CSS2DRenderer } from 'three/addons/renderers/CSS2DRenderer.js';
 
         // PRISM Core
@@ -478,8 +478,6 @@
         import { SplashScreen } from './src/ui/components/SplashScreen.js';
         import { aboutParagraphs, loadProfile, tabTitle } from './src/app/profile.js';
         import { MenuBar, examplesMenu } from './src/ui/components/MenuBar.js';
-        import { ControlPanel } from './src/ui/components/ControlPanel.js';
-        import { ControlFactory } from './src/ui/components/ControlFactory.js';
         import { PerformanceMonitor } from './src/ui/components/PerformanceMonitor.js';
         import { HistoryPanel } from './src/ui/panels/HistoryPanel.js';
         import { OutlinerPanel } from './src/ui/panels/OutlinerPanel.js';
@@ -503,10 +501,9 @@
         } from './src/utils/CoordinateTransforms.js';
         import { DockManager } from './src/ui/DockManager.js';
         import { applyDockableBehavior } from './src/ui/mixins/DockablePanelMixin.js';
-        import { createBridgeForDataset, createMergedBridge, mergeGroupSchemas, syncGlobalControls, syncTypeGlobalRows } from './src/ui/bridges/ControlBridges.js';
+        import { createBridgeForDataset, createMergedBridge, mergeGroupSchemas, syncGlobalControls } from './src/ui/bridges/ControlBridges.js';
         import { ViewportManager } from './src/app/ViewportManager.js';
         import { createScene } from './src/app/SceneFactory.js';
-        import { PrismOrbitControls } from './src/app/PrismOrbitControls.js';
         import { ClippingManager } from './src/app/ClippingManager.js';
         import { GradientManager } from './src/app/GradientManager.js';
         import { NavigationHelpers } from './src/app/NavigationHelpers.js';
@@ -514,6 +511,7 @@
         import { bundledDataset } from './src/app/BundledData.js';
         import { PRISM, applyView, select } from './src/app/Prism.js';
         import { createCameraMotion } from './src/app/CameraMotion.js';
+        import { controlExclusions, createControlFolders, setOrbitMode } from './src/app/ControlFolders.js';
         import { MantleDynamics } from './src/simulation/MantleDynamics.js';
         import { CornerLabels } from './src/app/CornerLabels.js';
         import { LayerSync } from './src/app/LayerSync.js';
@@ -537,12 +535,11 @@
         import { LassoTool } from './src/ui/tools/LassoTool.js';
 
         // Yelkouan Tracking Features
-        import { DEMTileRenderer } from './src/rendering/renderers/DEMTileRenderer.js';
         import {
             vectorFieldLayerOf, DEFAULT_DISPLAY as DEFAULT_VECTOR_DISPLAY,
         } from './src/layers/VectorFieldLayer.js';
         import { coastlineLayers } from './src/layers/CoastlineLayer.js';
-        import { demLayerOf, demLayers, firstDemLayer } from './src/layers/DemLayer.js';
+        import { activeDemLayer, demLayerOf, demLayers } from './src/layers/DemLayer.js';
         import { trackRendererOf } from './src/layers/TrackLayer.js';
         import { vectorFeatureLayers, vectorFeaturesLayerOf } from './src/layers/VectorFeaturesLayer.js';
         import { fieldLayers } from './src/layers/FieldLayer.js';
@@ -761,11 +758,8 @@
         /** The reference terrain's DEM renderer (tests, console). */
         APP.terrainDem = () => APP.layers?.terrain.layer()?.renderer ?? null;
 
-        /** The DEM the per-DEM rows and console helpers act on: the selected one, else the terrain. */
-        function _activeDemLayer() {
-            return demLayerOf(APP, projectManager.activeDatasetId) ?? APP.layers?.terrain.layer() ?? firstDemLayer(APP);
-        }
-        const _activeDem = () => _activeDemLayer()?.renderer ?? null;
+        /** The DEM the console helpers act on: the selected one, else the terrain (as the per-DEM rows). */
+        const _activeDem = () => activeDemLayer(APP)?.renderer ?? null;
 
         // Unified elevation exaggeration: every layer maps metres through
         // surfExag (positive altitudes) or depthExag (negative altitudes).
@@ -2049,10 +2043,6 @@
 
         // ── Clipping functions — delegated to shared ClippingManager ──────
         const setPlanarClippingToViewport = () => clippingManager.setPlanarClippingToViewport();
-        const setSphericalClippingToGlobal = () => clippingManager.setSphericalClippingToGlobal();
-        const syncSphericalClippingFromPlanarViewport = () => clippingManager.syncSphericalFromPlanarViewport();
-        const restoreClippingFromCache = (p) => clippingManager.restoreFromCache(p);
-        const saveClippingToCache = (p) => clippingManager.saveToCache(p);
 
         // updateClippingUniforms — delegated to ClippingManager (set on APP by constructor)
         const updateClippingUniforms = () => clippingManager.updateUniforms();
@@ -2784,108 +2774,23 @@
         }
 
         // ====================================================================
-        // ORBIT CONTROLS SWAP (Standard ↔ Prism)
+        // ORBIT MODES (shared: src/app/ControlFolders.js)
         // ====================================================================
-        // Pivot-wiring callback — stored so it can be re-applied after swap
+        // The page's pivot finder, handed to every Prism orbit (Orbit Mode)
         const _pivotWiring = {
             pivotOnGroundPlane: APP.controls.pivotOnGroundPlane,
             getRaycastTargets: APP.controls.getRaycastTargets,
             findPivot: APP.controls.findPivot,
         };
 
-        function _swapOrbitControls(mode) {
-            const old = APP.controls;
-            const target = old.target.clone();
-            const damping = old.enableDamping;
-            const dampFactor = old.dampingFactor;
-
-            old.dispose();
-
-            if (mode === 'standard') {
-                const ctrl = new OrbitControls(APP.camera, APP.renderer.domElement);
-                ctrl.enableDamping = damping;
-                ctrl.dampingFactor = dampFactor;
-                ctrl.minDistance = 0;
-                ctrl.target.copy(target);
-                ctrl.screenSpacePanning = true;
-                APP.controls = ctrl;
-            } else {
-                const ctrl = new PrismOrbitControls(APP.camera, APP.renderer.domElement);
-                ctrl.enableDamping = damping;
-                ctrl.dampingFactor = dampFactor;
-                ctrl.minDistance = 0;
-                ctrl.target.copy(target);
-                ctrl.pivotOnGroundPlane = _pivotWiring.pivotOnGroundPlane;
-                ctrl.getRaycastTargets = _pivotWiring.getRaycastTargets;
-                ctrl.findPivot = _pivotWiring.findPivot;
-                ctrl.focusMode = mode === 'horizontal' ? 'auto-center-xz'
-                    : mode === 'free' ? 'free' : 'auto-center';
-                APP.controls = ctrl;
-            }
-            APP.controls.update();
-        }
-
-        // Swap to stock OrbitControls immediately (default orbit mode)
-        _swapOrbitControls('standard');
-
-        function getContainerAspect() {
-            const container = document.getElementById('canvas-container');
-            return container.clientWidth / container.clientHeight;
-        }
-
-        // ====================================================================
-        // ORTHOGRAPHIC CAMERA SUPPORT
-        // ====================================================================
-        function updateOrthoCameraFrustum(frustumSize) {
-            const aspect = getContainerAspect();
-            const fs = frustumSize ?? 2;
-            APP.orthoCamera.left = -fs * aspect / 2;
-            APP.orthoCamera.right = fs * aspect / 2;
-            APP.orthoCamera.top = fs / 2;
-            APP.orthoCamera.bottom = -fs / 2;
-            APP.orthoCamera.updateProjectionMatrix();
-        }
-
-        function setOrthographicMode(enabled) {
-            APP.isOrthographic = enabled;
-            log.info(`Orthographic mode: ${enabled}`);
-
-            const target = APP.controls.target.clone();
-
-            if (enabled) {
-                // Preserve zoom: map perspective distance to ortho frustum size
-                const dist = APP.perspCamera.position.distanceTo(target);
-                const fovRad = APP.perspCamera.fov * Math.PI / 180;
-                const frustumSize = 2 * dist * Math.tan(fovRad / 2);
-
-                APP.orthoCamera.position.copy(APP.perspCamera.position);
-                APP.orthoCamera.up.copy(APP.perspCamera.up);
-                APP.orthoCamera.zoom = 1.0; // reset zoom so frustum is authoritative
-                updateOrthoCameraFrustum(frustumSize);
-                APP.camera = APP.orthoCamera;
-            } else {
-                // Preserve zoom: map ortho frustum to perspective distance
-                // Account for OrbitControls zoom factor on the orthographic camera
-                const frustumSize = (APP.orthoCamera.top - APP.orthoCamera.bottom) / APP.orthoCamera.zoom;
-                const fovRad = APP.perspCamera.fov * Math.PI / 180;
-                const dist = (frustumSize / 2) / Math.tan(fovRad / 2);
-                const dir = new THREE.Vector3().subVectors(APP.orthoCamera.position, target).normalize();
-
-                APP.perspCamera.position.copy(target).addScaledVector(dir, dist);
-                APP.perspCamera.up.copy(APP.orthoCamera.up);
-                APP.camera = APP.perspCamera;
-            }
-
-            APP.camera.lookAt(target);
-            APP.controls.object = APP.camera;
-            APP.controls.target.copy(target);
-            APP.controls.update();
-        }
+        // The stock orbit at once (Orbit Mode: Standard)
+        setOrbitMode(APP, 'Standard');
 
         // ====================================================================
         // CAMERA MOTION (shared: src/app/CameraMotion.js)
         // ====================================================================
-        // Animated moves to a pose and to the named views; the lasso follows the view
+        // Animated moves to a pose and to the named views, the orthographic
+        // camera; the lasso follows the view
         const cameraMotion = createCameraMotion(APP, {
             viewChanged: (view) => APP.lassoTool?.setCurrentView(view),
         });
@@ -2895,8 +2800,8 @@
         // Expose camera functions for testing and external access
         APP.switchCameraView = switchCameraView;
         APP.animateCameraTo = animateCameraTo;
-        APP.setOrthographicMode = setOrthographicMode;
-        APP.updateOrthoCameraFrustum = updateOrthoCameraFrustum;
+        APP.setOrthographicMode = cameraMotion.setOrthographic;
+        APP.updateOrthoCameraFrustum = cameraMotion.orthoFrustum;
 
         // Navigation helpers (Go-to-layer bar, camera framing, geo-bounds)
         const navHelpers = new NavigationHelpers(APP);
@@ -3095,301 +3000,13 @@
         // CONTROL PANEL
         // ====================================================================
         function initControlPanel() {
-            APP.controlPanel = new ControlPanel({
-                title: 'Visualization Controls',
-                width: 300,
-                position: 'right'
+            // Its folders and the selected dataset's controls: shared with spin-offs
+            createControlFolders(APP, {
+                motion: cameraMotion,
+                pivot: _pivotWiring,
+                labels: cornerLabels,
+                labelsChanged: updateCornerLabels,
             });
-
-            // View folder (camera presets)
-            const viewFolder = APP.controlPanel.addFolder('View');
-            viewFolder.addDropdown('Camera', ['persp', 'top', 'bottom', 'front', 'rear', 'left', 'right'], 'persp', (value) => {
-                switchCameraView(value);
-            });
-            viewFolder.addDropdown('Orbit Mode', ['Standard', 'Auto-Center', 'Horizontal', 'Free'], 'Standard', (value) => {
-                if (value === 'Standard') {
-                    _swapOrbitControls('standard');
-                } else {
-                    const isPrism = APP.controls.focusMode !== undefined;
-                    if (!isPrism) _swapOrbitControls(value.toLowerCase());
-                    else APP.controls.focusMode = value === 'Horizontal' ? 'auto-center-xz' : value === 'Free' ? 'free' : 'auto-center';
-                }
-            });
-            viewFolder.addToggle('Orthographic', false, (value) => {
-                setOrthographicMode(value);
-            });
-            viewFolder.addToggle('Camera Inertia', false, (value) => {
-                APP.controls.enableDamping = !!value;
-            });
-            viewFolder.addToggle('Data viewport center', true, (value) => {
-                cornerLabels.centerVisible = value;
-                cornerLabels.update();
-                if (!value) document.getElementById('status-position').textContent = '--';
-                APP.requestRender(2);
-            });
-            viewFolder.addToggle('Data viewport corners', true, (value) => {
-                cornerLabels.cornersVisible = value;
-                cornerLabels.update();
-                APP.requestRender(2);
-            });
-
-            // Projection folder
-            const projFolder = APP.controlPanel.addFolder('Projection');
-            projFolder.addDropdown('Projection', ['Planar', 'Spherical'], 'Planar', (value) => {
-                const mode = value.toLowerCase();
-                const previousProjection = APP.currentProjection;
-
-                // Save current clipping values to cache before switching
-                saveClippingToCache(previousProjection);
-
-                // Sync spherical clipping from planar viewport when switching planar→spherical
-                if (previousProjection === 'planar' && mode === 'spherical') {
-                    syncSphericalClippingFromPlanarViewport();
-                }
-
-                // Auto-switch to perspective camera when entering spherical mode
-                if (mode === 'spherical' && APP.currentView !== 'persp') {
-                    switchCameraView('persp');
-                    APP.controlPanel.setValue('Camera', 'persp');
-                    log.info('Auto-switched to perspective view for spherical projection');
-                }
-
-                // Every volume slot follows, each within its own Outliner eye state
-                if (APP.volumeRenderer) APP.volumeRenderer.setProjection(mode);
-                APP.layers.setProjection(mode);
-
-                // Ground-plane orbit pivot: planar only
-                if (APP.controls) APP.controls.pivotOnGroundPlane = (mode === 'planar');
-                _pivotWiring.pivotOnGroundPlane = (mode === 'planar');
-
-                // Update projection state (BEFORE redraw so layers read the new mode)
-                APP.currentProjection = mode;
-
-                // Update lasso tool projection and reproject vertices if any exist
-                if (APP.lassoTool) {
-                    APP.lassoTool.currentProjection = mode;
-                    if (APP.lassoTool.vertices.length > 0) {
-                        APP.lassoTool.reprojectVertices(mode);
-                    }
-                }
-
-                // Update clipping slider ranges and restore cached values
-                if (mode === 'planar') {
-                    setPlanarClippingToViewport();
-                } else {
-                    setSphericalClippingToGlobal();
-                    restoreClippingFromCache('spherical');
-                }
-
-                // Hide planar-only scene furniture in spherical mode
-                if (APP._gridFloor) APP._gridFloor.visible = (mode === 'planar');
-                const gridHelper = APP.scene?.children?.find(c => c.isGridHelper);
-                if (gridHelper) gridHelper.visible = (mode === 'planar');
-
-                // Update corner labels (hides in spherical, shows in planar)
-                updateCornerLabels();
-
-                // Mantle Dynamics: re-blit simulation into spherical if active
-                if (APP._mantleDynamicsOnProjectionSwitch) {
-                    APP._mantleDynamicsOnProjectionSwitch(mode);
-                }
-
-                document.getElementById('mode-value').textContent = value;
-                _syncProjectionDetailVisibility();
-
-                // Render-on-demand: projection switch must trigger a redraw
-                APP.requestRender(5);
-                log.info('Projection mode:', mode);
-            });
-
-            // Data Resolution dropdown (controls tile pyramid zoom level): the
-            // selected DEM's own levels; levels 0-9 otherwise (WMS overlays)
-            const zoomOptions = (min = 0, max = 9, tileSize = 256) => {
-                const options = [{ value: 'auto', label: 'Auto (follow viewport)' }];
-                for (let z = min; z <= max; z++) {
-                    options.push({ value: String(z), label: `Level ${z} (${tileSize * Math.pow(2, z)}px)` });
-                }
-                return options;
-            };
-            // The per-DEM rows act on the selected DEM (else the terrain)
-            projFolder.addDropdown('Data Resolution', zoomOptions(), 'auto', (value) => {
-                const demLayer = _activeDemLayer();
-                const dem = demLayer?.renderer;
-                if (dem) {
-                    if (value === 'auto') {
-                        dem._userZoom = null; // re-enable auto-zoom
-                    } else {
-                        const zoom = Math.max(dem.minZoom, Math.min(dem.maxZoom, parseInt(value)));
-                        dem._userZoom = zoom;
-                        dem.setZoomForProjection(zoom);
-                    }
-                }
-                // Sync WMS overlay tile zoom with the global Data Resolution.
-                for (const layer of layersOfType(DataSpec.WMS_OVERLAY)) {
-                    layer.renderer.setDataResolution(value === 'auto' ? null : parseInt(value));
-                }
-                demLayer?.resync();
-            });
-
-            // Sphere Tessellation dropdown (controls displacement mesh resolution)
-            const tessLevels = [
-                [64,32], [128,64], [256,128], [512,256], [1024,512],
-                [2048,1024], [4096,2048], [8192,4096], [16384,8192], [32768,16384]
-            ];
-            const tessOptions = tessLevels.map((seg, i) => {
-                const level = i + 1;
-                const idx = DEMTileRenderer.getTessellationIndexCount(level);
-                const suffix = idx > DEMTileRenderer.MAX_SAFE_INDEX_COUNT ? '  ⚠' : '';
-                return { value: String(level), label: `Level ${level} (${seg[0]}×${seg[1]})${suffix}` };
-            });
-            // Returns false if the SphereGeometry alloc failed (Firefox JS-OOM at level 9+).
-            const applyTessLevel = (level) => _activeDem()?.setSphereTessellation(level) !== false;
-            projFolder.addDropdown('Sphere Detail', tessOptions, '3', async (value) => {
-                const level = parseInt(value);
-                const indexCount = DEMTileRenderer.getTessellationIndexCount(level);
-                if (indexCount <= DEMTileRenderer.MAX_SAFE_INDEX_COUNT) {
-                    applyTessLevel(level);
-                    return;
-                }
-                const [w, h] = tessLevels[level - 1];
-                const safeLevel = DEMTileRenderer.getMaxSafeTessellationLevel();
-                const [sw, sh] = tessLevels[safeLevel - 1];
-                const decision = await PrismDialog.show({
-                    title: 'Tessellation Safety Guard',
-                    message:
-                        `Level ${level} (${w}×${h}) needs ~${Math.round(indexCount / 1e6)}M indices ` +
-                        `— WebGL caps near 30M. Likely outcome: Chrome crashes the tab; Firefox silently ` +
-                        `refuses the draw. Use the safe maximum Level ${safeLevel} (${sw}×${sh}) instead?`,
-                    buttons: [
-                        { label: `Use Level ${safeLevel} (safe)`, value: 'safe', primary: true },
-                        { label: 'Apply anyway (may crash)', value: 'force' },
-                    ],
-                });
-                const setDropdown = (lvl) => {
-                    const ctrl = APP.controlPanel.controls.get('Sphere Detail');
-                    if (ctrl) ctrl.update(String(lvl));
-                };
-                if (decision === 'force') {
-                    const ok = applyTessLevel(level);
-                    if (!ok) {
-                        // JS-side allocation failed (Firefox OOM at level 9+: 3.2GB index buffer).
-                        // Renderer state stayed valid via allocate-then-commit; fall back to safe level.
-                        await PrismDialog.show({
-                            title: 'Tessellation Allocation Failed',
-                            message:
-                                `Level ${level} (${w}×${h}) exceeded available memory before reaching ` +
-                                `the GPU. Reverting to safe Level ${safeLevel} (${sw}×${sh}).`,
-                            buttons: [{ label: 'OK', value: 'ok', primary: true }],
-                        });
-                        setDropdown(safeLevel);
-                        applyTessLevel(safeLevel);
-                    }
-                } else {
-                    setDropdown(safeLevel);
-                    applyTessLevel(safeLevel);
-                }
-            });
-
-            // Planar Tessellation dropdown (controls vertex density for DEM displacement)
-            const planarTessOptions = DEMTileRenderer.PLANAR_TESS_PRESETS.map(p =>
-                ({ value: String(p.segs), label: p.label }));
-            projFolder.addDropdown('Planar Detail', planarTessOptions, '2047', (value) => {
-                const demLayer = _activeDemLayer();
-                demLayer?.renderer.setPlanarTessellation(parseInt(value));
-                demLayer?.resync();
-            });
-
-            // GPU Atlas toggle (CPU displacement texture vs GPU tile atlas shader)
-            projFolder.addToggle('GPU Atlas', true, (enabled) => {
-                _activeDem()?.setUseAtlas(enabled);
-            });
-
-            // The per-DEM rows show the selected DEM's own settings
-            eventBus.on(ProjectEvents.ACTIVE_DATASET_CHANGED, () => {
-                const dem = demLayerOf(APP, projectManager.activeDatasetId)?.renderer;
-                const cp = APP.controlPanel;
-                cp._updateDropdownOptions(
-                    'Data Resolution',
-                    dem ? zoomOptions(dem.minZoom, dem.maxZoom, dem.tileSize) : zoomOptions()
-                );
-                if (!dem) return;
-                cp.setValue('Data Resolution', dem._userZoom != null ? String(dem._userZoom) : 'auto');
-                cp.setValue('Planar Detail', String(dem.planarSegments));
-                cp.setValue('Sphere Detail', String(dem._sphereTessellation));
-                cp.setValue('GPU Atlas', !!dem.useAtlas);
-            });
-
-            // Show only the detail control matching APP.currentProjection, and
-            // only when the active type declares it; a group or no dataset
-            // hides both.
-            function _syncProjectionDetailVisibility() {
-                syncTypeGlobalRows(APP, APP.projectManager?.getActiveDataset?.(), ['Planar Detail', 'Sphere Detail']);
-            }
-            _syncProjectionDetailVisibility();
-
-            // Initialize ControlFactory for schema-driven per-dataset controls
-            APP.controlFactory = new ControlFactory(APP.controlPanel);
-
-            // Geographic Clipping folder — shared ClippingManager handles state, UI, and uniforms
-            // (APP.clipping already initialized by ClippingManager constructor at module scope)
-            const clipFolder = clippingManager.createFolder(APP.controlPanel);
-
-            // Elevation folder (global) — unified vertical exaggeration for
-            // ALL datasets including deep-Earth volumes like UU-P07.
-            // Lasso folder
-            const lassoFolder = APP.controlPanel.addFolder('Lasso Tool');
-            lassoFolder.addDropdown('Mode', ['Polygonal', 'Freehand'], 'Polygonal', (value) => {
-                if (APP.lassoTool) {
-                    const mode = value.toLowerCase();
-                    APP.lassoTool.setMode(mode);
-                    log.info('Lasso mode:', mode);
-                }
-            });
-            lassoFolder.addEditableSlider('Max Vertices', 3, 64, 1, 8, (value) => {
-                if (APP.lassoTool) {
-                    // Call setMaxVertices which will re-resample existing freehand paths
-                    APP.lassoTool.setMaxVertices(value);
-                    log.debug('Max vertices set to:', value);
-                }
-            }, {
-                onDragStart: () => {
-                    if (APP.lassoTool) APP.lassoTool.showOriginalFreehandPreview(true);
-                },
-                onDragEnd: () => {
-                    if (APP.lassoTool) APP.lassoTool.showOriginalFreehandPreview(false);
-                }
-            });
-            lassoFolder.addButton('Start Lasso', () => {
-                if (APP.lassoTool) {
-                    APP.lassoTool.startDrawing();
-                    APP.controls.enabled = false;
-                    log.info('Lasso tool activated');
-                }
-            });
-            lassoFolder.addButton('Clear Lasso', () => {
-                if (APP.lassoTool) {
-                    APP.lassoTool.clear();  // Use clear() to properly reset all state including creationPlane
-                    APP.controls.enabled = true;
-                }
-                for (const [, layer] of APP.layers.declaring('lasso')) layer.setLasso(null);
-                log.info('Lasso cleared');
-            });
-
-            // Data info folder (last in the panel — reordered below)
-            const dataFolder = APP.controlPanel.addFolder('Data Info', false);
-            dataFolder.addLabel('No data loaded');
-            APP._dataInfoFolder = dataFolder;
-
-            APP.controlPanel.mount(document.body);
-
-            // Reorder: dataset zone after Projection, Data Info last
-            const ce = APP.controlPanel.contentElement;
-            const dce = APP.controlPanel.datasetContentElement;
-            const projEl = projFolder.element;
-            if (projEl?.nextSibling) {
-                ce.insertBefore(dce, projEl.nextSibling);
-            }
-            ce.appendChild(dataFolder.element);
         }
 
         // Bridge functions imported from src/ui/bridges/ControlBridges.js
@@ -4304,6 +3921,8 @@
                 ensureShockwaveToggle: _ensureShockwaveToggle,
                 ensureMantleDynamicsToggle: _ensureMantleDynamicsToggle,
                 updateCornerLabels,
+                // A spin-off manifest's left-out controls (none in the app's boot modes)
+                exclusions: controlExclusions(APP.manifest),
             });
             datasetEventRouter.bindEvents();
             APP.datasetEventRouter = datasetEventRouter;

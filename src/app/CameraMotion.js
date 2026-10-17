@@ -2,7 +2,9 @@
  * CameraMotion.js - The camera's animated moves: to a pose (position, orbit
  * target, up: Go to layer, framing, recipes) and to the named views (persp,
  * top, bottom, front, rear, left, right) around the orbit target at the same
- * distance. The user's orbit is off while the camera moves.
+ * distance. The user's orbit is off while the camera moves. Also the switch
+ * between the perspective and the orthographic camera, at the same apparent
+ * size.
  */
 import * as THREE from 'three';
 import { createLogger } from '../utils/Logger.js';
@@ -33,13 +35,67 @@ const VIEW_UPS = Object.freeze({
 export const VIEWS = Object.freeze(Object.keys(VIEW_DIRECTIONS));
 
 /**
- * @param {Object} app - camera, controls; isOrthographic, perspCamera and
- *   updateOrthoCameraFrustum(size) when the page has an orthographic camera
+ * @param {Object} app - camera, controls; perspCamera and orthoCamera when
+ *   the page has an orthographic camera (isOrthographic: the one in use)
  * @param {{viewChanged?: (view: string) => void}} [hooks] - a view switch ended
- * @returns {{animateTo: Function, switchView: Function, tick: Function, busy: boolean}}
+ * @returns {{animateTo: Function, switchView: Function, tick: Function, busy: boolean,
+ *   setOrthographic: Function, orthoFrustum: Function}}
  */
 export function createCameraMotion(app, hooks = {}) {
     let move = null; // the move under way
+
+    /**
+     * The orthographic camera's frustum: `size` tall (default 2), as wide as
+     * the view (the perspective camera's aspect, kept on every resize).
+     * @param {number} [size]
+     */
+    function orthoFrustum(size) {
+        const cam = app.orthoCamera;
+        const aspect = app.perspCamera.aspect;
+        const fs = size ?? 2;
+        cam.left = (-fs * aspect) / 2;
+        cam.right = (fs * aspect) / 2;
+        cam.top = fs / 2;
+        cam.bottom = -fs / 2;
+        cam.updateProjectionMatrix();
+    }
+
+    /**
+     * The orthographic camera, or back to the perspective one, around the
+     * orbit target at the same apparent size.
+     * @param {boolean} enabled
+     */
+    function setOrthographic(enabled) {
+        app.isOrthographic = enabled;
+        log.info(`Orthographic mode: ${enabled}`);
+        const persp = app.perspCamera;
+        const ortho = app.orthoCamera;
+        const target = app.controls.target.clone();
+        const fovRad = (persp.fov * Math.PI) / 180;
+
+        if (enabled) {
+            // The perspective distance as a frustum size
+            const dist = persp.position.distanceTo(target);
+            ortho.position.copy(persp.position);
+            ortho.up.copy(persp.up);
+            ortho.zoom = 1.0; // the frustum alone sets the size
+            orthoFrustum(2 * dist * Math.tan(fovRad / 2));
+            app.camera = ortho;
+        } else {
+            // The frustum size, with the orbit's zoom, as a perspective distance
+            const frustumSize = (ortho.top - ortho.bottom) / ortho.zoom;
+            const dist = frustumSize / 2 / Math.tan(fovRad / 2);
+            const dir = new THREE.Vector3().subVectors(ortho.position, target).normalize();
+            persp.position.copy(target).addScaledVector(dir, dist);
+            persp.up.copy(ortho.up);
+            app.camera = persp;
+        }
+
+        app.camera.lookAt(target);
+        app.controls.object = app.camera;
+        app.controls.target.copy(target);
+        app.controls.update();
+    }
 
     /**
      * Move the camera smoothly to a pose; a new move replaces the one under way.
@@ -107,9 +163,9 @@ export function createCameraMotion(app, hooks = {}) {
         const target = app.controls.target.clone();
         const dist = app.camera.position.distanceTo(target);
         // An orthographic camera keeps its apparent size
-        if (app.isOrthographic && app.perspCamera && app.updateOrthoCameraFrustum) {
+        if (app.isOrthographic && app.orthoCamera) {
             const fovRad = (app.perspCamera.fov * Math.PI) / 180;
-            app.updateOrthoCameraFrustum(2 * dist * Math.tan(fovRad / 2));
+            orthoFrustum(2 * dist * Math.tan(fovRad / 2));
         }
         animateTo({
             position: target.clone().addScaledVector(VIEW_DIRECTIONS[view] || VIEW_DIRECTIONS.persp, dist),
@@ -125,6 +181,8 @@ export function createCameraMotion(app, hooks = {}) {
         animateTo,
         switchView,
         tick,
+        setOrthographic,
+        orthoFrustum,
         /** Whether a move is under way (the render loop draws its frames) */
         get busy() {
             return !!move;

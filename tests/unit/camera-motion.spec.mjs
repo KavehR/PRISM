@@ -2,7 +2,8 @@
  * The camera's animated moves (src/app/CameraMotion.js, step 5 piece 1): a
  * move eases to its pose with the user's orbit off and gives it back at the
  * end; a named view keeps the orbit target and distance, only the
- * perspective view orbits, and an orthographic camera keeps its apparent size.
+ * perspective view orbits, and an orthographic camera keeps its apparent
+ * size. The switch to the orthographic camera and back keeps it too (piece 2).
  */
 import { test, expect } from '@playwright/test';
 import { APP_BASE } from '../helpers/app-base.mjs';
@@ -119,18 +120,58 @@ test('a named view keeps target and distance; only persp orbits; an orthographic
             current: app.currentView,
         };
         // Orthographic: the frustum spans what the perspective camera saw at that distance
-        const sizes = [];
-        Object.assign(app, { isOrthographic: true, updateOrthoCameraFrustum: (size) => sizes.push(size) });
+        Object.assign(app, { isOrthographic: true, orthoCamera: new window.T.THREE.OrthographicCamera() });
         motion.switchView('persp');
         await settle(motion);
         const dist = app.camera.position.distanceTo(app.controls.target);
-        return { VIEWS, top, views, rotate: app.controls.enableRotate, sizes, dist };
+        const frustum = app.orthoCamera.top - app.orthoCamera.bottom;
+        return { VIEWS, top, views, rotate: app.controls.enableRotate, frustum, dist };
     });
     expect(r.VIEWS).toEqual(['persp', 'top', 'bottom', 'front', 'rear', 'left', 'right']);
     expect(r.top).toEqual({ position: [1, 7, 3], up: [0, 0, -1], rotate: false, current: 'top' });
     expect(r.views).toEqual(['top', 'persp']);
     expect(r.rotate).toBe(true);
     expect(r.dist).toBeCloseTo(5, 6);
-    expect(r.sizes).toHaveLength(1);
-    expect(r.sizes[0]).toBeCloseTo(2 * 5 * Math.tan((25 * Math.PI) / 180), 6);
+    expect(r.frustum).toBeCloseTo(2 * 5 * Math.tan((25 * Math.PI) / 180), 6);
+});
+
+test('the orthographic camera shows what the perspective one did, and back with its zoom', async ({ page }) => {
+    const r = await page.evaluate(async () => {
+        const { THREE } = window.T;
+        const { createCameraMotion } = await import('../../src/app/CameraMotion.js');
+        const app = window.T.app();
+        app.perspCamera.aspect = 2;
+        app.orthoCamera = new THREE.OrthographicCamera();
+        const motion = createCameraMotion(app);
+        motion.setOrthographic(true);
+        const ortho = app.orthoCamera;
+        const on = {
+            isOrtho: app.camera === ortho,
+            flag: app.isOrthographic,
+            driven: app.controls.object === ortho,
+            position: ortho.position.toArray(),
+            height: ortho.top - ortho.bottom,
+            width: ortho.right - ortho.left,
+            zoom: ortho.zoom,
+        };
+        // Zoomed in twice by the orbit: the perspective camera comes back at half the distance
+        ortho.zoom = 2;
+        motion.setOrthographic(false);
+        return {
+            on,
+            off: {
+                isPersp: app.camera === app.perspCamera,
+                flag: app.isOrthographic,
+                driven: app.controls.object === app.perspCamera,
+                position: app.perspCamera.position.toArray(),
+            },
+        };
+    });
+    const height = 2 * 10 * Math.tan((25 * Math.PI) / 180);
+    expect(r.on).toMatchObject({ isOrtho: true, flag: true, driven: true, position: [0, 0, 10], zoom: 1 });
+    expect(r.on.height).toBeCloseTo(height, 6);
+    expect(r.on.width).toBeCloseTo(2 * height, 6);
+    expect(r.off).toMatchObject({ isPersp: true, flag: false, driven: true });
+    expect(r.off.position[2]).toBeCloseTo(5, 6);
+    expect(Math.abs(r.off.position[0]) + Math.abs(r.off.position[1])).toBeLessThan(1e-9);
 });

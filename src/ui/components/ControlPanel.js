@@ -496,9 +496,9 @@ export class ControlPanel {
 
         const aptitudes = dataset.getVisualizationAptitudes();
 
-        // Update dropdown options that depend on aptitudes
+        // Update dropdown options that depend on aptitudes (the Projection
+        // dropdown shows the app's projection, not one of the dataset's)
         this._updateDropdownOptions('Render Mode', aptitudes.renderModes);
-        this._updateDropdownOptions('Projection', aptitudes.projections);
 
         // Schema-driven sync: iterate the dataset's control schema and
         // push every saved value into the matching UI control via setValue.
@@ -512,12 +512,6 @@ export class ControlPanel {
             if (val !== undefined && this.controls.has(entry.label)) {
                 this.setValue(entry.label, val);
             }
-        }
-
-        // Global controls (Projection mode)
-        const viz = dataset.visualization;
-        if (viz.projection) {
-            this.setValue('Projection', viz.projection);
         }
 
         // Show/hide folders based on aptitudes

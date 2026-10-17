@@ -1,0 +1,468 @@
+/**
+ * ControlFolders.js - The Visualization Controls panel and its own folders:
+ * View (named views, orbit mode, orthographic, inertia, the data viewport's
+ * labels), Projection (the switch every layer follows; the selected DEM's
+ * resolution and detail rows), Geographic Clipping, Lasso Tool and Data
+ * Info. The selected dataset's folders come after View and Projection, Data
+ * Info last. A spin-off's manifest leaves folders out (foldersOf) and hides
+ * the dataset controls its author left out (controlExclusions).
+ */
+import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
+import { activeDemLayer, demLayerOf } from '../layers/DemLayer.js';
+import { DataSpec } from '../project/Dataset.js';
+import { ProjectEvents } from '../project/ProjectManager.js';
+import { DEMTileRenderer } from '../rendering/renderers/DEMTileRenderer.js';
+import { syncTypeGlobalRows } from '../ui/bridges/ControlBridges.js';
+import { ControlFactory } from '../ui/components/ControlFactory.js';
+import { ControlPanel } from '../ui/components/ControlPanel.js';
+import { PrismDialog } from '../ui/components/PrismDialog.js';
+import { eventBus } from '../utils/EventBus.js';
+import { createLogger } from '../utils/Logger.js';
+import { VIEWS } from './CameraMotion.js';
+import { CLIP_CONTROL_LABELS } from './ClippingManager.js';
+import { PrismOrbitControls } from './PrismOrbitControls.js';
+
+const log = createLogger('ControlFolders');
+
+/** The View folder's orbit modes: the stock orbit, or Prism's with a focus mode */
+export const ORBIT_MODES = Object.freeze(['Standard', 'Auto-Center', 'Horizontal', 'Free']);
+const FOCUS_MODES = { 'Auto-Center': 'auto-center', Horizontal: 'auto-center-xz', Free: 'free' };
+
+const PROJECTION_LABELS = { planar: 'Planar', spherical: 'Spherical' };
+const CLIPPING_FOLDER = 'Geographic Clipping';
+
+/** Sphere Detail levels: the globe mesh's segments (width, height) */
+const TESS_LEVELS = [
+    [64, 32],
+    [128, 64],
+    [256, 128],
+    [512, 256],
+    [1024, 512],
+    [2048, 1024],
+    [4096, 2048],
+    [8192, 4096],
+    [16384, 8192],
+    [32768, 16384],
+];
+
+/**
+ * The orbit of a mode: Standard is the stock OrbitControls, the others
+ * PrismOrbitControls with that focus mode and the page's pivot finder. A
+ * Prism orbit only changes its focus mode; a swap keeps target and inertia.
+ * @param {Object} app - camera, renderer, controls (replaced on a swap)
+ * @param {string} mode - One of ORBIT_MODES
+ * @param {Object} [pivot] - {pivotOnGroundPlane, getRaycastTargets, findPivot}
+ */
+export function setOrbitMode(app, mode, pivot = null) {
+    const focus = FOCUS_MODES[mode];
+    if (focus && app.controls.focusMode !== undefined) {
+        app.controls.focusMode = focus;
+        return;
+    }
+    const old = app.controls;
+    const target = old.target.clone();
+    const damping = old.enableDamping;
+    const dampFactor = old.dampingFactor;
+    old.dispose();
+
+    const ctrl = focus
+        ? new PrismOrbitControls(app.camera, app.renderer.domElement)
+        : new OrbitControls(app.camera, app.renderer.domElement);
+    ctrl.enableDamping = damping;
+    ctrl.dampingFactor = dampFactor;
+    ctrl.minDistance = 0;
+    ctrl.target.copy(target);
+    if (focus) {
+        if (pivot) {
+            ctrl.pivotOnGroundPlane = pivot.pivotOnGroundPlane;
+            ctrl.getRaycastTargets = pivot.getRaycastTargets;
+            ctrl.findPivot = pivot.findPivot;
+        }
+        ctrl.focusMode = focus;
+    } else {
+        ctrl.screenSpacePanning = true;
+    }
+    app.controls = ctrl;
+    ctrl.update();
+}
+
+/**
+ * The folders a manifest's page shows: every one for the app; a spin-off
+ * shows View when it keeps the camera, Projection when it keeps the
+ * projection, Clipping unless its Global Settings are left out, and neither
+ * Lasso Tool nor Data Info.
+ * @param {Object} [manifest] - As read (Manifest.js)
+ * @returns {{view: boolean, projection: boolean, clipping: boolean, lasso: boolean, dataInfo: boolean}}
+ */
+export function foldersOf(manifest) {
+    if (!manifest?.spinoff) return { view: true, projection: true, clipping: true, lasso: true, dataInfo: true };
+    const global = manifest.spinoff.sections?.globalSettings !== false;
+    return {
+        view: global && !!manifest.view?.camera,
+        projection: global && !!manifest.view?.currentProjection,
+        clipping: global,
+        lasso: false,
+        dataInfo: false,
+    };
+}
+
+/**
+ * The dataset controls a spin-off's author left out (manifest
+ * spinoff.exclusions, by dataset id: groups, control ids, clipping rows; the
+ * Geographic Clipping group is the whole folder). A group's merged controls
+ * leave out what any of its datasets does.
+ * @param {Object} [manifest] - As read (Manifest.js)
+ * @returns {{schema: Function, clipping: Function}}
+ */
+export function controlExclusions(manifest) {
+    const byId = manifest?.spinoff?.exclusions ?? {};
+    const none = Object.keys(byId).length === 0;
+    const of = (datasets) => {
+        const out = { groups: new Set(), controls: new Set(), clip: new Set() };
+        for (const ds of datasets) {
+            for (const [key, set] of Object.entries(out)) for (const v of byId[ds.id]?.[key] ?? []) set.add(v);
+        }
+        return out;
+    };
+    return {
+        /**
+         * @param {Object[]} schema - The selection's control schema
+         * @param {Object[]} datasets - The selected dataset, or a group's
+         * @returns {Object[]} The schema without what they leave out
+         */
+        schema(schema, datasets) {
+            if (none) return schema;
+            const { groups, controls } = of(datasets);
+            return schema.filter((c) => !controls.has(c.id) && !groups.has(c.group));
+        },
+        /**
+         * Hide the clipping folder or rows they leave out (the other rows shown).
+         * @param {Object} panel - The ControlPanel
+         * @param {Object[]} datasets
+         */
+        clipping(panel, datasets) {
+            const folder = panel?.getFolder(CLIPPING_FOLDER);
+            if (none || !folder) return;
+            const { groups, clip } = of(datasets);
+            if (groups.has(CLIPPING_FOLDER)) folder.element.style.display = 'none';
+            for (const [dir, label] of Object.entries(CLIP_CONTROL_LABELS)) {
+                const row = panel.controls.get(label)?.element?.closest('.prism-control-row');
+                if (row) row.style.display = clip.has(dir) ? 'none' : '';
+            }
+        },
+    };
+}
+
+/**
+ * Build the Visualization Controls panel with the page's folders and mount
+ * it. app.controlPanel, app.controlFactory (the dataset's controls) and
+ * app.setProjection(mode) (the switch the Projection dropdown runs) come
+ * with it; with a View folder the orbit starts as its Orbit Mode shows
+ * (Standard).
+ * @param {Object} app - camera, controls, renderer, scene, projectManager,
+ *   layers, clippingManager, currentProjection, currentView, manifest;
+ *   volumeRenderer, lassoTool, requestRender when the page has them
+ * @param {Object} page
+ * @param {Object} page.motion - CameraMotion.js (switchView, setOrthographic)
+ * @param {Object} [page.folders] - Which folders (foldersOf); default the app manifest's
+ * @param {Object} [page.pivot] - The page's orbit pivot (setOrbitMode); the
+ *   projection sets its ground plane
+ * @param {Object} [page.labels] - CornerLabels: the data viewport center and corners toggles
+ * @param {Function} [page.labelsChanged] - Redraw the labels and what follows them (default labels.update())
+ * @returns {ControlPanel}
+ */
+export function createControlFolders(app, page) {
+    const folders = page.folders ?? foldersOf(app.manifest);
+    const labelsChanged = page.labelsChanged ?? (() => page.labels?.update());
+    const panel = new ControlPanel({ title: 'Visualization Controls', width: 300, position: 'right' });
+    app.controlPanel = panel;
+
+    // Planar Detail in planar, Sphere Detail on the globe, when the selected type declares them
+    const syncDetailRows = () =>
+        syncTypeGlobalRows(app, app.projectManager?.getActiveDataset?.(), ['Planar Detail', 'Sphere Detail']);
+
+    /** The projection every layer follows, with the clipping, camera, lasso and scene furniture */
+    app.setProjection = (mode) => {
+        const previousProjection = app.currentProjection;
+        const cm = app.clippingManager;
+        const planar = mode === 'planar';
+
+        // The clipping values of the projection left, kept
+        cm?.saveToCache(previousProjection);
+        // Planar to spherical: the globe's clipping from the planar viewport
+        if (previousProjection === 'planar' && mode === 'spherical') cm?.syncSphericalFromPlanarViewport();
+
+        // The globe is seen in perspective
+        if (mode === 'spherical' && app.currentView !== 'persp') {
+            page.motion.switchView('persp');
+            panel.setValue('Camera', 'persp');
+            log.info('Auto-switched to perspective view for spherical projection');
+        }
+
+        // Every volume slot follows, each within its own Outliner eye state
+        app.volumeRenderer?.setProjection(mode);
+        app.layers.setProjection(mode);
+
+        // Ground-plane orbit pivot: planar only
+        if (page.pivot) {
+            if (app.controls) app.controls.pivotOnGroundPlane = planar;
+            page.pivot.pivotOnGroundPlane = planar;
+        }
+
+        // The new mode before the redraw: layers read it
+        app.currentProjection = mode;
+
+        // The lasso's vertices follow
+        if (app.lassoTool) {
+            app.lassoTool.currentProjection = mode;
+            if (app.lassoTool.vertices.length > 0) app.lassoTool.reprojectVertices(mode);
+        }
+
+        // Clipping slider ranges for the mode; the globe's values back
+        if (planar) {
+            cm?.setPlanarClippingToViewport();
+        } else {
+            cm?.setSphericalClippingToGlobal();
+            cm?.restoreFromCache('spherical');
+        }
+
+        // Planar-only scene furniture
+        if (app._gridFloor) app._gridFloor.visible = planar;
+        const gridHelper = app.scene?.children?.find((c) => c.isGridHelper);
+        if (gridHelper) gridHelper.visible = planar;
+
+        // Corner labels (hidden on the globe)
+        labelsChanged();
+
+        // Mantle Dynamics: the simulation into the globe when active
+        app._mantleDynamicsOnProjectionSwitch?.(mode);
+
+        const label = PROJECTION_LABELS[mode];
+        if (panel.controls.has('Projection')) panel.setValue('Projection', label);
+        const status = document.getElementById('mode-value');
+        if (status) status.textContent = label;
+        syncDetailRows();
+
+        // Render-on-demand: the switch needs a redraw
+        app.requestRender?.(5);
+        log.info('Projection mode:', mode);
+    };
+
+    const viewFolder = folders.view ? addViewFolder(app, page, panel) : null;
+    const projFolder = folders.projection ? addProjectionFolder(app, panel) : null;
+    if (projFolder) syncDetailRows();
+
+    // The selected dataset's controls (schema-driven)
+    app.controlFactory = new ControlFactory(panel);
+
+    if (folders.clipping) app.clippingManager.createFolder(panel);
+    if (folders.lasso) addLassoFolder(app, panel);
+
+    let dataFolder = null;
+    if (folders.dataInfo) {
+        dataFolder = panel.addFolder('Data Info', false);
+        dataFolder.addLabel('No data loaded');
+        app._dataInfoFolder = dataFolder;
+    }
+
+    panel.mount(document.body);
+
+    // The dataset's folders after View and Projection, Data Info last
+    const ce = panel.contentElement;
+    const anchor = (projFolder ?? viewFolder)?.element;
+    ce.insertBefore(panel.datasetContentElement, anchor ? anchor.nextSibling : ce.firstChild);
+    if (dataFolder) ce.appendChild(dataFolder.element);
+
+    return panel;
+}
+
+/** View: named views, orbit mode, orthographic, inertia, the data viewport's labels. */
+function addViewFolder(app, page, panel) {
+    const folder = panel.addFolder('View');
+    folder.addDropdown('Camera', [...VIEWS], 'persp', (value) => page.motion.switchView(value));
+    // The orbit as the dropdown shows it
+    if (app.controls.focusMode !== undefined) setOrbitMode(app, 'Standard', page.pivot);
+    folder.addDropdown('Orbit Mode', [...ORBIT_MODES], 'Standard', (value) => setOrbitMode(app, value, page.pivot));
+    folder.addToggle('Orthographic', false, (value) => page.motion.setOrthographic(value));
+    folder.addToggle('Camera Inertia', false, (value) => {
+        app.controls.enableDamping = !!value;
+    });
+    const labels = page.labels;
+    if (labels) {
+        folder.addToggle('Data viewport center', true, (value) => {
+            labels.centerVisible = value;
+            labels.update();
+            const status = document.getElementById('status-position');
+            if (!value && status) status.textContent = '--';
+            app.requestRender?.(2);
+        });
+        folder.addToggle('Data viewport corners', true, (value) => {
+            labels.cornersVisible = value;
+            labels.update();
+            app.requestRender?.(2);
+        });
+    }
+    return folder;
+}
+
+/** Projection: the switch (app.setProjection) and the selected DEM's resolution and detail rows. */
+function addProjectionFolder(app, panel) {
+    const folder = panel.addFolder('Projection');
+    folder.addDropdown('Projection', ['Planar', 'Spherical'], 'Planar', (value) =>
+        app.setProjection(value.toLowerCase())
+    );
+
+    // Data Resolution (the tile pyramid's level): the selected DEM's own
+    // levels; levels 0-9 otherwise (WMS overlays)
+    const zoomOptions = (min = 0, max = 9, tileSize = 256) => {
+        const options = [{ value: 'auto', label: 'Auto (follow viewport)' }];
+        for (let z = min; z <= max; z++) {
+            options.push({ value: String(z), label: `Level ${z} (${tileSize * Math.pow(2, z)}px)` });
+        }
+        return options;
+    };
+    // The per-DEM rows act on the selected DEM (else the terrain)
+    folder.addDropdown('Data Resolution', zoomOptions(), 'auto', (value) => {
+        const demLayer = activeDemLayer(app);
+        const dem = demLayer?.renderer;
+        if (dem) {
+            if (value === 'auto') {
+                dem._userZoom = null; // re-enable auto-zoom
+            } else {
+                const zoom = Math.max(dem.minZoom, Math.min(dem.maxZoom, parseInt(value)));
+                dem._userZoom = zoom;
+                dem.setZoomForProjection(zoom);
+            }
+        }
+        // WMS overlays' tiles follow the Data Resolution
+        for (const [id, layer] of app.layers) {
+            if (app.projectManager.getDataset(id)?.dataSpec !== DataSpec.WMS_OVERLAY) continue;
+            layer.renderer.setDataResolution(value === 'auto' ? null : parseInt(value));
+        }
+        demLayer?.resync();
+    });
+
+    // Sphere Detail (the globe mesh's resolution)
+    const tessOptions = TESS_LEVELS.map((seg, i) => {
+        const level = i + 1;
+        const idx = DEMTileRenderer.getTessellationIndexCount(level);
+        const suffix = idx > DEMTileRenderer.MAX_SAFE_INDEX_COUNT ? '  ⚠' : '';
+        return { value: String(level), label: `Level ${level} (${seg[0]}×${seg[1]})${suffix}` };
+    });
+    // False if the SphereGeometry alloc failed (Firefox JS-OOM at level 9+)
+    const applyTessLevel = (level) => activeDemLayer(app)?.renderer?.setSphereTessellation(level) !== false;
+    folder.addDropdown('Sphere Detail', tessOptions, '3', async (value) => {
+        const level = parseInt(value);
+        const indexCount = DEMTileRenderer.getTessellationIndexCount(level);
+        if (indexCount <= DEMTileRenderer.MAX_SAFE_INDEX_COUNT) {
+            applyTessLevel(level);
+            return;
+        }
+        const [w, h] = TESS_LEVELS[level - 1];
+        const safeLevel = DEMTileRenderer.getMaxSafeTessellationLevel();
+        const [sw, sh] = TESS_LEVELS[safeLevel - 1];
+        const decision = await PrismDialog.show({
+            title: 'Tessellation Safety Guard',
+            message:
+                `Level ${level} (${w}×${h}) needs ~${Math.round(indexCount / 1e6)}M indices ` +
+                `— WebGL caps near 30M. Likely outcome: Chrome crashes the tab; Firefox silently ` +
+                `refuses the draw. Use the safe maximum Level ${safeLevel} (${sw}×${sh}) instead?`,
+            buttons: [
+                { label: `Use Level ${safeLevel} (safe)`, value: 'safe', primary: true },
+                { label: 'Apply anyway (may crash)', value: 'force' },
+            ],
+        });
+        const setDropdown = (lvl) => panel.controls.get('Sphere Detail')?.update(String(lvl));
+        if (decision === 'force') {
+            if (!applyTessLevel(level)) {
+                // JS-side allocation failed (Firefox OOM at level 9+: 3.2GB index buffer).
+                // Renderer state stayed valid via allocate-then-commit; fall back to safe level.
+                await PrismDialog.show({
+                    title: 'Tessellation Allocation Failed',
+                    message:
+                        `Level ${level} (${w}×${h}) exceeded available memory before reaching ` +
+                        `the GPU. Reverting to safe Level ${safeLevel} (${sw}×${sh}).`,
+                    buttons: [{ label: 'OK', value: 'ok', primary: true }],
+                });
+                setDropdown(safeLevel);
+                applyTessLevel(safeLevel);
+            }
+        } else {
+            setDropdown(safeLevel);
+            applyTessLevel(safeLevel);
+        }
+    });
+
+    // Planar Detail (the vertex density of the DEM's displacement)
+    const planarTessOptions = DEMTileRenderer.PLANAR_TESS_PRESETS.map((p) => ({
+        value: String(p.segs),
+        label: p.label,
+    }));
+    folder.addDropdown('Planar Detail', planarTessOptions, '2047', (value) => {
+        const demLayer = activeDemLayer(app);
+        demLayer?.renderer.setPlanarTessellation(parseInt(value));
+        demLayer?.resync();
+    });
+
+    // GPU Atlas (CPU displacement texture vs GPU tile atlas shader)
+    folder.addToggle('GPU Atlas', true, (enabled) => {
+        activeDemLayer(app)?.renderer?.setUseAtlas(enabled);
+    });
+
+    // The per-DEM rows show the selected DEM's own settings
+    eventBus.on(ProjectEvents.ACTIVE_DATASET_CHANGED, () => {
+        const dem = demLayerOf(app, app.projectManager.activeDatasetId)?.renderer;
+        panel._updateDropdownOptions(
+            'Data Resolution',
+            dem ? zoomOptions(dem.minZoom, dem.maxZoom, dem.tileSize) : zoomOptions()
+        );
+        if (!dem) return;
+        panel.setValue('Data Resolution', dem._userZoom != null ? String(dem._userZoom) : 'auto');
+        panel.setValue('Planar Detail', String(dem.planarSegments));
+        panel.setValue('Sphere Detail', String(dem._sphereTessellation));
+        panel.setValue('GPU Atlas', !!dem.useAtlas);
+    });
+    return folder;
+}
+
+/** Lasso Tool: mode, vertices, start and clear. */
+function addLassoFolder(app, panel) {
+    const folder = panel.addFolder('Lasso Tool');
+    folder.addDropdown('Mode', ['Polygonal', 'Freehand'], 'Polygonal', (value) => {
+        if (!app.lassoTool) return;
+        const mode = value.toLowerCase();
+        app.lassoTool.setMode(mode);
+        log.info('Lasso mode:', mode);
+    });
+    folder.addEditableSlider(
+        'Max Vertices',
+        3,
+        64,
+        1,
+        8,
+        (value) => {
+            if (!app.lassoTool) return;
+            // Re-resamples existing freehand paths
+            app.lassoTool.setMaxVertices(value);
+            log.debug('Max vertices set to:', value);
+        },
+        {
+            onDragStart: () => app.lassoTool?.showOriginalFreehandPreview(true),
+            onDragEnd: () => app.lassoTool?.showOriginalFreehandPreview(false),
+        }
+    );
+    folder.addButton('Start Lasso', () => {
+        if (!app.lassoTool) return;
+        app.lassoTool.startDrawing();
+        app.controls.enabled = false;
+        log.info('Lasso tool activated');
+    });
+    folder.addButton('Clear Lasso', () => {
+        if (app.lassoTool) {
+            app.lassoTool.clear(); // resets all state, the creation plane included
+            app.controls.enabled = true;
+        }
+        for (const [, layer] of app.layers.declaring('lasso')) layer.setLasso(null);
+        log.info('Lasso cleared');
+    });
+}
