@@ -129,20 +129,22 @@ async function save(page, portable) {
 }
 
 async function reopen(page, buffer) {
-    await page.evaluate(async () => {
+    const saved = await page.evaluate(async () => {
+        const count = projectManager.getAllDatasets().length;
         projectManager.newProject();
         projectManager.isDirty = false;
         // Griddap responses are cached: reading the grid again must reach the server
         const { erddapResponseCache } = await import('./src/data/cache/ERDDAPResponseCache.js');
         await erddapResponseCache.clear();
+        return count;
     });
     const chooser = page.waitForEvent('filechooser');
     await page.keyboard.press('Control+o');
     await (await chooser).setFiles({ name: 'rds-surface.prism', mimeType: 'application/zip', buffer });
-    // A restored dataset joins the project once its layer has read its data
+    // Each restored dataset joins the project once its layer has read its data: all of them back
     await expect
         .poll(() => page.evaluate(() => projectManager.getAllDatasets().length), { timeout: 60000 })
-        .toBeGreaterThan(0);
+        .toBe(saved);
 }
 
 test('Stream Surface makes a 2-D field holding its frames', async ({ page }) => {
