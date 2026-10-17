@@ -19,7 +19,7 @@ import { HistoryPanel } from '../ui/panels/HistoryPanel.js';
 import { LegendPanel } from '../ui/panels/LegendPanel.js';
 import { RawDataPanel } from '../ui/panels/RawDataPanel.js';
 import { createLogger } from '../utils/Logger.js';
-import { aboutParagraphs } from './profile.js';
+import { aboutParagraphs, spinoffAboutParagraphs, spinoffTitle } from './profile.js';
 
 const log = createLogger('Panels');
 
@@ -41,15 +41,19 @@ export function panelsOf(manifest) {
  * A spin-off's menus: the app's as its author left them (spinoff.menus: a
  * menu {included: false} out, an item {items: {[action]: false}} out), never
  * the logo menu or Create > Spin-off, and only the items its page can do; a
- * menu left without items goes. No menu bar when its Menus section is off.
+ * menu left without items goes. No menu bar when its Menus section is off, no
+ * About item when its About section is.
  * @param {Object} spinoff - The manifest's spinoff block
  * @param {Function} can - (action) => whether the page can do it
+ * @param {string} [title] - The spin-off's title: its About item reads "About <title>"
  * @returns {Object|null} Every menu by id, null for one left out (MenuBar
  *   menus); null for no menu bar
  */
-export function spinoffMenus(spinoff, can) {
+export function spinoffMenus(spinoff, can, title) {
     if (spinoff.sections?.menus === false) return null;
     const chosen = spinoff.menus ?? {};
+    const aboutOff = spinoff.sections?.about === false;
+    const labelled = (item) => (title && item.action === 'about:dialog' ? { ...item, label: `About ${title}` } : item);
     const menus = {};
     for (const [id, menu] of Object.entries(DEFAULT_MENUS)) {
         const pick = chosen[id];
@@ -57,10 +61,11 @@ export function spinoffMenus(spinoff, can) {
             item.type === 'separator' ||
             (!item.disabled &&
                 item.action !== 'create:spinoff' &&
+                !(aboutOff && item.action === 'about:dialog') &&
                 pick?.items?.[item.action] !== false &&
                 can(item.action));
         const items = menu.isLogo || pick?.included === false ? [] : separated(menu.items.filter(kept));
-        menus[id] = items.length ? { ...menu, items } : null;
+        menus[id] = items.length ? { ...menu, items: items.map(labelled) } : null;
     }
     return menus;
 }
@@ -107,7 +112,9 @@ export function createPanels(app, page = {}) {
 
     // The app's menus, with the page's own; a spin-off's as its author chose
     const spinoff = app.manifest?.spinoff;
-    const menus = spinoff ? spinoffMenus(spinoff, (action) => action in actions) : (page.menus ?? {});
+    const menus = spinoff
+        ? spinoffMenus(spinoff, (action) => action in actions, spinoffTitle(app.profile, spinoff.about))
+        : (page.menus ?? {});
     if (menus) {
         app.menuBar = new MenuBar({ logoUrl: app.profile.logo.menu, name: app.profile.name, menus });
         app.menuBar.mount(document.body);
@@ -145,13 +152,11 @@ function toggleFullscreen() {
     }
 }
 
-/** About: the deployment profile's paragraphs (profile.js) */
+/** About: the deployment profile's paragraphs; a spin-off's title and credits first (profile.js) */
 function showAbout(app) {
-    alert(
-        aboutParagraphs(app.profile)
-            .map((lines) => lines.join('\n'))
-            .join('\n\n')
-    );
+    const spinoff = app.manifest?.spinoff;
+    const paragraphs = spinoff ? spinoffAboutParagraphs(app.profile, spinoff.about) : aboutParagraphs(app.profile);
+    alert(paragraphs.map((lines) => lines.join('\n')).join('\n\n'));
 }
 
 /**

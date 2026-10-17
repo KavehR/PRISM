@@ -3,8 +3,9 @@
  * the app has every optional panel, a spin-off each its manifest does not
  * turn off; a spin-off's menus are the app's as its author left them, never
  * the logo menu or Create > Spin-off, only the items its page can do
- * (separators only between items, empty menus gone), and no menu bar when
- * its Menus section is off.
+ * (separators only between items, empty menus gone), its About item reads
+ * "About <title>" (none when its About section is off), and no menu bar
+ * when its Menus section is off.
  */
 import { test, expect } from '@playwright/test';
 import { APP_BASE } from '../helpers/app-base.mjs';
@@ -112,4 +113,20 @@ test('an unticked menu goes, Create > Spin-off never shows, no menu bar without 
         'file:close',
     ]);
     expect(r.bar).toBeNull();
+});
+
+test("a spin-off's About item reads About <title>; none when its About section is off", async ({ page }) => {
+    const r = await page.evaluate(async () => {
+        const { spinoffMenus } = await import('../../src/app/Panels.js');
+        const { DEFAULT_MENUS } = await import('../../src/ui/components/MenuBar.js');
+        const can = () => true;
+        const aboutItem = (menus) => menus.about.items.filter((i) => i.action === 'about:dialog').map((i) => i.label);
+        return {
+            titled: aboutItem(spinoffMenus({ sections: {} }, can, 'My page')),
+            off: aboutItem(spinoffMenus({ sections: { about: false } }, can, 'My page')),
+            // The app's menus keep theirs
+            app: DEFAULT_MENUS.about.items.find((i) => i.action === 'about:dialog').label,
+        };
+    });
+    expect(r).toEqual({ titled: ['About My page'], off: [], app: 'About PRISM' });
 });

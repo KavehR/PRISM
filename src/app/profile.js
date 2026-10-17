@@ -46,16 +46,21 @@ async function readProfile() {
         if (!res.ok) throw new Error(`HTTP ${res.status}`);
         const file = await res.json();
         if (file.format !== PROFILE_FORMAT) throw new Error(`not ${PROFILE_FORMAT}`);
-        return {
-            ...NEUTRAL_PROFILE,
-            ...file,
-            logo: { ...NEUTRAL_PROFILE.logo, ...file.logo },
-            spinoff: { ...NEUTRAL_PROFILE.spinoff, ...file.spinoff },
-        };
+        return completeProfile(file);
     } catch (err) {
         log.warn(`${PROFILE_FILE} not read (${err.message}): neutral profile`);
         return NEUTRAL_PROFILE;
     }
+}
+
+/** @returns {Object} The profile with every field: its values over the neutral ones (logos and spin-off defaults too) */
+export function completeProfile(profile) {
+    return {
+        ...NEUTRAL_PROFILE,
+        ...profile,
+        logo: { ...NEUTRAL_PROFILE.logo, ...profile?.logo },
+        spinoff: { ...NEUTRAL_PROFILE.spinoff, ...profile?.spinoff },
+    };
 }
 
 /** "PRISM v1.0.0" (no version: the name alone) */
@@ -73,4 +78,25 @@ export function aboutParagraphs(profile) {
     return [[nameAndVersion(profile)], profile.expansion, profile.signing, [profile.copyright]].filter((lines) =>
         lines.some(Boolean)
     );
+}
+
+/** A spin-off's title: its own (Create Spin-off's About title), else the profile's spin-off default. */
+export function spinoffTitle(profile, about) {
+    return about?.title || profile.spinoff.title;
+}
+
+/**
+ * A spin-off's About box: paragraphs of lines — its title, its credits (else
+ * the name and version with the expansion), signing, copyright, what powers it.
+ */
+export function spinoffAboutParagraphs(profile, about) {
+    const signed = [nameAndVersion(profile), profile.expansion.join(' ')].filter(Boolean).join(' — ');
+    const link = profile.poweredBy;
+    return [
+        [spinoffTitle(profile, about)],
+        [about?.credits || signed],
+        profile.signing,
+        [profile.copyright],
+        [link?.url ? `Powered by ${link.label || profile.name}` : ''],
+    ].filter((lines) => lines.some(Boolean));
 }

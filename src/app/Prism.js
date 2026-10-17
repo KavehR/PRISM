@@ -16,6 +16,7 @@ import { BUNDLED, bundledDataset } from './BundledData.js';
 import { Bundles } from './Bundles.js';
 import { createHost } from './Host.js';
 import { readManifest } from './Manifest.js';
+import { completeProfile, NEUTRAL_PROFILE, spinoffTitle } from './profile.js';
 
 const log = createLogger('PRISM');
 
@@ -39,7 +40,8 @@ export const PRISM = Object.freeze({ boot });
  * @param {Object} page.app - The app state (scene, camera, renderer,
  *   controls, labelRenderer, viewportManager, projectManager, loading, …);
  *   the boot adds layers, bundles, manifest (as read), requestRender and
- *   startRenderLoop, and the manifest's profile when it names one
+ *   startRenderLoop, and the manifest's profile when it names one (every
+ *   field); a spin-off's tab shows its title
  * @param {Function} [page.progress] - (percent, text) of the start-up
  * @param {Object} [page.steps] - The page's start-up parts, awaited in turn:
  *   begin (before any data), scene (the scene's datasets in), terrain (DEMs
@@ -90,7 +92,9 @@ async function boot(manifest, page) {
         // The manifest's bundles (read first), its own entries, view and selection
         const mode = await readBoot(app, manifest);
         app.manifest = mode;
-        if (mode.profile) app.profile = mode.profile;
+        // The manifest's profile signs the page (every field); a spin-off's tab shows its title
+        if (mode.profile) app.profile = completeProfile(mode.profile);
+        if (mode.spinoff) document.title = spinoffTitle(app.profile ?? NEUTRAL_PROFILE, mode.spinoff.about);
         // The manifest's entries that do not load, named once the list is in
         const lost = [];
 

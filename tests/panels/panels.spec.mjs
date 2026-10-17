@@ -4,7 +4,8 @@
  * reading the GPU, and its menus as before; a click runs the module's action
  * (Windows > Legend) or the page's (Windows > Remote Data Stream). A
  * spin-off's manifest turns a panel off and keeps its author's menus, with
- * only the items its page can do.
+ * only the items its page can do; its tab, About item and About box (step 5
+ * piece 7) show its title and credits.
  */
 import fs from 'node:fs';
 import { test, expect } from '@playwright/test';
@@ -115,4 +116,45 @@ test("a spin-off: the panels its manifest keeps, its author's menus with only wh
     ]);
     // The About box item unticked by its author
     expect(shown.about).toEqual(['about:shortcuts']);
+});
+
+/** A spin-off's boot with its About title and credits (no profile of its own: the app's signs it) */
+const TITLED_BOOT = {
+    format: 'prism-boot/v1',
+    modes: {
+        minimal: {
+            label: 'Probe page',
+            entries: [{ ...bundleEntry('coastlines', 'Coastlines'), id: 'probe-coast' }],
+            select: 'probe-coast',
+            spinoff: { about: { title: 'Probe page', credits: 'By the probe' } },
+        },
+    },
+};
+
+test("a spin-off's tab shows its title; its About item and box its title and credits", async ({ page }) => {
+    const profile = JSON.parse(fs.readFileSync(new URL('../../data/profile.json', import.meta.url)));
+    const alerts = [];
+    page.on('dialog', (dialog) => {
+        alerts.push(dialog.message());
+        dialog.dismiss();
+    });
+    await page.route('**/data/autoload.json', (route) => route.fulfill({ json: TITLED_BOOT }));
+    await boot(page, 'probe-coast');
+    const r = await page.evaluate(() => {
+        const item = document.querySelector('.prism-menubar [data-action="about:dialog"]');
+        const label = item.textContent.trim();
+        item.click();
+        return { title: document.title, label };
+    });
+    await expect.poll(() => alerts.length).toBe(1);
+    expect(r).toEqual({ title: 'Probe page', label: 'About Probe page' });
+    expect(alerts[0]).toBe(
+        [
+            'Probe page',
+            'By the probe',
+            profile.signing.join('\n'),
+            profile.copyright,
+            `Powered by ${profile.poweredBy.label}`,
+        ].join('\n\n')
+    );
 });
