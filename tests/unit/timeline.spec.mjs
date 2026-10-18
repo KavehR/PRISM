@@ -3,7 +3,9 @@
  * at the bottom, its animator linked and looping, playing the engine's
  * duration or a spin-off manifest's; the rows a dataset type adds sit under
  * the header, each made once, the newest on top, the page's own rows too;
- * the Shockwaves row's state travels in project files in the shape it had.
+ * the Shockwaves row's state travels in project files in the shape it had;
+ * with Data Analysis it moves the playhead (piece 8); Windows > Timeline
+ * toggles it with the selection's rows.
  */
 import { test, expect } from '@playwright/test';
 import { APP_BASE } from '../helpers/app-base.mjs';
@@ -183,4 +185,73 @@ test("the Shockwaves row's state travels in project files: none before the row i
         ],
     });
     expect(r.again).toEqual({ shockwavesEnabled: false, shockwaveMode: 1, rippleRadius: 20 });
+});
+
+test('with Data Analysis the timeline moves its playhead too; the station stings read the frames of that date', async ({
+    page,
+}) => {
+    const r = await page.evaluate(async () => {
+        const { createTimeline } = await import('../../src/app/Timeline.js');
+        const { projectManager } = await import('../../src/project/ProjectManager.js');
+        const calls = [];
+        const app = {
+            projectManager,
+            layers: new Map(),
+            dataAnalysisPanel: {
+                setMHWPlayhead: (p) => calls.push(['playhead', p]),
+                resampleStings: (kind) => calls.push(['stings', kind]),
+            },
+        };
+        createTimeline(app, { dock: { add() {} } });
+        app.timelineAnimator.setProgress(0.25);
+        const sync = calls.slice();
+        await new Promise((resolve) => queueMicrotask(resolve));
+        return { adapters: app.timelineAnimator.renderers.size, sync, after: calls };
+    });
+    expect(r.adapters).toBe(2);
+    // The stings re-read once the layers have their frames (a microtask later)
+    expect(r.sync).toEqual([['playhead', 0.25]]);
+    expect(r.after).toEqual([
+        ['playhead', 0.25],
+        ['stings', 'TS Water Column'],
+    ]);
+});
+
+test("Windows > Timeline hides it when shown; else the selection's rows bring it back (group, dataset), or it just shows", async ({
+    page,
+}) => {
+    const r = await page.evaluate(async () => {
+        const { toggleTimeline } = await import('../../src/app/Timeline.js');
+        const { app } = await window.probe.timeline({});
+        const panel = app.timelinePanel;
+        const calls = [];
+        toggleTimeline(app);
+        const plain = panel.visible;
+        toggleTimeline(app);
+        const hidden = !panel.visible;
+        app.datasetEventRouter = {
+            syncTimelineForGroup: (key, ids) => calls.push(['group', key, ids]),
+            syncTimelineForDataset: (ds) => calls.push(['dataset', ds.id]),
+        };
+        app.projectManager = {
+            activeGroupId: 'g',
+            activeGroupChildren: ['a', 'b'],
+            getActiveDataset: () => ({ id: 'a' }),
+        };
+        toggleTimeline(app);
+        app.projectManager = { activeGroupId: null, getActiveDataset: () => ({ id: 'a' }) };
+        toggleTimeline(app);
+        app.projectManager = { activeGroupId: null, getActiveDataset: () => null };
+        toggleTimeline(app);
+        return { plain, hidden, calls, nothingSelected: panel.visible };
+    });
+    expect(r).toEqual({
+        plain: true,
+        hidden: true,
+        calls: [
+            ['group', 'g', ['a', 'b']],
+            ['dataset', 'a'],
+        ],
+        nothingSelected: true,
+    });
 });

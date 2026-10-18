@@ -1,13 +1,14 @@
 /**
  * Timeline.js - The timeline the timed layers play to: its panel (docked at
  * the bottom, hidden until a timed dataset is selected) and its looping
- * animator, which also drives the earthquakes' volume shockwaves. A
- * spin-off's manifest sets how long a playback lasts. Under the panel's
- * header, the newest on top, sit the rows of the selected dataset's type
- * (DatasetEventRouter shows and hides them): the vector fields' display
- * (Arrow Size and Vector Trail, Particles, Smoke, physics), the tracks'
- * Arrows & Trails and the earthquakes' Shockwaves, whose state project files
- * carry.
+ * animator, which also drives the earthquakes' volume shockwaves and the
+ * Data Analysis playhead. A spin-off's manifest sets how long a playback
+ * lasts. Under the panel's header, the newest on top, sit the rows of the
+ * selected dataset's type (DatasetEventRouter shows and hides them): the
+ * vector fields' display (Arrow Size and Vector Trail, Particles, Smoke,
+ * physics), the tracks' Arrows & Trails and the earthquakes' Shockwaves,
+ * whose state project files carry. Windows > Timeline toggles it
+ * (toggleTimeline).
  */
 import { trackRendererOf } from '../layers/TrackLayer.js';
 import { vectorFeaturesLayerOf } from '../layers/VectorFeaturesLayer.js';
@@ -20,8 +21,8 @@ import { PLAYBACK_DURATION_S } from '../utils/EngineConfig.js';
 /**
  * Create the timeline (app.timelinePanel, app.timelineAnimator), hidden and
  * docked at the bottom; the timed layers join it as their data comes in.
- * @param {Object} app - projectManager, layers, manifest; volumeRenderer and
- *   requestRender when the page has them
+ * @param {Object} app - projectManager, layers, manifest; volumeRenderer,
+ *   dataAnalysisPanel and requestRender when the page has them
  * @param {Object} page
  * @param {Object} page.dock - The panel dock (PanelDock.js)
  * @returns {Object} The rows, each made when first asked for (the router's
@@ -42,6 +43,8 @@ export function createTimeline(app, page) {
     // The active earthquake dataset's shockwaves (the Shockwaves row turns them off)
     app._quakeShockwavesEnabled = true;
     animator.registerRenderer(quakeShockwaves(app));
+    // The Data Analysis playhead (MHW graph, station stings) where the page has the panel
+    if (app.dataAnalysisPanel) animator.registerRenderer(mhwPlayhead(app));
     page.dock.add(panel, 'bottom');
 
     /** A row under the header, the newest on top */
@@ -691,4 +694,38 @@ function quakeShockwaves(app) {
             rippling = true;
         },
     };
+}
+
+/** The Data Analysis playhead follows the timeline; the station stings read the frames the layers show for its date. */
+function mhwPlayhead(app) {
+    return {
+        id: 'mhw-playhead',
+        setProgress(p) {
+            app.dataAnalysisPanel.setMHWPlayhead(p);
+            queueMicrotask(() => app.dataAnalysisPanel.resampleStings('TS Water Column'));
+        },
+    };
+}
+
+/**
+ * Windows > Timeline: hide it, or show it with the rows of the selection
+ * (Mantle Dynamics, Shockwaves, …).
+ * @param {Object} app - timelinePanel, projectManager, datasetEventRouter
+ */
+export function toggleTimeline(app) {
+    const panel = app.timelinePanel;
+    if (!panel) return;
+    if (panel.visible) {
+        panel.hide();
+        return;
+    }
+    const pm = app.projectManager;
+    const router = app.datasetEventRouter;
+    if (router && pm?.activeGroupId) {
+        router.syncTimelineForGroup(pm.activeGroupId, pm.activeGroupChildren);
+    } else if (router && pm?.getActiveDataset?.()) {
+        router.syncTimelineForDataset(pm.getActiveDataset());
+    } else {
+        panel.show();
+    }
 }

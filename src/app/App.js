@@ -1,0 +1,357 @@
+/**
+ * App.js - The app every page boots (prism-app, spin-off pages): its state
+ * and the scene frame's constants, the exaggeration every layer follows above
+ * and below sea level, the volume the earthquake dots line up with and the
+ * volume engine the volume layers share; then what keeps the shared parts in
+ * step: the data viewport with the layers and the corner labels
+ * (linkViewport), the project with the layers and the selection's controls
+ * (linkProject). Each page makes its parts in its own boot steps and hands
+ * them over.
+ */
+import { coastlineLayers } from '../layers/CoastlineLayer.js';
+import { demLayers } from '../layers/DemLayer.js';
+import { vectorFeatureLayers } from '../layers/VectorFeaturesLayer.js';
+import { volumeLayers } from '../layers/VolumeLayer.js';
+import { DataSpec, DatasetEvents } from '../project/Dataset.js';
+import { projectManager, ProjectEvents } from '../project/ProjectManager.js';
+import { VolumeRenderer } from '../rendering/renderers/VolumeRenderer.js';
+import {
+    createBridgeForDataset,
+    createMergedBridge,
+    mergeGroupSchemas,
+    syncGlobalControls,
+} from '../ui/bridges/ControlBridges.js';
+import { CredentialDialog } from '../ui/components/CredentialDialog.js';
+import {
+    DATA_EXTENTS,
+    metersToWorldY,
+    SCENE_DEPTH_METERS,
+    VOLUME_SCALE,
+    WORLD_SIZE,
+    WORLD_Y_PER_METER,
+} from '../utils/CoordinateTransforms.js';
+import { credentialManager } from '../utils/CredentialManager.js';
+import { depthLevelsKm } from '../utils/depthMapping.js';
+import { eventBus } from '../utils/EventBus.js';
+import { createLogger } from '../utils/Logger.js';
+import { controlExclusions } from './ControlFolders.js';
+import { DatasetEventRouter } from './DatasetEventRouter.js';
+
+const log = createLogger('App');
+
+/**
+ * The app (window.APP), with the project and the event bus on it and on the
+ * window (tests and devtools observe and fire cross-component events, e.g.
+ * `remote:reconfigure`). Its parts (scene, renderers, panels) are null until
+ * the page makes them; viewport state lives on app.viewportManager.
+ * @returns {Object} The app
+ */
+export function createApp() {
+    window.APP = window.APP || {};
+    const app = window.APP;
+    window.projectManager = projectManager;
+    app.projectManager = projectManager;
+    window.eventBus = eventBus;
+    app.eventBus = eventBus;
+    Object.assign(app, {
+        // ── [REF] Three.js core (set once by SceneFactory) ──
+        renderer: null,
+        scene: null,
+        camera: null,
+        controls: null,
+        labelRenderer: null,
+
+        // ── [REF] Renderers (set once during init) ──
+        volumeRenderer: null,
+        lassoTool: null,
+
+        // ── [REF] UI panels & managers (set once during init) ──
+        controlPanel: null,
+        menuBar: null,
+        historyPanel: null,
+        outlinerPanel: null,
+        timelinePanel: null,
+        timelineAnimator: null,
+        dockManager: null,
+        perfMonitor: null,
+        // The corner labels' CSS2DObjects: CornerLabels reads and writes this array
+        cornerLabels: [],
+
+        // ── [STATE] Volume data & textures (change on import/viewport) ──
+        worldData: null,
+        volumeTexture: null,
+        sphericalTexture: null,
+        gradientTexture: null,
+
+        // ── [STATE] Rendering loop ──
+        running: false,
+        frameCount: 0,
+        lastFpsUpdate: 0,
+
+        // ── [STATE] Threshold / gradient (change via control panel) ──
+        rangeMin: 0.1,
+        rangeMax: 0.9,
+        thresholdToMaterial: false,
+
+        // ── [STATE] View & projection (change via camera controls) ──
+        currentView: 'persp',
+        currentProjection: 'planar',
+        isOrthographic: false,
+        clipping: null, // set by ClippingManager (with projectionCache)
+
+        // ── [CONST] Viewport grid + S8 sea-level datum ──
+        // Defined once in src/utils/CoordinateTransforms.js (scene frame).
+        WORLD_SIZE: { ...WORLD_SIZE },
+        DATA_EXTENTS: { ...DATA_EXTENTS },
+        VOLUME_SCALE: { ...VOLUME_SCALE },
+        SCENE_DEPTH_METERS,
+        WORLD_Y_PER_METER,
+        metersToWorldY,
+
+        // Vector fields cull arrows and particles below the reference
+        // terrain's sea floor; false turns that off (console).
+        seabedMaskingEnabled: true,
+    });
+
+    /** The reference terrain's DEM renderer (tests, console). */
+    app.terrainDem = () => app.layers?.terrain.layer()?.renderer ?? null;
+
+    exaggeration(app);
+
+    /**
+     * The volume earthquake dots line up with: the deepest visible one (its
+     * depth levels in km, altitude bounds in metres), else none (the dots
+     * sit at their physical depth).
+     * @returns {{id: string, levelsKm: number[], topM: number, bottomM: number}|null}
+     */
+    app.volumeDepthReference = () => {
+        let ref = null;
+        for (const layer of volumeLayers(app)) {
+            const ds = app.projectManager.getDataset(layer.dataset.id);
+            if (!ds || ds.visualization?.visible === false) continue;
+            if (!ref || layer.alt.bottomM < ref.bottomM) {
+                ref = { id: ds.id, levelsKm: depthLevelsKm(ds), topM: layer.alt.topM, bottomM: layer.alt.bottomM };
+            }
+        }
+        return ref;
+    };
+
+    return app;
+}
+
+/**
+ * Unified elevation exaggeration: every layer maps metres through the surface
+ * value (positive altitudes) or the depth value (negative altitudes); a
+ * dataset whose "(all sync)" box is ticked (the default) follows them. The
+ * setters clamp, fan out to every layer and mirror the global sliders.
+ */
+function exaggeration(app) {
+    app.elevationExaggerationSurface = 103;
+    app.elevationExaggerationDepth = 250;
+    app._elevationAllSync = true; // "(all sync)" checkbox state
+    app._exagSyncing = false;
+
+    function fanOut() {
+        const s = app.elevationExaggerationSurface;
+        const d = app.elevationExaggerationDepth;
+        app.layers?.setExaggeration(s, d);
+        // Station stings follow their columns' heights
+        app.dataAnalysisPanel?.rebuildTSStings();
+    }
+
+    /** Every layer to the current values (at start-up they match the sliders without a nudge) */
+    app.applyExaggeration = fanOut;
+
+    app.setSurfaceExaggeration = (mult) => {
+        if (app._exagSyncing) return;
+        app._exagSyncing = true;
+        try {
+            app.elevationExaggerationSurface = Math.max(0.1, Number(mult) || 1);
+            fanOut();
+            app.controlPanel?.setValue?.('Exaggeration (surface)', app.elevationExaggerationSurface);
+        } finally {
+            app._exagSyncing = false;
+        }
+    };
+
+    app.setDepthExaggeration = (mult) => {
+        if (app._exagSyncing) return;
+        app._exagSyncing = true;
+        try {
+            app.elevationExaggerationDepth = Math.max(0.1, Number(mult) || 1);
+            fanOut();
+            app.controlPanel?.setValue?.('Exaggeration (depth)', app.elevationExaggerationDepth);
+        } finally {
+            app._exagSyncing = false;
+        }
+    };
+
+    // Backward compat: sets both surface and depth to the same value
+    app.setElevationExaggeration = (mult) => {
+        if (app._exagSyncing) return;
+        app._exagSyncing = true;
+        try {
+            const m = Math.max(0.1, Number(mult) || 1);
+            app.elevationExaggerationSurface = m;
+            app.elevationExaggerationDepth = m;
+            fanOut();
+            app.controlPanel?.setValue?.('Exaggeration (surface)', m);
+            app.controlPanel?.setValue?.('Exaggeration (depth)', m);
+        } finally {
+            app._exagSyncing = false;
+        }
+    };
+}
+
+/**
+ * The volume engine the volume layers share (app.volumeRenderer, the host's
+ * `volumes`): in the app's scene, on the gradient editor's ramp, hidden.
+ * @param {Object} app - scene, gradientTexture (the gradient editor made first)
+ * @returns {Object} The engine (VolumeRenderer)
+ */
+export function createVolumeEngine(app) {
+    app.volumeRenderer = new VolumeRenderer(app.scene, {
+        projection: 'planar',
+        steps: 150,
+    });
+    app.volumeRenderer.init();
+    app.volumeRenderer.setGradientTexture(app.gradientTexture);
+    app.volumeRenderer.visible = false;
+    log.info('VolumeRenderer initialized');
+    return app.volumeRenderer;
+}
+
+/**
+ * The data viewport (arrow and zoom keys, Go to layer) in step with the
+ * layers and the corner labels: on every change each layer gets the same
+ * view, the labels follow and listeners hear 'viewport:changed' (Remote
+ * Data's Snap to viewport); idle after a pan, the HD coastline tiles around
+ * the view load; a pan released, DEM tiles render at once.
+ * @param {Object} app - viewportManager, clippingManager, layers; lassoTool when the page has one
+ * @param {Object} parts
+ * @param {Object} parts.labels - The corner labels (CornerLabels.js)
+ * @returns {{updateLabels: Function, keyboard: Function}} updateLabels() after
+ *   a view change; keyboard() every frame
+ */
+export function linkViewport(app, { labels }) {
+    const vm = app.viewportManager;
+
+    /** The corner labels; the lasso's geographic bounds and the status bar's centre position follow */
+    function updateLabels() {
+        const bounds = labels.update();
+        if (bounds && app.lassoTool) {
+            app.lassoTool.setGeoBounds(bounds);
+        }
+        if (bounds && labels.centerVisible) {
+            const el = document.getElementById('status-position');
+            if (el) el.textContent = `${labels._fmtLon(bounds.centerLon)}, ${labels._fmtLat(bounds.centerLat)}`;
+        }
+    }
+
+    vm.onViewportChanged = () => {
+        updateLabels();
+        // One view per change, the same for every layer (getSubRectDims rule).
+        if (app.layers?.size > 0) app.layers.setViewport(vm.getSubRectDims());
+        eventBus.emit('viewport:changed');
+    };
+    // Idle after a pan: HD coastline tiles around the view, biased toward the pan
+    vm.onIdlePrefetch = (dx, dy) => {
+        for (const layer of coastlineLayers(app)) layer.prefetch(dx, dy);
+    };
+    // Pan released: DEM tiles render at once instead of after their throttle
+    vm.onResetDEMThrottle = () => {
+        for (const layer of demLayers(app)) layer.settle();
+    };
+
+    /** Every frame: the held arrow and zoom keys move the viewport, the planar clipping and the labels with it */
+    function keyboard() {
+        vm.processKeyboardInput(() => app.clippingManager.setPlanarClippingToViewport());
+        updateLabels();
+    }
+
+    return { updateLabels, keyboard };
+}
+
+/**
+ * The project in step with the layers and the selection's controls: the
+ * router (DatasetEventRouter) gives the selected dataset or group its
+ * controls and timeline rows, without what a spin-off leaves out; a removed
+ * dataset's layer goes; the earthquake dots follow the deepest visible
+ * volume; rejected CMEMS credentials are asked again; the Outliner's order is
+ * the render order.
+ * @param {Object} app - projectManager, layers, manifest, volumeDepthReference
+ * @param {Object} parts
+ * @param {Object} parts.timeline - The timeline's rows (Timeline.js)
+ * @param {Function} parts.labelsChanged - The corner labels follow a view change (linkViewport)
+ * @param {Function} [parts.mantle] - The page's Mantle Dynamics row
+ * @returns {Object} The router (app.datasetEventRouter)
+ */
+export function linkProject(app, { timeline, labelsChanged, mantle }) {
+    const router = new DatasetEventRouter(app, {
+        createBridgeForDataset,
+        syncGlobalControls,
+        mergeGroupSchemas,
+        createMergedBridge,
+        ensureS111TrailSlider: timeline.ensureS111TrailSlider,
+        ensureS111ParticleToggle: timeline.ensureS111ParticleToggle,
+        ensureS111SmokeToggle: timeline.ensureS111SmokeToggle,
+        ensureS111PhysicsToggles: timeline.ensureS111PhysicsToggles,
+        ensureTrackingArrowToggle: timeline.ensureTrackingArrowToggle,
+        ensureShockwaveToggle: timeline.ensureShockwaveToggle,
+        ensureMantleDynamicsToggle: mantle,
+        updateCornerLabels: labelsChanged,
+        // A spin-off manifest's left-out controls (none in the app's boot modes)
+        exclusions: controlExclusions(app.manifest),
+    });
+    router.bindEvents();
+    app.datasetEventRouter = router;
+
+    eventBus.on(ProjectEvents.DATASET_REMOVED, ({ datasetId }) => {
+        if (app.layers.remove(datasetId)) log.info(`Layer disposed: ${datasetId}`);
+    });
+
+    // Earthquake dots follow the deepest visible volume's depth levels
+    let quakeDepthRefId = null;
+    const refreshQuakeDepths = () => {
+        const id = app.volumeDepthReference()?.id ?? null;
+        if (id === quakeDepthRefId) return;
+        quakeDepthRefId = id;
+        for (const layer of vectorFeatureLayers(app)) layer.renderer?.refreshSeismicDepths();
+    };
+    eventBus.on(ProjectEvents.DATASET_ADDED, refreshQuakeDepths);
+    eventBus.on(ProjectEvents.DATASET_REMOVED, refreshQuakeDepths);
+    eventBus.on(DatasetEvents.VISIBILITY_CHANGED, refreshQuakeDepths);
+
+    // `credentials:auth-failed` fires from authenticated renderers
+    // (currently WMSOverlayRenderer against CMEMS) when a stored secret is
+    // rejected. `credentialManager` has already cleared the stale record;
+    // re-prompt and force a refresh on every overlay bound to the same
+    // service so the new header lands on the next GetMap fetch.
+    eventBus.on('credentials:auth-failed', async ({ serviceId }) => {
+        if (!serviceId || serviceId !== 'cmems') return;
+        const creds = await credentialManager.promptForCredentials(serviceId, () =>
+            CredentialDialog.show({
+                title: 'Copernicus Marine — Sign In Again',
+                message: 'Your saved CMEMS credentials were rejected. Enter them again to keep streaming.',
+            })
+        );
+        if (!creds) return;
+        for (const [id, layer] of app.layers) {
+            if (app.projectManager.getDataset(id)?.dataSpec !== DataSpec.WMS_OVERLAY) continue;
+            if (layer.renderer.authContext?.serviceId === serviceId) layer.renderer.forceRefresh();
+        }
+    });
+
+    // The Outliner's order (drag and drop): top of the tree = highest
+    // renderOrder (drawn on top); DEM layers keep drawing first, before the
+    // depth clear.
+    eventBus.on('dataset:render-order', ({ orderedIds }) => {
+        const total = orderedIds.length;
+        orderedIds.forEach((id, i) => {
+            app.layers.get(id)?.setRenderOrder((total - i) * 100); // top=N*100, bottom=100
+        });
+        log.info('Render order updated from Outliner drag:', orderedIds.length, 'datasets');
+    });
+
+    return router;
+}

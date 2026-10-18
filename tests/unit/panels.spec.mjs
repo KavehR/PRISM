@@ -130,3 +130,30 @@ test("a spin-off's About item reads About <title>; none when its About section i
     });
     expect(r).toEqual({ titled: ['About My page'], off: [], app: 'About PRISM' });
 });
+
+test('a spin-off page offers Windows > Timeline without its page handing it over; Edit stays out (its items are disabled)', async ({
+    page,
+}) => {
+    const r = await page.evaluate(async () => {
+        const { createPanels } = await import('../../src/app/Panels.js');
+        const { completeProfile } = await import('../../src/app/profile.js');
+        const { projectManager } = await import('../../src/project/ProjectManager.js');
+        const off = { perfMonitor: false, dataAnalysis: false, legend: false, rawData: false, history: false };
+        let hidden = 0;
+        const app = {
+            projectManager,
+            profile: completeProfile({}),
+            manifest: { spinoff: { panels: off, menus: {}, sections: {}, about: {} } },
+            timelinePanel: { visible: true, hide: () => hidden++, show() {} },
+        };
+        createPanels(app);
+        const menus = app.menuBar.options.menus;
+        const items = (id) => menus[id]?.items.map((item) => item.action ?? '|') ?? null;
+        app.menuBar.element.querySelector('[data-action="window:timeline"]').click();
+        return { windows: items('windows'), edit: items('edit'), hidden };
+    });
+    expect(r.windows).toEqual(['window:outliner', 'window:controls', 'window:timeline', '|', 'window:fullscreen']);
+    expect(r.edit).toBeNull();
+    // Clicked while shown: hidden
+    expect(r.hidden).toBe(1);
+});

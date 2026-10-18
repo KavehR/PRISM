@@ -38,8 +38,8 @@ export const VIEWS = Object.freeze(Object.keys(VIEW_DIRECTIONS));
  * @param {Object} app - camera, controls; perspCamera and orthoCamera when
  *   the page has an orthographic camera (isOrthographic: the one in use)
  * @param {{viewChanged?: (view: string) => void}} [hooks] - a view switch ended
- * @returns {{animateTo: Function, switchView: Function, tick: Function, busy: boolean,
- *   setOrthographic: Function, orthoFrustum: Function}}
+ * @returns {{animateTo: Function, switchView: Function, tick: Function, update: Function,
+ *   busy: boolean, setOrthographic: Function, orthoFrustum: Function}}
  */
 export function createCameraMotion(app, hooks = {}) {
     let move = null; // the move under way
@@ -153,6 +153,17 @@ export function createCameraMotion(app, hooks = {}) {
     }
 
     /**
+     * Every frame: the camera along its move, else the user's orbit; the
+     * orbit target's debug crosshair (SceneFactory) follows.
+     */
+    function update() {
+        tick();
+        if (!move) app.controls.update();
+        const marker = app._debugTargetMarker;
+        if (marker?.visible) marker.position.copy(app.controls.target);
+    }
+
+    /**
      * To a named view around the orbit target, at the same distance; only
      * the perspective view orbits.
      * @param {string} view - One of VIEWS (else persp)
@@ -181,6 +192,7 @@ export function createCameraMotion(app, hooks = {}) {
         animateTo,
         switchView,
         tick,
+        update,
         setOrthographic,
         orthoFrustum,
         /** Whether a move is under way (the render loop draws its frames) */

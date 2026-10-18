@@ -341,12 +341,13 @@
             "./src/app/Host.js":                            "./src/app/Host.js?v=2",
             "./src/app/Prism.js":                           "./src/app/Prism.js?v=4",
             "./src/app/Manifest.js":                        "./src/app/Manifest.js?v=1",
-            "./src/app/CameraMotion.js":                    "./src/app/CameraMotion.js?v=2",
+            "./src/app/App.js":                             "./src/app/App.js?v=1",
+            "./src/app/CameraMotion.js":                    "./src/app/CameraMotion.js?v=3",
             "./src/app/ControlFolders.js":                  "./src/app/ControlFolders.js?v=1",
             "./src/app/PanelDock.js":                       "./src/app/PanelDock.js?v=1",
-            "./src/app/Timeline.js":                        "./src/app/Timeline.js?v=1",
+            "./src/app/Timeline.js":                        "./src/app/Timeline.js?v=2",
             "./src/app/Hover.js":                           "./src/app/Hover.js?v=1",
-            "./src/app/Panels.js":                          "./src/app/Panels.js?v=2",
+            "./src/app/Panels.js":                          "./src/app/Panels.js?v=3",
             "./src/app/profile.js":                         "./src/app/profile.js?v=2",
             "./src/simulation/MantleDynamics.js":           "./src/simulation/MantleDynamics.js?v=21",
             "./src/app/CornerLabels.js":                    "./src/app/CornerLabels.js?v=5",
@@ -489,26 +490,20 @@
         import { SpinoffPanel } from './src/ui/panels/SpinoffPanel.js';
         import { DataImportPanel } from './src/ui/panels/DataImportPanel.js';
         import { PrismDialog } from './src/ui/components/PrismDialog.js';
-        import { CredentialDialog } from './src/ui/components/CredentialDialog.js';
-        import { credentialManager } from './src/utils/CredentialManager.js';
         import { loadTSMetadata, loadTSPeriodBin } from './src/data/loaders/TSLoader.js';
         import { loadMEDSEAMetadata, MEDSEAFrameCache } from './src/data/loaders/MEDSEALoader.js';
-        import { depthLevelsKm, volumeDepthKm } from './src/utils/depthMapping.js';
-        import {
-            WORLD_SIZE, DATA_EXTENTS, VOLUME_SCALE, SCENE_DEPTH_METERS, WORLD_Y_PER_METER, metersToWorldY, STACK_OFFSET_M,
-            LEGACY_PLANAR_Y,
-        } from './src/utils/CoordinateTransforms.js';
-        import { createBridgeForDataset, createMergedBridge, mergeGroupSchemas, syncGlobalControls } from './src/ui/bridges/ControlBridges.js';
+        import { volumeDepthKm } from './src/utils/depthMapping.js';
+        import { STACK_OFFSET_M, LEGACY_PLANAR_Y } from './src/utils/CoordinateTransforms.js';
         import { ViewportManager } from './src/app/ViewportManager.js';
         import { createScene } from './src/app/SceneFactory.js';
         import { ClippingManager } from './src/app/ClippingManager.js';
         import { createGradientEditor } from './src/app/GradientManager.js';
         import { NavigationHelpers } from './src/app/NavigationHelpers.js';
-        import { DatasetEventRouter } from './src/app/DatasetEventRouter.js';
+        import { createApp, createVolumeEngine, linkProject, linkViewport } from './src/app/App.js';
         import { bundledDataset } from './src/app/BundledData.js';
         import { PRISM, applyView, select } from './src/app/Prism.js';
         import { createCameraMotion } from './src/app/CameraMotion.js';
-        import { controlExclusions, createControlFolders, setOrbitMode } from './src/app/ControlFolders.js';
+        import { createControlFolders, setOrbitMode } from './src/app/ControlFolders.js';
         import { createPanelDock } from './src/app/PanelDock.js';
         import { createTimeline } from './src/app/Timeline.js';
         import { createHover } from './src/app/Hover.js';
@@ -522,7 +517,7 @@
 
         // PRISM Project System
         import { projectManager, ProjectEvents } from './src/project/ProjectManager.js';
-        import { Dataset, DataSpec, DatasetEvents } from './src/project/Dataset.js';
+        import { Dataset, DataSpec } from './src/project/Dataset.js';
 
         // Dataset type modules
         import './src/modules/iho/index.js';
@@ -532,14 +527,12 @@
         import { VolumetricDataLoader } from './src/data/loaders/VolumetricDataLoader.js';
 
         // PRISM Rendering
-        import { VolumeRenderer } from './src/rendering/renderers/VolumeRenderer.js';
         import { LassoTool } from './src/ui/tools/LassoTool.js';
 
         // Yelkouan Tracking Features
         import { coastlineLayers } from './src/layers/CoastlineLayer.js';
         import { activeDemLayer, demLayerOf, demLayers } from './src/layers/DemLayer.js';
-        import { vectorFeatureLayers } from './src/layers/VectorFeaturesLayer.js';
-        import { normalisedValues, volumeLayerOf, volumeLayers } from './src/layers/VolumeLayer.js';
+        import { normalisedValues, volumeLayerOf } from './src/layers/VolumeLayer.js';
 
         setLogLevel(LogLevel.WARN);
         const log = createLogger('PRISM-App');
@@ -654,176 +647,15 @@
         }
 
         // ====================================================================
-        // APPLICATION STATE
+        // APPLICATION STATE (shared: src/app/App.js)
         // ====================================================================
-        // Expose APP globally for debugging
-        window.APP = window.APP || {};
-        const APP = window.APP;
-        // Expose projectManager globally for testing/debugging
-        window.projectManager = projectManager;
-        APP.projectManager = projectManager;
-        // Expose eventBus the same way so tests + devtools can observe
-        // and fire cross-component events (e.g. `remote:reconfigure`)
-        // without re-importing from an ES module.
-        window.eventBus = eventBus;
-        APP.eventBus = eventBus;
-        // ──────────────────────────────────────────────────────────────
-        // APP object — central state container.
-        //
-        // CATEGORIES:
-        //   [REF]   Stable reference, set once during init (scene, renderer, panels)
-        //   [STATE] Mutable runtime state, changed by user actions / data loads
-        //   [CONST] Immutable constants (world size, data extents)
-        //
-        // EXTRACTED STATE (M6 Phase 2):
-        //   Dataset IDs → projectManager.{volume,coastline,gebco,vgg,tracking}DatasetId
-        //   Viewport    → viewportManager.{sourceRegion,viewportSize,fractionalOffset*,keys,moveSpeed}
-        //   APP.projectManager and APP.viewportManager hold stable [REF] to these managers.
-        //
-        // Methods are added later via APP.foo = () => {...} throughout init.
-        // AUDIT_REPORT.md M6 has the refactoring roadmap
-        // (git show pre-cleanup-2026-10-02:AUDIT_REPORT.md).
-        // ──────────────────────────────────────────────────────────────
-        Object.assign(APP, {
-            // ── [REF] Three.js core (set once by SceneFactory) ──
-            renderer: null,
-            scene: null,
-            camera: null,
-            controls: null,
-            labelRenderer: null,
-
-            // ── [REF] Renderers (set once during init) ──
-            volumeRenderer: null,
-            lassoTool: null,
-
-            // ── [REF] UI panels & managers (set once during init) ──
-            controlPanel: null,
-            menuBar: null,
-            historyPanel: null,
-            outlinerPanel: null,
-            timelinePanel: null,
-            timelineAnimator: null,
-            dockManager: null,
-            perfMonitor: null,
-            cornerLabels: [],
-
-            // ── [REF] Data infrastructure (set once) ──
-            dataLoader: new VolumetricDataLoader(),
-
-            // ── [STATE] Volume data & textures (change on import/viewport) ──
-            worldData: null,
-            volumeTexture: null,
-            sphericalTexture: null,
-            gradientTexture: null,
-
-            // ── [STATE] Rendering loop ──
-            running: false,
-            frameCount: 0,
-            lastFpsUpdate: 0,
-
-            // ── [STATE] Threshold / gradient (change via control panel) ──
-            rangeMin: 0.1,
-            rangeMax: 0.9,
-            thresholdToMaterial: false,
-
-            // ── [STATE] View & projection (change via camera controls) ──
-            currentView: 'persp',
-            currentProjection: 'planar',
-            isOrthographic: false,
-            clipping: null,  // initialized in initControlPanel (with projectionCache)
-
-            // ── [CONST] Viewport grid + S8 sea-level datum ──
-            // Defined once in src/utils/CoordinateTransforms.js (scene frame).
-            WORLD_SIZE: { ...WORLD_SIZE },
-            DATA_EXTENTS: { ...DATA_EXTENTS },
-            VOLUME_SCALE: { ...VOLUME_SCALE },
-            SCENE_DEPTH_METERS,
-        });
-        APP.WORLD_Y_PER_METER = WORLD_Y_PER_METER;
-        APP.metersToWorldY = metersToWorldY;
-
-        // Vector fields cull arrows and particles below the reference
-        // terrain's sea floor; false turns that off (console).
-        APP.seabedMaskingEnabled = true;
-
-        /** The reference terrain's DEM renderer (tests, console). */
-        APP.terrainDem = () => APP.layers?.terrain.layer()?.renderer ?? null;
+        // window.APP: state, constants, exaggeration, the volume quake dots follow
+        const APP = createApp();
+        // File > Import Data reads .bin volumes with it
+        APP.dataLoader = new VolumetricDataLoader();
 
         /** The DEM the console helpers act on: the selected one, else the terrain (as the per-DEM rows). */
         const _activeDem = () => activeDemLayer(APP)?.renderer ?? null;
-
-        // Unified elevation exaggeration: every layer maps metres through
-        // surfExag (positive altitudes) or depthExag (negative altitudes).
-        // All datasets including UU-P07 participate when their "(all sync)"
-        // checkbox is checked (default).
-        APP.elevationExaggerationSurface = 103;
-        APP.elevationExaggerationDepth = 250;
-        APP._elevationAllSync = true; // "(all sync)" checkbox state
-        APP._exagSyncing = false;
-
-        function _fanOutElevationExaggeration() {
-            const s = APP.elevationExaggerationSurface;
-            const d = APP.elevationExaggerationDepth;
-            APP.layers?.setExaggeration(s, d);
-            // Station stings follow their columns' heights
-            APP.dataAnalysisPanel?.rebuildTSStings();
-        }
-
-        APP.setSurfaceExaggeration = (mult) => {
-            if (APP._exagSyncing) return;
-            APP._exagSyncing = true;
-            try {
-                APP.elevationExaggerationSurface = Math.max(0.1, Number(mult) || 1);
-                _fanOutElevationExaggeration();
-                APP.controlPanel?.setValue?.('Exaggeration (surface)', APP.elevationExaggerationSurface);
-            } finally { APP._exagSyncing = false; }
-        };
-
-        APP.setDepthExaggeration = (mult) => {
-            if (APP._exagSyncing) return;
-            APP._exagSyncing = true;
-            try {
-                APP.elevationExaggerationDepth = Math.max(0.1, Number(mult) || 1);
-                _fanOutElevationExaggeration();
-                APP.controlPanel?.setValue?.('Exaggeration (depth)', APP.elevationExaggerationDepth);
-            } finally { APP._exagSyncing = false; }
-        };
-
-        // Backward compat: sets both surface and depth to the same value
-        APP.setElevationExaggeration = (mult) => {
-            if (APP._exagSyncing) return;
-            APP._exagSyncing = true;
-            try {
-                const m = Math.max(0.1, Number(mult) || 1);
-                APP.elevationExaggerationSurface = m;
-                APP.elevationExaggerationDepth = m;
-                _fanOutElevationExaggeration();
-                APP.controlPanel?.setValue?.('Exaggeration (surface)', m);
-                APP.controlPanel?.setValue?.('Exaggeration (depth)', m);
-            } finally { APP._exagSyncing = false; }
-        };
-
-
-        // ====================================================================
-        // EARTHQUAKE DOTS ↔ VOLUMES
-        // ====================================================================
-        /**
-         * The volume earthquake dots line up with: the deepest visible one
-         * (its depth levels in km, altitude bounds in metres), else none (the
-         * dots sit at their physical depth).
-         * @returns {{id: string, levelsKm: number[], topM: number, bottomM: number}|null}
-         */
-        APP.volumeDepthReference = () => {
-            let ref = null;
-            for (const layer of volumeLayers(APP)) {
-                const ds = projectManager.getDataset(layer.dataset.id);
-                if (!ds || ds.visualization?.visible === false) continue;
-                if (!ref || layer.alt.bottomM < ref.bottomM) {
-                    ref = { id: ds.id, levelsKm: depthLevelsKm(ds), topM: layer.alt.topM, bottomM: layer.alt.bottomM };
-                }
-            }
-            return ref;
-        };
 
         // ====================================================================
         // SPLASH SCREEN — named and signed by the deployment profile
@@ -948,7 +780,7 @@
                         await sleep(100);
 
                         splash.setProgress(60, 'Initializing volume renderer...');
-                        initVolumeRenderer();
+                        createVolumeEngine(APP);
                         await sleep(100);
                     },
                     async scene() {
@@ -997,7 +829,7 @@
                     async loaded() {
                         // Push stored exaggeration values so every layer matches the
                         // UI sliders at load, without a slider nudge.
-                        _fanOutElevationExaggeration();
+                        APP.applyExaggeration();
 
                         // Scenario dispatch: `?example=<key>` resolves to
                         // `data/examples/<key>.prism`, validates as
@@ -1052,17 +884,12 @@
                 frame: {
                     // Input and animation state, every frame
                     input() {
-                        processKeyboardInput();
-                        cameraMotion.tick();
-                        if (!cameraMotion.busy) APP.controls.update();
+                        // Held arrow/zoom keys move the viewport; the camera moves, else the orbit
+                        viewLinks.keyboard();
+                        cameraMotion.update();
                     },
                     busy: () => cameraMotion.busy,
                     draw(now) {
-                        // Debug: sync orbit-target crosshair
-                        if (APP._debugTargetMarker?.visible) {
-                            APP._debugTargetMarker.position.copy(APP.controls.target);
-                        }
-
                         // Sting gizmo screen-space sizing
                         panels.tick();
 
@@ -1388,31 +1215,15 @@
         const yToLat = (v) => viewportManager.yToLat(v);
 
         // ====================================================================
-        // CLIPPING SYNC FUNCTIONS
-        // ====================================================================
-
-        // ── Clipping functions — delegated to shared ClippingManager ──────
-        const setPlanarClippingToViewport = () => clippingManager.setPlanarClippingToViewport();
-
-        // updateClippingUniforms — delegated to ClippingManager (set on APP by constructor)
-        const updateClippingUniforms = () => clippingManager.updateUniforms();
-
-        // ====================================================================
         // VIEWPORT FUNCTIONS (delegated to ViewportManager)
         // ====================================================================
         const setViewportFromGeo = (...args) => viewportManager.setViewportFromGeo(...args);
         const extractViewportData = () => viewportManager.extractViewportData();
         const recreateTexture = () => viewportManager.recreateTexture();
 
-        // Wire the post-viewport-change sync callback.
-        // Corner labels + coastline/DEM scale are cheap (transform only).
-        viewportManager.onViewportChanged = () => {
-            updateCornerLabels();
-            // One view per change, the same for every layer (getSubRectDims rule).
-            if (APP.layers?.size > 0) APP.layers.setViewport(viewportManager.getSubRectDims());
-            // Notify listeners (e.g. RemoteDataPanel "Snap to viewport")
-            eventBus.emit('viewport:changed');
-        };
+        // The viewport in step with the layers and the corner labels (updateLabels);
+        // the held arrow/zoom keys every frame (keyboard)
+        const viewLinks = linkViewport(APP, { labels: cornerLabels });
 
         // ====================================================================
         // CORNER LABELS
@@ -1421,18 +1232,6 @@
 
         // Corner labels — delegated to shared CornerLabels module
         const createCornerLabels = () => cornerLabels.create();
-        function updateCornerLabels() {
-            const bounds = cornerLabels.update();
-            // App-specific: update LassoTool geographic bounds
-            if (bounds && APP.lassoTool) {
-                APP.lassoTool.setGeoBounds(bounds);
-            }
-            // Status bar center position
-            if (bounds && cornerLabels.centerVisible) {
-                const el = document.getElementById('status-position');
-                if (el) el.textContent = `${cornerLabels._fmtLon(bounds.centerLon)}, ${cornerLabels._fmtLat(bounds.centerLat)}`;
-            }
-        }
 
         // ====================================================================
         // KEYBOARD NAVIGATION (ViewportManager + app-specific panel shortcuts)
@@ -1588,13 +1387,6 @@
             _shortcutOverlay = overlay;
         }
 
-        function processKeyboardInput() {
-            viewportManager.processKeyboardInput(() => {
-                setPlanarClippingToViewport();
-            });
-            updateCornerLabels();
-        }
-
         const zoomViewport = (factor) => viewportManager.zoomViewport(factor);
 
         // ====================================================================
@@ -1677,20 +1469,6 @@
         }
 
         // ====================================================================
-        // VOLUME RENDERER
-        // ====================================================================
-        function initVolumeRenderer() {
-            APP.volumeRenderer = new VolumeRenderer(APP.scene, {
-                projection: 'planar',
-                steps: 150
-            });
-            APP.volumeRenderer.init();
-            APP.volumeRenderer.setGradientTexture(APP.gradientTexture);
-            APP.volumeRenderer.visible = false;
-            log.info('VolumeRenderer initialized');
-        }
-
-        // ====================================================================
         // COASTLINES
         // ====================================================================
         /** The world overview coastline renderer (console debug helpers). */
@@ -1735,22 +1513,6 @@
                 },
             },
         };
-
-        // Idle after a pan: HD coastline tiles around the view, biased toward the pan
-        viewportManager.onIdlePrefetch = (dx, dy) => {
-            for (const layer of coastlineLayers(APP)) layer.prefetch(dx, dy);
-        };
-        // Pan released: DEM tiles render at once instead of after their throttle
-        viewportManager.onResetDEMThrottle = () => {
-            for (const layer of demLayers(APP)) layer.settle();
-        };
-
-        /** Layers of one dataset type, for host code that still knows types. */
-        function* layersOfType(spec) {
-            for (const [id, layer] of APP.layers) {
-                if (projectManager.getDataset(id)?.dataSpec === spec) yield layer;
-            }
-        }
 
         // ====================================================================
         // LASSO TOOL
@@ -1836,12 +1598,9 @@
                 motion: cameraMotion,
                 pivot: hover.pivot,
                 labels: cornerLabels,
-                labelsChanged: updateCornerLabels,
+                labelsChanged: viewLinks.updateLabels,
             });
         }
-
-        // Bridge functions imported from src/ui/bridges/ControlBridges.js
-        // (createBridgeForDataset, syncGlobalControls)
 
         // ====================================================================
         // PANELS AND MENU BAR (shared: src/app/Panels.js)
@@ -1876,9 +1635,6 @@
                     'window:remote-data': () => APP.remoteDataPanel?.toggle(),
                     'create:spinoff': () => APP.spinoffPanel?.show(),
                     'about:shortcuts': () => _toggleShortcutHelp(),
-                    'window:timeline': () => _toggleTimeline(),
-                    'edit:undo': () => projectManager.undo(),
-                    'edit:redo': () => projectManager.redo(),
                     // Every Examples entry: `item.file` points at a
                     // `data/examples/<key>.prism` file; `APP.handleExampleLoad`
                     // decides whether to run in-place or navigate to a matching
@@ -1892,27 +1648,6 @@
                     },
                 },
             });
-        }
-
-        /** Windows > Timeline: hide it, or show it with the rows of the selection */
-        function _toggleTimeline() {
-            if (APP.timelinePanel) {
-                if (APP.timelinePanel.visible) {
-                    APP.timelinePanel.hide();
-                } else {
-                    // Sync controls for the active dataset/group so Mantle Dynamics,
-                    // shockwave toggles, etc. appear correctly on re-open
-                    const pm = APP.projectManager;
-                    const der = APP.datasetEventRouter;
-                    if (der && pm?.activeGroupId) {
-                        der.syncTimelineForGroup(pm.activeGroupId, pm.activeGroupChildren);
-                    } else if (der && pm?.getActiveDataset?.()) {
-                        der.syncTimelineForDataset(pm.getActiveDataset());
-                    } else {
-                        APP.timelinePanel.show();
-                    }
-                }
-            }
         }
 
         // ====================================================================
@@ -2306,7 +2041,6 @@
         // YELKOUAN TRACKING INITIALIZATION
         // ====================================================================
 
-        APP.updateClippingUniforms = updateClippingUniforms;
         // APP.xToLon and APP.yToLat are set by ViewportManager constructor
 
         /** Console helpers (on the selected DEM, else the terrain). */
@@ -2344,22 +2078,9 @@
         // The rows the router shows per dataset type, mount(row) for the page's own
         let timeline = null;
 
-        /** The timeline, hidden and docked at the bottom, then what only this page plays on it */
+        /** The timeline, hidden and docked at the bottom (with the Data Analysis playhead) */
         function initTimeline() {
             timeline = createTimeline(APP, { dock: panelDock });
-
-            // Register MHW playhead adapter — syncs Data Analysis playhead with timeline
-            if (APP.dataAnalysisPanel) {
-                APP.timelineAnimator.registerRenderer({
-                    id: 'mhw-playhead',
-                    setProgress(p) {
-                        APP.dataAnalysisPanel.setMHWPlayhead(p);
-                        // Station stings read the frames the layers show for this date
-                        queueMicrotask(() => APP.dataAnalysisPanel.resampleStings('TS Water Column'));
-                    }
-                });
-            }
-
             log.info('Timeline components initialized');
         }
 
@@ -2413,73 +2134,17 @@
                 onApplyView: _applyView,
             });
 
-            // ====================================================================
-            // DATASET EVENT ROUTER (extracted to DatasetEventRouter.js)
-            // ====================================================================
-            // Routes ACTIVE_DATASET_CHANGED, ACTIVE_GROUP_CHANGED,
-            // and VISIBILITY_CHANGED to the correct renderers and UI.
-            const datasetEventRouter = new DatasetEventRouter(APP, {
-                createBridgeForDataset,
-                syncGlobalControls,
-                mergeGroupSchemas,
-                createMergedBridge,
-                // The timeline's rows (src/app/Timeline.js), Mantle Dynamics the page's own
-                ensureS111TrailSlider: timeline.ensureS111TrailSlider,
-                ensureS111ParticleToggle: timeline.ensureS111ParticleToggle,
-                ensureS111SmokeToggle: timeline.ensureS111SmokeToggle,
-                ensureS111PhysicsToggles: timeline.ensureS111PhysicsToggles,
-                ensureTrackingArrowToggle: timeline.ensureTrackingArrowToggle,
-                ensureShockwaveToggle: timeline.ensureShockwaveToggle,
-                ensureMantleDynamicsToggle: _ensureMantleDynamicsToggle,
-                updateCornerLabels,
-                // A spin-off manifest's left-out controls (none in the app's boot modes)
-                exclusions: controlExclusions(APP.manifest),
+            // The selection's controls and timeline rows (the router), layers gone with
+            // their datasets, quake depths, CMEMS sign-in again, render order
+            linkProject(APP, {
+                timeline,
+                labelsChanged: viewLinks.updateLabels,
+                mantle: _ensureMantleDynamicsToggle,
             });
-            datasetEventRouter.bindEvents();
-            APP.datasetEventRouter = datasetEventRouter;
 
-            // ── Dataset layers: created on import, disposed on removal ────
+            // ── Remote Data: a dataset it streams in gets its layer ────────
             eventBus.on(RemoteDataEvents.DATASET_IMPORTED, ({ dataset }) => {
                 if (APP.layers.create(dataset)) log.info(`Layer created: ${dataset.name} (${dataset.dataSpec})`);
-            });
-
-            eventBus.on(ProjectEvents.DATASET_REMOVED, ({ datasetId }) => {
-                if (APP.layers.remove(datasetId)) log.info(`Layer disposed: ${datasetId}`);
-            });
-
-            // Earthquake dots follow the deepest visible volume's depth levels
-            let _quakeDepthRefId = null;
-            const _refreshQuakeDepths = () => {
-                const id = APP.volumeDepthReference()?.id ?? null;
-                if (id === _quakeDepthRefId) return;
-                _quakeDepthRefId = id;
-                for (const layer of vectorFeatureLayers(APP)) layer.renderer?.refreshSeismicDepths();
-            };
-            eventBus.on(ProjectEvents.DATASET_ADDED, _refreshQuakeDepths);
-            eventBus.on(ProjectEvents.DATASET_REMOVED, _refreshQuakeDepths);
-            eventBus.on(DatasetEvents.VISIBILITY_CHANGED, _refreshQuakeDepths);
-
-            // ── Auth-failure retry ─────────────────────────────────────────
-            // `credentials:auth-failed` fires from authenticated renderers
-            // (currently WMSOverlayRenderer against CMEMS) when a stored
-            // secret is rejected. `credentialManager` has already cleared
-            // the stale record; re-prompt and force a refresh on every
-            // overlay bound to the same service so the new header lands
-            // on the next GetMap fetch without the user doing anything.
-            eventBus.on('credentials:auth-failed', async ({ serviceId }) => {
-                if (!serviceId || serviceId !== 'cmems') return;
-                const creds = await credentialManager.promptForCredentials(serviceId, () =>
-                    CredentialDialog.show({
-                        title: 'Copernicus Marine — Sign In Again',
-                        message:
-                            'Your saved CMEMS credentials were rejected. ' +
-                            'Enter them again to keep streaming.',
-                    })
-                );
-                if (!creds) return;
-                for (const layer of layersOfType(DataSpec.WMS_OVERLAY)) {
-                    if (layer.renderer.authContext?.serviceId === serviceId) layer.renderer.forceRefresh();
-                }
             });
 
             // ── Vector features from a REST API ──────────────────────────
@@ -2704,18 +2369,6 @@
                 }
 
                 log.info(`Dataset switched to remote: ${dataset.name}`);
-            });
-
-            // Listen for dataset render order changes (Outliner drag-and-drop)
-            eventBus.on('dataset:render-order', ({ orderedIds }) => {
-                // Top of tree = highest renderOrder (drawn on top); DEM
-                // layers keep drawing first, before the depth clear.
-                const total = orderedIds.length;
-                orderedIds.forEach((id, i) => {
-                    APP.layers.get(id)?.setRenderOrder((total - i) * 100); // top=N*100, bottom=100
-                });
-
-                log.info('Render order updated from Outliner drag:', orderedIds.length, 'datasets');
             });
 
             // Listen for new project — UI update only. Datasets are NOT

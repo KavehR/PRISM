@@ -3,8 +3,8 @@
  * panels, each hidden until opened: the Performance Monitor (with the GPU's
  * figures and the video memory the layers hold), Data Analysis, the Legend,
  * Raw Data and History. The menu bar does what any page can (each panel, the
- * Outliner, Visualization Controls, the gradient editor, full screen, About)
- * and the actions its page hands over. A spin-off's manifest turns panels
+ * Outliner, Visualization Controls, the timeline, the gradient editor, full
+ * screen, About, undo and redo) and the actions its page hands over. A spin-off's manifest turns panels
  * off (panelsOf) and keeps the menus its author chose, showing only what its
  * page can do (spinoffMenus).
  */
@@ -20,6 +20,7 @@ import { LegendPanel } from '../ui/panels/LegendPanel.js';
 import { RawDataPanel } from '../ui/panels/RawDataPanel.js';
 import { createLogger } from '../utils/Logger.js';
 import { aboutParagraphs, spinoffAboutParagraphs, spinoffTitle } from './profile.js';
+import { toggleTimeline } from './Timeline.js';
 
 const log = createLogger('Panels');
 
@@ -83,9 +84,10 @@ function separated(items) {
 
 /**
  * Make the page's optional panels (hidden) and its menu bar (app.menuBar).
- * @param {Object} app - renderer, controlPanel, profile, manifest, and what
- *   the panels read (DataAnalysisPanel, RawDataPanel); outlinerPanel,
- *   restoreVolumeGradient when the page has them
+ * @param {Object} app - renderer, controlPanel, profile, manifest,
+ *   projectManager, and what the panels read (DataAnalysisPanel,
+ *   RawDataPanel); outlinerPanel, timelinePanel, restoreVolumeGradient when
+ *   the page has them
  * @param {Object} [page]
  * @param {Object} [page.menus] - The page's own menus by id (the app's Examples)
  * @param {Object} [page.actions] - The page's own menu actions, {action: (item) => void}
@@ -96,8 +98,11 @@ export function createPanels(app, page = {}) {
 
     // What any page can do (the gradient editor where the page has one), then the page's own
     const actions = {
+        'edit:undo': () => app.projectManager.undo(),
+        'edit:redo': () => app.projectManager.redo(),
         'window:outliner': () => app.outlinerPanel?.toggle(),
         'window:controls': () => app.controlPanel?.toggle(),
+        'window:timeline': () => toggleTimeline(app),
         ...(app.restoreVolumeGradient && { 'window:gradient': () => app.restoreVolumeGradient() }),
         'window:fullscreen': toggleFullscreen,
         'about:prism': () => showAbout(app),

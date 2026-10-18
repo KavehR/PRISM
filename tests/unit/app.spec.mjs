@@ -1,0 +1,226 @@
+/**
+ * The app every page boots (src/app/App.js, step 5 piece 8): window.APP with
+ * the project, the event bus and the scene frame's constants; exaggeration
+ * setters that clamp, reach every layer and the station stings, and mirror
+ * the sliders once; the viewport in step with the labels and the layers,
+ * the held keys every frame; the project in step with the layers (the
+ * router, removal, render order, quake depths).
+ */
+import { test, expect } from '@playwright/test';
+import { APP_BASE } from '../helpers/app-base.mjs';
+
+const HARNESS_URL = `${APP_BASE}/tests/unit/__app-harness.html`;
+const IMPORTS = {
+    three: '../../libs/three.js-master/build/three.module.min.js',
+    'three/addons/': '../../libs/three.js-master/examples/jsm/',
+    fflate: '../../node_modules/fflate/esm/browser.js',
+    xlsx: '../../node_modules/xlsx/xlsx.mjs',
+};
+
+test.beforeEach(async ({ page }) => {
+    await page.route(HARNESS_URL, (route) =>
+        route.fulfill({
+            contentType: 'text/html',
+            body: `<!doctype html><meta charset="utf-8"><script type="importmap">${JSON.stringify({ imports: IMPORTS })}</script>`,
+        })
+    );
+    await page.goto(HARNESS_URL);
+});
+
+test('window.APP with the project and the event bus, its own copy of the scene frame, exaggeration 103/250', async ({
+    page,
+}) => {
+    const r = await page.evaluate(async () => {
+        const { createApp } = await import('../../src/app/App.js');
+        const { projectManager } = await import('../../src/project/ProjectManager.js');
+        const { eventBus } = await import('../../src/utils/EventBus.js');
+        const frame = await import('../../src/utils/CoordinateTransforms.js');
+        const app = createApp();
+        return {
+            global: window.APP === app,
+            project: app.projectManager === projectManager && window.projectManager === projectManager,
+            bus: app.eventBus === eventBus && window.eventBus === eventBus,
+            worldSize: app.WORLD_SIZE,
+            ownCopy: app.WORLD_SIZE !== frame.WORLD_SIZE,
+            yPerMeter: app.WORLD_Y_PER_METER === frame.WORLD_Y_PER_METER,
+            seaLevel: app.metersToWorldY(0) === frame.metersToWorldY(0),
+            labels: app.cornerLabels,
+            masking: app.seabedMaskingEnabled,
+            exaggeration: [app.elevationExaggerationSurface, app.elevationExaggerationDepth, app._elevationAllSync],
+            projection: app.currentProjection,
+            // No layers yet: no terrain, no volume for the quake dots
+            terrainDem: app.terrainDem(),
+            depthReference: app.volumeDepthReference(),
+        };
+    });
+    expect(r).toEqual({
+        global: true,
+        project: true,
+        bus: true,
+        worldSize: { x: 720, y: 360, z: 29 },
+        ownCopy: true,
+        yPerMeter: true,
+        seaLevel: true,
+        labels: [],
+        masking: true,
+        exaggeration: [103, 250, true],
+        projection: 'planar',
+        terrainDem: null,
+        depthReference: null,
+    });
+});
+
+test('the exaggeration setters clamp, reach every layer and the station stings; the sliders mirror them once', async ({
+    page,
+}) => {
+    const r = await page.evaluate(async () => {
+        const { createApp } = await import('../../src/app/App.js');
+        const app = createApp();
+        const fanned = [];
+        const mirrored = [];
+        let stings = 0;
+        app.layers = { setExaggeration: (s, d) => fanned.push([s, d]) };
+        app.dataAnalysisPanel = { rebuildTSStings: () => stings++ };
+        // A slider's change handler calls a setter again: the guard keeps it to one pass
+        app.controlPanel = {
+            setValue: (label, v) => {
+                mirrored.push([label, v]);
+                app.setSurfaceExaggeration(v * 2);
+            },
+        };
+        app.setSurfaceExaggeration(0.05);
+        app.setDepthExaggeration('400');
+        app.setElevationExaggeration(0);
+        // Start-up: every layer to the current values, no slider involved
+        app.applyExaggeration();
+        return { fanned, mirrored, stings, values: [app.elevationExaggerationSurface, app.elevationExaggerationDepth] };
+    });
+    expect(r.fanned).toEqual([
+        [0.1, 250],
+        [0.1, 400],
+        [1, 1],
+        [1, 1],
+    ]);
+    expect(r.mirrored).toEqual([
+        ['Exaggeration (surface)', 0.1],
+        ['Exaggeration (depth)', 400],
+        ['Exaggeration (surface)', 1],
+        ['Exaggeration (depth)', 1],
+    ]);
+    expect(r.stings).toBe(4);
+    expect(r.values).toEqual([1, 1]);
+});
+
+test('a viewport change moves the labels (lasso bounds, status centre), gives every layer the view, tells listeners; held keys move it', async ({
+    page,
+}) => {
+    const r = await page.evaluate(async () => {
+        const { createApp, linkViewport } = await import('../../src/app/App.js');
+        const app = createApp();
+        const calls = [];
+        const dims = { lonMin: 0, lonMax: 10, latMin: 0, latMax: 5, scaleX: 2, scaleZ: 1 };
+        app.viewportManager = {
+            getSubRectDims: () => dims,
+            processKeyboardInput: (moved) => {
+                calls.push('keys');
+                moved();
+            },
+        };
+        app.layers = { size: 1, setViewport: (view) => calls.push(['view', view === dims]) };
+        app.clippingManager = { setPlanarClippingToViewport: () => calls.push('clip') };
+        app.lassoTool = { setGeoBounds: (bounds) => calls.push(['lasso', bounds.centerLon]) };
+        const status = document.createElement('span');
+        status.id = 'status-position';
+        document.body.appendChild(status);
+        const labels = {
+            centerVisible: true,
+            update: () => {
+                calls.push('labels');
+                return { centerLon: 5, centerLat: 2.5 };
+            },
+            _fmtLon: (v) => `${v}E`,
+            _fmtLat: (v) => `${v}N`,
+        };
+        let heard = 0;
+        app.eventBus.on('viewport:changed', () => heard++);
+
+        const links = linkViewport(app, { labels });
+        app.viewportManager.onViewportChanged();
+        const changed = calls.splice(0);
+        links.keyboard();
+        return {
+            changed,
+            heard,
+            status: status.textContent,
+            keys: calls,
+            hooks: [typeof app.viewportManager.onIdlePrefetch, typeof app.viewportManager.onResetDEMThrottle],
+            updateLabels: typeof links.updateLabels,
+        };
+    });
+    expect(r.changed).toEqual(['labels', ['lasso', 5], ['view', true]]);
+    expect(r.heard).toBe(1);
+    expect(r.status).toBe('5E, 2.5N');
+    // The keys move the viewport: the planar clipping, then the labels follow
+    expect(r.keys).toEqual(['keys', 'clip', 'labels', ['lasso', 5]]);
+    expect(r.hooks).toEqual(['function', 'function']);
+    expect(r.updateLabels).toBe('function');
+});
+
+test("the project: the router made and bound with the timeline's rows and the page's Mantle row; a removed dataset's layer goes; the Outliner's order is the render order; quake dots re-read the depth reference", async ({
+    page,
+}) => {
+    const r = await page.evaluate(async () => {
+        const { createApp, linkProject } = await import('../../src/app/App.js');
+        const { ProjectEvents } = await import('../../src/project/ProjectManager.js');
+        const app = createApp();
+        const removed = [];
+        const orders = {};
+        const layer = (id) => ({ setRenderOrder: (n) => (orders[id] = n) });
+        const layers = new Map([
+            ['a', layer('a')],
+            ['b', layer('b')],
+        ]);
+        layers.remove = (id) => removed.push(id) > 0;
+        app.layers = layers;
+        let reads = 0;
+        app.volumeDepthReference = () => {
+            reads++;
+            return null;
+        };
+        const rows = {
+            ensureS111TrailSlider: () => 'trail',
+            ensureTrackingArrowToggle: () => 'tracks',
+            ensureShockwaveToggle: () => 'quakes',
+        };
+        let labelled = 0;
+        const router = linkProject(app, { timeline: rows, labelsChanged: () => labelled++, mantle: () => 'mantle' });
+
+        app.eventBus.emit(ProjectEvents.DATASET_REMOVED, { datasetId: 'gone' });
+        app.eventBus.emit('dataset:render-order', { orderedIds: ['a', 'b'] });
+        app.eventBus.emit(ProjectEvents.DATASET_ADDED, { datasetId: 'new' });
+        router._updateCornerLabels();
+        return {
+            bound: app.datasetEventRouter === router,
+            rows: [
+                router._ensureS111TrailSlider(),
+                router._ensureTrackingArrowToggle(),
+                router._ensureShockwaveToggle(),
+            ],
+            mantle: router._ensureMantleDynamicsToggle(),
+            labelled,
+            removed,
+            orders,
+            // Removal and addition each read it
+            reads,
+        };
+    });
+    expect(r).toEqual({
+        bound: true,
+        rows: ['trail', 'tracks', 'quakes'],
+        mantle: 'mantle',
+        labelled: 1,
+        removed: ['gone'],
+        orders: { a: 200, b: 100 },
+        reads: 2,
+    });
+});
