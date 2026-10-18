@@ -319,16 +319,18 @@ test('bridges dispatch through the registrations', async ({ page }) => {
             bridge: (app, id) => ({ applyValue: (c, v) => calls.push([id, c, v]) }),
         });
         const ts = [new Dataset({ dataSpec: 'ts-water-column' }), new Dataset({ dataSpec: 'ts-water-column' })];
+        const coast = new Dataset({ dataSpec: 'coastlines' });
         const app = {
             setSurfaceExaggeration: (v) => calls.push(['surface', v]),
-            coastlineRenderer: { setOpacity: (v) => calls.push(['coast', v]) },
+            // The coastlines' layer
+            layers: new Map([[coast.id, { setOpacity: (v) => calls.push(['coast', v]) }]]),
             projectManager: { getDataset: (id) => ts.find((d) => d.id === id) },
         };
         const probe = new Dataset({ id: 'p1', dataSpec: 'probe-bridge' });
         createBridgeForDataset(app, probe).applyValue('foo', 1);
         createBridgeForDataset(app, probe).applyValue('exaggeration_surface', 3);
         createBridgeForDataset(app, new Dataset({ dataSpec: 'No Such Type' })).applyValue('foo', 2);
-        createBridgeForDataset(app, new Dataset({ dataSpec: 'coastlines' })).applyValue('opacity', 0.4);
+        createBridgeForDataset(app, coast).applyValue('opacity', 0.4);
         createMergedBridge(app, ts).applyValue('ts_opacity', 0.5);
         return {
             calls,
@@ -549,6 +551,7 @@ test('Data Info rows, Raw Data tables and probe support come from the registrati
         await import('../../src/modules/metacube/index.js');
         const { typeRegistry } = await import('../../src/types/TypeRegistry.js');
         const { NavigationHelpers } = await import('../../src/app/NavigationHelpers.js');
+        const { createTrackLayer } = await import('../../src/layers/TrackLayer.js');
         const info = (opts) => {
             const folder = { contentElement: document.createElement('div'), addLabel() {} };
             new NavigationHelpers({ _dataInfoFolder: folder }).updateDataInfo(new Dataset({ name: 'x', ...opts }));
@@ -560,9 +563,12 @@ test('Data Info rows, Raw Data tables and probe support come from the registrati
                 .filter((t) => t[field])
                 .map((t) => t.id);
         const fix = { datetime: 't', lat: 1.23456, lon: 2, alt: 3, speed: 4, direction: 5 };
-        const tracks = typeRegistry
-            .get('tracks')
-            .rawData({ trackingRenderer: { dataLoader: { dataByIndividual: { b1: { records: [fix] } } } } });
+        // A tracks layer whose loader holds that fix (its own load stopped)
+        const trackDs = new Dataset({ dataSpec: 'tracks' });
+        const layer = createTrackLayer(trackDs, { projection: () => 'planar' });
+        layer.dispose();
+        layer.renderer = { dataLoader: { dataByIndividual: { b1: { records: [fix] } } } };
+        const tracks = typeRegistry.get('tracks').rawData({ layers: new Map([[trackDs.id, layer]]) }, trackDs);
         return {
             // As its layer writes them once the pyramid is read
             dem: info({

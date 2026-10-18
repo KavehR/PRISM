@@ -190,7 +190,7 @@ export function createVolumeBridge(app, datasetId) {
 
 /**
  * Create a bridge for TRACKING_DATA datasets. Opacity reaches the dataset's
- * layer (`app.layers`); a spin-off page has one tracking renderer instead.
+ * layer (`app.layers`).
  * @param {Object} app - APP global object
  * @param {string} datasetId
  * @returns {{ applyValue(controlId: string, value: any): void }}
@@ -203,7 +203,7 @@ export function createTrackingBridge(app, datasetId) {
                     log.info('Tracking render mode:', value);
                     break;
                 case 'opacity':
-                    (app.layers ? app.layers.get(datasetId) : app.trackingRenderer)?.setOpacity(value);
+                    app.layers?.get(datasetId)?.setOpacity(value);
                     break;
                 case 'time_range':
                     if (app.timelinePanel && Array.isArray(value)) {
@@ -224,8 +224,8 @@ export function createTrackingBridge(app, datasetId) {
 export function createCoastlineBridge(app, datasetId) {
     return {
         applyValue(controlId, value) {
-            // The dataset's layer; a spin-off page draws its one coastline renderer
-            const target = app.layers ? app.layers.get(datasetId) : app.coastlineRenderer;
+            // The dataset's layer
+            const target = app.layers?.get(datasetId);
             switch (controlId) {
                 case 'opacity':
                     target?.setOpacity(value);

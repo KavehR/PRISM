@@ -29,11 +29,10 @@ export function createTrackLayer(dataset, host) {
 
 /**
  * @param {Object} app - APP
- * @returns {Object[]} TrackingRenderers drawing tracks: one per tracks layer,
- *   or the single renderer of a spin-off page (no layer list)
+ * @returns {Object[]} TrackingRenderers drawing tracks: one per tracks layer
  */
 export function trackRenderers(app) {
-    if (!app?.layers) return app?.trackingRenderer ? [app.trackingRenderer] : [];
+    if (!app?.layers) return [];
     return [...app.layers.values()].filter((l) => l instanceof TrackLayer && l.renderer).map((l) => l.renderer);
 }
 
@@ -43,8 +42,7 @@ export function trackRenderers(app) {
  * @returns {Object|null} The TrackingRenderer drawing that tracks dataset
  */
 export function trackRendererOf(app, datasetId) {
-    if (!app?.layers) return app?.trackingRenderer ?? null;
-    const layer = app.layers.get(datasetId);
+    const layer = app?.layers?.get(datasetId);
     return layer instanceof TrackLayer ? layer.renderer : null;
 }
 

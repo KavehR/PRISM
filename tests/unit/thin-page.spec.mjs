@@ -4,7 +4,9 @@
  * ('../' per folder), its title is escaped, its manifest comes back whole
  * whatever text it holds, nothing is left to fill; spin-offs carry
  * coastlines, DEMs, tracks, volumes, vector fields, 2-D fields and Tropical
- * Signals stations, not yet vector features, WMS or SOS.
+ * Signals stations, not yet vector features, WMS or SOS. The Yelkouan page
+ * (programs/HMS/Yelkouan_Shearwater) is that template filled with its own
+ * manifest: when the template changes, fill it again (fillPage).
  */
 import { test, expect } from '@playwright/test';
 import { APP_BASE } from '../helpers/app-base.mjs';
@@ -80,6 +82,46 @@ test('the filled page: every link from the way back, the title escaped, the mani
     // The 4 libraries, the import map, the manifest, the entry: no script made from the data
     expect(r.scripts).toBe(7);
     expect(r.install).toBe(false);
+});
+
+test('the Yelkouan page is the template filled with its own manifest: 3 datasets shown, Yelkouan selected, its credits', async ({
+    page,
+}) => {
+    const r = await page.evaluate(async () => {
+        const { fillPage, rootPrefix } = await import('../../src/ui/generators/SpinoffGenerator.js');
+        const { completeProfile, spinoffTitle } = await import('../../src/app/profile.js');
+        // As checked out, whatever its line ends
+        const read = async (path) => (await (await fetch(`../../${path}`)).text()).replace(/\r\n/g, '\n');
+        const path = 'programs/HMS/Yelkouan_Shearwater/Yelkouan_Tracking.html';
+        const html = await read(path);
+        const doc = new DOMParser().parseFromString(html, 'text/html');
+        const manifest = JSON.parse(doc.getElementById('manifest').textContent);
+        const title = spinoffTitle(completeProfile(manifest.profile), manifest.spinoff.about);
+        const template = await read('src/ui/generators/spinoff.html');
+        return {
+            filled: fillPage(template, { title, root: rootPrefix(path), manifest }) === html,
+            bundles: manifest.bundles ?? [],
+            entries: manifest.entries.map((e) => [e.type, e.name, e.state.visible]),
+            select: manifest.select,
+            title,
+            credits: manifest.spinoff.about.credits.split('\n'),
+        };
+    });
+    expect(r).toEqual({
+        filled: true,
+        bundles: [],
+        entries: [
+            ['coastlines', 'Coastlines', true],
+            ['dem', 'GEBCO_2024', true],
+            ['tracks', 'Yelkouan Tracking', true],
+        ],
+        select: 'yelkouan',
+        title: 'CIESM HMS - Yelkouan Shearwater Tracking',
+        credits: [
+            'Head of CIESM Highly Migratory Species Program - Dr. Loriane Mendez',
+            'Head of CIESM Prism Program - Mr. Kaveh Rassoulzadegan',
+        ],
+    });
 });
 
 test('spin-offs carry coastlines, DEMs, tracks, volumes, vector fields, 2-D fields and stations, not yet vector features, WMS or SOS', async ({

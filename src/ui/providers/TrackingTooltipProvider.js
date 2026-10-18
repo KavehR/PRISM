@@ -1,21 +1,18 @@
 /**
  * TrackingTooltipProvider.js — Tooltip provider for GPS tracking data.
  *
- * Hovers the TrackingRenderers it is given (a tracks layer's own; a
- * spin-off page: its single renderer), in normal mode (Points) and arrow
- * mode (LineSegments). Positions outside the data viewport are not hovered.
+ * Hovers the TrackingRenderers it is given (a tracks layer's own), in
+ * normal mode (Points) and arrow mode (LineSegments). Positions outside the
+ * data viewport are not hovered.
  */
 
 /**
  * Create a tracking tooltip provider.
  * @param {Object} app - APP global object
- * @param {() => Object[]} [renderers] - TrackingRenderers to hover (default: the page's APP.trackingRenderer)
+ * @param {() => Object[]} renderers - TrackingRenderers to hover
  * @returns {Object} Provider conforming to TooltipDispatcher contract
  */
-export function createTrackingTooltipProvider(
-    app,
-    renderers = () => (app?.trackingRenderer ? [app.trackingRenderer] : [])
-) {
+export function createTrackingTooltipProvider(app, renderers) {
     const owner = new Map(); // hover target → its TrackingRenderer
     let lastKey = null; // the fix its last answer described: 'individual:record'
 
