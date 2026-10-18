@@ -182,10 +182,10 @@
             "./src/ui/mixins/DockablePanelMixin.js":        "./src/ui/mixins/DockablePanelMixin.js?v=11",
             "./src/ui/panels/TimelinePanel.js":             "./src/ui/panels/TimelinePanel.js?v=9",
             "./src/rendering/controllers/TimelineAnimator.js":"./src/rendering/controllers/TimelineAnimator.js?v=2",
-            "./src/ui/panels/OutlinerPanel.js":             "./src/ui/panels/OutlinerPanel.js?v=41",
+            "./src/ui/panels/OutlinerPanel.js":             "./src/ui/panels/OutlinerPanel.js?v=42",
             "./src/rendering/renderers/TrackingRenderer.js":"./src/rendering/renderers/TrackingRenderer.js?v=15",
             "./src/ui/panels/SpinoffPanel.js":              "./src/ui/panels/SpinoffPanel.js?v=28",
-            "./src/ui/generators/SpinoffGenerator.js":      "./src/ui/generators/SpinoffGenerator.js?v=12",
+            "./src/ui/generators/SpinoffGenerator.js":      "./src/ui/generators/SpinoffGenerator.js?v=13",
             "./src/app/ViewportManager.js":                 "./src/app/ViewportManager.js?v=24",
             "./src/app/SceneFactory.js":                    "./src/app/SceneFactory.js?v=11",
             "./src/app/PrismOrbitControls.js":              "./src/app/PrismOrbitControls.js?v=11",
@@ -194,7 +194,7 @@
             "./src/ui/components/ContextMenu.js":           "./src/ui/components/ContextMenu.js?v=1",
             "./src/app/GradientManager.js":                 "./src/app/GradientManager.js?v=18",
             "./src/app/NavigationHelpers.js":               "./src/app/NavigationHelpers.js?v=14",
-            "./src/app/DatasetEventRouter.js":              "./src/app/DatasetEventRouter.js?v=23",
+            "./src/app/DatasetEventRouter.js":              "./src/app/DatasetEventRouter.js?v=24",
             "./src/app/BundledData.js":                     "./src/app/BundledData.js?v=3",
             "./src/app/Bundles.js":                         "./src/app/Bundles.js?v=4",
             "./src/app/Host.js":                            "./src/app/Host.js?v=2",
@@ -205,14 +205,14 @@
             "./src/app/ControlFolders.js":                  "./src/app/ControlFolders.js?v=1",
             "./src/app/PanelDock.js":                       "./src/app/PanelDock.js?v=2",
             "./src/app/Timeline.js":                        "./src/app/Timeline.js?v=2",
-            "./src/app/Hover.js":                           "./src/app/Hover.js?v=1",
+            "./src/app/Hover.js":                           "./src/app/Hover.js?v=2",
             "./src/app/Panels.js":                          "./src/app/Panels.js?v=4",
             "./src/app/profile.js":                         "./src/app/profile.js?v=2",
             "./src/simulation/MantleDynamics.js":           "./src/simulation/MantleDynamics.js?v=21",
             "./src/app/CornerLabels.js":                    "./src/app/CornerLabels.js?v=5",
             "./src/app/AppInitializer.js":                  "./src/app/AppInitializer.js?v=22",
             "./src/app/LayerSync.js":                       "./src/app/LayerSync.js?v=22",
-            "./src/ui/panels/DataAnalysisPanel.js":          "./src/ui/panels/DataAnalysisPanel.js?v=26",
+            "./src/ui/panels/DataAnalysisPanel.js":          "./src/ui/panels/DataAnalysisPanel.js?v=27",
             "./src/data/loaders/TSLoader.js":               "./src/data/loaders/TSLoader.js?v=1",
             "./src/data/loaders/MEDSEALoader.js":           "./src/data/loaders/MEDSEALoader.js?v=1",
             "./src/data/loaders/VolumetricDataLoader.js":   "./src/data/loaders/VolumetricDataLoader.js?v=2",
@@ -1845,6 +1845,8 @@
             APP.erddapPanel = APP.remoteDataPanel;   // backward compat alias
             // Remote Data panel starts hidden (floating)
             panelDock.add(APP.remoteDataPanel);
+            // It answers a stream's Outliner items (view query, convert, switch) and double-click
+            APP.outlinerPanel.remoteQueries = true;
 
             // Initialize Spin-off Panel
             APP.spinoffPanel = new SpinoffPanel(document.body, {

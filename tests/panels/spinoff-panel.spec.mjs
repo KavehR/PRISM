@@ -5,6 +5,14 @@
  */
 import { test, expect } from '../fixtures/prism-app.fixture.mjs';
 
+/** The fixture's whole project in, its last bundle (Mascle's faults) too: types the new page does not draw yet */
+const projectIn = (page) =>
+    page.waitForFunction(
+        () => !!bundledId('vgg') && projectManager.getAllDatasets().some((d) => d.dataSpec === 'vector-features'),
+        null,
+        { timeout: 60000 }
+    );
+
 test('spin-off panel builds, syncs and generates a page', async ({ prismPage: page }) => {
     const pageErrors = [];
     page.on('pageerror', (e) => pageErrors.push(e.message));
@@ -79,7 +87,8 @@ test('spin-off paths come from the install location (H01)', async ({ prismPage: 
 });
 
 test('rows the spin-off page leaves out say "not exported yet" (K08)', async ({ prismPage: page }) => {
-    await page.waitForFunction(() => !!bundledId('vgg'), null, { timeout: 60000 });
+    // The whole project: the old page, whose per-type picks leave VGGA out
+    await projectIn(page);
     const marks = await page.evaluate(async () => {
         const panel = APP.spinoffPanel;
         panel.show();
@@ -105,10 +114,11 @@ test('rows the spin-off page leaves out say "not exported yet" (K08)', async ({ 
     expect(marks).toEqual({ gebco: false, vgga: true, volume: false, text: 'not exported yet', vggaUnchecked: false });
 });
 
-test('a spin-off of only coastlines, DEMs and tracks gets the new page; its marks follow that page', async ({
+test('a spin-off of only coastlines, DEMs, tracks and volumes gets the new page; its marks follow that page', async ({
     prismPage: page,
 }) => {
-    await page.waitForFunction(() => !!bundledId('vgg'), null, { timeout: 60000 });
+    // The whole project, before the other types are unticked
+    await projectIn(page);
     const r = await page.evaluate(async () => {
         const { typeRegistry } = await import('./src/types/TypeRegistry.js');
         const panel = APP.spinoffPanel;
@@ -120,7 +130,7 @@ test('a spin-off of only coastlines, DEMs and tracks gets the new page; its mark
             );
         const kept = [];
         for (const ds of projectManager.getAllDatasets()) {
-            if (['coastlines', 'dem', 'tracks'].includes(typeRegistry.resolve(ds.dataSpec))) {
+            if (['coastlines', 'dem', 'tracks', 'volume'].includes(typeRegistry.resolve(ds.dataSpec))) {
                 kept.push(ds.name);
                 continue;
             }
@@ -128,12 +138,13 @@ test('a spin-off of only coastlines, DEMs and tracks gets the new page; its mark
             box.checked = false;
             box.dispatchEvent(new Event('change'));
         }
-        // The old page left VGGA out (one GEBCO-named DEM); the new page takes it, and Yelkouan, by reference
+        // The old page left VGGA out (one GEBCO-named DEM); the new page takes it, Yelkouan and UU-P07, by reference
         const marked = (id) => panel._exportMarks.get(id)?.style.display !== 'none';
         const marks = {
             gebco: marked(bundledId('gebco')),
             vgga: marked(bundledId('vgg')),
             yelkouan: marked(bundledId('yelkouan')),
+            uup07: marked(bundledId('uup07')),
         };
 
         // Publish without writing a file: capture the request, skip the new tab
@@ -168,7 +179,8 @@ test('a spin-off of only coastlines, DEMs and tracks gets the new page; its mark
         };
     });
     expect(r.kept).toContain('Yelkouan Tracking');
-    expect(r.marks).toEqual({ gebco: false, vgga: false, yelkouan: false });
+    expect(r.kept).toContain('UU-P07 - Mantle Temperature Anomalies');
+    expect(r.marks).toEqual({ gebco: false, vgga: false, yelkouan: false, uup07: false });
     expect(r.path).toBe('programs/HMS/thin-probe.html');
     expect(r.entry).toBe('../../src/app/SpinoffPage.js');
     expect(r.old).toBe(false);

@@ -26,6 +26,7 @@ import { trackRenderers } from '../../layers/TrackLayer.js';
 import { fieldLayers } from '../../layers/FieldLayer.js';
 import { vectorFieldGrids } from '../../layers/VectorFieldLayer.js';
 import { ControlFactory } from '../components/ControlFactory.js';
+import { controlExclusions } from '../../app/ControlFolders.js';
 
 // R4: types that support the Sting Ray-Probe declare `probe` in their registration.
 // DEM is deferred per Boss — probe fallback code retained but UI hidden.
@@ -1996,7 +1997,11 @@ export class DataAnalysisPanel {
         }
 
         const schema = ds._inferredSchema || ds.getControlSchema?.() || [];
-        const entries = schema.filter((e) => e.panel === 'analysis');
+        // Without the controls a spin-off leaves out, as in Visualization Controls
+        const entries = controlExclusions(this.APP?.manifest).schema(
+            schema.filter((e) => e.panel === 'analysis'),
+            [ds]
+        );
         if (entries.length === 0) {
             this._applySectionVisibility();
             return;

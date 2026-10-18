@@ -33,7 +33,7 @@ export class DatasetEventRouter {
      * @param {Function} opts.ensureS111PhysicsToggles
      * @param {Function} opts.ensureTrackingArrowToggle
      * @param {Function} opts.ensureShockwaveToggle
-     * @param {Function} opts.ensureMantleDynamicsToggle
+     * @param {Function} [opts.ensureMantleDynamicsToggle] - The page's Mantle Dynamics row (prism-app)
      * @param {Function} opts.updateCornerLabels
      * @param {Object} [opts.exclusions] - The dataset controls a spin-off
      *   leaves out (ControlFolders.js controlExclusions)
@@ -122,8 +122,9 @@ export class DatasetEventRouter {
         if (mantleToggle) mantleToggle.style.display = 'none';
         APP._disableMantleDynamics?.();
 
-        // The bundled UU-P07 volume — Mantle Dynamics simulation (no supportsTimeline flag)
-        if (isBundled(dataset, 'uup07')) {
+        // The bundled UU-P07 volume — Mantle Dynamics simulation (no supportsTimeline
+        // flag), on a page that has it; elsewhere a volume without time
+        if (isBundled(dataset, 'uup07') && this._ensureMantleDynamicsToggle) {
             APP.timelinePanel.setTitle(`Timeline: ${dataset.name}`);
             APP.timelinePanel.show();
             const mdToggle = this._ensureMantleDynamicsToggle?.();

@@ -52,6 +52,8 @@ export class OutlinerPanel {
         this._contextMenu = new ContextMenu();
         /** The reference terrain (Terrain.js) its DEM menu picks; set by the host */
         this.terrain = null;
+        /** Whether the page answers a stream's query items and double-click (its Remote Data panel); set by the host */
+        this.remoteQueries = false;
 
         this._createPanel();
         this._injectStyles();
@@ -1332,9 +1334,9 @@ export class OutlinerPanel {
 
     /**
      * Handle double-click on a dataset row. Remote-origin datasets re-open
-     * the Remote Data Stream panel. RDSP cascade queries (protocolId set)
-     * use the existing reconfigure flow; generic REST-API queries open the
-     * panel with query info display.
+     * the Remote Data Stream panel, where the page has it. RDSP cascade
+     * queries (protocolId set) use the existing reconfigure flow; generic
+     * REST-API queries open the panel with query info display.
      * @param {string} datasetId
      * @returns {boolean|undefined} false when handled
      * @private
@@ -1343,7 +1345,7 @@ export class OutlinerPanel {
         const dataset = projectManager.getDataset(datasetId);
         if (!dataset) return undefined;
         const query = dataset.dataMetadata?.remoteQuery;
-        if (!query) return undefined;
+        if (!query || !this.remoteQueries) return undefined;
 
         if (query.protocolId) {
             // RDSP cascade query (ERDDAP, OPeNDAP, etc.)
@@ -1371,8 +1373,9 @@ export class OutlinerPanel {
         const dataset = projectManager.getDataset(d.datasetId);
         if (!dataset) return;
 
-        const query = dataset.dataMetadata?.remoteQuery;
-        const isCurrentlyRemote = dataset.dataSource?.type === 'remote';
+        // A stream's items, where the page answers them (its Remote Data panel)
+        const query = this.remoteQueries ? dataset.dataMetadata?.remoteQuery : null;
+        const isCurrentlyRemote = this.remoteQueries && dataset.dataSource?.type === 'remote';
         const hasQuery = !!query;
 
         const items = [];

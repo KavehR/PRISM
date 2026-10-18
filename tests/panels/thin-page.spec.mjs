@@ -1,12 +1,15 @@
 /**
- * A spin-off of coastlines, DEMs and tracks gets the new page
+ * A spin-off of coastlines, DEMs, tracks and volumes gets the new page
  * (src/ui/generators/spinoff.html): made by Create Spin-off from the app's
  * project and served from memory where it is published (never written), it
  * boots its manifest through the shared start-up (src/app/SpinoffPage.js):
  * the datasets and their layers, the selection, its menus, the Outliner, the
  * loading message gone, the status bar's FPS and mode, the pan buttons, no
  * errors; the tracks drawn as in the app, with their timeline, Raw Data and
- * tooltip; the author's clipping box and a DEM's own box.
+ * tooltip; the author's clipping box and a DEM's own box; volumes drawn as
+ * in the app (a stream read again from its service), their timelines, Raw
+ * Data, the voxel tooltip without Data Analysis, the author's threshold
+ * choices, no stream query items without the Remote Data panel.
  */
 import { test, expect } from '@playwright/test';
 import { APP_BASE } from '../helpers/app-base.mjs';
@@ -46,6 +49,104 @@ const CLIP_BOOT = {
 // The author's shared clipping box and GEBCO's own (degrees)
 const CLIP_BOX = { west: 10, east: 30, south: 34, north: 44 };
 const GEBCO_BOX = { west: 12, east: 20, south: 36, north: 42 };
+
+const VOLUMES_PUBLISHED = 'programs/HMS/__thin-volumes.html';
+const THRESHOLDS_PUBLISHED = 'programs/HMS/__thin-thresholds.html';
+
+/** The app boots coastlines, GEBCO, UU-P07 and the MEDSEA monthly series over the Mediterranean, UU-P07 selected */
+const VOLUMES_BOOT = {
+    format: 'prism-boot/v1',
+    modes: {
+        minimal: {
+            label: 'Volumes spin-off',
+            bundles: ['coastlines', 'gebco', 'uup07', 'medsea'],
+            view: { viewport: { lonMin: -10, lonMax: 40, latMin: 28, latMax: 50 } },
+            select: 'uup07',
+        },
+    },
+};
+// A test ERDDAP server: one variable over two days, 3 depths × 3 latitudes × 4 longitudes
+const ERDDAP = 'http://erddap.test/erddap';
+const DAYS = ['2025-01-01', '2025-01-02'];
+const DEPTHS = [0, 10, 20];
+const LATS = [44, 45, 46]; // stored south first
+const LONS = [2, 3, 4, 5];
+const STREAM = 'Test volume — Temperature';
+
+/** Frame k as the server's griddap JSON table */
+function griddap(k) {
+    const rows = [];
+    for (const [z, depth] of DEPTHS.entries())
+        for (const [y, lat] of LATS.entries())
+            for (const [x, lon] of LONS.entries())
+                rows.push([`${DAYS[k]}T00:00:00Z`, depth, lat, lon, 10 + 4 * k + 2 * z + y + x / 4]);
+    return { table: { columnNames: ['time', 'depth', 'latitude', 'longitude', 'thetao'], rows } };
+}
+
+/** The Remote Data panel as its cascade leaves it for the test variable over two days; stream it. */
+async function streamVolume(page) {
+    await page.evaluate(
+        async ({ server, days, depths }) => {
+            const { ERDDAPAdapter } = await import('./src/data/adapters/ERDDAPAdapter.js');
+            const panel = APP.remoteDataPanel;
+            panel._adapter = new ERDDAPAdapter();
+            panel._selectedServer = server;
+            panel._selectedDataset = { id: 'VOL', title: 'Test volume' };
+            panel._selectedParameter = { id: 'thetao', longName: 'Temperature', units: 'degC' };
+            panel._extents = {
+                lat: { min: 44, max: 46 },
+                lon: { min: 2, max: 5 },
+                depth: { min: 0, max: 20 },
+                time: { min: `${days[0]}T00:00:00Z`, max: `${days[1]}T00:00:00Z` },
+            };
+            panel._extentValues = { lat: { min: 44, max: 46 }, lon: { min: 2, max: 5 }, depth: { min: 0, max: 20 } };
+            panel._strides = { lat: 1, lon: 1, depth: 1 };
+            panel._canonicalInfo = {
+                axes: { lat: { ascending: true }, lon: { ascending: true }, depth: { ascending: true, units: 'm' } },
+            };
+            panel._validateTimeRangeForStream = () => ({ ok: true });
+            panel._resolveActualRange = () => ({ min: 10, max: 22 });
+            panel._getDepthCoord = async () => depths;
+            panel._resolveTimeFrameList = async () =>
+                days.map((d) => ({ iso: `${d}T00:00:00Z`, ms: Date.parse(`${d}T00:00:00Z`) }));
+            await panel._streamVolumeDataset();
+        },
+        { server: ERDDAP, days: DAYS, depths: DEPTHS }
+    );
+}
+
+/** Each volume as drawn: frames, the texture's box, the plane's placement */
+function readVolumes(page) {
+    return page.evaluate(async () => {
+        const out = {};
+        const round = (v) => v.toArray().map((x) => +x.toFixed(6));
+        for (const ds of projectManager.getAllDatasets()) {
+            if (ds.dataSpec !== 'volume') continue;
+            const layer = APP.layers.get(ds.id);
+            await layer?.ready;
+            const mesh = layer?.slot.meshPlanar;
+            out[ds.name] = {
+                frames: layer?.frameCount,
+                box: layer?.textureBox,
+                position: mesh && round(mesh.position),
+                scale: mesh && round(mesh.scale),
+            };
+        }
+        return out;
+    });
+}
+
+/** Right-click a dataset's Outliner row: the labels of the menu it opens (none when it opens none) */
+async function menuLabels(page, name) {
+    await page.evaluate(async (name) => {
+        const ds = projectManager.getAllDatasets().find((d) => d.name === name);
+        await APP.outlinerPanel.fancytree.getNodeByKey(ds.id).makeVisible();
+    }, name);
+    await page.locator('#outliner-tree').getByText(name, { exact: true }).click({ button: 'right' });
+    const labels = await page.locator('.prism-context-menu:visible .prism-ctx-label').allTextContents();
+    await page.keyboard.press('Escape');
+    return labels;
+}
 
 test('a coastlines + DEM spin-off: the new page boots its manifest from where it is published', async ({ page }) => {
     await page.goto(`${APP_BASE}/prism-app.html?autoload=minimal`, { waitUntil: 'domcontentloaded' });
@@ -376,5 +477,185 @@ test("the new page clips as the author did: the view's box, a DEM's own box", as
     // The sliders show the selected GEBCO's own box, '(all sync)' off
     expect(r.sliders).toEqual([GEBCO_BOX.west, GEBCO_BOX.east, GEBCO_BOX.south, GEBCO_BOX.north]);
     expect(r.synced).toBe(false);
+    expect(filterKnownErrors(errors)).toEqual([]);
+});
+
+test('a spin-off of volumes: the new page draws UU-P07, the MEDSEA series and a stream as the app does', async ({
+    page,
+}) => {
+    let requests = 0;
+    await page.route(`${ERDDAP}/griddap/**`, (route) => {
+        requests++;
+        const k = decodeURIComponent(route.request().url()).includes(DAYS[1]) ? 1 : 0;
+        return route.fulfill({
+            body: JSON.stringify(griddap(k)),
+            headers: { 'Content-Type': 'application/json', 'Access-Control-Allow-Origin': '*' },
+        });
+    });
+    await page.route('**/data/autoload.json', (route) => route.fulfill({ json: VOLUMES_BOOT }));
+    await page.goto(`${APP_BASE}/prism-app.html?autoload=minimal`, { waitUntil: 'domcontentloaded' });
+    await page.waitForFunction(
+        () =>
+            typeof APP !== 'undefined' &&
+            APP.running &&
+            !!APP.spinoffPanel &&
+            !document.querySelector('.prism-splash') &&
+            projectManager.getAllDatasets().filter((d) => d.dataSpec === 'volume').length === 2 &&
+            projectManager.getActiveDataset()?.dataSpec === 'volume',
+        null,
+        { timeout: 120000 }
+    );
+    await streamVolume(page);
+    // In the app the stream's row offers its query
+    expect(await menuLabels(page, STREAM)).toContain('View remote query...');
+    const drawn = await readVolumes(page);
+    expect(Object.keys(drawn).sort()).toEqual([
+        'MEDSEA Monthly Temperature',
+        STREAM,
+        'UU-P07 - Mantle Temperature Anomalies',
+    ]);
+    expect(drawn[STREAM].frames).toBe(2);
+
+    // Two spin-offs of the project, UU-P07 selected: without Data Analysis; with it, Threshold Max left out
+    const made = await page.evaluate(
+        async (paths) => {
+            const { SpinoffGenerator, thinPage } = await import('./src/ui/generators/SpinoffGenerator.js');
+            const { erddapResponseCache } = await import('./src/data/cache/ERDDAPResponseCache.js');
+            const uu = projectManager.getAllDatasets().find((d) => d.name.startsWith('UU-P07'));
+            projectManager.setActiveDataset(uu.id);
+            const make = (path, edit) => {
+                const config = APP.spinoffPanel.getSpinoffConfig();
+                config.about.title = 'Volumes probe';
+                config.about.publishPath = path;
+                edit(config);
+                return new SpinoffGenerator().generateThin(APP, config);
+            };
+            const config = APP.spinoffPanel.getSpinoffConfig();
+            const out = {
+                thin: thinPage(config.datasets),
+                count: config.datasets.filter((d) => d.included).length,
+                plain: await make(paths[0], (c) => {
+                    c.panels = { ...c.panels, dataAnalysis: false };
+                }),
+                thresholds: await make(paths[1], (c) => {
+                    const controls = c.datasets.find((d) => d.id === uu.id).controls;
+                    controls.find((x) => x.id === 'threshold_max').included = false;
+                }),
+            };
+            // The new page reads the stream from its service, not from what this page cached
+            await erddapResponseCache.clear();
+            return out;
+        },
+        [VOLUMES_PUBLISHED, THRESHOLDS_PUBLISHED]
+    );
+    expect(made.thin).toBe(true);
+
+    const errors = [];
+    page.on('pageerror', (err) => errors.push(`PAGE: ${err.message}`));
+    page.on('console', (msg) => {
+        if (msg.type() === 'error') errors.push(msg.text());
+    });
+    await page.route(`${APP_BASE}/${VOLUMES_PUBLISHED}`, (route) =>
+        route.fulfill({ contentType: 'text/html', body: made.plain })
+    );
+    await page.route(`${APP_BASE}/${THRESHOLDS_PUBLISHED}`, (route) =>
+        route.fulfill({ contentType: 'text/html', body: made.thresholds })
+    );
+    const booted = (n) =>
+        window.APP?.running &&
+        projectManager.getAllDatasets().length === n &&
+        !document.getElementById('no-data-message');
+    const before = requests;
+    await page.goto(`${APP_BASE}/${VOLUMES_PUBLISHED}`);
+    await page.waitForFunction(booted, made.count, { timeout: 120000 });
+    // Each volume where the app draws it (UU-P07's window is cut just after the view)
+    await expect.poll(() => readVolumes(page), { timeout: 30000 }).toEqual(drawn);
+    // The stream read again from its service, without the Remote Data panel
+    expect(requests - before).toBe(2);
+
+    const timeline = await page.evaluate(async (stream) => {
+        const pick = async (name) => {
+            const ds = projectManager.getAllDatasets().find((d) => d.name.startsWith(name));
+            projectManager.setActiveDataset(ds.id);
+            await new Promise((res) => setTimeout(res, 300));
+            const tp = APP.timelinePanel;
+            const own = ds.dataMetadata.timeRange;
+            return {
+                shown: tp.visible,
+                range: tp.visible ? [tp.timeRange?.min, tp.timeRange?.max] : null,
+                own: own ? [own.min, own.max] : null,
+                title: tp._headerTitle?.textContent,
+            };
+        };
+        return { uu: await pick('UU-P07'), medsea: await pick('MEDSEA'), stream: await pick(stream) };
+    }, STREAM);
+    // UU-P07's time is prism-app's Mantle Dynamics: here a volume without time
+    expect(timeline.uu.shown).toBe(false);
+    expect(timeline.medsea.shown).toBe(true);
+    expect(timeline.medsea.range).toEqual(timeline.medsea.own);
+    expect(timeline.stream.shown).toBe(true);
+    expect(timeline.stream.range).toEqual(timeline.stream.own);
+    expect(timeline.stream.title).toContain('2 frames');
+
+    // No Remote Data panel here: the stream's row offers no query, a double-click does nothing
+    expect(await menuLabels(page, STREAM)).toEqual([]);
+    const doubleClick = await page.evaluate((stream) => {
+        const ds = projectManager.getAllDatasets().find((d) => d.name === stream);
+        return APP.outlinerPanel._onDatasetDoubleClicked(ds.id);
+    }, STREAM);
+    expect(doubleClick).toBeUndefined();
+
+    // UU-P07 selected: a Raw Data row per voxel in view
+    const rows = await page.evaluate(async () => {
+        projectManager.setActiveDataset(projectManager.getAllDatasets().find((d) => d.name.startsWith('UU-P07')).id);
+        APP.rawDataPanel.show();
+        for (let i = 0; i < 100 && APP.rawDataPanel._rows.length === 0; i++) {
+            await new Promise((res) => setTimeout(res, 100));
+        }
+        const n = APP.rawDataPanel._rows.length;
+        APP.rawDataPanel.hide();
+        return n;
+    });
+    expect(rows).toBeGreaterThan(0);
+
+    // Without Data Analysis the voxel tooltip still shows: the pointer over the MEDSEA volume
+    const at = await page.evaluate(async () => {
+        const THREE = await import('three');
+        const ds = projectManager.getAllDatasets().find((d) => d.name.startsWith('MEDSEA'));
+        const mesh = APP.layers.get(ds.id).slot.meshPlanar;
+        const p = mesh.getWorldPosition(new THREE.Vector3()).project(APP.camera);
+        const rect = APP.renderer.domElement.getBoundingClientRect();
+        const x = rect.left + ((p.x + 1) / 2) * rect.width;
+        const y = rect.top + ((1 - p.y) / 2) * rect.height;
+        return {
+            x,
+            y,
+            canvas: document.elementFromPoint(x, y) === APP.renderer.domElement,
+            analysis: !!APP.dataAnalysisPanel,
+        };
+    });
+    expect(at.analysis).toBe(false);
+    expect(at.canvas).toBe(true);
+    const tooltip = page.locator('#prism-tooltip');
+    await page.mouse.move(at.x - 40, at.y - 40);
+    await page.mouse.move(at.x, at.y, { steps: 5 });
+    // The dispatcher reads one move per 50 ms: the pointer settles after the last one
+    await page.waitForTimeout(120);
+    await page.mouse.move(at.x + 1, at.y);
+    await page.waitForTimeout(120);
+    await page.mouse.move(at.x, at.y);
+    await expect(tooltip).toBeVisible({ timeout: 10000 });
+    await expect(tooltip).toContainText('Voxel');
+
+    // The other spin-off: Data Analysis's thresholds without the one its author left out
+    await page.goto(`${APP_BASE}/${THRESHOLDS_PUBLISHED}`);
+    await page.waitForFunction(booted, made.count, { timeout: 120000 });
+    const thresholds = () =>
+        page.evaluate(() =>
+            [...APP.dataAnalysisPanel._thresholdContainer.querySelectorAll('.prism-control-label')].map((el) =>
+                el.textContent.trim()
+            )
+        );
+    await expect.poll(thresholds).toEqual(['Threshold Min', 'Threshold to Material']);
     expect(filterKnownErrors(errors)).toEqual([]);
 });

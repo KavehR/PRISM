@@ -2,11 +2,12 @@
  * Hover.js - What the pointer over the 3-D view reads: the tooltip
  * dispatcher (the layers that hover answer it), the hovered volume's voxel
  * (highlighted, read out in the status bar, its Raw Data row lit, its values
- * in a tooltip beside it when Show Data details is on; a click pins it for
+ * in a tooltip beside it unless Show Data details is off; a click pins it for
  * Raw Data export) and the selected DEM's surface point (read out, a cursor
  * label, a disc on the surface, its Raw Data row). The voxel pick also gives
- * the Prism orbits their pivot. A page without the status bar's readout, the
- * Raw Data panel or Show Data details goes without that part.
+ * the Prism orbits their pivot. A page without the status bar's readout or
+ * the Raw Data panel goes without that part; without the Data Analysis panel
+ * (and its Show Data details box) the tooltip stays on.
  */
 import * as THREE from 'three';
 import { demLayerOf, demLayers } from '../layers/DemLayer.js';
@@ -482,10 +483,10 @@ export function createHover(app) {
         demCursorLabel.style.display = 'none';
     }
 
-    // Voxel data tooltip (driven by "Show Data details" checkbox)
+    // Voxel data tooltip (off when the Data Analysis panel's "Show Data details" box is unticked)
     const voxTip = document.getElementById('prism-tooltip');
     function showVoxelTooltip(e, layer, ix, iy, iz, W, H, D, u, v, w, norm) {
-        if (!app.showDataDetails) {
+        if (app.showDataDetails === false) {
             hideVoxelTooltip();
             return;
         }

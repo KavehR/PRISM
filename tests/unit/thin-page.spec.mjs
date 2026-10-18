@@ -3,7 +3,7 @@
  * SpinoffGenerator.js): its links find PRISM back from where it is published
  * ('../' per folder), its title is escaped, its manifest comes back whole
  * whatever text it holds, nothing is left to fill; only spin-offs whose
- * datasets are all of moved types (coastlines, DEMs, tracks) get it.
+ * datasets are all of moved types (coastlines, DEMs, tracks, volumes) get it.
  */
 import { test, expect } from '@playwright/test';
 import { APP_BASE } from '../helpers/app-base.mjs';
@@ -81,25 +81,29 @@ test('the filled page: every link from the way back, the title escaped, the mani
     expect(r.install).toBe(false);
 });
 
-test('only spin-offs whose included datasets are all coastlines, DEMs or tracks get the new page', async ({ page }) => {
+test('only spin-offs whose included datasets are all coastlines, DEMs, tracks or volumes get the new page', async ({
+    page,
+}) => {
     const r = await page.evaluate(async () => {
         const { thinPage } = await import('../../src/ui/generators/SpinoffGenerator.js');
         const d = (dataSpec, included = true) => ({ dataSpec, included });
         return {
             coastDem: thinPage([d('coastlines'), d('dem'), d('dem')]),
             withTracks: thinPage([d('coastlines'), d('dem'), d('tracks'), d('tracks')]),
-            aliases: thinPage([d('Coastlines'), d('Tiled DEM'), d('Tracking Data')]),
-            withVolume: thinPage([d('coastlines'), d('tracks'), d('volume')]),
-            volumeLeftOut: thinPage([d('coastlines'), d('tracks'), d('volume', false)]),
+            withVolumes: thinPage([d('coastlines'), d('tracks'), d('volume'), d('volume')]),
+            aliases: thinPage([d('Coastlines'), d('Tiled DEM'), d('Tracking Data'), d('3D Volumetric')]),
+            withCurrents: thinPage([d('coastlines'), d('volume'), d('vector-field')]),
+            currentsLeftOut: thinPage([d('coastlines'), d('volume'), d('vector-field', false)]),
             nothing: thinPage([d('dem', false)]),
         };
     });
     expect(r).toEqual({
         coastDem: true,
         withTracks: true,
+        withVolumes: true,
         aliases: true,
-        withVolume: false,
-        volumeLeftOut: true,
+        withCurrents: false,
+        currentsLeftOut: true,
         nothing: false,
     });
 });
