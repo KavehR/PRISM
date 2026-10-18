@@ -42,8 +42,9 @@ export function panelsOf(manifest) {
  * A spin-off's menus: the app's as its author left them (spinoff.menus: a
  * menu {included: false} out, an item {items: {[action]: false}} out), never
  * the logo menu or Create > Spin-off, and only the items its page can do; a
- * menu left without items goes. No menu bar when its Menus section is off, no
- * About item when its About section is.
+ * menu left without items goes. No menu bar when its Menus section is off or
+ * no menu is left (the dock then starts at the top edge), no About item when
+ * its About section is off.
  * @param {Object} spinoff - The manifest's spinoff block
  * @param {Function} can - (action) => whether the page can do it
  * @param {string} [title] - The spin-off's title: its About item reads "About <title>"
@@ -68,7 +69,7 @@ export function spinoffMenus(spinoff, can, title) {
         const items = menu.isLogo || pick?.included === false ? [] : separated(menu.items.filter(kept));
         menus[id] = items.length ? { ...menu, items: items.map(labelled) } : null;
     }
-    return menus;
+    return Object.values(menus).some(Boolean) ? menus : null;
 }
 
 /** Separators only between items: none first, last or twice */

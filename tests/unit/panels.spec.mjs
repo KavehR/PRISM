@@ -157,3 +157,16 @@ test('a spin-off page offers Windows > Timeline without its page handing it over
     // Clicked while shown: hidden
     expect(r.hidden).toBe(1);
 });
+
+test('no menu bar when no menu keeps an item', async ({ page }) => {
+    const r = await page.evaluate(async () => {
+        const { spinoffMenus } = await import('../../src/app/Panels.js');
+        const shown = (menus) => Object.keys(menus).filter((id) => menus[id]);
+        return {
+            nothing: spinoffMenus({ sections: {} }, () => false),
+            fullScreenOnly: shown(spinoffMenus({ sections: {} }, (action) => action === 'window:fullscreen')),
+        };
+    });
+    expect(r.nothing).toBeNull();
+    expect(r.fullScreenOnly).toEqual(['windows']);
+});

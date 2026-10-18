@@ -4,8 +4,12 @@
  * Takes a spin-off config (from SpinoffPanel.getSpinoffConfig()) and produces
  * a standalone HTML file that can be downloaded and served independently.
  *
- * Uses the install's root-relative base path (codeUrl) for module imports, so
- * the generated HTML must be served from the same web server that hosts PRISM.
+ * A spin-off whose datasets are all of moved types (thinPage) gets the new
+ * page: the template src/ui/generators/spinoff.html with its manifest,
+ * linking PRISM relative to where it is published (generateThin). Any other
+ * keeps the old page (generate), which uses the install's root-relative base
+ * path (codeUrl) for module imports, so it must be served from the same web
+ * server that hosts PRISM.
  *
  * @license MIT
  */
@@ -15,7 +19,8 @@ import { typeRegistry } from '../../types/TypeRegistry.js';
 import { DEFAULT_MENUS } from '../components/MenuBar.js';
 import { WORLD_SIZE, DATA_EXTENTS, VOLUME_SCALE } from '../../utils/CoordinateTransforms.js';
 import { codeUrl, dataUrl } from '../../utils/appUrls.js';
-import { NEUTRAL_PROFILE, nameAndVersion } from '../../app/profile.js';
+import { spinoffManifest } from '../../app/Manifest.js';
+import { NEUTRAL_PROFILE, nameAndVersion, spinoffTitle } from '../../app/profile.js';
 
 // Root-relative code base of this install (here: /prism/).
 const BASE = new URL(codeUrl()).pathname;
@@ -75,6 +80,67 @@ export function notExported(datasets) {
 }
 
 /**
+ * The dataset types the new spin-off page draws so far (one type at a time);
+ * a spin-off holding any other type keeps the old page.
+ */
+export const MOVED_TYPES = Object.freeze([DataSpec.COASTLINES, DataSpec.DEM_TILED]);
+
+/**
+ * Whether Create Spin-off writes the new page: every included dataset is of
+ * a moved type.
+ * @param {{dataSpec: string, included: boolean}[]} datasets
+ * @returns {boolean}
+ */
+export function thinPage(datasets) {
+    const included = datasets.filter((d) => d.included);
+    return included.length > 0 && included.every((d) => MOVED_TYPES.includes(typeRegistry.resolve(d.dataSpec)));
+}
+
+/**
+ * The included datasets the page Generate writes leaves out (Create
+ * Spin-off's "not exported yet"): the new page those that keep their data
+ * only embedded (imported from disk: Manifest.js), the old page those its
+ * per-type picks skip (notExported).
+ * @param {Object} app - The running app
+ * @param {Object} config - from SpinoffPanel.getSpinoffConfig()
+ * @returns {Set<string>} Their ids
+ */
+export function leftOut(app, config) {
+    if (!thinPage(config.datasets)) return notExported(config.datasets);
+    return new Set(spinoffManifest(app, config).notExported);
+}
+
+/**
+ * The way back to the app root from a page published at that path: '../' per
+ * folder (programs/HMS/My_page.html → '../../').
+ * @param {string} publishPath - Under the app root, e.g. 'programs/HMS/My_page.html'
+ * @returns {string}
+ */
+export function rootPrefix(publishPath) {
+    return '../'.repeat(publishPath.split('/').length - 1);
+}
+
+const HTML_ESCAPES = { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' };
+
+/**
+ * The new page from its template (src/ui/generators/spinoff.html), in one
+ * pass: its title, the way back to the app root before every link, its
+ * manifest as JSON with every '<' written <, so no text in it can close
+ * its script element.
+ * @param {string} template
+ * @param {{title: string, root: string, manifest: Object}} page
+ * @returns {string} The page's HTML
+ */
+export function fillThinPage(template, { title, root, manifest }) {
+    const values = {
+        TITLE: String(title).replace(/[&<>"]/g, (c) => HTML_ESCAPES[c]),
+        ROOT: root,
+        MANIFEST: JSON.stringify(manifest).replace(/</g, '\\u003c'),
+    };
+    return template.replace(/\{\{(TITLE|ROOT|MANIFEST)\}\}/g, (_, key) => values[key]);
+}
+
+/**
  * SpinoffGenerator - Assembles a standalone HTML file from config
  */
 export class SpinoffGenerator {
@@ -96,6 +162,24 @@ export class SpinoffGenerator {
         parts.push(this._moduleScript(config));
         parts.push(this._bodyClose());
         return parts.join('\n');
+    }
+
+    /**
+     * The new page (thinPage): the template filled with the spin-off's title,
+     * the way back to the app root from where it is published, and its
+     * manifest (Manifest.js spinoffManifest).
+     * @param {Object} app - The running app (its project, view and dock layout)
+     * @param {Object} config - from SpinoffPanel.getSpinoffConfig()
+     * @returns {Promise<string>} Complete HTML document as string
+     */
+    async generateThin(app, config) {
+        const res = await fetch(codeUrl('src/ui/generators/spinoff.html'));
+        if (!res.ok) throw new Error(`Spin-off page template: HTTP ${res.status}`);
+        return fillThinPage(await res.text(), {
+            title: spinoffTitle(this._profile(config), config.about),
+            root: rootPrefix(config.about.publishPath),
+            manifest: spinoffManifest(app, config).manifest,
+        });
     }
 
     // ========================================================================

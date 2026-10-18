@@ -20,7 +20,7 @@ import { outlinerIcon } from '../../types/common.js';
 import { createBridgeForDataset } from '../bridges/ControlBridges.js';
 import { eventBus } from '../../utils/EventBus.js';
 import { createLogger } from '../../utils/Logger.js';
-import { SpinoffGenerator, notExported } from '../generators/SpinoffGenerator.js';
+import { SpinoffGenerator, leftOut, thinPage } from '../generators/SpinoffGenerator.js';
 import { DEPTH_BOUNDS_KM } from '../../utils/CoordinateTransforms.js';
 import { PLAYBACK_DURATION_S } from '../../utils/EngineConfig.js';
 import { dataUrl } from '../../utils/appUrls.js';
@@ -271,8 +271,11 @@ export class SpinoffPanel {
             generateBtn.textContent = 'Publishing...';
 
             try {
+                // The new page when every included dataset is of a moved type, else the old page
                 const generator = new SpinoffGenerator();
-                const html = generator.generate(config);
+                const html = thinPage(config.datasets)
+                    ? await generator.generateThin(this.appRef, config)
+                    : generator.generate(config);
 
                 // Publish to server
                 const resp = await fetch(dataUrl('api/publish-spinoff.php'), {
@@ -791,17 +794,9 @@ export class SpinoffPanel {
         this._refreshExportMarks();
     }
 
-    /** Mark the included datasets the spin-off page leaves out (K08 interim). */
+    /** Mark the included datasets the page Generate writes leaves out (the new page's rule or the old one's). */
     _refreshExportMarks() {
-        const left = notExported(
-            projectManager.getAllDatasets().map((ds) => ({
-                id: ds.id,
-                name: ds.name,
-                dataSpec: ds.dataSpec,
-                dataSource: ds.dataSource,
-                included: this._selections.datasets[ds.id]?.included !== false,
-            }))
-        );
+        const left = leftOut(this.appRef, this.getSpinoffConfig());
         for (const [id, mark] of this._exportMarks) mark.style.display = left.has(id) ? '' : 'none';
     }
 

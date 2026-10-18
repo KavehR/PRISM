@@ -15,8 +15,8 @@ import { OutlinerPanel } from '../ui/panels/OutlinerPanel.js';
 /**
  * Create the Outliner (app.outlinerPanel) and the dock (app.dockManager).
  * @param {Object} app - controlPanel, projectManager, layers, manifest;
- *   gradientManager, perfMonitor, dataAnalysisPanel, legendPanel and
- *   rawDataPanel when the page has them
+ *   menuBar, gradientManager, perfMonitor, dataAnalysisPanel, legendPanel
+ *   and rawDataPanel when the page has them
  * @param {Object} page
  * @param {Function} page.resize - The 3-D view's new size (the docked panels changed)
  * @returns {{add: Function, restore: Function}}
@@ -26,7 +26,8 @@ export function createPanelDock(app, page) {
     // The reference terrain its DEM menu picks
     app.outlinerPanel.terrain = app.layers.terrain;
 
-    const dock = new DockManager('canvas-container', page.resize);
+    // A page without the menu bar (a spin-off's Menus off) docks from the top edge
+    const dock = new DockManager('canvas-container', page.resize, { menuBar: !!app.menuBar });
     app.dockManager = dock;
     // Nothing stored while the panels come in: restore() reads the saved layout first
     dock.suspendSaving();

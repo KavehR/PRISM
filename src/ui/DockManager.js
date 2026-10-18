@@ -21,10 +21,15 @@ export class DockManager {
     /**
      * @param {string} canvasContainerId - ID of the canvas container element
      * @param {Function} onResize - Callback to trigger renderer resize
+     * @param {Object} [options]
+     * @param {boolean} [options.menuBar=true] - The page has the menu bar on
+     *   top; without it the docked panels and the 3-D view start at the top edge
      */
-    constructor(canvasContainerId, onResize) {
+    constructor(canvasContainerId, onResize, { menuBar = true } = {}) {
         this.container = document.getElementById(canvasContainerId);
         this.onResize = onResize;
+        // What the docked panels and the 3-D view start below
+        this.topInset = menuBar ? MENU_BAR_HEIGHT : 0;
 
         /** @type {Map<string, {panel: Object, edge: string|null, order: number}>} */
         this.panels = new Map();
@@ -292,7 +297,7 @@ export class DockManager {
      * @private
      */
     _getOccupied() {
-        const occ = { left: 0, right: 0, top: MENU_BAR_HEIGHT, bottom: STATUS_BAR_HEIGHT };
+        const occ = { left: 0, right: 0, top: this.topInset, bottom: STATUS_BAR_HEIGHT };
         for (const [, entry] of this.panels) {
             const el = entry.panel.panelElement;
             if (!entry.edge || !el || el.style.display === 'none' || el.dataset.dockMinimized) continue;
@@ -311,7 +316,7 @@ export class DockManager {
      */
     recalculateLayout() {
         const insets = {
-            top: MENU_BAR_HEIGHT,
+            top: this.topInset,
             left: 0,
             right: 0,
             bottom: STATUS_BAR_HEIGHT,
@@ -348,7 +353,7 @@ export class DockManager {
                 if (edge === 'left') insets.left = offset;
                 else insets.right = offset;
             } else {
-                let offset = edge === 'top' ? MENU_BAR_HEIGHT : STATUS_BAR_HEIGHT;
+                let offset = edge === 'top' ? this.topInset : STATUS_BAR_HEIGHT;
                 panels.forEach((entry) => {
                     const p = entry.panel;
                     const el = p.panelElement;
@@ -417,21 +422,21 @@ export class DockManager {
         // 1. Mouse at screen edge → behind (highest priority)
         if (x <= P) return { edge: 'left', behind: true };
         if (x >= w - P) return { edge: 'right', behind: true };
-        if (y <= MENU_BAR_HEIGHT + P) return { edge: 'top', behind: true };
+        if (y <= this.topInset + P) return { edge: 'top', behind: true };
         if (y >= h - P) return { edge: 'bottom', behind: true };
 
         if (panelRect) {
             // 2. Panel edge touches screen edge → behind
             if (panelRect.left <= PE) return { edge: 'left', behind: true };
             if (panelRect.right >= w - PE) return { edge: 'right', behind: true };
-            if (panelRect.top <= MENU_BAR_HEIGHT + PE) return { edge: 'top', behind: true };
+            if (panelRect.top <= this.topInset + PE) return { edge: 'top', behind: true };
             if (panelRect.bottom >= h - PE) return { edge: 'bottom', behind: true };
 
             // 3. Panel edge touches docked panel boundary → in front
             const occ = this._getOccupied();
             if (occ.left > 0 && panelRect.left <= occ.left + PE) return { edge: 'left', behind: false };
             if (occ.right > 0 && panelRect.right >= w - occ.right - PE) return { edge: 'right', behind: false };
-            if (occ.top > MENU_BAR_HEIGHT && panelRect.top <= occ.top + PE) return { edge: 'top', behind: false };
+            if (occ.top > this.topInset && panelRect.top <= occ.top + PE) return { edge: 'top', behind: false };
             if (occ.bottom > STATUS_BAR_HEIGHT && panelRect.bottom >= h - occ.bottom + PE)
                 return { edge: 'bottom', behind: false };
         }
@@ -471,7 +476,7 @@ export class DockManager {
                 break;
             }
             case 'top': {
-                const pos = behind ? MENU_BAR_HEIGHT : occ.top;
+                const pos = behind ? this.topInset : occ.top;
                 ov.style.cssText = base + `top:${pos}px;left:${occ.left}px;right:${occ.right}px;height:${previewH}px;`;
                 break;
             }

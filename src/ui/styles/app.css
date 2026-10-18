@@ -1,0 +1,146 @@
+/**
+ * app.css - The layout prism-app and spin-off pages share: panel font sizes,
+ * the 3-D view container, its pan/zoom buttons, the status bar, the corner
+ * labels and the arrow-keys hint. Linked after spinoff-layout.css (whose
+ * rules for the same elements old generated pages still use).
+ */
+/* Global panel font-size bump (+2px across all panels, excluding top menu) */
+.prism-panel,
+.spinoff-panel,
+#outliner-panel,
+#history-panel,
+#erddap-connector-panel,
+.performance-monitor {
+    font-size: 14px !important;
+}
+.prism-panel .prism-folder-title,
+.prism-panel .prism-control-label {
+    font-size: 13px !important;
+}
+.prism-panel .prism-control-row {
+    font-size: 13px;
+}
+.prism-panel .prism-panel-header,
+.prism-control-panel .prism-panel-header,
+.spinoff-panel .spinoff-panel-header,
+#outliner-panel > div:first-child,
+#erddap-connector-panel > div:first-child {
+    font-size: 16px !important;
+}
+#canvas-container {
+    position: fixed;
+    top: 28px;
+    left: 0;
+    right: 0;
+    bottom: 24px;
+    overflow: hidden;
+    isolation: isolate; /* R2: keep CSS2D corner labels behind loading overlay/splash */
+}
+/* Navigation overlay — bottom-right of 3D view */
+#nav-overlay {
+    position: absolute;
+    bottom: 12px;
+    right: 12px;
+    display: flex;
+    align-items: end;
+    gap: 8px;
+    z-index: 50;
+    pointer-events: none;
+}
+#nav-overlay .nav-group {
+    display: grid;
+    pointer-events: auto;
+}
+#nav-overlay .nav-dpad {
+    grid-template-columns: 28px 28px 28px;
+    grid-template-rows: 28px 28px;
+    gap: 2px;
+}
+#nav-overlay .nav-zoom {
+    grid-template-columns: 28px;
+    grid-template-rows: 28px 28px;
+    gap: 2px;
+}
+#nav-overlay button {
+    width: 28px;
+    height: 28px;
+    border: 1px solid rgba(255,255,255,0.2);
+    border-radius: 4px;
+    background: rgba(20,20,35,0.55);
+    color: rgba(255,255,255,0.7);
+    font-size: 13px;
+    line-height: 1;
+    cursor: pointer;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    padding: 0;
+    user-select: none;
+    -webkit-user-select: none;
+    touch-action: none;
+}
+#nav-overlay button:hover {
+    background: rgba(40,40,70,0.75);
+    color: #fff;
+    border-color: rgba(255,255,255,0.4);
+}
+#nav-overlay button:active, #nav-overlay button.active {
+    background: rgba(79,195,247,0.3);
+    border-color: #4fc3f7;
+    color: #fff;
+}
+#status-bar {
+    position: fixed;
+    bottom: 0;
+    left: 0;
+    right: 0;
+    height: 24px;
+    background: rgba(20, 20, 35, 0.95);
+    border-top: 1px solid #333355;
+    display: flex;
+    align-items: center;
+    padding: 0 15px;
+    font-size: 11px;
+    color: #888;
+    z-index: 1000;
+}
+#status-bar .status-item {
+    margin-right: 20px;
+}
+#status-bar .status-value {
+    color: #4fc3f7;
+}
+/* Gradient Editor Styles — loaded from shared CSS */
+
+/* Corner labels for coordinates */
+.corner-label {
+    color: #fff;
+    font-size: 7px;
+    font-family: monospace;
+    background: rgba(0, 0, 0, 0.7);
+    padding: 3px 6px;
+    border-radius: 3px;
+    white-space: nowrap;
+    pointer-events: none;
+}
+.center-label {
+    color: #4fc3f7;
+    font-size: 7px;
+    font-family: monospace;
+    background: rgba(0, 0, 0, 0.75);
+    padding: 3px 6px;
+    border-radius: 3px;
+    white-space: nowrap;
+    pointer-events: none;
+}
+
+/* Navigation info overlay */
+#nav-info {
+    position: fixed;
+    bottom: 30px;
+    left: 10px;
+    color: #666;
+    font-size: 10px;
+    font-family: monospace;
+    z-index: 100;
+}

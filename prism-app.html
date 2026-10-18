@@ -30,148 +30,7 @@
     <link rel="stylesheet" href="./libs/jquery/jquery-ui-1.12.1.custom/jquery-ui.min.css">
     <!-- Fancytree CSS (win8 skin as base for dark theme override) -->
     <link rel="stylesheet" href="./libs/fancytree-master/dist/skin-win8/ui.fancytree.min.css">
-    <style>
-        /* Global panel font-size bump (+2px across all panels, excluding top menu) */
-        .prism-panel,
-        .spinoff-panel,
-        #outliner-panel,
-        #history-panel,
-        #erddap-connector-panel,
-        .performance-monitor {
-            font-size: 14px !important;
-        }
-        .prism-panel .prism-folder-title,
-        .prism-panel .prism-control-label {
-            font-size: 13px !important;
-        }
-        .prism-panel .prism-control-row {
-            font-size: 13px;
-        }
-        .prism-panel .prism-panel-header,
-        .prism-control-panel .prism-panel-header,
-        .spinoff-panel .spinoff-panel-header,
-        #outliner-panel > div:first-child,
-        #erddap-connector-panel > div:first-child {
-            font-size: 16px !important;
-        }
-        #canvas-container {
-            position: fixed;
-            top: 28px;
-            left: 0;
-            right: 0;
-            bottom: 24px;
-            overflow: hidden;
-            isolation: isolate; /* R2: keep CSS2D corner labels behind loading overlay/splash */
-        }
-        /* Navigation overlay — bottom-right of 3D view */
-        #nav-overlay {
-            position: absolute;
-            bottom: 12px;
-            right: 12px;
-            display: flex;
-            align-items: end;
-            gap: 8px;
-            z-index: 50;
-            pointer-events: none;
-        }
-        #nav-overlay .nav-group {
-            display: grid;
-            pointer-events: auto;
-        }
-        #nav-overlay .nav-dpad {
-            grid-template-columns: 28px 28px 28px;
-            grid-template-rows: 28px 28px;
-            gap: 2px;
-        }
-        #nav-overlay .nav-zoom {
-            grid-template-columns: 28px;
-            grid-template-rows: 28px 28px;
-            gap: 2px;
-        }
-        #nav-overlay button {
-            width: 28px;
-            height: 28px;
-            border: 1px solid rgba(255,255,255,0.2);
-            border-radius: 4px;
-            background: rgba(20,20,35,0.55);
-            color: rgba(255,255,255,0.7);
-            font-size: 13px;
-            line-height: 1;
-            cursor: pointer;
-            display: flex;
-            align-items: center;
-            justify-content: center;
-            padding: 0;
-            user-select: none;
-            -webkit-user-select: none;
-            touch-action: none;
-        }
-        #nav-overlay button:hover {
-            background: rgba(40,40,70,0.75);
-            color: #fff;
-            border-color: rgba(255,255,255,0.4);
-        }
-        #nav-overlay button:active, #nav-overlay button.active {
-            background: rgba(79,195,247,0.3);
-            border-color: #4fc3f7;
-            color: #fff;
-        }
-        #status-bar {
-            position: fixed;
-            bottom: 0;
-            left: 0;
-            right: 0;
-            height: 24px;
-            background: rgba(20, 20, 35, 0.95);
-            border-top: 1px solid #333355;
-            display: flex;
-            align-items: center;
-            padding: 0 15px;
-            font-size: 11px;
-            color: #888;
-            z-index: 1000;
-        }
-        #status-bar .status-item {
-            margin-right: 20px;
-        }
-        #status-bar .status-value {
-            color: #4fc3f7;
-        }
-        /* Gradient Editor Styles — loaded from shared CSS */
-
-        /* Corner labels for coordinates */
-        .corner-label {
-            color: #fff;
-            font-size: 7px;
-            font-family: monospace;
-            background: rgba(0, 0, 0, 0.7);
-            padding: 3px 6px;
-            border-radius: 3px;
-            white-space: nowrap;
-            pointer-events: none;
-        }
-        .center-label {
-            color: #4fc3f7;
-            font-size: 7px;
-            font-family: monospace;
-            background: rgba(0, 0, 0, 0.75);
-            padding: 3px 6px;
-            border-radius: 3px;
-            white-space: nowrap;
-            pointer-events: none;
-        }
-
-        /* Navigation info overlay */
-        #nav-info {
-            position: fixed;
-            bottom: 30px;
-            left: 10px;
-            color: #666;
-            font-size: 10px;
-            font-family: monospace;
-            z-index: 100;
-        }
-    </style>
+    <link rel="stylesheet" href="./src/ui/styles/app.css">
 </head>
 <body>
     <!-- Unified hover tooltip (M9: replaces per-dataset s111-tooltip + tracking-tooltip) -->
@@ -319,14 +178,14 @@
             "./src/data/featureStyles.js":                  "./src/data/featureStyles.js?v=2",
             "./src/ui/components/ColumnBindingDialog.js":    "./src/ui/components/ColumnBindingDialog.js?v=2",
             "./src/ui/panels/DataImportPanel.js":            "./src/ui/panels/DataImportPanel.js?v=11",
-            "./src/ui/DockManager.js":                       "./src/ui/DockManager.js?v=9",
+            "./src/ui/DockManager.js":                       "./src/ui/DockManager.js?v=10",
             "./src/ui/mixins/DockablePanelMixin.js":        "./src/ui/mixins/DockablePanelMixin.js?v=11",
             "./src/ui/panels/TimelinePanel.js":             "./src/ui/panels/TimelinePanel.js?v=9",
             "./src/rendering/controllers/TimelineAnimator.js":"./src/rendering/controllers/TimelineAnimator.js?v=2",
             "./src/ui/panels/OutlinerPanel.js":             "./src/ui/panels/OutlinerPanel.js?v=41",
             "./src/rendering/renderers/TrackingRenderer.js":"./src/rendering/renderers/TrackingRenderer.js?v=15",
-            "./src/ui/panels/SpinoffPanel.js":              "./src/ui/panels/SpinoffPanel.js?v=27",
-            "./src/ui/generators/SpinoffGenerator.js":      "./src/ui/generators/SpinoffGenerator.js?v=10",
+            "./src/ui/panels/SpinoffPanel.js":              "./src/ui/panels/SpinoffPanel.js?v=28",
+            "./src/ui/generators/SpinoffGenerator.js":      "./src/ui/generators/SpinoffGenerator.js?v=11",
             "./src/app/ViewportManager.js":                 "./src/app/ViewportManager.js?v=24",
             "./src/app/SceneFactory.js":                    "./src/app/SceneFactory.js?v=11",
             "./src/app/PrismOrbitControls.js":              "./src/app/PrismOrbitControls.js?v=11",
@@ -341,13 +200,13 @@
             "./src/app/Host.js":                            "./src/app/Host.js?v=2",
             "./src/app/Prism.js":                           "./src/app/Prism.js?v=4",
             "./src/app/Manifest.js":                        "./src/app/Manifest.js?v=1",
-            "./src/app/App.js":                             "./src/app/App.js?v=1",
+            "./src/app/App.js":                             "./src/app/App.js?v=2",
             "./src/app/CameraMotion.js":                    "./src/app/CameraMotion.js?v=3",
             "./src/app/ControlFolders.js":                  "./src/app/ControlFolders.js?v=1",
-            "./src/app/PanelDock.js":                       "./src/app/PanelDock.js?v=1",
+            "./src/app/PanelDock.js":                       "./src/app/PanelDock.js?v=2",
             "./src/app/Timeline.js":                        "./src/app/Timeline.js?v=2",
             "./src/app/Hover.js":                           "./src/app/Hover.js?v=1",
-            "./src/app/Panels.js":                          "./src/app/Panels.js?v=3",
+            "./src/app/Panels.js":                          "./src/app/Panels.js?v=4",
             "./src/app/profile.js":                         "./src/app/profile.js?v=2",
             "./src/simulation/MantleDynamics.js":           "./src/simulation/MantleDynamics.js?v=21",
             "./src/app/CornerLabels.js":                    "./src/app/CornerLabels.js?v=5",
@@ -1187,17 +1046,6 @@
         const viewportManager = new ViewportManager(APP);
         APP.viewportManager = viewportManager;
 
-        // Wire nav-overlay buttons to viewportManager.keys (same flags as keyboard)
-        document.querySelectorAll('#nav-overlay button[data-key]').forEach(btn => {
-            const key = btn.dataset.key;
-            const start = () => { viewportManager.keys[key] = true; btn.classList.add('active'); };
-            const stop  = () => { viewportManager.keys[key] = false; btn.classList.remove('active'); };
-            btn.addEventListener('pointerdown', e => { e.preventDefault(); start(); });
-            btn.addEventListener('pointerup', stop);
-            btn.addEventListener('pointerleave', stop);
-            btn.addEventListener('pointercancel', stop);
-        });
-
         const clippingManager = new ClippingManager(APP, viewportManager);
         APP.clippingManager = clippingManager;
         const cornerLabels = new CornerLabels(APP, viewportManager);
@@ -1222,7 +1070,7 @@
         const recreateTexture = () => viewportManager.recreateTexture();
 
         // The viewport in step with the layers and the corner labels (updateLabels);
-        // the held arrow/zoom keys every frame (keyboard)
+        // the held arrow/zoom keys and the view's pan/zoom buttons every frame (keyboard)
         const viewLinks = linkViewport(APP, { labels: cornerLabels });
 
         // ====================================================================

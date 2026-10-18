@@ -1,0 +1,63 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <title>{{TITLE}}</title>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, user-scalable=no, minimum-scale=1.0, maximum-scale=1.0">
+    <link rel="stylesheet" href="{{ROOT}}src/ui/styles/main.css">
+    <link rel="stylesheet" href="{{ROOT}}libs/grapick-master/dist/grapick.min.css">
+    <link rel="stylesheet" href="{{ROOT}}src/ui/styles/gradient-editor.css">
+    <link rel="stylesheet" href="{{ROOT}}src/ui/styles/spinoff-layout.css">
+    <link rel="stylesheet" href="{{ROOT}}libs/jquery/jquery-ui-1.12.1.custom/jquery-ui.min.css">
+    <link rel="stylesheet" href="{{ROOT}}libs/fancytree-master/dist/skin-win8/ui.fancytree.min.css">
+    <link rel="stylesheet" href="{{ROOT}}src/ui/styles/app.css">
+</head>
+<body>
+    <div id="canvas-container">
+        <div class="no-data-message" id="no-data-message">
+            <h2>Loading {{TITLE}}...</h2>
+            <p>Please wait while data loads</p>
+        </div>
+        <div id="nav-overlay">
+            <div class="nav-group nav-dpad">
+                <div></div><button data-key="ArrowUp" title="Pan up (Arrow Up)">&#9650;</button><div></div>
+                <button data-key="ArrowLeft" title="Pan left (Arrow Left)">&#9664;</button>
+                <button data-key="ArrowDown" title="Pan down (Arrow Down)">&#9660;</button>
+                <button data-key="ArrowRight" title="Pan right (Arrow Right)">&#9654;</button>
+            </div>
+            <div class="nav-group nav-zoom">
+                <button data-key="+" title="Zoom in (+)">&#x2b;</button>
+                <button data-key="-" title="Zoom out (-)">&#x2212;</button>
+            </div>
+        </div>
+    </div>
+
+    <div id="status-bar">
+        <span class="status-item">FPS: <span class="status-value" id="fps-value">--</span></span>
+        <span class="status-item">Mode: <span class="status-value" id="mode-value">Planar</span></span>
+        <span class="status-item">Position: <span class="status-value" id="status-position">--</span></span>
+        <span id="status-geo" style="display:none;margin-left:auto;margin-right:8px;">Lat: <span class="status-value" id="status-lat">--</span> <span style="color:#444;">|</span> Lon: <span class="status-value" id="status-lon">--</span> <span style="color:#444;">|</span> <span id="status-depth-label">Depth</span>: <span class="status-value" id="status-depth">--</span></span>
+    </div>
+
+    <div id="nav-info">Arrow keys: navigate | +/-: zoom</div>
+
+    <script src="{{ROOT}}libs/grapick-master/dist/grapick.min.js"></script>
+    <script src="{{ROOT}}libs/jquery/jquery-3.6.0.min.js"></script>
+    <script src="{{ROOT}}libs/jquery/jquery-ui-1.12.1.custom/jquery-ui.min.js"></script>
+    <script src="{{ROOT}}libs/fancytree-master/dist/jquery.fancytree-all-deps.min.js"></script>
+
+    <script type="importmap">
+    {
+        "imports": {
+            "three": "{{ROOT}}libs/three.js-master/build/three.module.min.js",
+            "three/addons/": "{{ROOT}}libs/three.js-master/examples/jsm/",
+            "xlsx": "{{ROOT}}node_modules/xlsx/xlsx.mjs",
+            "fflate": "{{ROOT}}node_modules/fflate/esm/browser.js"
+        }
+    }
+    </script>
+
+    <script type="application/json" id="manifest">{{MANIFEST}}</script>
+    <script type="module" src="{{ROOT}}src/app/SpinoffPage.js"></script>
+</body>
+</html>

@@ -104,3 +104,68 @@ test('rows the spin-off page leaves out say "not exported yet" (K08)', async ({ 
     });
     expect(marks).toEqual({ gebco: false, vgga: true, volume: false, text: 'not exported yet', vggaUnchecked: false });
 });
+
+test('a spin-off of only coastlines and DEMs gets the new page; its marks follow that page', async ({
+    prismPage: page,
+}) => {
+    await page.waitForFunction(() => !!bundledId('vgg'), null, { timeout: 60000 });
+    const r = await page.evaluate(async () => {
+        const { typeRegistry } = await import('./src/types/TypeRegistry.js');
+        const panel = APP.spinoffPanel;
+        panel.show();
+        await new Promise((res) => requestAnimationFrame(() => requestAnimationFrame(res)));
+        const rowOf = (name) =>
+            [...document.querySelectorAll('.spinoff-dataset-row')].find((row) =>
+                [...row.children].some((c) => c.textContent === name)
+            );
+        const kept = [];
+        for (const ds of projectManager.getAllDatasets()) {
+            if (['coastlines', 'dem'].includes(typeRegistry.resolve(ds.dataSpec))) {
+                kept.push(ds.name);
+                continue;
+            }
+            const box = rowOf(ds.name).querySelector('.spinoff-checkbox');
+            box.checked = false;
+            box.dispatchEvent(new Event('change'));
+        }
+        // The old page left VGGA out (one GEBCO-named DEM); the new page takes it by reference
+        const marked = (id) => panel._exportMarks.get(id)?.style.display !== 'none';
+        const marks = { gebco: marked(bundledId('gebco')), vgga: marked(bundledId('vgg')) };
+
+        // Publish without writing a file: capture the request, skip the new tab
+        const realFetch = window.fetch;
+        const realOpen = window.open;
+        const posted = [];
+        window.fetch = async (url, opts) => {
+            if (String(url).includes('publish-spinoff.php')) {
+                posted.push(JSON.parse(opts.body));
+                return new Response(JSON.stringify({ ok: true, url: 'about:blank' }));
+            }
+            return realFetch(url, opts);
+        };
+        window.open = () => null;
+        panel._selections.about.publishPath = 'programs/HMS/thin-probe.html';
+        [...panel.panel.querySelectorAll('button')].find((b) => b.textContent === 'Generate Spin-off').click();
+        for (let i = 0; i < 100 && !posted.length; i++) await new Promise((res) => setTimeout(res, 100));
+        window.fetch = realFetch;
+        window.open = realOpen;
+        panel.hide();
+        const html = posted[0]?.html ?? '';
+        const doc = new DOMParser().parseFromString(html, 'text/html');
+        return {
+            kept: kept.sort(),
+            marks,
+            path: posted[0]?.path,
+            entry: doc.querySelector('script[type="module"]')?.getAttribute('src'),
+            old: html.includes('AppInitializer'),
+            entries: JSON.parse(doc.getElementById('manifest')?.textContent ?? '{"entries":[]}')
+                .entries.map((e) => e.name)
+                .sort(),
+        };
+    });
+    expect(r.marks).toEqual({ gebco: false, vgga: false });
+    expect(r.path).toBe('programs/HMS/thin-probe.html');
+    expect(r.entry).toBe('../../src/app/SpinoffPage.js');
+    expect(r.old).toBe(false);
+    expect(r.entries).toEqual(r.kept);
+});

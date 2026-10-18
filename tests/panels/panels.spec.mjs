@@ -158,3 +158,34 @@ test("a spin-off's tab shows its title; its About item and box its title and cre
         ].join('\n\n')
     );
 });
+
+/** A spin-off's boot without its Menus section */
+const NO_MENUS_BOOT = {
+    format: 'prism-boot/v1',
+    modes: {
+        minimal: {
+            label: 'Probe page',
+            entries: [{ ...bundleEntry('coastlines', 'Coastlines'), id: 'probe-coast' }],
+            select: 'probe-coast',
+            spinoff: { sections: { menus: false } },
+        },
+    },
+};
+
+test('a spin-off without its Menus section: no menu bar, the view and the docked panels from the top edge', async ({
+    page,
+}) => {
+    await page.route('**/data/autoload.json', (route) => route.fulfill({ json: NO_MENUS_BOOT }));
+    await boot(page, 'probe-coast');
+    const r = await page.evaluate(() => {
+        const view = document.getElementById('canvas-container');
+        return {
+            bar: !!document.querySelector('.prism-menubar'),
+            viewTop: view.getBoundingClientRect().top,
+            outlinerTop: APP.outlinerPanel.panelElement.getBoundingClientRect().top,
+            // The 3-D view's canvas fills it
+            canvas: APP.renderer.domElement.clientHeight === view.clientHeight,
+        };
+    });
+    expect(r).toEqual({ bar: false, viewTop: 0, outlinerTop: 0, canvas: true });
+});

@@ -222,11 +222,12 @@ export function createVolumeEngine(app) {
 }
 
 /**
- * The data viewport (arrow and zoom keys, Go to layer) in step with the
- * layers and the corner labels: on every change each layer gets the same
- * view, the labels follow and listeners hear 'viewport:changed' (Remote
- * Data's Snap to viewport); idle after a pan, the HD coastline tiles around
- * the view load; a pan released, DEM tiles render at once.
+ * The data viewport (arrow and zoom keys, the view's pan/zoom buttons, Go to
+ * layer) in step with the layers and the corner labels: on every change each
+ * layer gets the same view, the labels follow and listeners hear
+ * 'viewport:changed' (Remote Data's Snap to viewport); idle after a pan, the
+ * HD coastline tiles around the view load; a pan released, DEM tiles render
+ * at once.
  * @param {Object} app - viewportManager, clippingManager, layers; lassoTool when the page has one
  * @param {Object} parts
  * @param {Object} parts.labels - The corner labels (CornerLabels.js)
@@ -262,6 +263,26 @@ export function linkViewport(app, { labels }) {
     vm.onResetDEMThrottle = () => {
         for (const layer of demLayers(app)) layer.settle();
     };
+
+    // The view's pan/zoom buttons (#nav-overlay, where the page has them) hold the keys' flags
+    for (const btn of document.querySelectorAll('#nav-overlay button[data-key]')) {
+        const key = btn.dataset.key;
+        const start = () => {
+            vm.keys[key] = true;
+            btn.classList.add('active');
+        };
+        const stop = () => {
+            vm.keys[key] = false;
+            btn.classList.remove('active');
+        };
+        btn.addEventListener('pointerdown', (e) => {
+            e.preventDefault();
+            start();
+        });
+        btn.addEventListener('pointerup', stop);
+        btn.addEventListener('pointerleave', stop);
+        btn.addEventListener('pointercancel', stop);
+    }
 
     /** Every frame: the held arrow and zoom keys move the viewport, the planar clipping and the labels with it */
     function keyboard() {

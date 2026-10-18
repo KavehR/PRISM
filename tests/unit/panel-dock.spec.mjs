@@ -176,3 +176,20 @@ test('a spin-off without a layout keeps the defaults, the saved one untouched', 
     expect(r.edges).toEqual({ 'control-panel': 'right', 'outliner-panel': 'left' });
     expect(r.stored).toBe(appLayout);
 });
+
+test('with the menu bar the dock starts below it; without it (a spin-off with Menus off) at the top edge', async ({
+    page,
+}) => {
+    const r = await page.evaluate(async () => {
+        const { probe } = window;
+        const tops = async (extra) => {
+            const { app } = await probe.dock({ spinoff: null }, extra);
+            return {
+                view: document.getElementById('canvas-container').style.top,
+                controls: app.controlPanel.panelElement.style.top,
+            };
+        };
+        return { bar: await tops({ menuBar: {} }), none: await tops({}) };
+    });
+    expect(r).toEqual({ bar: { view: '28px', controls: '28px' }, none: { view: '0px', controls: '0px' } });
+});
