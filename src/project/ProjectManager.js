@@ -34,7 +34,8 @@ export const ProjectEvents = {
  */
 const PROJECT_VERSION_V1 = '1.0.0';
 const PROJECT_VERSION_V2 = '2.0.0';
-const PRISM_VERSION = '1.0.0';
+/** PRISM's version: names its release (releases/<version>/, tools/make-release.mjs) */
+export const PRISM_VERSION = '1.0.0';
 const PROJECT_FORMAT_V1 = 'prism-project/v1';
 const PROJECT_FORMAT_V2 = 'prism-project/v2';
 

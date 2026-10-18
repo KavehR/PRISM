@@ -7,7 +7,8 @@
  * booting the manifest the page holds ('#manifest'). The types modules
  * register come with their module (Tropical Signals stations). The status
  * bar counts the frames per second; the loading message goes once every
- * dataset is in.
+ * dataset is in. The page's data root is the app root its manifest names
+ * (data-root): its code may be a pinned release (releases/<version>/).
  */
 import { createApp, createVolumeEngine, linkProject, linkViewport } from './App.js';
 import { createCameraMotion } from './CameraMotion.js';
@@ -24,8 +25,12 @@ import { NEUTRAL_PROFILE } from './profile.js';
 import { createScene } from './SceneFactory.js';
 import { createTimeline } from './Timeline.js';
 import { ViewportManager } from './ViewportManager.js';
+import { setDataRoot } from '../utils/appUrls.js';
 // Dataset type modules
 import '../modules/tropical-signals/index.js';
+
+const root = document.getElementById('manifest')?.dataset.root;
+if (root !== undefined) setDataRoot(new URL(root, location.href).href);
 
 const app = createApp();
 // Signed by the manifest's profile once it is read (Prism.js)

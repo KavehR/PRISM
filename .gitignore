@@ -182,3 +182,6 @@ NUL
 libs/node_modules/*
 !libs/node_modules/lz4-wasm/
 !libs/node_modules/lz4-wasm/dist/
+
+# Releases of PRISM code (tools/make-release.mjs), deployed by copy
+releases/

@@ -28,6 +28,7 @@ import { test, expect } from '@playwright/test';
 import { APP_BASE } from '../helpers/app-base.mjs';
 import { filterKnownErrors } from '../helpers/known-errors.mjs';
 import { OGC, OGC_DATASETS, routeOgc } from '../helpers/ogc-fixtures.mjs';
+import { RELEASE, routeRelease } from '../helpers/release.mjs';
 
 test.setTimeout(180000);
 
@@ -628,7 +629,7 @@ function featuresIn(page) {
     );
 }
 
-/** The Raw Data rows of those vector-features datasets (their type's table) */
+/** The Raw Data rows of those vector-features datasets (their type's table, from the code the page runs: root) */
 function featureRows(page, root, names) {
     return page.evaluate(
         async ({ root, names }) => {
@@ -727,6 +728,9 @@ async function menuLabels(page, name) {
     await page.keyboard.press('Escape');
     return labels;
 }
+
+// Generated pages run the release they are pinned to: the code under test
+test.beforeEach(({ page }) => routeRelease(page));
 
 test('a coastlines + DEM spin-off: the new page boots its manifest from where it is published', async ({ page }) => {
     await page.goto(`${APP_BASE}/prism-app.html?autoload=minimal`, { waitUntil: 'domcontentloaded' });
@@ -1988,7 +1992,7 @@ test('a spin-off of vector features, WMS and SOS: the new page draws them as the
     // Each layer where and as the app draws it, at the same timeline position
     expect(await readFeatureLayers(page, 0.5)).toEqual(drawn);
     expect(await timelineShown(page)).toEqual(appTimeline);
-    expect(await featureRows(page, '../../', ['WFS a', 'Quakes'])).toEqual(appRows);
+    expect(await featureRows(page, `../../${RELEASE}`, ['WFS a', 'Quakes'])).toEqual(appRows);
 
     // The pointer over a station, then over a quake, the other layers hidden: their tooltips
     await page.evaluate(() => {

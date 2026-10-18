@@ -3,9 +3,11 @@
  * publish-spinoff.php — Save a spin-off HTML file to the server
  *
  * POST <app>/api/publish-spinoff.php
- * Body: JSON { path: "programs/HMS/My_Spinoff.html", html: "<html>..." }
+ * Body: JSON { path: "programs/HMS/My_Spinoff.html", html: "<html>...", replace?: true }
  * Returns: JSON { ok: true, url: "<app>/programs/HMS/My_Spinoff.html" }
  * where <app> is the URL path this endpoint is served under (e.g. /prism).
+ * An existing file is replaced only with replace: true; otherwise
+ * 409 { ok: false, exists: true }.
  *
  * Security:
  * - Only allows writing under PRISM_ROOT/programs/
@@ -68,6 +70,13 @@ if (!is_dir($dir)) {
         echo json_encode(['ok' => false, 'error' => 'Cannot create directory']);
         exit;
     }
+}
+
+// Never replace a page unless asked to
+if (file_exists($fullPath) && empty($input['replace'])) {
+    http_response_code(409);
+    echo json_encode(['ok' => false, 'exists' => true, 'path' => $requestedPath, 'error' => 'File exists']);
+    exit;
 }
 
 // Write the file

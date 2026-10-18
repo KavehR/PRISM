@@ -1,13 +1,15 @@
 /**
  * The new spin-off page (src/ui/generators/spinoff.html, filled by
  * SpinoffGenerator.js): its links find PRISM back from where it is published
- * ('../' per folder), its title is escaped, its manifest comes back whole
+ * ('../' per folder) — its code from the release it is pinned to
+ * (releases/<version>/) when it has one, its data from the app root —, its
+ * title is escaped, its manifest comes back whole
  * whatever text it holds, nothing is left to fill; spin-offs carry every
  * type that draws a layer (coastlines, DEMs, tracks, volumes, vector fields,
  * 2-D fields, Tropical Signals stations, vector features, WMS, SOS), not
  * the Metacube types. The Yelkouan page
  * (programs/HMS/Yelkouan_Shearwater) is that template filled with its own
- * manifest: when the template changes, fill it again (fillPage).
+ * manifest (not pinned): when the template changes, fill it again (fillPage).
  */
 import { test, expect } from '@playwright/test';
 import { APP_BASE } from '../helpers/app-base.mjs';
@@ -52,15 +54,24 @@ test('the filled page: every link from the way back, the title escaped, the mani
         };
         const html = fillPage(template, { title: 'A <b> & "c" $& {{ROOT}}', root: '../../', manifest });
         const doc = new DOMParser().parseFromString(html, 'text/html');
-        const links = [
-            ...[...doc.querySelectorAll('link[href]')].map((el) => el.getAttribute('href')),
-            ...[...doc.querySelectorAll('script[src]')].map((el) => el.getAttribute('src')),
-            ...Object.values(JSON.parse(doc.querySelector('script[type="importmap"]').textContent).imports),
+        const linksOf = (d) => [
+            ...[...d.querySelectorAll('link[href]')].map((el) => el.getAttribute('href')),
+            ...[...d.querySelectorAll('script[src]')].map((el) => el.getAttribute('src')),
+            ...Object.values(JSON.parse(d.querySelector('script[type="importmap"]').textContent).imports),
         ];
+        const links = linksOf(doc);
+        // Pinned to a release: its code from there, its data from the app root
+        const code = '../../releases/1.0.0/';
+        const pinned = new DOMParser().parseFromString(
+            fillPage(template, { title: 'Pinned', root: '../../', code, manifest }),
+            'text/html'
+        );
         return {
             left: plain.match(/\{\{\w+\}\}/g),
             links: links.filter((href) => !href.startsWith('../../')),
             count: links.length,
+            pinned: linksOf(pinned).filter((href) => !href.startsWith(code)),
+            dataRoots: [doc, pinned].map((d) => d.getElementById('manifest').dataset.root),
             entry: doc.querySelector('script[type="module"]').getAttribute('src'),
             title: doc.title,
             loading: doc.querySelector('#no-data-message h2').textContent,
@@ -75,6 +86,8 @@ test('the filled page: every link from the way back, the title escaped, the mani
     expect(r.links).toEqual([]);
     // 7 style links, 4 libraries, the entry module, 4 import map entries
     expect(r.count).toBe(16);
+    expect(r.pinned).toEqual([]);
+    expect(r.dataRoots).toEqual(['../../', '../../']);
     expect(r.entry).toBe('../../src/app/SpinoffPage.js');
     expect(r.title).toBe('A <b> & "c" $& {{ROOT}}');
     expect(r.loading).toBe('Loading A <b> & "c" $& {{ROOT}}...');

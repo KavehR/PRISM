@@ -4,13 +4,13 @@
     <title>{{TITLE}}</title>
     <meta charset="utf-8">
     <meta name="viewport" content="width=device-width, user-scalable=no, minimum-scale=1.0, maximum-scale=1.0">
-    <link rel="stylesheet" href="{{ROOT}}src/ui/styles/main.css">
-    <link rel="stylesheet" href="{{ROOT}}libs/grapick-master/dist/grapick.min.css">
-    <link rel="stylesheet" href="{{ROOT}}src/ui/styles/gradient-editor.css">
-    <link rel="stylesheet" href="{{ROOT}}src/ui/styles/spinoff-layout.css">
-    <link rel="stylesheet" href="{{ROOT}}libs/jquery/jquery-ui-1.12.1.custom/jquery-ui.min.css">
-    <link rel="stylesheet" href="{{ROOT}}libs/fancytree-master/dist/skin-win8/ui.fancytree.min.css">
-    <link rel="stylesheet" href="{{ROOT}}src/ui/styles/app.css">
+    <link rel="stylesheet" href="{{CODE}}src/ui/styles/main.css">
+    <link rel="stylesheet" href="{{CODE}}libs/grapick-master/dist/grapick.min.css">
+    <link rel="stylesheet" href="{{CODE}}src/ui/styles/gradient-editor.css">
+    <link rel="stylesheet" href="{{CODE}}src/ui/styles/spinoff-layout.css">
+    <link rel="stylesheet" href="{{CODE}}libs/jquery/jquery-ui-1.12.1.custom/jquery-ui.min.css">
+    <link rel="stylesheet" href="{{CODE}}libs/fancytree-master/dist/skin-win8/ui.fancytree.min.css">
+    <link rel="stylesheet" href="{{CODE}}src/ui/styles/app.css">
 </head>
 <body>
     <div id="canvas-container">
@@ -41,23 +41,23 @@
 
     <div id="nav-info">Arrow keys: navigate | +/-: zoom</div>
 
-    <script src="{{ROOT}}libs/grapick-master/dist/grapick.min.js"></script>
-    <script src="{{ROOT}}libs/jquery/jquery-3.6.0.min.js"></script>
-    <script src="{{ROOT}}libs/jquery/jquery-ui-1.12.1.custom/jquery-ui.min.js"></script>
-    <script src="{{ROOT}}libs/fancytree-master/dist/jquery.fancytree-all-deps.min.js"></script>
+    <script src="{{CODE}}libs/grapick-master/dist/grapick.min.js"></script>
+    <script src="{{CODE}}libs/jquery/jquery-3.6.0.min.js"></script>
+    <script src="{{CODE}}libs/jquery/jquery-ui-1.12.1.custom/jquery-ui.min.js"></script>
+    <script src="{{CODE}}libs/fancytree-master/dist/jquery.fancytree-all-deps.min.js"></script>
 
     <script type="importmap">
     {
         "imports": {
-            "three": "{{ROOT}}libs/three.js-master/build/three.module.min.js",
-            "three/addons/": "{{ROOT}}libs/three.js-master/examples/jsm/",
-            "xlsx": "{{ROOT}}node_modules/xlsx/xlsx.mjs",
-            "fflate": "{{ROOT}}node_modules/fflate/esm/browser.js"
+            "three": "{{CODE}}libs/three.js-master/build/three.module.min.js",
+            "three/addons/": "{{CODE}}libs/three.js-master/examples/jsm/",
+            "xlsx": "{{CODE}}node_modules/xlsx/xlsx.mjs",
+            "fflate": "{{CODE}}node_modules/fflate/esm/browser.js"
         }
     }
     </script>
 
-    <script type="application/json" id="manifest">{{MANIFEST}}</script>
-    <script type="module" src="{{ROOT}}src/app/SpinoffPage.js"></script>
+    <script type="application/json" id="manifest" data-root="{{ROOT}}">{{MANIFEST}}</script>
+    <script type="module" src="{{CODE}}src/app/SpinoffPage.js"></script>
 </body>
 </html>

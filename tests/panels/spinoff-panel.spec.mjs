@@ -5,10 +5,14 @@
  * UI, the unused generator locals and the old page were removed. Its rows
  * left out of the page (data only the author's app holds, a draped WMS
  * without an elevation DEM) say "not exported yet"; every other one travels
- * by reference.
+ * by reference. Pages are pinned to this PRISM's release (releases/<version>/,
+ * served here from the working tree); without one nothing is published, and
+ * an existing page is replaced only after "Replace <path>?" (SF1).
  */
 import { test, expect } from '../fixtures/prism-app.fixture.mjs';
 import { routeOgc } from '../helpers/ogc-fixtures.mjs';
+import { RELEASE, routeRelease } from '../helpers/release.mjs';
+import { APP_BASE } from '../helpers/app-base.mjs';
 
 /** The fixture's whole project in, its last bundle too (Mascle's 36 layers) */
 const projectIn = (page) =>
@@ -20,29 +24,65 @@ const projectIn = (page) =>
         { timeout: 60000 }
     );
 
-/** Click Generate Spin-off with that publish path, the request captured (no file written, no new tab) */
-async function publish(page, publishPath) {
-    return page.evaluate(async (path) => {
-        const base = new URL('./', location.href).pathname; // app root path
-        const panel = APP.spinoffPanel;
-        const realFetch = window.fetch;
-        const realOpen = window.open;
-        const posted = [];
-        window.fetch = async (url, opts) => {
-            if (String(url).includes('publish-spinoff.php')) {
-                posted.push({ url: new URL(String(url), location.href).href, ...JSON.parse(opts.body) });
-                return new Response(JSON.stringify({ ok: true, url: base + 'programs/x.html' }));
+/**
+ * Click Generate Spin-off with that publish path, the requests captured (no file written, no new
+ * tab), this PRISM's release served from the working tree. exists: the server says the page is
+ * there until asked to replace it; answer: the button clicked in the "Replace <path>?" dialog;
+ * release false: the release is left as the server has it.
+ */
+async function publish(page, publishPath, { exists = false, answer = null, release = true } = {}) {
+    if (release) await routeRelease(page);
+    return page.evaluate(
+        async ({ path, exists, answer }) => {
+            const base = new URL('./', location.href).pathname; // app root path
+            const panel = APP.spinoffPanel;
+            const realFetch = window.fetch;
+            const realOpen = window.open;
+            const realAlert = window.alert;
+            const posted = [];
+            const alerts = [];
+            const asked = [];
+            window.fetch = async (url, opts) => {
+                if (String(url).includes('publish-spinoff.php')) {
+                    const body = JSON.parse(opts.body);
+                    posted.push({ url: new URL(String(url), location.href).href, ...body });
+                    if (exists && !body.replace) {
+                        return new Response(JSON.stringify({ ok: false, exists: true, path }), { status: 409 });
+                    }
+                    return new Response(JSON.stringify({ ok: true, url: base + 'programs/x.html' }));
+                }
+                return realFetch(url, opts);
+            };
+            window.open = () => null;
+            window.alert = (message) => alerts.push(message);
+            panel._selections.about.publishPath = path;
+            const button = () =>
+                [...panel.panel.querySelectorAll('button')].find((b) => b.textContent === 'Generate Spin-off');
+            button().click();
+            // Until the button is back (published, refused or cancelled)
+            for (let i = 0; i < 200 && !button(); i++) {
+                const dialog = document.querySelector('.prism-dialog-overlay');
+                if (dialog && !asked.length) {
+                    asked.push(dialog.textContent);
+                    [...dialog.querySelectorAll('button')].find((b) => b.textContent === answer)?.click();
+                }
+                await new Promise((res) => setTimeout(res, 100));
             }
-            return realFetch(url, opts);
-        };
-        window.open = () => null;
-        panel._selections.about.publishPath = path;
-        [...panel.panel.querySelectorAll('button')].find((b) => b.textContent === 'Generate Spin-off').click();
-        for (let i = 0; i < 100 && !posted.length; i++) await new Promise((res) => setTimeout(res, 100));
-        window.fetch = realFetch;
-        window.open = realOpen;
-        return { base, origin: location.origin, posted: posted[0] ?? null, labels: panel.panel.textContent };
-    }, publishPath);
+            window.fetch = realFetch;
+            window.open = realOpen;
+            window.alert = realAlert;
+            return {
+                base,
+                origin: location.origin,
+                posted: posted.at(-1) ?? null,
+                replace: posted.map((p) => !!p.replace),
+                alerts,
+                asked,
+                labels: panel.panel.textContent,
+            };
+        },
+        { path: publishPath, exists, answer }
+    );
 }
 
 test('spin-off panel builds, syncs and generates a page', async ({ prismPage: page }) => {
@@ -92,8 +132,10 @@ test('spin-off paths: the page finds PRISM from where it is published, the reque
     const doc = r.posted?.html ?? '';
     expect(r.posted?.url).toBe(`${r.origin}${r.base}api/publish-spinoff.php`);
     expect(r.posted?.path).toBe('programs/h01-probe.html');
-    expect(doc).toContain('<script type="module" src="../src/app/SpinoffPage.js">');
-    expect(doc).toContain('href="../src/ui/styles/main.css"');
+    // Its code from this PRISM's release, its data from the app root
+    expect(doc).toContain(`<script type="module" src="../${RELEASE}src/app/SpinoffPage.js">`);
+    expect(doc).toContain(`href="../${RELEASE}src/ui/styles/main.css"`);
+    expect(doc).toContain('<script type="application/json" id="manifest" data-root="../">');
     expect(doc).not.toContain(`${r.base}src/`);
     expect(r.labels).toContain(`Publish Path (under ${r.base})`);
     expect(r.labels).toContain(`File will be published at ${r.base}{path} and opened in a new tab`);
@@ -233,6 +275,39 @@ test('a spin-off of the whole project carries every dataset, by reference', asyn
     expect(r.uncarried).toEqual([]);
     expect(r.marked).toEqual([]);
     expect(made.posted?.path).toBe('programs/HMS/thin-probe.html');
-    expect(page2.entry).toBe('../../src/app/SpinoffPage.js');
+    expect(page2.entry).toBe(`../../${RELEASE}src/app/SpinoffPage.js`);
     expect(page2.entries).toEqual(r.kept);
+});
+
+test('publishing never replaces a page silently: the panel asks "Replace <path>?" (SF1)', async ({
+    prismPage: page,
+}) => {
+    await page.evaluate(() => APP.spinoffPanel.show());
+    const kept = await publish(page, 'programs/HMS/sf1-probe.html', { exists: true, answer: 'Cancel' });
+    const replaced = await publish(page, 'programs/HMS/sf1-probe.html', { exists: true, answer: 'Replace' });
+    const fresh = await publish(page, 'programs/HMS/sf1-probe.html');
+    await page.evaluate(() => APP.spinoffPanel.hide());
+    // Cancel: asked, nothing replaced; Replace: sent again with replace; a new path: never asked
+    expect(kept.asked).toEqual([expect.stringContaining('Replace programs/HMS/sf1-probe.html?')]);
+    expect(kept.replace).toEqual([false]);
+    expect(replaced.asked).toHaveLength(1);
+    expect(replaced.replace).toEqual([false, true]);
+    expect(fresh.asked).toEqual([]);
+    expect(fresh.replace).toEqual([false]);
+    expect([kept, replaced, fresh].flatMap((r) => r.alerts)).toEqual([]);
+});
+
+test('without a release of this PRISM, Generate publishes nothing and says how to make one', async ({
+    prismPage: page,
+}) => {
+    await page.evaluate(() => APP.spinoffPanel.show());
+    const version = RELEASE.split('/')[1];
+    const r = await page.evaluate(async () => (await import('./src/project/ProjectManager.js')).PRISM_VERSION);
+    // As if releases/<version>/ were never made
+    await page.route(`**${APP_BASE}/${RELEASE}**`, (route) => route.fulfill({ status: 404, body: '' }));
+    const made = await publish(page, 'programs/HMS/no-release-probe.html', { release: false });
+    await page.evaluate(() => APP.spinoffPanel.hide());
+    expect(r).toBe(version);
+    expect(made.posted).toBeNull();
+    expect(made.alerts).toEqual([`PRISM ${version} has no release yet: run tools/make-release.mjs`]);
 });

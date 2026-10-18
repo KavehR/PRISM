@@ -7,6 +7,7 @@
 import { test, expect } from '../fixtures/prism-app.fixture.mjs';
 import { APP_BASE } from '../helpers/app-base.mjs';
 import { filterKnownErrors } from '../helpers/known-errors.mjs';
+import { routeRelease } from '../helpers/release.mjs';
 
 test.setTimeout(180000);
 
@@ -29,6 +30,7 @@ test('a spin-off with S-111 currents answers the pointer without errors', async 
 
     const url = `${APP_BASE}/programs/__s111-smoke.html`;
     await page.route(url, (route) => route.fulfill({ contentType: 'text/html', body: html }));
+    await routeRelease(page);
     const errors = [];
     page.on('pageerror', (err) => errors.push(`PAGE: ${err.message}`));
     page.on('console', (msg) => {

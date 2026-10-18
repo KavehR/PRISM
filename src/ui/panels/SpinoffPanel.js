@@ -13,14 +13,15 @@
  * @license MIT
  */
 
-import { projectManager, ProjectEvents } from '../../project/ProjectManager.js';
+import { projectManager, ProjectEvents, PRISM_VERSION } from '../../project/ProjectManager.js';
 import { DataSpec } from '../../project/Dataset.js';
 import { typeRegistry } from '../../types/TypeRegistry.js';
 import { outlinerIcon } from '../../types/common.js';
 import { createBridgeForDataset } from '../bridges/ControlBridges.js';
 import { eventBus } from '../../utils/EventBus.js';
 import { createLogger } from '../../utils/Logger.js';
-import { SpinoffGenerator, leftOut } from '../generators/SpinoffGenerator.js';
+import { SpinoffGenerator, leftOut, releaseFolder } from '../generators/SpinoffGenerator.js';
+import { PrismDialog } from '../components/PrismDialog.js';
 import { DEPTH_BOUNDS_KM } from '../../utils/CoordinateTransforms.js';
 import { PLAYBACK_DURATION_S } from '../../utils/EngineConfig.js';
 import { dataUrl } from '../../utils/appUrls.js';
@@ -272,15 +273,36 @@ export class SpinoffPanel {
             generateBtn.textContent = 'Publishing...';
 
             try {
+                // The page is pinned to this PRISM's release (tools/make-release.mjs)
+                const release = await fetch(dataUrl(`${releaseFolder()}src/app/SpinoffPage.js`), { method: 'HEAD' });
+                if (!release.ok) {
+                    alert(`PRISM ${PRISM_VERSION} has no release yet: run tools/make-release.mjs`);
+                    return;
+                }
+
                 const html = await new SpinoffGenerator().generate(this.appRef, config);
 
-                // Publish to server
-                const resp = await fetch(dataUrl('api/publish-spinoff.php'), {
-                    method: 'POST',
-                    headers: { 'Content-Type': 'application/json' },
-                    body: JSON.stringify({ path: publishPath, html }),
-                });
-                const result = await resp.json();
+                // Publish to server; an existing page is replaced only when the author says so
+                const post = (replace) =>
+                    fetch(dataUrl('api/publish-spinoff.php'), {
+                        method: 'POST',
+                        headers: { 'Content-Type': 'application/json' },
+                        body: JSON.stringify({ path: publishPath, html, ...(replace && { replace: true }) }),
+                    }).then((resp) => resp.json());
+                let result = await post(false);
+                if (result.exists) {
+                    const replace = await PrismDialog.show({
+                        title: 'Page exists',
+                        message: `Replace ${publishPath}?`,
+                        variant: 'warning',
+                        buttons: [
+                            { label: 'Cancel', value: null },
+                            { label: 'Replace', value: true, primary: true },
+                        ],
+                    });
+                    if (!replace) return;
+                    result = await post(true);
+                }
 
                 if (!result.ok) {
                     throw new Error(result.error || 'Server error');

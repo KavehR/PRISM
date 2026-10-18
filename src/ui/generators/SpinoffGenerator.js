@@ -1,8 +1,9 @@
 /**
  * SpinoffGenerator.js — The page Create Spin-off publishes: the template
  * src/ui/generators/spinoff.html filled with the spin-off's title, the way
- * back to the app root from where it is published, and its manifest
- * (Manifest.js spinoffManifest). The manifest carries the included datasets
+ * back to the app root from where it is published (its data), the release
+ * of PRISM's code it is pinned to (releases/<version>/, made by
+ * tools/make-release.mjs) and its manifest (Manifest.js spinoffManifest). The manifest carries the included datasets
  * of the types spin-offs carry (CARRIED_TYPES); the others are left out, as
  * are those whose data only the author's app holds (imported from disk,
  * saved to the author's disk) and a draped WMS with no terrain on the page.
@@ -15,6 +16,16 @@ import { typeRegistry } from '../../types/TypeRegistry.js';
 import { codeUrl } from '../../utils/appUrls.js';
 import { spinoffManifest } from '../../app/Manifest.js';
 import { NEUTRAL_PROFILE, spinoffTitle } from '../../app/profile.js';
+import { PRISM_VERSION } from '../../project/ProjectManager.js';
+
+/**
+ * The folder of a release of PRISM's code, under the app root.
+ * @param {string} [version] - Default: this PRISM's version
+ * @returns {string} e.g. 'releases/1.0.0/'
+ */
+export function releaseFolder(version = PRISM_VERSION) {
+    return `releases/${version}/`;
+}
 
 /**
  * The dataset types a spin-off carries: every type that draws a layer (the
@@ -103,26 +114,30 @@ const HTML_ESCAPES = { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' };
 
 /**
  * The page from its template (src/ui/generators/spinoff.html), in one pass:
- * its title, the way back to the app root before every link, its manifest
+ * its title, the way to its code before every code link, the way back to the
+ * app root as its data root, its manifest
  * as JSON with every '<' written <, so no text in it can close its
  * script element.
  * @param {string} template
- * @param {{title: string, root: string, manifest: Object}} page
+ * @param {{title: string, root: string, code?: string, manifest: Object}} page -
+ *   code: the way to the code it runs (default root: the app's live code)
  * @returns {string} The page's HTML
  */
-export function fillPage(template, { title, root, manifest }) {
+export function fillPage(template, { title, root, code = root, manifest }) {
     const values = {
         TITLE: String(title).replace(/[&<>"]/g, (c) => HTML_ESCAPES[c]),
         ROOT: root,
+        CODE: code,
         MANIFEST: JSON.stringify(manifest).replace(/</g, '\\u003c'),
     };
-    return template.replace(/\{\{(TITLE|ROOT|MANIFEST)\}\}/g, (_, key) => values[key]);
+    return template.replace(/\{\{(TITLE|ROOT|CODE|MANIFEST)\}\}/g, (_, key) => values[key]);
 }
 
 export class SpinoffGenerator {
     /**
      * The spin-off's page: the template filled with its title (deployment
-     * profile, About), the way back from its publish path and its manifest.
+     * profile, About), the way back from its publish path, this PRISM's
+     * release and its manifest.
      * @param {Object} app - The running app (its project, view and dock layout)
      * @param {Object} config - from SpinoffPanel.getSpinoffConfig()
      * @returns {Promise<string>} Complete HTML document as string
@@ -130,9 +145,11 @@ export class SpinoffGenerator {
     async generate(app, config) {
         const res = await fetch(codeUrl('src/ui/generators/spinoff.html'));
         if (!res.ok) throw new Error(`Spin-off page template: HTTP ${res.status}`);
+        const root = rootPrefix(config.about.publishPath);
         return fillPage(await res.text(), {
             title: spinoffTitle(config.profile || NEUTRAL_PROFILE, config.about),
-            root: rootPrefix(config.about.publishPath),
+            root,
+            code: root + releaseFolder(),
             manifest: made(app, config).manifest,
         });
     }
