@@ -178,14 +178,14 @@
             "./src/data/featureStyles.js":                  "./src/data/featureStyles.js?v=2",
             "./src/ui/components/ColumnBindingDialog.js":    "./src/ui/components/ColumnBindingDialog.js?v=2",
             "./src/ui/panels/DataImportPanel.js":            "./src/ui/panels/DataImportPanel.js?v=11",
-            "./src/ui/DockManager.js":                       "./src/ui/DockManager.js?v=10",
+            "./src/ui/DockManager.js":                       "./src/ui/DockManager.js?v=11",
             "./src/ui/mixins/DockablePanelMixin.js":        "./src/ui/mixins/DockablePanelMixin.js?v=11",
             "./src/ui/panels/TimelinePanel.js":             "./src/ui/panels/TimelinePanel.js?v=9",
             "./src/rendering/controllers/TimelineAnimator.js":"./src/rendering/controllers/TimelineAnimator.js?v=2",
             "./src/ui/panels/OutlinerPanel.js":             "./src/ui/panels/OutlinerPanel.js?v=42",
             "./src/rendering/renderers/TrackingRenderer.js":"./src/rendering/renderers/TrackingRenderer.js?v=15",
-            "./src/ui/panels/SpinoffPanel.js":              "./src/ui/panels/SpinoffPanel.js?v=28",
-            "./src/ui/generators/SpinoffGenerator.js":      "./src/ui/generators/SpinoffGenerator.js?v=16",
+            "./src/ui/panels/SpinoffPanel.js":              "./src/ui/panels/SpinoffPanel.js?v=29",
+            "./src/ui/generators/SpinoffGenerator.js":      "./src/ui/generators/SpinoffGenerator.js?v=17",
             "./src/app/ViewportManager.js":                 "./src/app/ViewportManager.js?v=24",
             "./src/app/SceneFactory.js":                    "./src/app/SceneFactory.js?v=11",
             "./src/app/PrismOrbitControls.js":              "./src/app/PrismOrbitControls.js?v=11",
@@ -193,7 +193,7 @@
             "./src/ui/components/PrismDialog.js":           "./src/ui/components/PrismDialog.js?v=4",
             "./src/ui/components/ContextMenu.js":           "./src/ui/components/ContextMenu.js?v=1",
             "./src/app/GradientManager.js":                 "./src/app/GradientManager.js?v=18",
-            "./src/app/NavigationHelpers.js":               "./src/app/NavigationHelpers.js?v=14",
+            "./src/app/NavigationHelpers.js":               "./src/app/NavigationHelpers.js?v=15",
             "./src/app/DatasetEventRouter.js":              "./src/app/DatasetEventRouter.js?v=24",
             "./src/app/BundledData.js":                     "./src/app/BundledData.js?v=3",
             "./src/app/Bundles.js":                         "./src/app/Bundles.js?v=4",
@@ -210,8 +210,6 @@
             "./src/app/profile.js":                         "./src/app/profile.js?v=2",
             "./src/simulation/MantleDynamics.js":           "./src/simulation/MantleDynamics.js?v=21",
             "./src/app/CornerLabels.js":                    "./src/app/CornerLabels.js?v=5",
-            "./src/app/AppInitializer.js":                  "./src/app/AppInitializer.js?v=22",
-            "./src/app/LayerSync.js":                       "./src/app/LayerSync.js?v=22",
             "./src/ui/panels/DataAnalysisPanel.js":          "./src/ui/panels/DataAnalysisPanel.js?v=27",
             "./src/data/loaders/TSLoader.js":               "./src/data/loaders/TSLoader.js?v=1",
             "./src/data/loaders/MEDSEALoader.js":           "./src/data/loaders/MEDSEALoader.js?v=1",
@@ -320,7 +318,7 @@
             "./src/modules/iho/S111Loader.js":              "./src/modules/iho/S111Loader.js?v=2",
             "./src/modules/iho/s111.js":                    "./src/modules/iho/s111.js?v=5",
             "./src/modules/iho/surfaces.js":                "./src/modules/iho/surfaces.js?v=5",
-            "./src/modules/tropical-signals/index.js":      "./src/modules/tropical-signals/index.js?v=11",
+            "./src/modules/tropical-signals/index.js":      "./src/modules/tropical-signals/index.js?v=12",
             "./src/modules/tropical-signals/TSLayer.js":    "./src/modules/tropical-signals/TSLayer.js?v=5",
             "./src/modules/tropical-signals/stations.js":   "./src/modules/tropical-signals/stations.js?v=5"
         }
@@ -369,7 +367,6 @@
         import { createPanels } from './src/app/Panels.js';
         import { MantleDynamics } from './src/simulation/MantleDynamics.js';
         import { CornerLabels } from './src/app/CornerLabels.js';
-        import { LayerSync } from './src/app/LayerSync.js';
 
         // PRISM History (Undo/Redo)
         import { historyManager } from './src/history/HistoryManager.js';
@@ -1053,8 +1050,6 @@
         // class methods read/write APP.cornerLabels as an array of
         // CSS2DObject labels (forEach/push/length). Leave the initial
         // `cornerLabels: []` from the APP object definition intact.
-        const layerSync = new LayerSync(APP, viewportManager);
-        APP.layerSync = layerSync;
 
         // Local aliases so all existing call sites keep working unchanged
         const lonToX = (v) => viewportManager.lonToX(v);
@@ -1945,7 +1940,7 @@
                 onClearScene: () => {
                     // Full scene flush: hide all renderers via their
                     // setVisible API (resets _datasetVisible flag) so
-                    // no render-tick or LayerSync re-shows them.
+                    // no render-tick re-shows them.
                     if (APP.lassoTool) APP.lassoTool.clear();
                     if (APP.timelinePanel) APP.timelinePanel.hide();
 

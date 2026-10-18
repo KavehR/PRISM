@@ -1,7 +1,7 @@
 /**
  * Unit tests for bathymetric flight streaming logic.
  *
- * Tests LayerSync.syncStandaloneDEM, TerrainScene scale computation,
+ * Tests DemSync.syncStandaloneDEM, TerrainScene scale computation,
  * and geographic streaming behaviour using mock DEM objects (no real
  * GEBCO tiles or network requests).
  */
@@ -9,7 +9,7 @@ import { test, expect } from '@playwright/test';
 import { APP_BASE } from '../helpers/app-base.mjs';
 
 const HARNESS_URL      = `${APP_BASE}/tests/unit/harness.html`;
-const LAYER_SYNC_URL   = `${APP_BASE}/src/app/LayerSync.js`;
+const DEM_SYNC_URL     = `${APP_BASE}/src/spinoffs/bathymetric-flight/DemSync.js`;
 const DEM_RENDERER_URL = `${APP_BASE}/src/rendering/renderers/DEMTileRenderer.js`;
 
 const IMPORT_MAP = JSON.stringify({
@@ -32,11 +32,11 @@ async function gotoHarness(page) {
 
 /**
  * Create a mock DEM object with the minimum interface that
- * syncStandaloneDEM requires, and a LayerSync instance.
+ * syncStandaloneDEM requires, and a DemSync instance.
  */
 async function setupSync(page) {
     await page.evaluate(async ({ syncUrl }) => {
-        const { LayerSync } = await import(syncUrl);
+        const { DemSync } = await import(syncUrl);
 
         // Mock DEM renderer — minimal interface for syncStandaloneDEM.
         // Uses the real centerOnLatLon formula so mosaicOrigin-derived
@@ -141,9 +141,9 @@ async function setupSync(page) {
             };
         }
 
-        const ls = new LayerSync({}, null);
-        window._t = { LayerSync, ls, createMockDEM };
-    }, { syncUrl: LAYER_SYNC_URL });
+        const ls = new DemSync();
+        window._t = { DemSync, ls, createMockDEM };
+    }, { syncUrl: DEM_SYNC_URL });
 }
 
 test.describe('syncStandaloneDEM', () => {

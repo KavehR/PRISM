@@ -1,1467 +1,214 @@
 /**
- * AppInitializer.js — Shared initialization sequence for renderers, controls,
- * event handlers, and render loop. Used by both prism-app and spin-offs so
- * that init logic is never duplicated.
+ * AppInitializer.js - The start-up of the spin-off pages the old generator
+ * made: they import this file from the install and call
+ * `new AppInitializer(APP, config, parts).initialize()` once they have made
+ * their scene, viewport, clipping and corner labels. Their config becomes a
+ * manifest (oldManifest) and boots through the shared start-up as a new
+ * spin-off page's does (SpinoffPage.js), with the parts the page made. The
+ * page's own menu bar gives way to the shared one; its status bar counts
+ * the frames per second. Deleted once those pages are made again.
  *
  * @license MIT
  */
-
-import * as THREE from 'three';
-import { createLogger } from '../utils/Logger.js';
-import { eventBus } from '../utils/EventBus.js';
-import { ControlPanel } from '../ui/components/ControlPanel.js';
-import { ControlFactory } from '../ui/components/ControlFactory.js';
-import { OutlinerPanel } from '../ui/panels/OutlinerPanel.js';
-import { SpinoffPanel } from '../ui/panels/SpinoffPanel.js';
-import { DockManager } from '../ui/DockManager.js';
-import { applyDockableBehavior } from '../ui/mixins/DockablePanelMixin.js';
-import { createBridgeForDataset, syncGlobalControls } from '../ui/bridges/ControlBridges.js';
-import { projectManager, ProjectEvents } from '../project/ProjectManager.js';
-import { Dataset, DataSpec, DatasetEvents } from '../project/Dataset.js';
 import { typeRegistry } from '../types/TypeRegistry.js';
+import { createApp, createVolumeEngine, linkProject, linkViewport } from './App.js';
+import { BUNDLED, isBundled } from './BundledData.js';
+import { readBundle } from './Bundles.js';
+import { createCameraMotion } from './CameraMotion.js';
+import { createControlFolders, setOrbitMode } from './ControlFolders.js';
+import { createGradientEditor, GradientManager } from './GradientManager.js';
+import { createHover } from './Hover.js';
+import { MANIFEST_FORMAT } from './Manifest.js';
+import { NavigationHelpers } from './NavigationHelpers.js';
+import { createPanelDock } from './PanelDock.js';
+import { createPanels } from './Panels.js';
+import { PRISM } from './Prism.js';
+import { loadProfile, NEUTRAL_PROFILE } from './profile.js';
+import { createTimeline } from './Timeline.js';
+// Dataset type modules
 import '../modules/tropical-signals/index.js';
-import { s111Dataset } from '../modules/iho/s111.js';
-import { GradientManager } from './GradientManager.js';
-import { CLIP_CONTROL_LABELS } from './ClippingManager.js';
-import { GLOBE_R, STACK_OFFSET_M, LEGACY_PLANAR_Y } from '../utils/CoordinateTransforms.js';
-import { PLAYBACK_DURATION_S } from '../utils/EngineConfig.js';
-import { codeUrl, dataUrl } from '../utils/appUrls.js';
-import { demPyramid } from '../utils/demPyramid.js';
-import { OLDER_TRACK_PROFILE } from '../data/import/trackProfiles.js';
-import { TooltipDispatcher } from '../ui/TooltipDispatcher.js';
-import { createTrackingTooltipProvider } from '../ui/providers/TrackingTooltipProvider.js';
-import { createS111TooltipProvider } from '../ui/providers/S111TooltipProvider.js';
 
-const log = createLogger('AppInitializer');
+/** What the page made before its AppInitializer (createScene, ClippingManager); createApp() would clear them */
+const PAGE_MADE = Object.freeze(['renderer', 'scene', 'camera', 'controls', 'labelRenderer', 'clipping']);
 
-// Globe radius per metre of depth of the currents in the legacy frame (no exaggeration)
-const LEGACY_GLOBE_PER_METER = 5e-6;
-
-/** ISO 8601 of an IHO time stamp (20250601T000000Z → 2025-06-01T00:00:00Z). */
-function isoTime(t) {
-    return String(t || '').replace(/^(\d{4})(\d{2})(\d{2})T(\d{2})(\d{2})(\d{2})Z$/, '$1-$2-$3T$4:$5:$6Z');
-}
-
-/** A 2-D field read from IHO files of `format` ('s102', 's104'). */
-function isIhoSurface(d, format) {
-    const src = d.dataSource || {};
-    return d.dataSpec === DataSpec.OVERLAY_2D && (src.format === format || src.type === `iho-${format}`);
-}
-
-// Vertical uniforms of the IHO surface shaders: values drawn as heights at one scale.
-function legacyLift(rescale) {
-    return {
-        valueSign: { value: 1 },
-        rescaleUp: { value: rescale },
-        rescaleDown: { value: rescale },
-        uvOffset: { value: new THREE.Vector2(0, 0) },
-        uvScale: { value: new THREE.Vector2(1, 1) },
-    };
-}
+const EDGES = Object.freeze(['left', 'right', 'top', 'bottom']);
 
 export class AppInitializer {
     /**
-     * @param {Object} APP - Global APP state
-     * @param {Object} config - Spin-off config from getSpinoffConfig()
-     * @param {Object} modules - Shared module instances:
-     *   { viewportManager, clippingManager, gradientManager, cornerLabels, layerSync }
+     * @param {Object} APP - The page's app (window.APP), its scene made (createScene)
+     * @param {Object} config - The page's spin-off config (oldManifest)
+     * @param {Object} parts - What the page made: {viewportManager,
+     *   clippingManager, cornerLabels} (its gradientManager and layerSync go unused)
      */
-    constructor(APP, config, modules) {
+    constructor(APP, config, parts) {
         this.APP = APP;
-        // Pages generated by older versions embed the old type strings.
-        this.config = {
-            ...config,
-            datasets: (config.datasets || []).map((d) => ({ ...d, dataSpec: typeRegistry.resolve(d.dataSpec) })),
-        };
-        this.vm = modules.viewportManager;
-        this.cm = modules.clippingManager;
-        this.gm = modules.gradientManager;
-        this.cl = modules.cornerLabels;
-        this.ls = modules.layerSync;
-
-        /** @private Active camera animation state (null when idle) */
-        this._cameraAnim = null;
+        this.config = config;
+        this.parts = parts;
     }
 
-    /**
-     * URL of a data file: under the spin-off's `_basePath` when the config
-     * sets one, else under the data root.
-     * @param {string} rel - Path under the data root (no leading slash)
-     * @returns {string}
-     */
-    _dataUrl(rel) {
-        const base = this.config._basePath;
-        return base ? base + rel : dataUrl(rel);
-    }
-
-    // ====================================================================
-    // CAMERA ANIMATION (mirrors prism-app.html animateCameraTo system)
-    // ====================================================================
-
-    /**
-     * Animate camera smoothly to a target state.
-     * @param {Object} opts
-     * @param {THREE.Vector3} [opts.position]   - end camera position
-     * @param {THREE.Vector3} [opts.target]     - end orbit target
-     * @param {THREE.Vector3} [opts.up]         - end up vector
-     * @param {number}        [opts.duration]   - ms (default 300)
-     * @param {boolean}       [opts.enableRotate] - set controls.enableRotate on completion
-     * @param {Function}      [opts.onComplete] - called when animation finishes
-     */
-    animateCameraTo(opts) {
-        const cam = this.APP.camera;
-        const ctrl = this.APP.controls;
-
-        this._cameraAnim = {
-            startPos: cam.position.clone(),
-            endPos: opts.position ? opts.position.clone() : cam.position.clone(),
-            startTarget: ctrl.target.clone(),
-            endTarget: opts.target ? opts.target.clone() : ctrl.target.clone(),
-            startUp: cam.up.clone(),
-            endUp: opts.up ? opts.up.clone() : cam.up.clone(),
-            startTime: performance.now(),
-            duration: opts.duration ?? 300,
-            enableRotate: opts.enableRotate,
-            onComplete: opts.onComplete,
-        };
-
-        ctrl.enabled = false;
-    }
-
-    /** Tick the camera animation (called each frame from render loop) */
-    _tickCameraAnimation() {
-        if (!this._cameraAnim) return;
-        const a = this._cameraAnim;
-        const elapsed = performance.now() - a.startTime;
-        const t = Math.min(1, elapsed / a.duration);
-        const ease = t < 0.5 ? 2 * t * t : 1 - Math.pow(-2 * t + 2, 2) / 2;
-
-        this.APP.camera.position.lerpVectors(a.startPos, a.endPos, ease);
-        this.APP.controls.target.lerpVectors(a.startTarget, a.endTarget, ease);
-        this.APP.camera.up.lerpVectors(a.startUp, a.endUp, ease).normalize();
-        this.APP.camera.lookAt(this.APP.controls.target);
-
-        if (t >= 1) {
-            this.APP.camera.position.copy(a.endPos);
-            this.APP.controls.target.copy(a.endTarget);
-            this.APP.camera.up.copy(a.endUp).normalize();
-            this.APP.camera.lookAt(this.APP.controls.target);
-
-            this.APP.controls.enabled = true;
-            if (a.enableRotate !== undefined) {
-                this.APP.controls.enableRotate = a.enableRotate;
-            }
-            this.APP.controls.update();
-            if (a.onComplete) a.onComplete();
-            this._cameraAnim = null;
-        }
-    }
-
-    /**
-     * Switch camera to a named view with smooth animation.
-     * @param {string} view - persp|top|bottom|front|rear|left|right
-     */
-    switchCameraView(view) {
-        log.info(`Switching camera view to: ${view}`);
-        this.APP.currentView = view;
-
-        const target = this.APP.controls.target.clone();
-        const dist = this.APP.camera.position.distanceTo(target);
-
-        const viewDirs = {
-            persp: new THREE.Vector3(1, 0.75, 1).normalize(),
-            top: new THREE.Vector3(0, 1, 0),
-            bottom: new THREE.Vector3(0, -1, 0),
-            front: new THREE.Vector3(0, 0, 1),
-            rear: new THREE.Vector3(0, 0, -1),
-            left: new THREE.Vector3(-1, 0, 0),
-            right: new THREE.Vector3(1, 0, 0),
-        };
-        const upVectors = {
-            persp: new THREE.Vector3(0, 1, 0),
-            top: new THREE.Vector3(0, 0, -1),
-            bottom: new THREE.Vector3(0, 0, 1),
-            front: new THREE.Vector3(0, 1, 0),
-            rear: new THREE.Vector3(0, 1, 0),
-            left: new THREE.Vector3(0, 1, 0),
-            right: new THREE.Vector3(0, 1, 0),
-        };
-
-        const dir = viewDirs[view] || viewDirs.persp;
-        const endPos = target.clone().addScaledVector(dir, dist);
-        const endUp = (upVectors[view] || upVectors.persp).clone();
-
-        this.animateCameraTo({
-            position: endPos,
-            target,
-            up: endUp,
-            duration: 400,
-            enableRotate: view === 'persp',
-        });
-    }
-
-    // ====================================================================
-    // COASTLINE RENDERER
-    // ====================================================================
-
-    async initCoastlineRenderer() {
-        const APP = this.APP;
-        const { CoastlineRenderer } = await import('../rendering/renderers/CoastlineRenderer.js');
-        APP.coastlineRenderer = new CoastlineRenderer(APP.scene, {
-            color: 0xffffff,
-            opacity: 0.8,
-            lineWidth: 1.0,
-            yOffset: LEGACY_PLANAR_Y.coast,
-        });
-        try {
-            await APP.coastlineRenderer.loadData(this._dataUrl('data/coastlines.json'));
-            log.info('Coastlines loaded');
-        } catch (e) {
-            log.error('Failed to load coastlines:', e);
-        }
-        APP.coastlineRenderer.init(APP.camera);
-        const _sub = this.vm.getSubRectDims();
-        APP.coastlineRenderer.setMeshScale(_sub.scaleX, _sub.scaleZ);
-        // S8 sea-level datum: sea level + 1 m z-fighting offset.
-        APP.coastlineRenderer.setPlanarYOffset(APP.metersToWorldY?.(STACK_OFFSET_M.coast) ?? LEGACY_PLANAR_Y.coast);
-        APP.coastlineRenderer.setVisible(true);
-    }
-
-    // ====================================================================
-    // DEM RENDERER
-    // ====================================================================
-
-    async initDEMRenderers() {
-        const APP = this.APP;
-        const config = this.config;
-        const demDatasets = (config.datasets || []).filter((d) => d.included && d.dataSpec === DataSpec.DEM_TILED);
-        const gebco = demDatasets.find((d) => d.name.toLowerCase().includes('gebco'));
-        if (!gebco) return;
-
-        const vp = config.viewport || {};
-        const centerLat = vp.latMin != null && vp.latMax != null ? (vp.latMin + vp.latMax) / 2 : 34.5;
-        const centerLon = vp.lonMin != null && vp.lonMax != null ? (vp.lonMin + vp.lonMax) / 2 : 33.0;
-
-        const { DEMTileRenderer } = await import('../rendering/renderers/DEMTileRenderer.js');
-        APP.demRendererGEBCO = new DEMTileRenderer(APP.scene, {
-            planeSize: 1024,
-            tileSize: 256,
-            initialZoom: 3,
-            folder: this._dataUrl(gebco.dataSource?.tileFolder || 'data/GEBCO_2024_tile_lz4'),
-            coordinateScale: 1 / 1024,
-        });
-        APP.demRendererGEBCO.init(APP.camera);
-        APP.activeDEMRenderer = APP.demRendererGEBCO;
-
-        // IMMEDIATELY hide — before async loadMetadata (Firefox 3s visibility fix)
-        APP.demRendererGEBCO._datasetVisible = false;
-        if (APP.demRendererGEBCO.planeMesh) {
-            APP.demRendererGEBCO.planeMesh.visible = false;
-            APP.demRendererGEBCO.planeMesh.frustumCulled = false;
-        }
-
-        try {
-            await APP.demRendererGEBCO.loadMetadata(
-                this._dataUrl(gebco.dataSource?.metadataPath || 'data/GEBCO_2024_metadata.json')
-            );
-            // Planar anchor matches WORLD_Y_PER_METER so DEM displacement
-            // glues to the volume slot's depth scale. Spherical is a
-            // separate visual contract — left at a globe-tuned magnitude.
-            APP.demRendererGEBCO.setBaseRescales(APP.WORLD_Y_PER_METER, 0.000005);
-
-            // Pre-compute optimal planeSize for zoom 8 (prevents tile location jump)
-            const dem = APP.demRendererGEBCO;
-            const savedZoom = dem.zoom;
-            dem.zoom = 8;
-            const optimalSize = dem._computeOptimalSnapshotSize();
-            dem.zoom = savedZoom;
-            if (optimalSize !== dem.planeSize) {
-                dem._lastResolutionChangeTime = 0;
-                dem._updateSnapshotResolution(optimalSize);
-            }
-
-            dem.centerOnLatLon(centerLat, centerLon, 8);
-            dem._userZoom = 8;
-
-            // Source pixels its tiles are shifted by: the pyramid's own
-            const align = demPyramid(dem.metadata).alignment ?? { x: 0, y: 0 };
-            if (typeof dem.setAlignmentOffset === 'function') {
-                dem.setAlignmentOffset(align.x, align.y);
-            }
-
-            // Reveal after first tile render
-            const updateDEM = () => this.ls.updateDEMTrackingPosition();
-            dem.onTilesRendered = () => {
-                if (!dem.planeMesh) return;
-                const y = dem.planeMesh.position.y;
-                dem.planeMesh.position.set(0, y, 0);
-                if (!dem._datasetVisible) {
-                    dem._datasetVisible = true;
-                    updateDEM();
-                    if (APP.currentProjection === 'planar') dem.planeMesh.visible = true;
-                }
-            };
-
-            log.info('GEBCO DEM loaded');
-        } catch (e) {
-            log.error('Failed to load GEBCO:', e);
-        }
-    }
-
-    // ====================================================================
-    // TRACKING RENDERER
-    // ====================================================================
-
-    async initTrackingRenderer() {
-        const APP = this.APP;
-        const config = this.config;
-        const trackDs = (config.datasets || []).find((d) => d.included && d.dataSpec === DataSpec.TRACKING_DATA);
-        if (!trackDs) return;
-
-        const path = trackDs.dataSource?.path || 'data/tracking.csv';
-
-        const { TrackingRenderer } = await import('../rendering/renderers/TrackingRenderer.js');
-        APP.trackingRenderer = new TrackingRenderer(APP.scene, {
-            yOffset: APP.metersToWorldY?.(STACK_OFFSET_M.tracking) ?? LEGACY_PLANAR_Y.tracking,
-        });
-        APP.trackingRenderer.init();
-        try {
-            // Its import profile; spin-off configs carry none yet and were read by the HMS seabirds rules
-            const profile = trackDs.trackingMetadata?.profile ?? OLDER_TRACK_PROFILE;
-            const loaded = await APP.trackingRenderer.loadData(this._dataUrl(path), null, { profile });
-            if (loaded) {
-                APP.trackingRenderer.dataLoader = APP.trackingRenderer._dataLoader || APP.trackingRenderer.dataLoader;
-                APP.trackingRenderer.setProgress(0);
-                this.ls.updateDEMTrackingPosition();
-                log.info('Tracking data loaded');
-            }
-        } catch (e) {
-            log.error('Failed to load tracking data:', e);
-        }
-    }
-
-    /**
-     * Create the unified TooltipDispatcher and register active providers.
-     */
-    initTooltipDispatcher(hasTracking, hasS111) {
-        const APP = this.APP;
-        if (!APP.renderer) return;
-        APP.tooltipDispatcher = new TooltipDispatcher(APP, 'prism-tooltip');
-        if (hasS111 && APP.s111Renderer) {
-            // The grids drawn now (a getter) and the dataset naming the tooltip
-            const grids = () => APP.s111Renderer.layers;
-            APP.tooltipDispatcher.register(
-                createS111TooltipProvider(APP, grids, projectManager.getDataset(APP.s111DatasetId))
-            );
-        }
-        if (hasTracking && APP.trackingRenderer) {
-            APP.tooltipDispatcher.register(createTrackingTooltipProvider(APP));
-        }
-        log.info('Tooltip dispatcher initialized');
-    }
-
-    async initTimelineComponents() {
-        const APP = this.APP;
-        const { TimelinePanel } = await import('../ui/panels/TimelinePanel.js');
-        const { TimelineAnimator } = await import('../rendering/controllers/TimelineAnimator.js');
-
-        APP.timelinePanel = new TimelinePanel(document.body, {
-            duration: this.config.timeline?.duration || PLAYBACK_DURATION_S,
-            speed: 1.0,
-            onProgressChange: (progress) => {
-                if (APP.trackingRenderer) APP.trackingRenderer.setProgress(progress);
-            },
-        });
-        if (APP.trackingRenderer?.dataLoader) {
-            const timeRange = APP.trackingRenderer.dataLoader.getTimeRange();
-            if (timeRange) APP.timelinePanel.setTimeRange(timeRange);
-        }
-        APP.timelinePanel.hide();
-
-        APP.timelineAnimator = new TimelineAnimator({
-            duration: this.config.timeline?.duration || PLAYBACK_DURATION_S,
-            speed: 1.0,
-            loop: true,
-        });
-        if (APP.trackingRenderer) {
-            APP.timelineAnimator.registerRenderer(APP.trackingRenderer);
-        }
-        APP.timelineAnimator.setTimelinePanel(APP.timelinePanel);
-
-        // Register timeline as dockable (layout applied later by _applyDockLayout)
-        if (APP.dockManager) {
-            APP.dockManager.registerPanel(APP.timelinePanel);
-            applyDockableBehavior(APP.timelinePanel, APP.dockManager);
-            if (APP.timelinePanel._closeBtn) {
-                const minBtn = APP.timelinePanel.headerElement.querySelector('.dock-minimize-btn');
-                if (minBtn) APP.timelinePanel._closeBtn.before(minBtn);
-                const emptyContainer = APP.timelinePanel.headerElement.querySelector('.dock-panel-buttons');
-                if (emptyContainer && emptyContainer.children.length === 0) emptyContainer.remove();
-            }
-        }
-    }
-
-    // ====================================================================
-    // S-111 SURFACE CURRENTS
-    // ====================================================================
-
-    async initS111Renderer() {
-        const APP = this.APP;
-        const config = this.config;
-        const s111Datasets = (config.datasets || []).filter((d) => d.included && d.dataSpec === DataSpec.S111_CURRENT);
-        if (s111Datasets.length === 0) return;
-
-        const { S111Renderer } = await import('../rendering/renderers/S111Renderer.js');
-        // The spin-off's legacy frame: absolute planar slot, no vertical rule
-        const vm = this.vm;
-        const s111 = new S111Renderer({
-            get scene() {
-                return APP.scene;
-            },
-            projection: () => APP.currentProjection || 'planar',
-            view: () => vm.getSubRectDims(),
-            planarY: (m) => (m >= 0 ? (APP.coastlineRenderer?.planarYOffset ?? LEGACY_PLANAR_Y.coast) : 0),
-            globeR: (m) => GLOBE_R.s111 + m * LEGACY_GLOBE_PER_METER,
-            camera: () => APP.camera,
-            canvas: () => APP.renderer?.domElement,
-            seabedAt: APP.sampleGebcoDepthAt,
-        });
-        APP.s111Renderer = s111;
-
-        const ds = s111Datasets[0];
-        const src = ds.dataSource || {};
-        // Grid files: .json paths, or (older pages) names under basePath
-        const files =
-            src.type === 'grid-files'
-                ? src.files || []
-                : (src.files || []).map((f) => `${src.basePath || 'data/IHO/converted/'}${f}.json`);
-
-        if (files.length === 0) {
-            log.warn('S-111: no files in dataSource');
-            return;
-        }
-
-        try {
-            const grids = [];
-            let min = Infinity;
-            let max = -Infinity;
-            for (const path of files) {
-                const [meta, buf] = await Promise.all([
-                    fetch(this._dataUrl(path)).then((r) => r.json()),
-                    fetch(this._dataUrl(path.replace(/\.json$/i, '.bin'))).then((r) => r.arrayBuffer()),
-                ]);
-                const f32 = new Float32Array(buf);
-                const n = meta.time.steps * meta.grid.nLon * meta.grid.nLat;
-                const name = path.slice(path.lastIndexOf('/') + 1).replace(/\.json$/i, '');
-                s111.visualize(meta, f32.subarray(0, n), f32.subarray(n, 2 * n), name);
-                grids.push({ name, meta });
-                min = Math.min(min, Date.parse(isoTime(meta.time.first)));
-                max = Math.max(max, Date.parse(isoTime(meta.time.last)));
-            }
-            const options = s111Dataset(grids, { dataSource: src });
-            // Hover labels from the period folders (grid i = file i)
-            for (const tier of Object.values(options.s111Metadata.hierarchy)) {
-                for (const period of Object.values(tier.periods)) {
-                    for (const l of period.layers) {
-                        s111.layers[l.layerIndex].labels = {
-                            areaCode: l.areaCode,
-                            period: period.label,
-                            org: period.org,
-                        };
-                    }
-                }
-            }
-            const timeRange = max > min ? { min, max } : { min: 0, max: 0 };
-            const dataset = new Dataset({ ...options, s111Metadata: { ...options.s111Metadata, timeRange } });
-            projectManager.addDataset(dataset);
-            APP.s111DatasetId = dataset.id;
-            // Each shown file plays its own steps across the timeline
-            APP.timelineAnimator?.registerRenderer({
-                setProgress(progress) {
-                    for (const layer of s111.layers) {
-                        if (layer.mesh.visible)
-                            layer.setStep(Math.min(Math.floor(progress * layer.steps), layer.steps - 1));
-                    }
-                },
-            });
-            if (APP.timelinePanel && timeRange.max > 0) {
-                APP.timelinePanel.setTimeRange(timeRange);
-                APP.timelinePanel.setTitle(`Timeline: ${dataset.name}`);
-            }
-            log.info(`S-111 loaded: ${s111.layers.length} layers`);
-        } catch (e) {
-            log.error('S-111 init failed:', e);
-        }
-    }
-
-    // ====================================================================
-    // S-102 BATHYMETRIC SURFACE
-    // ====================================================================
-
-    async initS102Surface() {
-        const APP = this.APP;
-        const config = this.config;
-        const s102Datasets = this._ihoSurfaces('s102');
-        if (s102Datasets.length === 0) return;
-
-        const ds = s102Datasets[0];
-        const src = ds.dataSource || {};
-        const file = (src.type === 'grid-files' && src.files?.[0]) || src.jsonUrl;
-        const jsonUrl = this._dataUrl(file || 'data/IHO/converted/s102_bathy.json');
-
-        try {
-            await this._loadIHOShaders();
-            const { loadS102 } = await import('../modules/iho/S102Loader.js');
-            const result = await loadS102({ jsonUrl });
-            this._visualizeS102(result.meta, result.data);
-            log.info('S-102 loaded');
-        } catch (e) {
-            log.error('S-102 init failed:', e);
-        }
-    }
-
-    _visualizeS102(meta, data) {
-        const APP = this.APP;
-        const { nLon, nLat } = meta.grid;
-        const noData = meta.noDataValue;
-
-        const elevTex = new THREE.DataTexture(data, nLon, nLat, THREE.RedFormat, THREE.FloatType);
-        elevTex.minFilter = THREE.LinearFilter;
-        elevTex.magFilter = THREE.LinearFilter;
-        elevTex.wrapS = THREE.ClampToEdgeWrapping;
-        elevTex.wrapT = THREE.ClampToEdgeWrapping;
-        elevTex.needsUpdate = true;
-
-        const gradTex = this._createBathyGradientTexture();
-
-        this._s102Material = new THREE.ShaderMaterial({
-            uniforms: {
-                elevationMap: { value: elevTex },
-                rampTexture: { value: gradTex },
-                elevMin: { value: meta.depth.min },
-                elevMax: { value: meta.depth.max },
-                ...legacyLift(0.02),
-                noDataValue: { value: noData },
-                texSize: { value: new THREE.Vector2(nLon, nLat) },
-                alphaMultiplier: { value: 1.0 },
-            },
-            vertexShader: this._ihoVert,
-            fragmentShader: this._ihoFrag,
-            side: THREE.DoubleSide,
-            transparent: true,
-            depthWrite: true,
-        });
-
-        const segs = 512;
-        const aspect = nLon / nLat;
-        const geom = new THREE.PlaneGeometry(1, 1, segs, Math.round(segs / aspect));
-        this._s102Mesh = new THREE.Mesh(geom, this._s102Material);
-        this._s102Mesh.rotation.x = -Math.PI / 2;
-        this._s102Mesh.position.y = LEGACY_PLANAR_Y.s102;
-        this._s102Mesh.frustumCulled = false;
-        this._s102Mesh.visible = false;
-        this._s102Mesh.name = 's102-bathymetry';
-        this._s102Meta = meta;
-
-        APP.scene.add(this._s102Mesh);
-        this._updateS102Position();
-    }
-
-    _updateS102Position() {
-        if (!this._s102Mesh || !this._s102Meta) return;
-        const s111 = this.APP.s111Renderer;
-        if (!s111) return;
-        const { west, east, south, north } = this._s102Meta.bounds;
-        s111.refreshScale();
-        const x1 = s111.lonToSceneX(west),
-            x2 = s111.lonToSceneX(east);
-        const z1 = s111.latToSceneZ(north),
-            z2 = s111.latToSceneZ(south);
-        const w = Math.abs(x2 - x1),
-            h = Math.abs(z2 - z1);
-        this._s102Mesh.position.x = (x1 + x2) / 2;
-        this._s102Mesh.position.z = (z1 + z2) / 2;
-        this._s102Mesh.scale.set(w, h, w);
-        if (this._s102Material && w > 0) {
-            const u = this._s102Material.uniforms;
-            u.rescaleUp.value = u.rescaleDown.value = this._ihoMatchedRescaleY(w);
-        }
-    }
-
-    // ====================================================================
-    // S-104 WATER LEVEL (animated displacement surface)
-    // ====================================================================
-
-    async initS104Surface() {
-        const APP = this.APP;
-        const config = this.config;
-        const s104Datasets = this._ihoSurfaces('s104');
-        if (s104Datasets.length === 0) return;
-
-        this._s104Layers = [];
-        const ds = s104Datasets[0];
-        const src = ds.dataSource || {};
-        const files = src.files || [];
-        // Grid files are paths; older pages list names under basePath
-        const jsonUrl = (f) =>
-            src.type === 'grid-files'
-                ? this._dataUrl(f)
-                : this._dataUrl(src.basePath || 'data/IHO/converted/') + f + '.json';
-
-        if (files.length === 0) {
-            log.warn('S-104: no files in dataSource');
-            return;
-        }
-
-        try {
-            await this._loadIHOShaders();
-            const { loadS104 } = await import('../modules/iho/S104Loader.js');
-            const gradTex = this._createWaterLevelGradientTexture();
-
-            for (const f of files) {
-                const result = await loadS104({ jsonUrl: jsonUrl(f) });
-                this._visualizeS104Layer(result.meta, result.data, f, gradTex);
-            }
-
-            // Wire timeline adapter
-            if (APP.timelineAnimator) {
-                const layers = this._s104Layers;
-                APP._s104TimelineAdapter = {
-                    setProgress(progress) {
-                        for (const layer of layers) {
-                            if (!layer.mesh.visible) continue;
-                            const step = Math.min(Math.floor(progress * layer.steps), layer.steps - 1);
-                            layer.setStep(step);
-                        }
-                    },
-                };
-                APP.timelineAnimator.registerRenderer(APP._s104TimelineAdapter);
-            }
-            log.info(`S-104 loaded: ${this._s104Layers.length} layers`);
-        } catch (e) {
-            log.error('S-104 init failed:', e);
-        }
-    }
-
-    _visualizeS104Layer(meta, data, candidateName, gradTex) {
-        const APP = this.APP;
-        const { nLon, nLat } = meta.grid;
-        const steps = meta.time.steps;
-        const frameSize = nLon * nLat;
-        const noData = meta.noDataValue;
-
-        const frame0 = new Float32Array(frameSize);
-        frame0.set(data.subarray(0, frameSize));
-        const elevTex = new THREE.DataTexture(frame0, nLon, nLat, THREE.RedFormat, THREE.FloatType);
-        elevTex.minFilter = THREE.LinearFilter;
-        elevTex.magFilter = THREE.LinearFilter;
-        elevTex.wrapS = THREE.ClampToEdgeWrapping;
-        elevTex.wrapT = THREE.ClampToEdgeWrapping;
-        elevTex.needsUpdate = true;
-
-        const material = new THREE.ShaderMaterial({
-            uniforms: {
-                elevationMap: { value: elevTex },
-                rampTexture: { value: gradTex },
-                elevMin: { value: meta.height.min },
-                elevMax: { value: meta.height.max },
-                ...legacyLift(0.02),
-                noDataValue: { value: noData },
-                texSize: { value: new THREE.Vector2(nLon, nLat) },
-                alphaMultiplier: { value: 0.85 },
-            },
-            vertexShader: this._ihoVert,
-            fragmentShader: this._ihoFrag,
-            side: THREE.DoubleSide,
-            transparent: true,
-            depthWrite: true,
-        });
-
-        const geom = new THREE.PlaneGeometry(1, 1, nLon, nLat);
-        const mesh = new THREE.Mesh(geom, material);
-        mesh.rotation.x = -Math.PI / 2;
-        mesh.position.y = LEGACY_PLANAR_Y.s104;
-        mesh.frustumCulled = false;
-        mesh.visible = false;
-
-        APP.scene.add(mesh);
-
-        const s111 = APP.s111Renderer;
-        const { west, east, south, north } = meta.bounds;
-        const layer = {
-            mesh,
-            material,
-            elevTex,
-            data,
-            meta,
-            steps,
-            frameSize,
-            currentStep: 0,
-            candidateName: candidateName || '',
-            geoBounds: { west, east, south, north },
-            reposition() {
-                if (!s111) return;
-                s111.refreshScale();
-                const x1 = s111.lonToSceneX(west),
-                    x2 = s111.lonToSceneX(east);
-                const z1 = s111.latToSceneZ(north),
-                    z2 = s111.latToSceneZ(south);
-                const w = Math.abs(x2 - x1),
-                    h = Math.abs(z2 - z1);
-                mesh.position.x = (x1 + x2) / 2;
-                mesh.position.z = (z1 + z2) / 2;
-                mesh.scale.set(w, h, w);
-            },
-            setStep(step) {
-                if (step === this.currentStep) return;
-                this.currentStep = step;
-                const off = step * frameSize;
-                frame0.set(data.subarray(off, off + frameSize));
-                elevTex.needsUpdate = true;
-            },
-        };
-        layer.reposition();
-        this._s104Layers.push(layer);
-    }
-
-    // ====================================================================
-    // TS WATER COLUMN (Tropical Signals)
-    // ====================================================================
-
-    async initTSRenderer() {
-        const APP = this.APP;
-        const config = this.config;
-        const tsDatasets = (config.datasets || []).filter((d) => d.included && d.dataSpec === DataSpec.TS_WATER_COLUMN);
-        if (tsDatasets.length === 0) return;
-
-        const { TSRenderer } = await import('../rendering/renderers/TSRenderer.js');
-        const ts = new TSRenderer(APP);
-        APP.tsRenderer = ts;
-
-        // Backward-compat delegates (consumed by ControlBridges)
-        APP.setTSHeightExaggeration = (f) => ts.setHeightExaggeration(f);
-        APP.setTSInterpolation = (m) => ts.setInterpolation(m);
-        APP.applyTSValueAll = (childIds, controlId, value) => ts.applyValueAll(childIds, controlId, value);
-        APP._getTSActiveData = () => ts.getActiveData();
-        APP.setTSActivePeriod = (datasetId, periodIdx) => ts.setActivePeriod(datasetId, periodIdx);
-
-        for (const ds of tsDatasets) {
-            const src = ds.dataSource || {};
-            if (src.jsonFile) {
-                try {
-                    await ts.loadStation(src.jsonFile);
-                } catch (e) {
-                    log.error(`TS station ${ds.name} failed:`, e);
-                }
-            }
-        }
-        log.info(`TS loaded: ${Object.keys(ts.stations).length} stations`);
-    }
-
-    // ====================================================================
-    // IHO SHARED HELPERS (shaders + gradient textures)
-    // ====================================================================
-
-    async _loadIHOShaders() {
-        if (this._ihoVert) return;
-        const [vert, frag] = await Promise.all([
-            fetch(codeUrl('src/rendering/shaders/iho/surface.vert.glsl?v=2')).then((r) => r.text()),
-            fetch(codeUrl('src/rendering/shaders/iho/surface.frag.glsl?v=2')).then((r) => r.text()),
-        ]);
-        this._ihoVert = vert;
-        this._ihoFrag = frag;
-    }
-
-    _createBathyGradientTexture() {
-        const W = 256,
-            d = new Uint8Array(W * 4);
-        const S = [
-            [0.0, 10, 20, 60],
-            [0.15, 20, 50, 120],
-            [0.3, 30, 80, 160],
-            [0.45, 50, 120, 190],
-            [0.55, 80, 160, 210],
-            [0.65, 120, 195, 225],
-            [0.72, 180, 220, 200],
-            [0.8, 200, 195, 140],
-            [0.9, 180, 160, 100],
-            [1.0, 150, 130, 80],
-        ];
-        for (let i = 0; i < W; i++) {
-            const t = i / (W - 1);
-            let a = S[0],
-                b = S[S.length - 1];
-            for (let j = 0; j < S.length - 1; j++) {
-                if (t >= S[j][0] && t <= S[j + 1][0]) {
-                    a = S[j];
-                    b = S[j + 1];
-                    break;
-                }
-            }
-            const f = b[0] === a[0] ? 0 : (t - a[0]) / (b[0] - a[0]);
-            const p = i * 4;
-            d[p] = Math.round(a[1] + (b[1] - a[1]) * f);
-            d[p + 1] = Math.round(a[2] + (b[2] - a[2]) * f);
-            d[p + 2] = Math.round(a[3] + (b[3] - a[3]) * f);
-            d[p + 3] = 255;
-        }
-        const tex = new THREE.DataTexture(d, W, 1, THREE.RGBAFormat);
-        tex.needsUpdate = true;
-        return tex;
-    }
-
-    _createWaterLevelGradientTexture() {
-        const W = 256,
-            d = new Uint8Array(W * 4);
-        const S = [
-            [0.0, 10, 30, 100],
-            [0.2, 20, 60, 150],
-            [0.4, 40, 100, 190],
-            [0.6, 70, 150, 210],
-            [0.8, 110, 190, 230],
-            [1.0, 160, 220, 250],
-        ];
-        for (let i = 0; i < W; i++) {
-            const t = i / (W - 1);
-            let a = S[0],
-                b = S[S.length - 1];
-            for (let j = 0; j < S.length - 1; j++) {
-                if (t >= S[j][0] && t <= S[j + 1][0]) {
-                    a = S[j];
-                    b = S[j + 1];
-                    break;
-                }
-            }
-            const f = b[0] === a[0] ? 0 : (t - a[0]) / (b[0] - a[0]);
-            const p = i * 4;
-            d[p] = Math.round(a[1] + (b[1] - a[1]) * f);
-            d[p + 1] = Math.round(a[2] + (b[2] - a[2]) * f);
-            d[p + 2] = Math.round(a[3] + (b[3] - a[3]) * f);
-            d[p + 3] = 210;
-        }
-        const tex = new THREE.DataTexture(d, W, 1, THREE.RGBAFormat);
-        tex.needsUpdate = true;
-        return tex;
-    }
-
-    _ihoMatchedRescaleY(meshScaleZ) {
-        const gebco = this.APP.demRendererGEBCO;
-        if (gebco?.planeMesh && meshScaleZ > 0) {
-            const gRescale = gebco.settings?.rescaleY || 0.005;
-            const gScaleZ = gebco.planeMesh.scale.z || 1;
-            return ((gRescale * gScaleZ) / meshScaleZ) * (this._ihoElevExag || 1.0);
-        }
-        return 0.0001 * (this._ihoElevExag || 1.0);
-    }
-
-    // ====================================================================
-    // VOLUME RENDERER
-    // ====================================================================
-
-    initVolumeRenderer() {
-        const APP = this.APP;
-        const { VolumeRenderer } = APP._VolumeRenderer || {};
-        if (!VolumeRenderer) {
-            log.warn('VolumeRenderer not available');
-            return;
-        }
-        APP.volumeRenderer = new VolumeRenderer(APP.scene, { projection: 'planar', steps: 150 });
-        APP.volumeRenderer.init();
-        if (APP.gradientTexture) APP.volumeRenderer.setGradientTexture(APP.gradientTexture);
-        APP.volumeRenderer.visible = false;
-        log.info('VolumeRenderer initialized');
-    }
-
-    async loadVolumeData() {
-        const APP = this.APP;
-        const config = this.config;
-        const volDs = (config.datasets || []).find((d) => d.included && d.dataSpec === DataSpec.VOLUMETRIC_3D);
-        if (!volDs || !APP.volumeRenderer) return;
-
-        const path = volDs.dataSource?.path || 'data/sat_world.bin';
-        const vp = config.viewport || {};
-
-        try {
-            const response = await fetch(this._dataUrl(path));
-            if (!response.ok) throw new Error('HTTP ' + response.status);
-            const arrayBuffer = await response.arrayBuffer();
-            const headerView = new DataView(arrayBuffer);
-            const dataCount = headerView.getUint32(0, true);
-            const data = new Float32Array(arrayBuffer, 4);
-
-            let min = Infinity,
-                max = -Infinity;
-            for (let i = 0; i < data.length; i++) {
-                if (data[i] < min) min = data[i];
-                if (data[i] > max) max = data[i];
-            }
-            const range = max - min;
-            this.vm.worldData = new Float32Array(data.length);
-            if (range > 0.001) {
-                for (let i = 0; i < data.length; i++) this.vm.worldData[i] = (data[i] - min) / range;
-            } else {
-                this.vm.worldData.set(data);
-            }
-
-            this.vm.setViewportFromGeo(vp.lonMin ?? 29, vp.lonMax ?? 37, vp.latMin ?? 32, vp.latMax ?? 37);
-            const vpData = this.vm.extractViewportData();
-            const dims = this.vm.viewportSize;
-
-            APP.volumeRenderer.createPlanarTexture(vpData, dims.x, dims.y, dims.z);
-            if (APP.volumeRenderer.root) APP.volumeRenderer.root.visible = true;
-            if (APP.volumeRenderer.meshPlanar) {
-                APP.volumeRenderer.meshPlanar.visible = true;
-                APP.volumeRenderer.meshPlanar.position.set(0, 0, 0);
-            }
-            if (APP.gradientTexture) APP.volumeRenderer.setGradientTexture(APP.gradientTexture);
-            APP.volumeRenderer.setProjection('planar');
-
-            // Spherical texture (full world for projection switching)
-            APP.volumeRenderer.createSphericalTexture(
-                this.vm.worldData,
-                APP.WORLD_SIZE.x,
-                APP.WORLD_SIZE.y,
-                APP.WORLD_SIZE.z
-            );
-
-            this.vm.updateMeshScale();
-            log.info('Volume data loaded:', dims);
-        } catch (e) {
-            log.error('Failed to load volume data:', e);
-        }
-    }
-
-    // ====================================================================
-    // CONTROL PANEL
-    // ====================================================================
-
-    initControlPanel() {
-        const APP = this.APP;
-        const gs = this.config.globalSettings || {};
-        const sectionOff = this.config.sections?.globalSettings === false;
-
-        APP.controlPanel = new ControlPanel({ title: 'Visualization Controls' });
-        APP.controlPanel.mount(document.body);
-        APP.controlFactory = new ControlFactory(APP.controlPanel);
-
-        // View folder (skip if camera excluded)
-        if (!sectionOff && gs.camera !== undefined) {
-            const viewFolder = APP.controlPanel.addFolder('View');
-            viewFolder.addDropdown(
-                'Camera',
-                ['persp', 'top', 'bottom', 'front', 'rear', 'left', 'right'],
-                'persp',
-                (val) => {
-                    this.switchCameraView(val);
-                }
-            );
-            viewFolder.addDropdown('Orbit Mode', ['Auto-Center', 'Horizontal', 'Free'], 'Auto-Center', (val) => {
-                APP.controls.focusMode =
-                    val === 'Horizontal' ? 'auto-center-xz' : val === 'Free' ? 'free' : 'auto-center';
-            });
-        }
-
-        // Projection folder (skip if projection excluded)
-        if (!sectionOff && gs.projection !== undefined) {
-            const projFolder = APP.controlPanel.addFolder('Projection');
-            projFolder.addDropdown('Projection', ['Planar', 'Spherical'], 'Planar', (val) => {
-                const mode = val.toLowerCase();
-                APP.currentProjection = mode;
-                if (APP.volumeRenderer) APP.volumeRenderer.setProjection(mode);
-                if (APP.coastlineRenderer) APP.coastlineRenderer.setProjection(mode);
-                if (APP.demRendererGEBCO) APP.demRendererGEBCO.setProjection(mode);
-                if (APP.trackingRenderer) APP.trackingRenderer.setProjection(mode);
-                this.cm.updateFromGeo();
-                log.info('Projection changed to:', mode);
-            });
-        }
-
-        // Clipping folder (skip if entire global settings section excluded)
-        if (!sectionOff) {
-            this.cm.createFolder(APP.controlPanel, {
-                initialWest: APP.clipping.west,
-                initialEast: APP.clipping.east,
-                initialSouth: APP.clipping.south,
-                initialNorth: APP.clipping.north,
-            });
-        }
-
-        // Outliner + Dock (panels registered here; layout applied later by _applyDockLayout)
-        APP.outlinerPanel = new OutlinerPanel(document.body);
-        APP.dockManager = new DockManager('canvas-container', () => {});
-        APP.dockManager.registerPanel(APP.controlPanel);
-        applyDockableBehavior(APP.controlPanel, APP.dockManager);
-        APP.dockManager.registerPanel(APP.outlinerPanel);
-        applyDockableBehavior(APP.outlinerPanel, APP.dockManager);
-
-        // TODO: Spin-off from spin-off — needs config filtering before re-enabling
-        // APP.spinoffPanel = new SpinoffPanel(document.body, { appRef: APP });
-    }
-
-    // ====================================================================
-    // EVENT LISTENERS
-    // ====================================================================
-
-    initEventListeners() {
-        const APP = this.APP;
-
-        eventBus.on(ProjectEvents.ACTIVE_DATASET_CHANGED, ({ datasetId }) => {
-            const dataset = projectManager.getDataset(datasetId);
-            if (!dataset || !APP.controlFactory) return;
-            APP.controlFactory.clearSchemaFolders();
-            let schema = dataset.getControlSchema();
-
-            // Filter out excluded controls and groups based on spin-off config
-            const configDs = (this.config.datasets || []).find((d) => d.name === dataset.name);
-            if (configDs) {
-                // Filter individual controls
-                if (configDs.controls) {
-                    const excluded = new Set(configDs.controls.filter((c) => !c.included).map((c) => c.id));
-                    if (excluded.size > 0) {
-                        schema = schema.filter((c) => !excluded.has(c.id));
-                    }
-                }
-                // Filter entire groups
-                if (configDs.excludedGroups?.length > 0) {
-                    const excludedGroups = new Set(configDs.excludedGroups);
-                    schema = schema.filter((c) => !excludedGroups.has(c.group));
-                }
-            }
-
-            const bridge = createBridgeForDataset(APP, dataset);
-            APP.controlFactory.buildFromSchema(schema, dataset, bridge);
-            syncGlobalControls(APP, dataset);
-
-            // Show/hide clipping folder per-dataset
-            const clipFolder = APP.controlPanel?.getFolder?.('Geographic Clipping');
-            if (clipFolder?.element) {
-                clipFolder.element.style.display = configDs?.clippingExcluded ? 'none' : '';
-
-                // Show/hide individual clipping controls
-                const excludedClip = new Set(configDs?.excludedClipControls || []);
-                for (const [dir, label] of Object.entries(CLIP_CONTROL_LABELS)) {
-                    const ctrl = APP.controlPanel.controls.get(label);
-                    const row = ctrl?.element?.closest('.prism-control-row');
-                    if (row) row.style.display = excludedClip.has(dir) ? 'none' : '';
-                }
-            }
-        });
-
-        eventBus.on(DatasetEvents.VISIBILITY_CHANGED, ({ datasetId, visible }) => {
-            if (datasetId === projectManager.volumeDatasetId && APP.volumeRenderer) {
-                APP.volumeRenderer.setDatasetVisible(visible);
-            }
-            if (datasetId === projectManager.coastlineDatasetId && APP.coastlineRenderer) {
-                APP.coastlineRenderer.setVisible(visible);
-            }
-            if (datasetId === projectManager.gebcoDatasetId && APP.demRendererGEBCO) {
-                APP.demRendererGEBCO._datasetVisible = visible;
-                if (!visible) {
-                    if (APP.demRendererGEBCO.planeMesh) APP.demRendererGEBCO.planeMesh.visible = false;
-                    if (APP.demRendererGEBCO.sphereMesh) APP.demRendererGEBCO.sphereMesh.visible = false;
-                } else if (APP.demRendererGEBCO._renderedOffset) {
-                    APP.demRendererGEBCO.setVisible(visible);
-                    APP.demRendererGEBCO.renderTiles();
-                }
-            }
-            if (datasetId === projectManager.trackingDatasetId && APP.trackingRenderer?.root) {
-                APP.trackingRenderer.root.visible = visible;
-                if (APP.timelinePanel) {
-                    if (visible) APP.timelinePanel.show();
-                    else APP.timelinePanel.hide();
-                }
-            }
-
-            // S-111 visibility
-            if (datasetId === APP.s111DatasetId && APP.s111Renderer) {
-                const s111 = APP.s111Renderer;
-                if (visible) {
-                    for (const layer of s111.layers) layer.mesh.visible = true;
-                    if (APP.timelinePanel) {
-                        APP.timelinePanel.setTitle(`Timeline: ${projectManager.getDataset(datasetId)?.name}`);
-                        APP.timelinePanel.show();
-                    }
-                } else {
-                    for (const layer of s111.layers) layer.mesh.visible = false;
-                    if (APP.timelinePanel) APP.timelinePanel.hide();
-                }
-            }
-
-            // S-102 visibility (planar only)
-            if (datasetId === APP.s102DatasetId && this._s102Mesh) {
-                this._s102Mesh.visible = visible && APP.currentProjection !== 'spherical';
-            }
-
-            // S-104 visibility (planar only)
-            if (datasetId === APP.s104DatasetId && this._s104Layers?.length > 0) {
-                const s104vis = visible && APP.currentProjection !== 'spherical';
-                for (const layer of this._s104Layers) layer.mesh.visible = s104vis;
-                if (APP.timelinePanel) {
-                    if (visible) APP.timelinePanel.show();
-                    else APP.timelinePanel.hide();
-                }
-            }
-
-            // TS Water Column visibility (any station, planar only)
-            if (APP.tsRenderer?.stations[datasetId]?.mesh) {
-                const ts = APP.tsRenderer;
-                const st = ts.stations[datasetId];
-                st.mesh.visible = visible && APP.currentProjection !== 'spherical';
-                if (visible) {
-                    ts.switchStation(datasetId);
-                    if (APP.timelinePanel) APP.timelinePanel.show();
-                } else if (APP.timelinePanel) {
-                    APP.timelinePanel.hide();
-                }
-            }
-        });
-    }
-
-    // ====================================================================
-    // OPTIONAL PANELS (Data Analysis, History, Performance Monitor)
-    // ====================================================================
-
-    async initDataAnalysisPanel() {
-        const APP = this.APP;
-        const { DataAnalysisPanel } = await import('../ui/panels/DataAnalysisPanel.js');
-        APP.dataAnalysisPanel = new DataAnalysisPanel(document.body, { APP });
-        if (APP.dockManager) {
-            APP.dataAnalysisPanel._dockManager = APP.dockManager;
-            APP.dockManager.registerPanel(APP.dataAnalysisPanel);
-            applyDockableBehavior(APP.dataAnalysisPanel, APP.dockManager);
-        }
-        log.info('DataAnalysisPanel initialized');
-    }
-
-    async initHistoryPanel() {
-        const APP = this.APP;
-        const { HistoryPanel } = await import('../ui/panels/HistoryPanel.js');
-        APP.historyPanel = new HistoryPanel(document.body);
-        log.info('HistoryPanel initialized');
-    }
-
-    async initPerformanceMonitor() {
-        const APP = this.APP;
-        const { PerformanceMonitor } = await import('../ui/components/PerformanceMonitor.js');
-        APP.perfMonitor = new PerformanceMonitor({ position: 'top-right', mode: 'all' });
-        APP.perfMonitor.mount(document.body);
-        APP.perfMonitor.hide();
-        if (APP.dockManager) {
-            APP.perfMonitor._dockManager = APP.dockManager;
-            APP.dockManager.registerPanel(APP.perfMonitor);
-            applyDockableBehavior(APP.perfMonitor, APP.dockManager);
-        }
-        log.info('PerformanceMonitor initialized');
-    }
-
-    // ====================================================================
-    // MENU HANDLERS
-    // ====================================================================
-
-    initMenuHandlers() {
-        document.querySelectorAll('.menu-dropdown-item[data-action]').forEach((item) => {
-            item.addEventListener('click', () => {
-                const action = item.dataset.action;
-                switch (action) {
-                    case 'about:dialog':
-                        document.getElementById('about-modal')?.classList.add('visible');
-                        break;
-                    case 'file:import':
-                        document.getElementById('xlsx-file-input')?.click();
-                        break;
-                    case 'window:outliner':
-                        if (this.APP.outlinerPanel) this.APP.outlinerPanel.toggle();
-                        break;
-                    case 'window:fullscreen':
-                        if (document.fullscreenElement) document.exitFullscreen();
-                        else document.documentElement.requestFullscreen();
-                        break;
-                    case 'window:timeline':
-                        if (this.APP.timelinePanel) this.APP.timelinePanel.toggle();
-                        break;
-                    case 'window:gradient':
-                        if (this.APP.restoreVolumeGradient) this.APP.restoreVolumeGradient();
-                        break;
-                    case 'window:performance':
-                        if (this.APP.perfMonitor) this.APP.perfMonitor.toggle();
-                        break;
-                    case 'window:history':
-                        if (this.APP.historyPanel) this.APP.historyPanel.toggle();
-                        break;
-                    case 'window:analysis':
-                        if (this.APP.dataAnalysisPanel) this.APP.dataAnalysisPanel.toggle();
-                        break;
-                    case 'create:spinoff':
-                        if (this.APP.spinoffPanel) this.APP.spinoffPanel.show();
-                        break;
-                    default:
-                        log.info('Menu action:', action);
-                }
-            });
-        });
-    }
-
-    // ====================================================================
-    // DATASET CREATION
-    // ====================================================================
-
-    createDatasets() {
-        const APP = this.APP;
-        const config = this.config;
-        const included = (config.datasets || []).filter((d) => d.included);
-
-        for (const ds of included) {
-            const src = ds.dataSource || {};
-            if (ds.dataSpec === DataSpec.COASTLINES && APP.coastlineRenderer) {
-                const d = new Dataset({
-                    name: ds.name,
-                    dataSpec: DataSpec.COASTLINES,
-                    dataSource: { type: 'file', path: src.path || 'data/coastlines.json', format: 'json' },
-                    visualization: { visible: true, projection: 'planar', opacity: 0.8 },
-                });
-                projectManager.addDataset(d);
-                projectManager.coastlineDatasetId = d.id;
-            } else if (ds.dataSpec === DataSpec.DEM_TILED) {
-                const d = new Dataset({
-                    name: ds.name,
-                    dataSpec: DataSpec.DEM_TILED,
-                    dataSource: {
-                        type: 'tiled',
-                        metadataPath: src.metadataPath || '',
-                        tileFolder: src.tileFolder || '',
-                    },
-                    visualization: { visible: true, projection: 'planar' },
-                });
-                projectManager.addDataset(d);
-                projectManager.gebcoDatasetId = d.id;
-            } else if (ds.dataSpec === DataSpec.TRACKING_DATA && APP.trackingRenderer) {
-                const hierarchy = APP.trackingRenderer.dataLoader?.getHierarchy() || {};
-                const colors = APP.trackingRenderer.dataLoader?.individualColors || {};
-                const d = new Dataset({
-                    name: ds.name,
-                    dataSpec: DataSpec.TRACKING_DATA,
-                    dataSource: { type: 'csv', path: src.path || '' },
-                    trackingMetadata: { hierarchy, individualColors: colors },
-                    visualization: { visible: true, projection: 'planar' },
-                });
-                projectManager.addDataset(d);
-                projectManager.trackingDatasetId = d.id;
-            } else if (ds.dataSpec === DataSpec.VOLUMETRIC_3D && APP.volumeRenderer) {
-                const d = new Dataset({
-                    name: ds.name,
-                    dataSpec: DataSpec.VOLUMETRIC_3D,
-                    dataSource: { type: 'binary', path: src.path || 'data/sat_world.bin' },
-                    visualization: { visible: true, projection: 'planar' },
-                });
-                projectManager.addDataset(d);
-                projectManager.volumeDatasetId = d.id;
-            }
-        }
-
-        projectManager.setProjectName(config.about?.title || 'PRISM Spin-off');
-    }
-
-    // ====================================================================
-    // RENDER LOOP
-    // ====================================================================
-
-    startRenderLoop() {
-        const APP = this.APP;
-        const hasVolume = !!APP.volumeRenderer;
-        const vm = this.vm;
-        const self = this;
-
-        APP.running = true;
-        APP.lastFpsUpdate = performance.now();
-
-        const animate = () => {
-            requestAnimationFrame(animate);
-            if (hasVolume) vm.processKeyboardInput();
-            self._tickCameraAnimation();
-            if (!self._cameraAnim) APP.controls.update();
-            if (APP.s111Renderer) APP.s111Renderer.updatePositions();
-            if (APP.tsRenderer) APP.tsRenderer.updatePositions();
-            APP.renderer.render(APP.scene, APP.camera);
-            APP.labelRenderer.render(APP.scene, APP.camera);
-
-            APP.frameCount++;
-            const now = performance.now();
-            if (now - APP.lastFpsUpdate > 500) {
-                const fps = Math.round(APP.frameCount / ((now - APP.lastFpsUpdate) / 1000));
-                const el = document.getElementById('fps-counter');
-                if (el) el.textContent = fps;
-                APP.frameCount = 0;
-                APP.lastFpsUpdate = now;
-            }
-        };
-        animate();
-    }
-
-    // ====================================================================
-    // FULL INITIALIZATION (orchestration)
-    // ====================================================================
-
+    /** Boot the page's config with the parts it made. */
     async initialize() {
-        const APP = this.APP;
-        const config = this.config;
-        const hasCoast = this._has(DataSpec.COASTLINES);
-        const hasDEM = this._has(DataSpec.DEM_TILED);
-        const hasTracking = this._has(DataSpec.TRACKING_DATA);
-        const hasVolume = this._has(DataSpec.VOLUMETRIC_3D);
-        const hasS111 = this._has(DataSpec.S111_CURRENT);
-        const hasS102 = this._ihoSurfaces('s102').length > 0;
-        const hasS104 = this._ihoSurfaces('s104').length > 0;
-        const hasTS = this._has(DataSpec.TS_WATER_COLUMN);
-        const needsTimeline = hasTracking || hasS111 || hasS104 || hasTS;
+        const made = Object.fromEntries(PAGE_MADE.map((key) => [key, this.APP[key]]));
+        const app = createApp();
+        Object.assign(app, made);
+        // Signed by the manifest's profile once it is read (Prism.js)
+        app.profile = NEUTRAL_PROFILE;
+        const { viewportManager, clippingManager, cornerLabels: labels } = this.parts;
+        app.viewportManager = viewportManager;
+        app.clippingManager = clippingManager;
+        const viewLinks = linkViewport(app, { labels });
 
-        log.info('Initializing...');
-
-        // Expose shared module instances on APP for bridge access
-        APP.clippingManager = this.cm;
-        APP.switchCameraView = (view) => this.switchCameraView(view);
-        APP.animateCameraTo = (opts) => this.animateCameraTo(opts);
-        APP.setIHOElevationExaggeration = (v) => {
-            this._ihoElevExag = v;
-            this._updateS102Position();
-            if (this._s104Layers) {
-                for (const layer of this._s104Layers) layer.reposition();
-            }
-        };
-
-        // Ensure DOM elements exist (created by generator HTML or dynamically here)
-        if (hasDEM || hasVolume) GradientManager.ensureDOM();
+        setOrbitMode(app, 'Standard');
+        const motion = createCameraMotion(app);
+        app.switchCameraView = motion.switchView;
+        app.animateCameraTo = motion.animateTo;
+        app.setOrthographicMode = motion.setOrthographic;
+        app.updateOrthoCameraFrustum = motion.orthoFrustum;
+        app.navigationHelpers = new NavigationHelpers(app);
         GradientManager.ensureTooltipDOM();
+        // The shared menu bar takes the place of the page's own
+        document.getElementById('menu-bar')?.remove();
+        // The page's scene follows the window's size (createScene)
+        const resize = () => window.dispatchEvent(new Event('resize'));
 
-        this.initControlPanel();
-        if (hasDEM || hasVolume) {
-            this.gm.init(config.gradientStops || config.volumeGradient || undefined);
+        // Signed by the install's deployment profile: old pages carry none
+        const manifest = await oldManifest(this.config);
+        manifest.profile ??= await loadProfile();
 
-            // Register gradient editor with DockManager (mirrors prism-app.html initDockManager)
-            if (APP.dockManager) {
-                APP.dockManager.registerPanel(this.gm);
-                applyDockableBehavior(this.gm, APP.dockManager);
-                // Move mixin's minimize into the right-side button group (before close)
-                if (this.gm._panelBtnGroup) {
-                    const minBtn = this.gm.headerElement.querySelector('.dock-minimize-btn');
-                    if (minBtn) this.gm._panelBtnGroup.insertBefore(minBtn, this.gm._closeBtn);
-                    const emptyContainer = this.gm.headerElement.querySelector('.dock-panel-buttons');
-                    if (emptyContainer && emptyContainer.children.length === 0) emptyContainer.remove();
-                }
-            }
-        }
+        let hover = null;
+        let panels = null;
+        let dock = null;
+        let timeline = null;
 
-        if (hasVolume) {
-            const { VolumeRenderer } = await import('../rendering/renderers/VolumeRenderer.js');
-            APP._VolumeRenderer = { VolumeRenderer };
-            this.initVolumeRenderer();
-        }
-        if (hasCoast) await this.initCoastlineRenderer();
-        if (hasDEM) await this.initDEMRenderers();
-        if (hasTracking) {
-            await this.initTrackingRenderer();
-        }
-        // Timeline components — needed by tracking, S-111, S-104, TS
-        if (needsTimeline) await this.initTimelineComponents();
-        if (hasVolume) await this.loadVolumeData();
+        await PRISM.boot(manifest, {
+            app,
+            steps: {
+                begin() {
+                    createGradientEditor(app);
+                    createVolumeEngine(app);
+                },
+                scene() {
+                    hover = createHover(app);
+                    createControlFolders(app, {
+                        motion,
+                        pivot: hover.pivot,
+                        labels,
+                        labelsChanged: viewLinks.updateLabels,
+                    });
+                    panels = createPanels(app);
+                    dock = createPanelDock(app, { resize });
+                },
+                terrain() {
+                    timeline = createTimeline(app, { dock });
+                    dock.restore();
+                },
+                tracks() {
+                    linkProject(app, { timeline, labelsChanged: viewLinks.updateLabels });
+                },
+                running() {
+                    labels.create();
+                    viewportManager.setupKeyboardControls();
+                },
+                loaded() {
+                    app.applyExaggeration();
+                    document.getElementById('no-data-message')?.remove();
+                },
+            },
+            frame: {
+                input() {
+                    viewLinks.keyboard();
+                    motion.update();
+                },
+                busy: () => motion.busy,
+                draw(now) {
+                    panels.tick();
+                    hover.tick(now);
+                },
+                after: (now) => countFps(app, now),
+            },
+        });
+    }
+}
 
-        // IHO datasets (S-111 first — S-102/S-104 use its coordinate helpers)
-        if (hasS111) await this.initS111Renderer();
-        if (hasS102) await this.initS102Surface();
-        if (hasS104) await this.initS104Surface();
-        if (hasTS) await this.initTSRenderer();
-
-        // M9: Unified tooltip dispatcher (after all renderers are ready)
-        this.initTooltipDispatcher(hasTracking, hasS111);
-
-        // M2: Optional panels (opt-in via config.panels, default: all included)
-        const panels = config.panels || { dataAnalysis: true, history: true, perfMonitor: true };
-        if (panels.dataAnalysis) await this.initDataAnalysisPanel();
-        if (panels.history) await this.initHistoryPanel();
-        if (panels.perfMonitor) await this.initPerformanceMonitor();
-
-        this.createDatasets();
-        this.initEventListeners();
-        this.initMenuHandlers();
-        this.cl.create();
-
-        if (hasVolume) this.vm.setupKeyboardControls();
-
-        // Wire viewport change callback
-        this.vm.onViewportChanged = () => {
-            this.cl.update();
-            this.ls.updateCoastlines();
-            this.ls.updateDEMTrackingPosition();
+/**
+ * An old page's config as a manifest (Manifest.js): each included dataset as
+ * an entry, shown as old pages showed every one — read from data shipped
+ * with PRISM (BundledData) it is that bundle's entry under the page's id
+ * and name, else its source alone — with the control groups, controls and
+ * clipping rows the page leaves out; the view it takes (camera, projection,
+ * the clipping box; its data viewport is the page's ViewportManager's); the
+ * last dataset selected, as old pages did; its About, menus, sections,
+ * panels, timeline and dock layout (the old format read as the project's).
+ * @param {Object} config - The old generator's spin-off config
+ * @returns {Promise<Object>} The manifest
+ */
+export async function oldManifest(config) {
+    const entries = [];
+    const exclusions = {};
+    for (const d of (config.datasets || []).filter((c) => c.included)) {
+        entries.push(await oldEntry(d));
+        // As spinoffManifest writes them
+        const excluded = {
+            groups: d.excludedGroups || [],
+            controls: (d.controls || []).filter((c) => !c.included).map((c) => c.id),
+            clip: d.excludedClipControls || [],
         };
-
-        if (hasDEM || hasTracking) this.ls.updateDEMTrackingPosition();
-
-        // Hide loading message
-        const msg = document.getElementById('no-data-message');
-        if (msg) msg.style.display = 'none';
-
-        // Activate last dataset
-        const allDs = projectManager.getAllDatasets();
-        if (allDs.length > 0) {
-            projectManager.setActiveDataset(allDs[allDs.length - 1].id);
-        }
-        if (APP.outlinerPanel) APP.outlinerPanel.show();
-        if (hasTracking && APP.timelinePanel) APP.timelinePanel.show();
-
-        this.startRenderLoop();
-
-        // Deferred sync
-        setTimeout(() => {
-            this.ls.updateCoastlines();
-            this.ls.updateDEMTrackingPosition();
-            this.cl.update();
-        }, 500);
-
-        // Apply dock layout from config (or defaults if no config)
-        this._applyDockLayout();
-
-        log.info('Initialization complete');
+        if (Object.values(excluded).some((list) => list.length)) exclusions[d.id] = excluded;
     }
-
-    /**
-     * Apply dock layout from config. If config.dockLayout exists, reproduce
-     * the saved panel arrangement. Otherwise apply sensible defaults.
-     * Called after all panels are registered with DockManager.
-     */
-    _applyDockLayout() {
-        const APP = this.APP;
-        if (!APP.dockManager) return;
-
-        const layout = this.config.dockLayout;
-        if (layout) {
-            // Config-driven layout: dock each panel to its saved edge in order
-            for (const edge of ['left', 'right', 'top', 'bottom']) {
-                const entries = layout[edge];
-                if (!entries) continue;
-                for (const { panelId } of entries) {
-                    // Find the registered panel by ID
-                    const entry = APP.dockManager.panels.get(panelId);
-                    if (entry) {
-                        APP.dockManager.dockPanel(entry.panel, edge);
-                    }
-                }
-            }
-        } else {
-            // Defaults: control panel right, timeline bottom
-            if (APP.controlPanel) APP.dockManager.dockPanel(APP.controlPanel, 'right');
-            if (APP.timelinePanel) APP.dockManager.dockPanel(APP.timelinePanel, 'bottom');
-        }
+    const settings = config.globalSettings || {};
+    const view = {};
+    if (settings.camera) {
+        const { x, y, z } = settings.camera;
+        view.camera = { position: [x, y, z], target: [0, 0, 0], up: [0, 1, 0] };
     }
+    if (settings.projection) view.currentProjection = settings.projection;
+    if (settings.clipping) view.clipping = { ...settings.clipping };
+    return {
+        format: MANIFEST_FORMAT,
+        entries,
+        view,
+        select: entries.at(-1)?.id ?? null,
+        profile: config.profile ?? null,
+        spinoff: {
+            about: config.about ?? {},
+            menus: config.menus ?? {},
+            sections: config.sections ?? {},
+            panels: config.panels ?? {},
+            exclusions,
+            dockLayout: layoutState(config.dockLayout),
+            timeline: config.timeline ?? null,
+        },
+    };
+}
 
-    // ====================================================================
-    // HELPERS
-    // ====================================================================
+/** An old page's dataset as an entry: its bundle's (data/bundles/<key>.json) when its data is bundled, else its source alone; shown. */
+async function oldEntry(d) {
+    const key = Object.keys(BUNDLED).find((k) => isBundled({ dataSource: d.dataSource }, k));
+    const bundle = key ? await readBundle(key).catch(() => null) : null;
+    const entry = bundle?.entries.find((e) => isBundled(e.source, key)) ?? {
+        type: typeRegistry.resolve(d.dataSpec),
+        source: { dataSource: { ...d.dataSource } },
+    };
+    return { ...entry, id: d.id, name: d.name, state: { ...entry.state, visible: true } };
+}
 
-    _has(spec) {
-        return (this.config.datasets || []).some((d) => d.included && d.dataSpec === spec);
+/** The old dock layout (edge → [{panelId, order}]) as DockManager.getLayoutState() gives it ({panelId: {edge, order}}). */
+function layoutState(layout) {
+    if (!layout) return null;
+    const state = {};
+    for (const edge of EDGES) {
+        (layout[edge] || []).forEach(({ panelId, order }, i) => {
+            state[panelId] = { edge, order: order ?? i };
+        });
     }
+    return state;
+}
 
-    /** Included 2-D fields read from IHO files of `format` (older pages: source type 'iho-<format>'). */
-    _ihoSurfaces(format) {
-        return (this.config.datasets || []).filter((d) => d.included && isIhoSurface(d, format));
-    }
+/** The page's frames per second (#fps-counter, rendered frames), every second */
+function countFps(app, now) {
+    if (now - app.lastFpsUpdate < 1000) return;
+    const el = document.getElementById('fps-counter');
+    if (el) el.textContent = Math.round((app.frameCount * 1000) / (now - app.lastFpsUpdate));
+    app.frameCount = 0;
+    app.lastFpsUpdate = now;
 }

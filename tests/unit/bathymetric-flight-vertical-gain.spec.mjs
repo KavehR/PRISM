@@ -104,8 +104,8 @@ async function setupTerrainWithRealUniforms(page) {
         ts.dem = demFixture;
         ts._yawPivot.add(mesh);
 
-        // Mock _layerSync.syncStandaloneDEM — finite coverage on both axes
-        ts._layerSync = {
+        // Mock _demSync.syncStandaloneDEM — finite coverage on both axes
+        ts._demSync = {
             syncStandaloneDEM(_dem, _lat, _lon, _lodW, _lodH, _vs) {
                 return {
                     demLonCoverage: 90,

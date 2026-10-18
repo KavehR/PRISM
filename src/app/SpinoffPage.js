@@ -16,7 +16,6 @@ import { createControlFolders, setOrbitMode } from './ControlFolders.js';
 import { CornerLabels } from './CornerLabels.js';
 import { createGradientEditor, GradientManager } from './GradientManager.js';
 import { createHover } from './Hover.js';
-import { LayerSync } from './LayerSync.js';
 import { NavigationHelpers } from './NavigationHelpers.js';
 import { createPanelDock } from './PanelDock.js';
 import { createPanels } from './Panels.js';
@@ -36,8 +35,6 @@ const viewportManager = new ViewportManager(app);
 app.viewportManager = viewportManager;
 app.clippingManager = new ClippingManager(app, viewportManager);
 const labels = new CornerLabels(app, viewportManager);
-// Go to layer still calls it (NavigationHelpers)
-app.layerSync = new LayerSync(app, viewportManager);
 const viewLinks = linkViewport(app, { labels });
 
 const { onWindowResize } = createScene(app);

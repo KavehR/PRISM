@@ -1,7 +1,8 @@
 /**
- * A generated spin-off with IHO S-111 currents: the page boots, and moving
- * the pointer over its 3-D view raises no error (its S-111 tooltip reads
- * the grids drawn now). The page is served from memory, never written.
+ * A generated spin-off with IHO S-111 currents: the page boots with them,
+ * and moving the pointer over its 3-D view raises no error (its tooltip
+ * reads the grids drawn now). The page is served from memory where it is
+ * published, never written.
  */
 import { test, expect } from '../fixtures/prism-app.fixture.mjs';
 import { APP_BASE } from '../helpers/app-base.mjs';
@@ -21,7 +22,8 @@ test('a spin-off with S-111 currents answers the pointer without errors', async 
         const config = APP.spinoffPanel.getSpinoffConfig();
         const s111 = projectManager.getAllDatasets().find((d) => d.dataSpec === 'vector-field' && d.s111Metadata);
         for (const d of config.datasets) d.included = d.id === s111?.id;
-        return s111 ? new SpinoffGenerator().generate(config) : null;
+        config.about.publishPath = 'programs/__s111-smoke.html';
+        return s111 ? new SpinoffGenerator().generate(APP, config) : null;
     });
     expect(html).not.toBeNull();
 
@@ -33,9 +35,12 @@ test('a spin-off with S-111 currents answers the pointer without errors', async 
         if (msg.type() === 'error') errors.push(msg.text());
     });
     await page.goto(url);
-    await page.waitForFunction(() => !!window.APP?.running && !!window.APP?.tooltipDispatcher, null, {
-        timeout: 60000,
-    });
+    // Running, its currents in (the loading message goes once every dataset is)
+    await page.waitForFunction(
+        () => !!window.APP?.running && !!window.APP?.tooltipDispatcher && !document.getElementById('no-data-message'),
+        null,
+        { timeout: 120000 }
+    );
     const box = await page.evaluate(() => {
         const r = APP.renderer.domElement.getBoundingClientRect();
         return { x: r.left + r.width / 2, y: r.top + r.height / 2 };

@@ -20,7 +20,7 @@ import { outlinerIcon } from '../../types/common.js';
 import { createBridgeForDataset } from '../bridges/ControlBridges.js';
 import { eventBus } from '../../utils/EventBus.js';
 import { createLogger } from '../../utils/Logger.js';
-import { SpinoffGenerator, leftOut, thinPage } from '../generators/SpinoffGenerator.js';
+import { SpinoffGenerator, leftOut } from '../generators/SpinoffGenerator.js';
 import { DEPTH_BOUNDS_KM } from '../../utils/CoordinateTransforms.js';
 import { PLAYBACK_DURATION_S } from '../../utils/EngineConfig.js';
 import { dataUrl } from '../../utils/appUrls.js';
@@ -271,11 +271,7 @@ export class SpinoffPanel {
             generateBtn.textContent = 'Publishing...';
 
             try {
-                // The new page when every included dataset is of a moved type, else the old page
-                const generator = new SpinoffGenerator();
-                const html = thinPage(config.datasets)
-                    ? await generator.generateThin(this.appRef, config)
-                    : generator.generate(config);
+                const html = await new SpinoffGenerator().generate(this.appRef, config);
 
                 // Publish to server
                 const resp = await fetch(dataUrl('api/publish-spinoff.php'), {
@@ -1805,8 +1801,12 @@ export class SpinoffPanel {
     }
 
     /**
-     * Get the current spin-off configuration
-     * @returns {Object} Structured config for Phase 3 generation
+     * The spin-off as chosen, read by its manifest (Manifest.js
+     * spinoffManifest): each dataset included or not, with the control
+     * groups, controls and clipping rows left out; the global settings it
+     * takes (projection, camera) and the clipping box; About, profile, menus,
+     * sections, panels and the timeline's duration.
+     * @returns {Object}
      */
     getSpinoffConfig() {
         const datasets = projectManager.getAllDatasets().map((ds) => {
@@ -1817,28 +1817,18 @@ export class SpinoffPanel {
                 name: ds.name,
                 dataSpec: ds.dataSpec,
                 included: sel.included,
-                clippingExcluded: sel.groups?.['Geographic Clipping'] === false,
                 excludedGroups: Object.entries(sel.groups || {})
                     .filter(([, v]) => !v)
                     .map(([k]) => k),
-                controls: schema.map((c) => ({
-                    id: c.id,
-                    label: c.label,
-                    type: c.type,
-                    included: sel.controls[c.id] !== false,
-                    value: readValue(ds, c.valueKey, c.default),
-                })),
+                controls: schema.map((c) => ({ id: c.id, included: sel.controls[c.id] !== false })),
                 excludedClipControls: ['west', 'east', 'south', 'north', 'top', 'bottom'].filter(
                     (dir) => sel.controls[`${ds.id}_clip_${dir}`] === false
                 ),
-                dataSource: ds.dataSource,
             };
         });
 
         const sectionOff = this._selections.sections?.globalSettings === false;
         const globalSel = this._selections.global;
-        const sr = this.appRef?.viewportManager?.sourceRegion;
-        const vs = this.appRef?.viewportManager?.viewportSize;
         return {
             datasets,
             globalSettings: {
@@ -1864,38 +1854,10 @@ export class SpinoffPanel {
             menus: this._selections.menus || {},
             sections: { ...this._selections.sections },
             panels: { ...this._selections.panels },
-            viewport: {
-                offsetX: sr?.offsetX || 0,
-                offsetY: sr?.offsetY || 0,
-                sizeX: vs?.x || 720,
-                sizeY: vs?.y || 360,
-                sizeZ: vs?.z || this.appRef?.WORLD_SIZE?.z || 1,
-                worldZ: this.appRef?.WORLD_SIZE?.z || 1,
-                lonMin: this.appRef?.xToLon ? this.appRef.xToLon(sr?.offsetX || 0) : -180,
-                lonMax: this.appRef?.xToLon ? this.appRef.xToLon((sr?.offsetX || 0) + (vs?.x || 720) - 1) : 180,
-                latMin: this.appRef?.yToLat ? this.appRef.yToLat((sr?.offsetY || 0) + (vs?.y || 360) - 1) : -90,
-                latMax: this.appRef?.yToLat ? this.appRef.yToLat(sr?.offsetY || 0) : 90,
-            },
-            gradientStops: this.appRef?.defaultVolumeGradient || this._getGradientStops(),
-            volumeGradient: this.appRef?.defaultVolumeGradient || null,
             timeline: {
                 duration: this.appRef?.timelineAnimator?.duration || PLAYBACK_DURATION_S,
             },
-            dockLayout: this.appRef?.dockManager ? this.appRef.dockManager.exportLayout() : null,
         };
-    }
-
-    /**
-     * Read current grapick gradient stops as a CSS gradient string.
-     */
-    _getGradientStops() {
-        const grapick = this.appRef?.grapick;
-        if (!grapick) return null;
-        try {
-            return grapick.getValue() || null;
-        } catch {
-            return null;
-        }
     }
 
     // ========================================================================

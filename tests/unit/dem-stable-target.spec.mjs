@@ -9,7 +9,7 @@ import { test, expect } from '@playwright/test';
 import { APP_BASE } from '../helpers/app-base.mjs';
 
 const HARNESS_URL      = `${APP_BASE}/tests/unit/harness.html`;
-const LAYER_SYNC_URL   = `${APP_BASE}/src/app/LayerSync.js`;
+const DEM_SYNC_URL     = `${APP_BASE}/src/spinoffs/bathymetric-flight/DemSync.js`;
 const DEM_RENDERER_URL = `${APP_BASE}/src/rendering/renderers/DEMTileRenderer.js`;
 
 const IMPORT_MAP = JSON.stringify({
@@ -30,11 +30,11 @@ async function gotoHarness(page) {
     await page.goto(HARNESS_URL, { waitUntil: 'domcontentloaded', timeout: 15000 });
 }
 
-// ── Mock DEM + LayerSync for pan / evaluation / dirty tests ──────────
+// ── Mock DEM + DemSync for pan / evaluation / dirty tests ────────────
 
 async function setupStableTarget(page) {
     await page.evaluate(async ({ syncUrl }) => {
-        const { LayerSync } = await import(syncUrl);
+        const { DemSync } = await import(syncUrl);
 
         function createMockDEM(zoom = 4, planeSize = 2048, tileSize = 256) {
             return {
@@ -154,9 +154,9 @@ async function setupStableTarget(page) {
             };
         }
 
-        const ls = new LayerSync({}, null);
-        window._st = { LayerSync, ls, createMockDEM };
-    }, { syncUrl: LAYER_SYNC_URL });
+        const ls = new DemSync();
+        window._st = { DemSync, ls, createMockDEM };
+    }, { syncUrl: DEM_SYNC_URL });
 }
 
 // Diagnosis boundary coordinates
@@ -1174,7 +1174,7 @@ test.describe('Stationary dirty-convergence: parent → target via CPU dirty cad
 
         const result = await page.evaluate(async ({ demUrl, syncUrl }) => {
             const { DEMTileRenderer } = await import(demUrl);
-            const { LayerSync } = await import(syncUrl);
+            const { DemSync } = await import(syncUrl);
 
             const ts = 256, ps = 512, zoom = 5;
             const meta = {
@@ -1254,8 +1254,8 @@ test.describe('Stationary dirty-convergence: parent → target via CPU dirty cad
             arrive('dem/5/9/13', 200);
             dem._atlasCommitDirty = true;
 
-            // ── Phase 3: LayerSync dirty cadence ──
-            const ls = new LayerSync({}, null);
+            // ── Phase 3: DemSync dirty cadence ──
+            const ls = new DemSync();
             // Pre-seed viewScale so first sync doesn't re-evaluate zoom
             ls._saLastViewScale = 15;
             // Bypass cadence gate (ensure enough time has passed)
@@ -1315,7 +1315,7 @@ test.describe('Stationary dirty-convergence: parent → target via CPU dirty cad
                 dirtyStillSet,
                 failureProved: snapStillParent === snapReParent && dirtyStillSet,
             };
-        }, { demUrl: DEM_RENDERER_URL, syncUrl: LAYER_SYNC_URL });
+        }, { demUrl: DEM_RENDERER_URL, syncUrl: DEM_SYNC_URL });
 
         // Phase 1: parent fallback assembled → snapshot has parent value
         expect(result.ok1).toBe(true);

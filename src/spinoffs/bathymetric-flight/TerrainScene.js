@@ -19,9 +19,8 @@
  * horizontal presentation policy only — it never reintroduces the
  * removed zoom-linked vertical gain.
  *
- * Uses LayerSync.syncStandaloneDEM() for zoom calculation, center
- * update, mesh displacement, and throttled tile renders — the same
- * DEM streaming operations that the main PRISM viewport uses.
+ * Uses DemSync.syncStandaloneDEM() (DemSync.js) for zoom calculation,
+ * center update, mesh displacement, and throttled tile renders.
  *
  * @license MIT
  */
@@ -29,8 +28,8 @@
 import * as THREE from 'three';
 import { DEMTileRenderer } from '../../rendering/renderers/DEMTileRenderer.js';
 import { WMSOverlayRenderer } from '../../rendering/renderers/WMSOverlayRenderer.js';
-import { LayerSync } from '../../app/LayerSync.js';
 import { dataUrl } from '../../utils/appUrls.js';
+import { DemSync } from './DemSync.js';
 
 // ── Constants ────────────────────────────────────────────────────────
 
@@ -286,8 +285,8 @@ export class TerrainScene {
         // Last known latitude for footprint and geographic state
         this._lastLat = 42.9;
 
-        // LayerSync instance (standalone — no ViewportManager needed)
-        this._layerSync = new LayerSync({}, null);
+        // DEM streaming from the flight's own geographic state
+        this._demSync = new DemSync();
 
         // Surface mode: 'gebco' | 'nasa' | 'wireframe'
         this._surfaceMode = opts.imagery === 'nasa' ? 'nasa' : 'gebco';
@@ -618,7 +617,7 @@ export class TerrainScene {
         const footprint = this._computeFootprint(viewScale, lat);
         const lodRange = Math.max(footprint.lonRange, footprint.latRange, backingDemand);
 
-        const info = this._layerSync.syncStandaloneDEM(
+        const info = this._demSync.syncStandaloneDEM(
             this.dem, lat, lon, lodRange, lodRange, viewScale);
         if (!info) { this._syncWireCompanion(); return null; }
 

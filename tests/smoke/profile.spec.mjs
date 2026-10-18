@@ -72,22 +72,10 @@ test('a spin-off signs its About box from the profile', async ({ page }) => {
     );
     await page.goto(HARNESS_URL);
     const r = await page.evaluate(async () => {
-        const { SpinoffGenerator } = await import('../../src/ui/generators/SpinoffGenerator.js');
-        const { loadProfile } = await import('../../src/app/profile.js');
-        const about = (profile) => {
-            const html = new SpinoffGenerator().generate({
-                datasets: [],
-                about: { title: 'My page', credits: '' },
-                sections: {},
-                profile,
-            });
-            const box = html.slice(html.indexOf('<div id="about-modal">'), html.indexOf('<button class="close-btn"'));
-            return box
-                .replace(/<[^>]+>/g, ' ')
-                .replace(/\s+/g, ' ')
-                .trim();
-        };
-        return { signed: about(await loadProfile()), neutral: about(null) };
+        const { loadProfile, NEUTRAL_PROFILE, spinoffAboutParagraphs } = await import('../../src/app/profile.js');
+        // The box's text, line after line (Panels.js shows it)
+        const about = (profile) => spinoffAboutParagraphs(profile, { title: 'My page', credits: '' }).flat().join(' ');
+        return { signed: about(await loadProfile()), neutral: about(NEUTRAL_PROFILE) };
     });
     expect(r.signed).toBe(
         `My page PRISM v1.0.0 — Platform for Real-Time Interactive Multidisciplinary Scientific Visualization ` +

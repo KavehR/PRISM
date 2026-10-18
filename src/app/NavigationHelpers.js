@@ -126,8 +126,6 @@ export class NavigationHelpers {
         );
 
         APP.viewportManager.recreateTexture();
-        APP.layerSync.updateCoastlines();
-        setTimeout(() => APP.layerSync.updateCoastlines(), 150);
 
         // The lasso takes the selected volume's new extents
         const mesh = APP.layers?.get(APP.projectManager.activeDatasetId)?.slot?.meshPlanar;

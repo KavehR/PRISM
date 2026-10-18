@@ -107,8 +107,6 @@ typeRegistry.register({
         activate(d) {
             const APP = window.APP;
             if (!d.isTSPeriod || !APP) return;
-            // A spin-off page plays one station period at a time (its TS renderer)
-            if (!APP.layers) return APP.setTSActivePeriod?.(d.datasetId, d.periodIdx);
             const period = APP.projectManager?.getDataset(d.datasetId)?.tsMetadata?.hierarchy?.[d.periodCode];
             if (!period || !APP.timelinePanel) return;
             APP.timelinePanel.setTimeRange(
@@ -168,20 +166,18 @@ function periodChildren(ds) {
     return periodNodes;
 }
 
-/** One station's control value on its layer (a spin-off page: its TS renderer) and dataset. */
+/** One station's control value on its layer and dataset. */
 function applyToStation(app, datasetId, controlId, value) {
     const ds = app.projectManager?.getDataset(datasetId);
     const layer = tsLayerOf(app, datasetId);
     switch (controlId) {
         case 'ts_render_mode':
             if (ds) ds.visualization.renderMode = value;
-            if (app.layers) layer?.setInterpolation(value);
-            else app.setTSInterpolation?.(value);
+            layer?.setInterpolation(value);
             break;
         case 'ts_opacity':
             if (ds) ds.visualization.opacity = value;
-            if (app.layers) layer?.setOpacity(value);
-            else if (app._tsMaterial) app._tsMaterial.uniforms.opacity.value = value;
+            layer?.setOpacity(value);
             break;
     }
 }
@@ -202,8 +198,6 @@ function createTSGroupBridge(app, childDatasets) {
     const ids = childDatasets.map((d) => d.id);
     return {
         applyValue(controlId, value) {
-            // A spin-off page: its TS renderer reaches the stations
-            if (!app.layers && app.applyTSValueAll) return app.applyTSValueAll(ids, controlId, value);
             for (const id of ids) applyToStation(app, id, controlId, value);
             if (controlId === 'ts_render_mode') app.dataAnalysisPanel?.setStationInterpolation(value);
         },

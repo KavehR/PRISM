@@ -59,42 +59,46 @@ test('vendor scripts load from the code root', async ({ prismPage: page }) => {
     expect(r.gpkgError).toMatch(/not a database/i);
 });
 
-test('spin-off boot reads data under _basePath or the data root, shaders from the code root', async ({
+test('old spin-off pages read data from the data root, 2-D field shaders from the code root', async ({
     prismPage: page,
 }) => {
     const r = await page.evaluate(async () => {
-        const { AppInitializer } = await import('./src/app/AppInitializer.js');
-        const urls = await import('./src/utils/appUrls.js');
-        const base = new URL('./', location.href).pathname;
-        const withBase = new AppInitializer({}, { _basePath: base }, {});
-        const noBase = new AppInitializer({}, {}, {});
+        const { oldManifest } = await import('./src/app/AppInitializer.js');
+        // A copy of its own: the app's has fetched the shaders already
+        const { loadFieldShaders } = await import(`./src/rendering/renderers/FieldSurface.js?copy=${Date.now()}`);
         const fetched = [];
         const realFetch = window.fetch;
         window.fetch = (url, opts) => {
-            if (String(url).includes('shaders/iho/')) fetched.push(new URL(String(url), location.href).href);
+            if (/bundles\/gebco|shaders\/iho\//.test(String(url))) {
+                fetched.push(new URL(String(url), location.href).href);
+            }
             return realFetch(url, opts);
         };
         try {
-            await noBase._loadIHOShaders();
+            // The base path old pages carry is not read
+            await oldManifest({
+                _basePath: '/elsewhere/',
+                datasets: [
+                    {
+                        id: 'g',
+                        name: 'GEBCO_2024',
+                        dataSpec: 'Tiled DEM',
+                        included: true,
+                        dataSource: { type: 'tiled', metadataPath: 'data/GEBCO_2024_metadata.json' },
+                    },
+                ],
+            });
+            await loadFieldShaders();
         } finally {
             window.fetch = realFetch;
         }
-        return {
-            withBase: withBase._dataUrl('data/coastlines.json'),
-            noBase: noBase._dataUrl('data/coastlines.json'),
-            dataUrl: urls.dataUrl('data/coastlines.json'),
-            fetched,
-            base,
-            origin: location.origin,
-        };
+        return { fetched, root: new URL('./', location.href).href };
     });
-    const root = `${r.origin}${r.base}`;
-    expect(r.withBase).toBe(`${r.base}data/coastlines.json`);
-    expect(r.noBase).toBe(r.dataUrl);
-    expect(r.noBase).toBe(`${root}data/coastlines.json`);
     expect(r.fetched).toEqual([
-        `${root}src/rendering/shaders/iho/surface.vert.glsl?v=2`,
-        `${root}src/rendering/shaders/iho/surface.frag.glsl?v=2`,
+        `${r.root}data/bundles/gebco.json`,
+        `${r.root}src/rendering/shaders/iho/surface.vert.glsl?v=2`,
+        `${r.root}src/rendering/shaders/iho/surface-sphere.vert.glsl?v=2`,
+        `${r.root}src/rendering/shaders/iho/surface.frag.glsl?v=2`,
     ]);
 });
 

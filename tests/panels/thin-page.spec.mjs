@@ -543,7 +543,7 @@ test('a coastlines + DEM spin-off: the new page boots its manifest from where it
         { timeout: 120000 }
     );
     const made = await page.evaluate(async (path) => {
-        const { SpinoffGenerator, thinPage } = await import('./src/ui/generators/SpinoffGenerator.js');
+        const { SpinoffGenerator } = await import('./src/ui/generators/SpinoffGenerator.js');
         const config = APP.spinoffPanel.getSpinoffConfig();
         config.about.title = 'Thin probe';
         config.about.publishPath = path;
@@ -552,11 +552,9 @@ test('a coastlines + DEM spin-off: the new page boots its manifest from where it
                 .filter((d) => d.included)
                 .map((d) => d.name)
                 .sort(),
-            thin: thinPage(config.datasets),
-            html: await new SpinoffGenerator().generateThin(APP, config),
+            html: await new SpinoffGenerator().generate(APP, config),
         };
     }, PUBLISHED);
-    expect(made.thin).toBe(true);
 
     const errors = [];
     page.on('pageerror', (err) => errors.push(`PAGE: ${err.message}`));
@@ -636,7 +634,7 @@ test('a coastlines + GEBCO + Yelkouan spin-off: the new page draws the tracks as
         { timeout: 120000 }
     );
     const made = await page.evaluate(async (path) => {
-        const { SpinoffGenerator, thinPage } = await import('./src/ui/generators/SpinoffGenerator.js');
+        const { SpinoffGenerator } = await import('./src/ui/generators/SpinoffGenerator.js');
         const layer = APP.layers.get(projectManager.activeDatasetId);
         await layer.ready;
         const t = layer.renderer;
@@ -648,14 +646,12 @@ test('a coastlines + GEBCO + Yelkouan spin-off: the new page draws the tracks as
                 .filter((d) => d.included)
                 .map((d) => d.name)
                 .sort(),
-            thin: thinPage(config.datasets),
             fixes: t.dataLoader.allData.length,
             individuals: Object.keys(t.dataLoader.dataByIndividual).length,
             frame: { ...t.viewport, ...t.meshScale },
-            html: await new SpinoffGenerator().generateThin(APP, config),
+            html: await new SpinoffGenerator().generate(APP, config),
         };
     }, TRACKS_PUBLISHED);
-    expect(made.thin).toBe(true);
     expect(made.names).toContain('Yelkouan Tracking');
 
     const errors = [];
@@ -804,7 +800,7 @@ test("the new page clips as the author did: the view's box, a DEM's own box", as
             const config = APP.spinoffPanel.getSpinoffConfig();
             config.about.title = 'Clip probe';
             config.about.publishPath = path;
-            const html = await new SpinoffGenerator().generateThin(APP, config);
+            const html = await new SpinoffGenerator().generate(APP, config);
             const manifest = JSON.parse(
                 new DOMParser().parseFromString(html, 'text/html').getElementById('manifest').textContent
             );
@@ -901,7 +897,7 @@ test('a spin-off of volumes: the new page draws UU-P07, the MEDSEA series and a 
     // Two spin-offs of the project, UU-P07 selected: without Data Analysis; with it, Threshold Max left out
     const made = await page.evaluate(
         async (paths) => {
-            const { SpinoffGenerator, thinPage } = await import('./src/ui/generators/SpinoffGenerator.js');
+            const { SpinoffGenerator } = await import('./src/ui/generators/SpinoffGenerator.js');
             const { erddapResponseCache } = await import('./src/data/cache/ERDDAPResponseCache.js');
             const uu = projectManager.getAllDatasets().find((d) => d.name.startsWith('UU-P07'));
             projectManager.setActiveDataset(uu.id);
@@ -910,11 +906,10 @@ test('a spin-off of volumes: the new page draws UU-P07, the MEDSEA series and a 
                 config.about.title = 'Volumes probe';
                 config.about.publishPath = path;
                 edit(config);
-                return new SpinoffGenerator().generateThin(APP, config);
+                return new SpinoffGenerator().generate(APP, config);
             };
             const config = APP.spinoffPanel.getSpinoffConfig();
             const out = {
-                thin: thinPage(config.datasets),
                 count: config.datasets.filter((d) => d.included).length,
                 plain: await make(paths[0], (c) => {
                     c.panels = { ...c.panels, dataAnalysis: false };
@@ -930,7 +925,6 @@ test('a spin-off of volumes: the new page draws UU-P07, the MEDSEA series and a 
         },
         [VOLUMES_PUBLISHED, THRESHOLDS_PUBLISHED]
     );
-    expect(made.thin).toBe(true);
 
     const errors = [];
     page.on('pageerror', (err) => errors.push(`PAGE: ${err.message}`));
@@ -1080,7 +1074,7 @@ test('a spin-off of currents: the new page draws the IHO S-111 files, the MEDSEA
             const { Dataset } = await import('./src/project/Dataset.js');
             const { s111Dataset } = await import('./src/modules/iho/s111.js');
             const { typeRegistry } = await import('./src/types/TypeRegistry.js');
-            const { SpinoffGenerator, thinPage, leftOut } = await import('./src/ui/generators/SpinoffGenerator.js');
+            const { SpinoffGenerator, leftOut } = await import('./src/ui/generators/SpinoffGenerator.js');
             const files = ['s111_111FR00_20250601_20250604_A1_dcf2', 's111_111FR00_20250605_20250608_A2_dcf2'];
             const grid = (name, west, day) => ({
                 name,
@@ -1130,13 +1124,12 @@ test('a spin-off of currents: the new page draws the IHO S-111 files, the MEDSEA
             config.about.publishPath = path;
             // The IHO surfaces (2-D fields) have their own test
             for (const d of config.datasets) if (d.dataSpec === '2d-field') d.included = false;
-            const html = await new SpinoffGenerator().generateThin(APP, config);
+            const html = await new SpinoffGenerator().generate(APP, config);
             const manifest = JSON.parse(
                 new DOMParser().parseFromString(html, 'text/html').getElementById('manifest').textContent
             );
             return {
                 html,
-                thin: thinPage(config.datasets),
                 leftOut: [...leftOut(APP, config)].map((id) => projectManager.getDataset(id).name),
                 fields: manifest.entries.filter((e) => e.type === 'vector-field').map((e) => e.name),
                 count: manifest.entries.length,
@@ -1145,7 +1138,6 @@ test('a spin-off of currents: the new page draws the IHO S-111 files, the MEDSEA
         },
         { path: CURRENTS_PUBLISHED, s111: S111 }
     );
-    expect(made.thin).toBe(true);
     // The disk import keeps its grids only in this page: not exported
     expect(made.leftOut).toEqual(['Imported currents']);
     expect(made.fields).toEqual(FIELDS);
@@ -1359,7 +1351,7 @@ test('a spin-off of 2-D fields: the new page draws the IHO S-102 and S-104 files
             const { Dataset } = await import('./src/project/Dataset.js');
             const { s102Dataset } = await import('./src/modules/iho/surfaces.js');
             const { typeRegistry } = await import('./src/types/TypeRegistry.js');
-            const { SpinoffGenerator, thinPage, leftOut } = await import('./src/ui/generators/SpinoffGenerator.js');
+            const { SpinoffGenerator, leftOut } = await import('./src/ui/generators/SpinoffGenerator.js');
             const meta = { grid: { nLon: 3, nLat: 2 }, bounds: { west: -3, east: -2.9, south: 48.8, north: 48.9 } };
             const imported = new Dataset(
                 s102Dataset({
@@ -1387,13 +1379,12 @@ test('a spin-off of 2-D fields: the new page draws the IHO S-102 and S-104 files
             config.about.title = '2-D fields probe';
             config.about.publishPath = path;
             for (const d of config.datasets) if (d.dataSpec === 'vector-field') d.included = false;
-            const html = await new SpinoffGenerator().generateThin(APP, config);
+            const html = await new SpinoffGenerator().generate(APP, config);
             const manifest = JSON.parse(
                 new DOMParser().parseFromString(html, 'text/html').getElementById('manifest').textContent
             );
             return {
                 html,
-                thin: thinPage(config.datasets),
                 leftOut: [...leftOut(APP, config)].map((id) => projectManager.getDataset(id).name),
                 fields: manifest.entries.filter((e) => e.type === '2d-field').map((e) => e.name),
                 count: manifest.entries.length,
@@ -1402,7 +1393,6 @@ test('a spin-off of 2-D fields: the new page draws the IHO S-102 and S-104 files
         },
         { path: SURFACES_PUBLISHED, s102: S102, s104: S104 }
     );
-    expect(made.thin).toBe(true);
     // The disk import keeps its grid only in this page: not exported
     expect(made.leftOut).toEqual(['Imported bathymetry']);
     expect(made.fields).toEqual(SURFACES);
@@ -1522,7 +1512,7 @@ test('a spin-off of Tropical Signals stations: the new page draws them as the ap
     const made = await page.evaluate(
         async ({ path, spezia, qawra, ancona }) => {
             const { createBridgeForDataset } = await import('./src/ui/bridges/ControlBridges.js');
-            const { SpinoffGenerator, thinPage, leftOut } = await import('./src/ui/generators/SpinoffGenerator.js');
+            const { SpinoffGenerator, leftOut } = await import('./src/ui/generators/SpinoffGenerator.js');
             const find = (name) => projectManager.getAllDatasets().find((d) => d.name === name);
             for (const name of [spezia, qawra, ancona]) find(name).setVisible(true);
             createBridgeForDataset(APP, find(spezia)).applyValue('ts_render_mode', 'linear');
@@ -1534,13 +1524,12 @@ test('a spin-off of Tropical Signals stations: the new page draws them as the ap
             const config = APP.spinoffPanel.getSpinoffConfig();
             config.about.title = 'Stations probe';
             config.about.publishPath = path;
-            const html = await new SpinoffGenerator().generateThin(APP, config);
+            const html = await new SpinoffGenerator().generate(APP, config);
             const manifest = JSON.parse(
                 new DOMParser().parseFromString(html, 'text/html').getElementById('manifest').textContent
             );
             return {
                 html,
-                thin: thinPage(config.datasets),
                 leftOut: [...leftOut(APP, config)],
                 stations: manifest.entries.filter((e) => e.type === 'ts-water-column').length,
                 count: manifest.entries.length,
@@ -1549,7 +1538,6 @@ test('a spin-off of Tropical Signals stations: the new page draws them as the ap
         },
         { path: STATIONS_PUBLISHED, spezia: SPEZIA, qawra: QAWRA, ancona: ANCONA }
     );
-    expect(made.thin).toBe(true);
     // Stations read their bundled files: none is left out
     expect(made.leftOut).toEqual([]);
     expect(made.stations).toBe(13);

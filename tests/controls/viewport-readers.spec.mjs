@@ -33,25 +33,16 @@ test.describe('Viewport readers (F02)', () => {
         await expect.poll(async () => Math.abs((await stationX()) - before.x), { timeout: 5000 }).toBeGreaterThan(1e-3);
     });
 
-    test('spin-off config keeps the current view', async ({ prismPage: page }) => {
-        const r = await page.evaluate(() => {
+    test('a spin-off keeps the current view', async ({ prismPage: page }) => {
+        const r = await page.evaluate(async () => {
+            const { spinoffManifest } = await import('./src/app/Manifest.js');
             const vm = APP.viewportManager;
             vm.setViewportFromGeo(0, 40, 25, 50);
-            return {
-                viewport: APP.spinoffPanel.getSpinoffConfig().viewport,
-                sr: { ...vm.sourceRegion },
-                vs: { ...vm.viewportSize },
-                lonMin: APP.xToLon(vm.sourceRegion.offsetX),
-                latMax: APP.yToLat(vm.sourceRegion.offsetY),
-            };
+            const { manifest } = spinoffManifest(APP, APP.spinoffPanel.getSpinoffConfig());
+            return { viewport: manifest.view.viewport, range: vm.getEffectiveLatLonRange() };
         });
-        expect(r.viewport).toMatchObject({
-            offsetX: r.sr.offsetX,
-            offsetY: r.sr.offsetY,
-            sizeX: r.vs.x,
-            sizeY: r.vs.y,
-        });
-        expect(r.viewport.lonMin).toBeCloseTo(r.lonMin, 6);
-        expect(r.viewport.latMax).toBeCloseTo(r.latMax, 6);
+        expect(r.viewport).toEqual(r.range);
+        // The regional view, not the world
+        expect(r.viewport.lonMax - r.viewport.lonMin).toBeLessThan(90);
     });
 });
