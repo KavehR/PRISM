@@ -1,15 +1,18 @@
 /**
- * A spin-off of coastlines, DEMs, tracks and volumes gets the new page
- * (src/ui/generators/spinoff.html): made by Create Spin-off from the app's
- * project and served from memory where it is published (never written), it
- * boots its manifest through the shared start-up (src/app/SpinoffPage.js):
- * the datasets and their layers, the selection, its menus, the Outliner, the
- * loading message gone, the status bar's FPS and mode, the pan buttons, no
- * errors; the tracks drawn as in the app, with their timeline, Raw Data and
- * tooltip; the author's clipping box and a DEM's own box; volumes drawn as
- * in the app (a stream read again from its service), their timelines, Raw
- * Data, the voxel tooltip without Data Analysis, the author's threshold
- * choices, no stream query items without the Remote Data panel.
+ * A spin-off of coastlines, DEMs, tracks, volumes and vector fields gets the
+ * new page (src/ui/generators/spinoff.html): made by Create Spin-off from the
+ * app's project and served from memory where it is published (never
+ * written), it boots its manifest through the shared start-up
+ * (src/app/SpinoffPage.js): the datasets and their layers, the selection, its
+ * menus, the Outliner, the loading message gone, the status bar's FPS and
+ * mode, the pan buttons, no errors; the tracks drawn as in the app, with
+ * their timeline, Raw Data and tooltip; the author's clipping box and a DEM's
+ * own box; volumes drawn as in the app (a stream read again from its
+ * service), their timelines, Raw Data, the voxel tooltip without Data
+ * Analysis, the author's threshold choices, no stream query items without the
+ * Remote Data panel; vector fields drawn as in the app (IHO S-111 files with
+ * the author's period eyes and display, the MEDSEA currents' smoke, a stream
+ * read again), their timeline rows, Raw Data and arrow tooltip.
  */
 import { test, expect } from '@playwright/test';
 import { APP_BASE } from '../helpers/app-base.mjs';
@@ -134,6 +137,103 @@ function readVolumes(page) {
         }
         return out;
     });
+}
+
+const CURRENTS_PUBLISHED = 'programs/HMS/__thin-currents.html';
+
+/** The app boots coastlines, GEBCO, the IHO files and the MEDSEA currents of early 2025, GEBCO selected */
+const CURRENTS_BOOT = {
+    format: 'prism-boot/v1',
+    modes: {
+        minimal: {
+            label: 'Currents spin-off',
+            bundles: ['coastlines', 'gebco', 'iho', 'medseaCurrents3mo'],
+            view: { viewport: { lonMin: -10, lonMax: 40, latMin: 28, latMax: 52 } },
+            select: 'gebco',
+        },
+    },
+};
+// The test ERDDAP server's currents over two hours, 3 latitudes × 3 longitudes
+const HOURS = ['2025-02-01T00:00:00Z', '2025-02-01T01:00:00Z'];
+const CURRENT_LATS = [36, 35, 34]; // stored north first
+const CURRENT_LONS = [32, 34, 36];
+const S111 = 'S-111 Surface Currents';
+const MEDSEA_CURRENTS = 'MEDSEA Currents Jan-Mar 2025';
+const CURRENTS_STREAM = 'Ocean currents — Currents (34.0N-36.0N_32.0E-36.0E)';
+const FIELDS = [S111, MEDSEA_CURRENTS, CURRENTS_STREAM];
+
+/** Hour k as the server's griddap JSON table: an eastward current of (k + 1) / 10 m/s everywhere */
+function currentsGriddap(k) {
+    const rows = [];
+    for (const lat of CURRENT_LATS) for (const lon of CURRENT_LONS) rows.push([HOURS[k], lat, lon, (k + 1) / 10, 0]);
+    return { table: { columnNames: ['time', 'latitude', 'longitude', 'water_u', 'water_v'], rows } };
+}
+
+/** The Remote Data panel as its cascade leaves it for the test currents over two hours; stream them. */
+async function streamCurrents(page) {
+    await page.evaluate(
+        async ({ server, hours }) => {
+            const { ERDDAPAdapter } = await import('./src/data/adapters/ERDDAPAdapter.js');
+            const panel = APP.remoteDataPanel;
+            panel._adapter = new ERDDAPAdapter();
+            panel._selectedServer = server;
+            panel._selectedDataset = { id: 'NCOM', title: 'Ocean currents' };
+            panel._currentsPair = {
+                u: { id: 'water_u', name: 'water_u', units: 'm/s' },
+                v: { id: 'water_v', name: 'water_v', units: 'm/s' },
+            };
+            panel._selectedParameter = panel._buildCurrentsPseudoParam();
+            panel._extents = { lat: { min: 34, max: 36 }, lon: { min: 32, max: 36 }, time: {} };
+            panel._extentValues = { lat: { min: 34, max: 36 }, lon: { min: 32, max: 36 } };
+            panel._strides = { lat: 1, lon: 1, depth: 1 };
+            panel._canonicalInfo = { axes: { lat: { ascending: false }, lon: { ascending: true } } };
+            panel._validateTimeRangeForStream = () => ({ ok: true });
+            panel._resolveTimeFrameList = async () => hours.map((iso) => ({ iso, ms: Date.parse(iso) }));
+            await panel._streamCurrentsDataset();
+        },
+        { server: ERDDAP, hours: HOURS }
+    );
+}
+
+/**
+ * Each named vector field as drawn at timeline position `progress` (the
+ * selected field's range): its grids, those shown (by file order) and their
+ * step, its period folders with their eyes, unit, time, display, ramp,
+ * opacity and frame.
+ */
+function readFields(page, names, progress) {
+    return page.evaluate(
+        async ({ names, progress }) => {
+            APP.timelineAnimator.setProgress(progress);
+            const out = {};
+            for (const name of names) {
+                const ds = projectManager.getAllDatasets().find((d) => d.name === name);
+                const layer = APP.layers.get(ds?.id);
+                if (!(await layer?.ready)) {
+                    out[name] = null;
+                    continue;
+                }
+                const grids = layer.renderer.layers;
+                const view = layer._view ?? layer.host.view();
+                out[name] = {
+                    visible: ds.visualization.visible,
+                    grids: grids.map((g) => g.steps),
+                    shown: grids.flatMap((g, i) => (g._userVisible ? [[i, g.currentStep]] : [])),
+                    periods: Object.values(ds.s111Metadata.hierarchy)
+                        .flatMap((t) => Object.values(t.periods))
+                        .map((p) => [p.label, p.layers.map((l) => l.visible !== false)]),
+                    unit: ds.dataMetadata.unit,
+                    timeRange: ds.s111Metadata.timeRange,
+                    display: layer.display,
+                    ramp: layer.gradient && [layer.gradient.settings.normMax, layer.gradient.gradientStops.length],
+                    opacity: grids[0].mesh.material.uniforms.uOpacity.value,
+                    view: ['lonMin', 'lonMax', 'latMin', 'latMax', 'scaleX', 'scaleZ'].map((k) => +view[k].toFixed(9)),
+                };
+            }
+            return out;
+        },
+        { names, progress }
+    );
 }
 
 /** Right-click a dataset's Outliner row: the labels of the menu it opens (none when it opens none) */
@@ -657,5 +757,280 @@ test('a spin-off of volumes: the new page draws UU-P07, the MEDSEA series and a 
             )
         );
     await expect.poll(thresholds).toEqual(['Threshold Min', 'Threshold to Material']);
+    expect(filterKnownErrors(errors)).toEqual([]);
+});
+
+test('a spin-off of currents: the new page draws the IHO S-111 files, the MEDSEA currents and a stream as the app does', async ({
+    page,
+}) => {
+    test.setTimeout(300000);
+    let requests = 0;
+    await page.route(`${ERDDAP}/griddap/**`, (route) => {
+        requests++;
+        const k = decodeURIComponent(route.request().url()).includes(HOURS[1]) ? 1 : 0;
+        return route.fulfill({
+            body: JSON.stringify(currentsGriddap(k)),
+            headers: { 'Content-Type': 'application/json', 'Access-Control-Allow-Origin': '*' },
+        });
+    });
+    await page.route('**/data/autoload.json', (route) => route.fulfill({ json: CURRENTS_BOOT }));
+    await page.goto(`${APP_BASE}/prism-app.html?autoload=minimal`, { waitUntil: 'domcontentloaded' });
+    await page.waitForFunction(
+        (names) =>
+            typeof APP !== 'undefined' &&
+            APP.running &&
+            !!APP.spinoffPanel &&
+            !document.querySelector('.prism-splash') &&
+            names.every((name) => projectManager.getAllDatasets().some((d) => d.name === name)) &&
+            projectManager.getActiveDataset()?.dataSpec === 'dem',
+        [S111, MEDSEA_CURRENTS],
+        { timeout: 120000 }
+    );
+    await streamCurrents(page);
+    expect(requests).toBe(2);
+
+    // The author: two S-111 files imported from disk; the IHO currents shown and selected, one
+    // period's eye off, Arrow Size 1.5x and Vector Trail 40 px on the timeline rows. MEDSEA's
+    // currents keep their smoke, eye off: smoke flowing while the S-111 files load starves the
+    // software renderer of the tests.
+    const made = await page.evaluate(
+        async ({ path, s111 }) => {
+            const { Dataset } = await import('./src/project/Dataset.js');
+            const { s111Dataset } = await import('./src/modules/iho/s111.js');
+            const { typeRegistry } = await import('./src/types/TypeRegistry.js');
+            const { SpinoffGenerator, thinPage, leftOut } = await import('./src/ui/generators/SpinoffGenerator.js');
+            const files = ['s111_111FR00_20250601_20250604_A1_dcf2', 's111_111FR00_20250605_20250608_A2_dcf2'];
+            const grid = (name, west, day) => ({
+                name,
+                meta: {
+                    grid: { nLon: 2, nLat: 2 },
+                    time: {
+                        steps: 2,
+                        first: `202506${day}T000000Z`,
+                        last: `202506${day}T010000Z`,
+                        intervalSeconds: 3600,
+                    },
+                    bounds: { west, east: west + 1, south: 48, north: 49 },
+                    speed: { max: 1 },
+                    noDataValue: -9999,
+                },
+                speed: new Float32Array(8).fill(0.3),
+                direction: new Float32Array(8).fill(90),
+            });
+            const grids = [grid(files[0], -4, '01'), grid(files[1], -2, '05')];
+            const imported = new Dataset(
+                s111Dataset(grids, {
+                    name: 'Imported currents',
+                    dataSource: { type: 'file', format: 's111', files },
+                    localData: { grids },
+                })
+            );
+            await APP.layers.create(imported).ready;
+            projectManager.addDataset(imported);
+
+            const ds = projectManager.getAllDatasets().find((d) => d.name === s111);
+            ds.setVisible(true);
+            projectManager.setActiveDataset(ds.id);
+            await new Promise((res) => setTimeout(res, 300));
+            const [tier] = Object.keys(ds.s111Metadata.hierarchy);
+            const [, second] = Object.keys(ds.s111Metadata.hierarchy[tier].periods);
+            typeRegistry.get('vector-field').outliner.toggle({ datasetId: ds.id, gridTier: tier, gridPeriod: second });
+            const slide = (selector, value) => {
+                const el = document.querySelector(selector);
+                el.value = value;
+                el.dispatchEvent(new Event('input'));
+            };
+            slide('#s111-trail-slider .arrow-size-slider', '15');
+            slide('#s111-trail-slider .trail-slider', '20');
+
+            const config = APP.spinoffPanel.getSpinoffConfig();
+            config.about.title = 'Currents probe';
+            config.about.publishPath = path;
+            // The IHO surfaces are 2-D fields, not on the new page yet
+            for (const d of config.datasets) if (d.dataSpec === '2d-field') d.included = false;
+            const html = await new SpinoffGenerator().generateThin(APP, config);
+            const manifest = JSON.parse(
+                new DOMParser().parseFromString(html, 'text/html').getElementById('manifest').textContent
+            );
+            return {
+                html,
+                thin: thinPage(config.datasets),
+                leftOut: [...leftOut(APP, config)].map((id) => projectManager.getDataset(id).name),
+                fields: manifest.entries.filter((e) => e.type === 'vector-field').map((e) => e.name),
+                count: manifest.entries.length,
+                select: projectManager.getDataset(manifest.select)?.name,
+            };
+        },
+        { path: CURRENTS_PUBLISHED, s111: S111 }
+    );
+    expect(made.thin).toBe(true);
+    // The disk import keeps its grids only in this page: not exported
+    expect(made.leftOut).toEqual(['Imported currents']);
+    expect(made.fields).toEqual(FIELDS);
+    expect(made.select).toBe(S111);
+    const drawn = await readFields(page, FIELDS, 0.3);
+    // What the author set took
+    expect(drawn[S111].periods.map(([label, eyes]) => [label, eyes.some(Boolean)])).toEqual([
+        ['Jun 1-4', true],
+        ['Jun 5-8', false],
+        ['Jun 9-12', true],
+    ]);
+    expect(drawn[S111]).toMatchObject({ visible: true, unit: 'kn', display: { arrowScale: 1.5, trail: 2 } });
+    expect(drawn[MEDSEA_CURRENTS]).toMatchObject({ visible: false, display: { flow: 'smoke', arrows: false } });
+    // The new page reads the stream from its service, not from what this page cached
+    await page.evaluate(async () => {
+        const { erddapResponseCache } = await import('./src/data/cache/ERDDAPResponseCache.js');
+        await erddapResponseCache.clear();
+    });
+
+    const errors = [];
+    page.on('pageerror', (err) => errors.push(`PAGE: ${err.message}`));
+    page.on('console', (msg) => {
+        if (msg.type() === 'error') errors.push(msg.text());
+    });
+    await page.route(`${APP_BASE}/${CURRENTS_PUBLISHED}`, (route) =>
+        route.fulfill({ contentType: 'text/html', body: made.html })
+    );
+    const before = requests;
+    await page.goto(`${APP_BASE}/${CURRENTS_PUBLISHED}`);
+    await page.waitForFunction(
+        (n) =>
+            window.APP?.running &&
+            projectManager.getAllDatasets().length === n &&
+            !document.getElementById('no-data-message'),
+        made.count,
+        { timeout: 180000 }
+    );
+    // Each vector field where and as the app draws it, at the same timeline position
+    expect(await readFields(page, FIELDS, 0.3)).toEqual(drawn);
+    // The stream read again from its service, without the Remote Data panel
+    expect(requests - before).toBe(2);
+
+    const timeline = await page.evaluate(
+        async ({ s111, medsea }) => {
+            const tp = APP.timelinePanel;
+            const rows = () =>
+                ['s111-trail-slider', 's111-particle-toggle', 's111-smoke-toggle', 's111-physics-toggles'].map(
+                    (id) => document.getElementById(id)?.style.display
+                );
+            const checked = (selector) => document.querySelector(selector).checked;
+            const find = (name) => projectManager.getAllDatasets().find((d) => d.name === name);
+            const s111Ds = find(s111);
+            const medseaDs = find(medsea);
+            const own = s111Ds.s111Metadata.timeRange;
+            const shown = {
+                selected: projectManager.getActiveDataset()?.name,
+                visible: tp.visible,
+                title: tp._headerTitle?.textContent,
+                range: [tp.timeRange?.min, tp.timeRange?.max],
+                own: [own.min, own.max],
+                rows: rows(),
+                size: document.querySelector('#s111-trail-slider .arrow-size-val').textContent,
+                trail: document.querySelector('#s111-trail-slider .trail-val').textContent,
+                particles: checked('#s111-particle-toggle .particle-cb'),
+                smoke: checked('#s111-smoke-toggle .smoke-cb'),
+            };
+            // MEDSEA's currents: smoke ticked, no arrows to size; their eye on, the smoke flows
+            projectManager.setActiveDataset(medseaDs.id);
+            await new Promise((res) => setTimeout(res, 300));
+            const medseaLayer = APP.layers.get(medseaDs.id);
+            medseaDs.setVisible(true);
+            await new Promise((res) => setTimeout(res, 300));
+            const medseaRows = {
+                rows: rows(),
+                smoke: checked('#s111-smoke-toggle .smoke-cb'),
+                flowing: medseaLayer.renderer.smokeMode && medseaLayer.renderer.layers.some((g) => g.smoke),
+            };
+            medseaDs.setVisible(false);
+            // Back on S-111: Particles on, then off (flowing particles starve the software renderer)
+            projectManager.setActiveDataset(s111Ds.id);
+            await new Promise((res) => setTimeout(res, 300));
+            const layer = APP.layers.get(s111Ds.id);
+            const box = document.querySelector('#s111-particle-toggle .particle-cb');
+            const flip = (on) => {
+                box.checked = on;
+                box.dispatchEvent(new Event('change'));
+                return [layer.display.flow, layer.renderer.particleMode];
+            };
+            return { shown, medsea: medseaRows, particles: [flip(true), flip(false)] };
+        },
+        { s111: S111, medsea: MEDSEA_CURRENTS }
+    );
+    expect(timeline.shown).toMatchObject({
+        selected: S111,
+        visible: true,
+        title: `Timeline: ${S111}`,
+        rows: ['flex', 'flex', 'flex', 'flex'],
+        size: '1.5x',
+        trail: '40px',
+        particles: false,
+        smoke: false,
+    });
+    expect(timeline.shown.range).toEqual(timeline.shown.own);
+    expect(timeline.medsea).toEqual({ rows: ['none', 'flex', 'flex', 'flex'], smoke: true, flowing: true });
+    expect(timeline.particles).toEqual([
+        ['particles', true],
+        ['none', false],
+    ]);
+
+    // The Outliner: S-111's period folders with the author's eyes; Raw Data: a row per cell shown
+    const listed = await page.evaluate(async (s111) => {
+        const ds = projectManager.getAllDatasets().find((d) => d.name === s111);
+        const periods = [];
+        APP.outlinerPanel.fancytree.visit((node) => {
+            if (!node.key.startsWith(`${ds.id}_s111_period_`)) return;
+            periods.push([node.title.split(' (')[0], node.data.visible]);
+        });
+        APP.rawDataPanel.show();
+        for (let i = 0; i < 100 && APP.rawDataPanel._rows.length === 0; i++) {
+            await new Promise((res) => setTimeout(res, 100));
+        }
+        const rows = APP.rawDataPanel._rows.length;
+        APP.rawDataPanel.hide();
+        return { periods, rows, cells: APP.layers.get(ds.id).cells().length };
+    }, S111);
+    expect(listed.periods).toEqual(drawn[S111].periods.map(([label, eyes]) => [label, eyes.some(Boolean)]));
+    expect(listed.rows).toBeGreaterThan(0);
+    expect(listed.rows).toBe(listed.cells);
+
+    // The pointer over an S-111 arrow, the view on its area: speed in knots, the file's period
+    const arrowAt = () =>
+        page.evaluate(async (s111) => {
+            const THREE = await import('three');
+            const layer = APP.layers.get(projectManager.getAllDatasets().find((d) => d.name === s111).id);
+            const rect = APP.renderer.domElement.getBoundingClientRect();
+            for (const grid of layer.renderer.layers) {
+                if (!grid._userVisible) continue;
+                grid.mesh.updateMatrixWorld(true);
+                const a = grid.mesh.geometry.attributes.position;
+                for (let i = 0; i < a.count; i += 7) {
+                    const p = new THREE.Vector3(a.getX(i), a.getY(i), a.getZ(i)).applyMatrix4(grid.mesh.matrixWorld);
+                    p.project(APP.camera);
+                    const x = rect.left + ((p.x + 1) / 2) * rect.width;
+                    const y = rect.top + ((1 - p.y) / 2) * rect.height;
+                    const inside =
+                        x > rect.left + 50 && x < rect.right - 50 && y > rect.top + 50 && y < rect.bottom - 50;
+                    if (inside && document.elementFromPoint(x, y) === APP.renderer.domElement) return { x, y };
+                }
+            }
+            return null;
+        }, S111);
+    await page.evaluate(() => {
+        APP.viewportManager.setViewportToRange(-3.5, -0.5, 49.5, 51.2);
+        APP.viewportManager.recreateTexture();
+    });
+    await expect.poll(arrowAt, { timeout: 15000 }).not.toBeNull();
+    const at = await arrowAt();
+    const tooltip = page.locator('#prism-tooltip');
+    await page.mouse.move(at.x - 40, at.y - 40);
+    await page.mouse.move(at.x, at.y, { steps: 5 });
+    // The dispatcher reads one move per 50 ms: the pointer settles on the arrow after the last one
+    await page.waitForTimeout(120);
+    await page.mouse.move(at.x + 1, at.y);
+    await page.waitForTimeout(120);
+    await page.mouse.move(at.x, at.y);
+    await expect(tooltip).toBeVisible({ timeout: 10000 });
+    await expect(tooltip).toContainText(' kn (');
+    await expect(tooltip).toContainText('Period:');
     expect(filterKnownErrors(errors)).toEqual([]);
 });
