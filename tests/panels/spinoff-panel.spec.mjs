@@ -114,7 +114,7 @@ test('rows the spin-off page leaves out say "not exported yet" (K08)', async ({ 
     expect(marks).toEqual({ gebco: false, vgga: true, volume: false, text: 'not exported yet', vggaUnchecked: false });
 });
 
-test('a spin-off of only coastlines, DEMs, tracks, volumes and vector fields gets the new page; its marks follow that page', async ({
+test('a spin-off of only coastlines, DEMs, tracks, volumes, vector fields and 2-D fields gets the new page; its marks follow that page', async ({
     prismPage: page,
 }) => {
     // The whole project, before the other types are unticked
@@ -130,7 +130,8 @@ test('a spin-off of only coastlines, DEMs, tracks, volumes and vector fields get
             );
         const kept = [];
         for (const ds of projectManager.getAllDatasets()) {
-            if (['coastlines', 'dem', 'tracks', 'volume', 'vector-field'].includes(typeRegistry.resolve(ds.dataSpec))) {
+            const moved = ['coastlines', 'dem', 'tracks', 'volume', 'vector-field', '2d-field'];
+            if (moved.includes(typeRegistry.resolve(ds.dataSpec))) {
                 kept.push(ds.name);
                 continue;
             }
@@ -138,15 +139,18 @@ test('a spin-off of only coastlines, DEMs, tracks, volumes and vector fields get
             box.checked = false;
             box.dispatchEvent(new Event('change'));
         }
-        // The old page left VGGA out (one GEBCO-named DEM); the new page takes it, Yelkouan, UU-P07 and the S-111 currents, by reference
+        // The old page left VGGA out (one GEBCO-named DEM); the new page takes it, Yelkouan, UU-P07, the S-111
+        // currents and the IHO surfaces, by reference
         const marked = (id) => panel._exportMarks.get(id)?.style.display !== 'none';
-        const s111 = projectManager.getAllDatasets().find((d) => d.name === 'S-111 Surface Currents');
+        const named = (name) => projectManager.getAllDatasets().find((d) => d.name === name)?.id;
         const marks = {
             gebco: marked(bundledId('gebco')),
             vgga: marked(bundledId('vgg')),
             yelkouan: marked(bundledId('yelkouan')),
             uup07: marked(bundledId('uup07')),
-            s111: marked(s111?.id),
+            s111: marked(named('S-111 Surface Currents')),
+            s102: marked(named('S-102 Bathymetry')),
+            s104: marked(named('S-104 Water Level')),
         };
 
         // Publish without writing a file: capture the request, skip the new tab
@@ -183,7 +187,17 @@ test('a spin-off of only coastlines, DEMs, tracks, volumes and vector fields get
     expect(r.kept).toContain('Yelkouan Tracking');
     expect(r.kept).toContain('UU-P07 - Mantle Temperature Anomalies');
     expect(r.kept).toContain('S-111 Surface Currents');
-    expect(r.marks).toEqual({ gebco: false, vgga: false, yelkouan: false, uup07: false, s111: false });
+    expect(r.kept).toContain('S-102 Bathymetry');
+    expect(r.kept).toContain('S-104 Water Level');
+    expect(r.marks).toEqual({
+        gebco: false,
+        vgga: false,
+        yelkouan: false,
+        uup07: false,
+        s111: false,
+        s102: false,
+        s104: false,
+    });
     expect(r.path).toBe('programs/HMS/thin-probe.html');
     expect(r.entry).toBe('../../src/app/SpinoffPage.js');
     expect(r.old).toBe(false);

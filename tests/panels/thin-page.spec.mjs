@@ -12,11 +12,15 @@
  * Analysis, the author's threshold choices, no stream query items without the
  * Remote Data panel; vector fields drawn as in the app (IHO S-111 files with
  * the author's period eyes and display, the MEDSEA currents' smoke, a stream
- * read again), their timeline rows, Raw Data and arrow tooltip.
+ * read again), their timeline rows, Raw Data and arrow tooltip; 2-D fields
+ * drawn as in the app (IHO S-102/S-104 files with the author's period eyes, a
+ * surface stream and a WCS coverage read again), the selected field's
+ * timeline, its period folders, the globe.
  */
 import { test, expect } from '@playwright/test';
 import { APP_BASE } from '../helpers/app-base.mjs';
 import { filterKnownErrors } from '../helpers/known-errors.mjs';
+import { OGC, routeOgc } from '../helpers/ogc-fixtures.mjs';
 
 test.setTimeout(180000);
 
@@ -228,6 +232,149 @@ function readFields(page, names, progress) {
                     ramp: layer.gradient && [layer.gradient.settings.normMax, layer.gradient.gradientStops.length],
                     opacity: grids[0].mesh.material.uniforms.uOpacity.value,
                     view: ['lonMin', 'lonMax', 'latMin', 'latMax', 'scaleX', 'scaleZ'].map((k) => +view[k].toFixed(9)),
+                };
+            }
+            return out;
+        },
+        { names, progress }
+    );
+}
+
+const SURFACES_PUBLISHED = 'programs/HMS/__thin-fields.html';
+
+/** The app boots coastlines, GEBCO and the IHO files over Brittany, GEBCO selected */
+const SURFACES_BOOT = {
+    format: 'prism-boot/v1',
+    modes: {
+        minimal: {
+            label: '2-D fields spin-off',
+            bundles: ['coastlines', 'gebco', 'iho'],
+            view: { viewport: { lonMin: -6, lonMax: 0, latMin: 46.5, latMax: 50.5 } },
+            select: 'gebco',
+        },
+    },
+};
+// The test ERDDAP server's sea level over two days, 3 latitudes × 4 longitudes
+const SURFACE_LATS = [49.5, 49, 48.5]; // stored north first
+const SURFACE_LONS = [-3, -2.5, -2, -1.5];
+const S102 = 'S-102 Bathymetry';
+const S104 = 'S-104 Water Level';
+const SURFACE = 'Sea level anomaly';
+const COVERAGE = 'Test coverage';
+const SURFACES = [S102, S104, SURFACE, COVERAGE];
+
+/** Day k as the server's griddap JSON table: 0.1 k + 0.01 per row from the south + 0.001 per column */
+function surfaceGriddap(k) {
+    const rows = [];
+    for (const [i, lat] of SURFACE_LATS.entries()) {
+        for (const [c, lon] of SURFACE_LONS.entries()) {
+            const r = SURFACE_LATS.length - 1 - i;
+            rows.push([`${DAYS[k]}T00:00:00Z`, lat, lon, 0.1 * k + 0.01 * r + 0.001 * c]);
+        }
+    }
+    return { table: { columnNames: ['time', 'latitude', 'longitude', 'sla'], rows } };
+}
+
+/** The Remote Data panel as its cascade leaves it for the test sea level and the test coverage; stream and import them. */
+async function streamSurfaces(page) {
+    await page.evaluate(
+        async ({ server, days, wcs }) => {
+            const { ERDDAPAdapter } = await import('./src/data/adapters/ERDDAPAdapter.js');
+            const panel = APP.remoteDataPanel;
+            panel._adapter = new ERDDAPAdapter();
+            panel._selectedServer = server;
+            panel._selectedDataset = { id: 'SLA', title: 'Sea level anomaly' };
+            panel._selectedParameter = { id: 'sla', name: 'sla', units: 'm' };
+            panel._extents = {
+                lat: { min: 48.5, max: 49.5 },
+                lon: { min: -3, max: -1.5 },
+                time: { min: `${days[0]}T00:00:00Z`, max: `${days[1]}T00:00:00Z` },
+            };
+            panel._extentValues = { lat: { min: 48.5, max: 49.5 }, lon: { min: -3, max: -1.5 } };
+            panel._strides = { lat: 1, lon: 1, depth: 1 };
+            panel._canonicalInfo = { axes: { lat: { ascending: false }, lon: { ascending: true } } };
+            panel._validateTimeRangeForStream = () => ({ ok: true });
+            panel._resolveTimeFrameList = async () =>
+                days.map((d) => ({ iso: `${d}T00:00:00Z`, ms: Date.parse(`${d}T00:00:00Z`) }));
+            await panel._streamSurfaceDataset();
+            panel._selectedServer = wcs;
+            panel._selectedParameter = {
+                id: 'cov',
+                wcsCoverage: {
+                    title: 'Test coverage',
+                    abstract: 'A test coverage',
+                    bbox: { west: -5.5, east: -4, south: 47, north: 48.2 },
+                },
+                wcsServerUrl: wcs,
+                wcsVersion: '2.0.1',
+                wcsFormats: ['image/tiff'],
+            };
+            panel._importWcsDataset();
+        },
+        { server: ERDDAP, days: DAYS, wcs: `${OGC}/wcs` }
+    );
+    await page.waitForFunction(
+        (names) =>
+            names.every((name) => projectManager.getAllDatasets().some((d) => d.name === name && APP.layers.get(d.id))),
+        [SURFACE, COVERAGE],
+        { timeout: 60000 }
+    );
+    await page.evaluate(
+        async (names) => {
+            for (const name of names) {
+                await APP.layers.get(projectManager.getAllDatasets().find((d) => d.name === name).id).ready;
+            }
+        },
+        [SURFACE, COVERAGE]
+    );
+}
+
+/**
+ * Each named 2-D field as drawn at timeline position `progress` (the selected
+ * field's range): its grids (name, period, eye, frames, frame shown, drawn),
+ * value and time ranges, relief and lift, colours and opacity, ramp, the
+ * grids' placement and values shown.
+ */
+function readSurfaces(page, names, progress) {
+    return page.evaluate(
+        async ({ names, progress }) => {
+            APP.timelineAnimator.setProgress(progress);
+            const r6 = (x) => +x.toFixed(6);
+            const sample = (frame) => {
+                let sum = 0;
+                for (let i = 0; i < frame.length; i += 97) sum += frame[i];
+                return r6(sum);
+            };
+            const out = {};
+            for (const name of names) {
+                const ds = projectManager.getAllDatasets().find((d) => d.name === name);
+                const layer = APP.layers.get(ds?.id);
+                if (!(await layer?.ready)) {
+                    out[name] = null;
+                    continue;
+                }
+                const u = layer.tiles[0].surface.planarMaterial.uniforms;
+                out[name] = {
+                    visible: ds.visualization.visible,
+                    tiles: layer.tiles.map((t) => [
+                        t.name,
+                        t.group ?? null,
+                        t.visible,
+                        t.steps,
+                        t.step,
+                        t.surface.planar.visible,
+                    ]),
+                    valueRange: ds.fieldMetadata.valueRange,
+                    timeRange: ds.fieldMetadata.timeRange ?? null,
+                    relief: ds.fieldMetadata.relief,
+                    lift: ['valueSign', 'rescaleUp', 'rescaleDown'].map((k) => +u[k].value.toPrecision(6)),
+                    colours: ['elevMin', 'elevMax', 'alphaMultiplier'].map((k) => r6(u[k].value)),
+                    ramp: layer.gradient.gradientStops.length,
+                    placement: layer.tiles.map((t) =>
+                        [...t.surface.planar.position.toArray(), ...t.surface.planar.scale.toArray()].map(r6)
+                    ),
+                    values: layer.tiles.map((t) => sample(t.surface.frame)),
+                    group: ds.dataMetadata.group,
                 };
             }
             return out;
@@ -846,7 +993,7 @@ test('a spin-off of currents: the new page draws the IHO S-111 files, the MEDSEA
             const config = APP.spinoffPanel.getSpinoffConfig();
             config.about.title = 'Currents probe';
             config.about.publishPath = path;
-            // The IHO surfaces are 2-D fields, not on the new page yet
+            // The IHO surfaces (2-D fields) have their own test
             for (const d of config.datasets) if (d.dataSpec === '2d-field') d.included = false;
             const html = await new SpinoffGenerator().generateThin(APP, config);
             const manifest = JSON.parse(
@@ -1032,5 +1179,189 @@ test('a spin-off of currents: the new page draws the IHO S-111 files, the MEDSEA
     await expect(tooltip).toBeVisible({ timeout: 10000 });
     await expect(tooltip).toContainText(' kn (');
     await expect(tooltip).toContainText('Period:');
+    expect(filterKnownErrors(errors)).toEqual([]);
+});
+
+test('a spin-off of 2-D fields: the new page draws the IHO S-102 and S-104 files, a stream and a WCS coverage as the app does', async ({
+    page,
+}) => {
+    test.setTimeout(300000);
+    let requests = 0;
+    let coverages = 0;
+    await page.route(`${ERDDAP}/griddap/**`, (route) => {
+        requests++;
+        const k = decodeURIComponent(route.request().url()).includes(DAYS[1]) ? 1 : 0;
+        return route.fulfill({
+            body: JSON.stringify(surfaceGriddap(k)),
+            headers: { 'Content-Type': 'application/json', 'Access-Control-Allow-Origin': '*' },
+        });
+    });
+    await routeOgc(page);
+    page.on('request', (req) => {
+        if (req.url().startsWith(`${OGC}/wcs`)) coverages++;
+    });
+    await page.route('**/data/autoload.json', (route) => route.fulfill({ json: SURFACES_BOOT }));
+    await page.goto(`${APP_BASE}/prism-app.html?autoload=minimal`, { waitUntil: 'domcontentloaded' });
+    await page.waitForFunction(
+        (names) =>
+            typeof APP !== 'undefined' &&
+            APP.running &&
+            !!APP.spinoffPanel &&
+            !document.querySelector('.prism-splash') &&
+            names.every((name) => projectManager.getAllDatasets().some((d) => d.name === name)) &&
+            projectManager.getActiveDataset()?.dataSpec === 'dem',
+        [S102, S104],
+        { timeout: 120000 }
+    );
+    await streamSurfaces(page);
+    expect([requests, coverages]).toEqual([2, 1]);
+
+    // The author: an S-102 file imported from disk; the IHO surfaces shown, S-104 selected with its
+    // Dec 5-9 forecasts' eye off; the elevation exaggerated (20x up, 50x down). The S-111 currents
+    // (vector fields) have their own test.
+    const made = await page.evaluate(
+        async ({ path, s102, s104 }) => {
+            const { Dataset } = await import('./src/project/Dataset.js');
+            const { s102Dataset } = await import('./src/modules/iho/surfaces.js');
+            const { typeRegistry } = await import('./src/types/TypeRegistry.js');
+            const { SpinoffGenerator, thinPage, leftOut } = await import('./src/ui/generators/SpinoffGenerator.js');
+            const meta = { grid: { nLon: 3, nLat: 2 }, bounds: { west: -3, east: -2.9, south: 48.8, north: 48.9 } };
+            const imported = new Dataset(
+                s102Dataset({
+                    name: 'Imported bathymetry',
+                    dataSource: { type: 'file', format: 's102', files: ['bathy.json', 'bathy.bin'] },
+                    localData: { tiles: [{ meta, data: Float32Array.from([5, 10, 15, 20, 25, 30]) }] },
+                    visible: true,
+                })
+            );
+            await APP.layers.create(imported).ready;
+            projectManager.addDataset(imported);
+
+            const find = (name) => projectManager.getAllDatasets().find((d) => d.name === name);
+            for (const name of [s102, s104]) await APP.layers.get(find(name).id).ready;
+            find(s102).setVisible(true);
+            const ds = find(s104);
+            ds.setVisible(true);
+            projectManager.setActiveDataset(ds.id);
+            await new Promise((res) => setTimeout(res, 300));
+            typeRegistry.get('2d-field').outliner.toggle({ datasetId: ds.id, tileGroup: 'Dec 5-9' });
+            APP.setSurfaceExaggeration(20);
+            APP.setDepthExaggeration(50);
+
+            const config = APP.spinoffPanel.getSpinoffConfig();
+            config.about.title = '2-D fields probe';
+            config.about.publishPath = path;
+            for (const d of config.datasets) if (d.dataSpec === 'vector-field') d.included = false;
+            const html = await new SpinoffGenerator().generateThin(APP, config);
+            const manifest = JSON.parse(
+                new DOMParser().parseFromString(html, 'text/html').getElementById('manifest').textContent
+            );
+            return {
+                html,
+                thin: thinPage(config.datasets),
+                leftOut: [...leftOut(APP, config)].map((id) => projectManager.getDataset(id).name),
+                fields: manifest.entries.filter((e) => e.type === '2d-field').map((e) => e.name),
+                count: manifest.entries.length,
+                select: projectManager.getDataset(manifest.select)?.name,
+            };
+        },
+        { path: SURFACES_PUBLISHED, s102: S102, s104: S104 }
+    );
+    expect(made.thin).toBe(true);
+    // The disk import keeps its grid only in this page: not exported
+    expect(made.leftOut).toEqual(['Imported bathymetry']);
+    expect(made.fields).toEqual(SURFACES);
+    expect(made.select).toBe(S104);
+    const drawn = await readSurfaces(page, SURFACES, 0.3);
+    // What the author set took: Dec 5-9 hidden, a frame of each other period's areas drawn
+    expect(drawn[S104].tiles.map(([, period, eye, , , shown]) => [period, eye, shown])).toEqual([
+        ['Dec 1-5', true, true],
+        ['Dec 1-5', true, true],
+        ['Dec 1-5', true, true],
+        ['Dec 5-9', false, false],
+        ['Dec 5-9', false, false],
+        ['Dec 5-9', false, false],
+        ['Dec 9-12', true, false],
+        ['Dec 9-12', true, false],
+        ['Dec 9-12', true, false],
+    ]);
+    // 50x down over 20x up
+    expect(drawn[S104].lift[2] / drawn[S104].lift[1]).toBeCloseTo(2.5, 3);
+    expect(drawn[S102]).toMatchObject({ visible: true, relief: 'depth', group: 'IHO S-102' });
+    expect(drawn[SURFACE]).toMatchObject({ visible: true, relief: 'height', group: 'Remote Streams' });
+    expect(drawn[COVERAGE]).toMatchObject({ visible: true, valueRange: { min: 10, max: 118 } });
+    // The new page reads the stream from its service, not from what this page cached
+    await page.evaluate(async () => {
+        const { erddapResponseCache } = await import('./src/data/cache/ERDDAPResponseCache.js');
+        await erddapResponseCache.clear();
+    });
+
+    const errors = [];
+    page.on('pageerror', (err) => errors.push(`PAGE: ${err.message}`));
+    page.on('console', (msg) => {
+        if (msg.type() === 'error') errors.push(msg.text());
+    });
+    await page.route(`${APP_BASE}/${SURFACES_PUBLISHED}`, (route) =>
+        route.fulfill({ contentType: 'text/html', body: made.html })
+    );
+    const before = [requests, coverages];
+    await page.goto(`${APP_BASE}/${SURFACES_PUBLISHED}`);
+    await page.waitForFunction(
+        (n) =>
+            window.APP?.running &&
+            projectManager.getAllDatasets().length === n &&
+            !document.getElementById('no-data-message'),
+        made.count,
+        { timeout: 180000 }
+    );
+    // Each 2-D field where and as the app draws it, at the same timeline position
+    expect(await readSurfaces(page, SURFACES, 0.3)).toEqual(drawn);
+    // The stream and the coverage read again from their services, without the Remote Data panel
+    expect([requests - before[0], coverages - before[1]]).toEqual([2, 1]);
+
+    // S-104 selected as the author left it: its timeline over its own time; its period folders with the author's eyes
+    const shown = await page.evaluate(() => {
+        const tp = APP.timelinePanel;
+        const ds = projectManager.getActiveDataset();
+        const folders = [];
+        APP.outlinerPanel.fancytree.visit((node) => {
+            if (node.key.startsWith(`${ds.id}_tiles_`)) folders.push([node.title, node.data.visible]);
+        });
+        const own = ds.fieldMetadata.timeRange;
+        return {
+            selected: ds.name,
+            visible: tp.visible,
+            title: tp._headerTitle?.textContent,
+            range: [tp.timeRange?.min, tp.timeRange?.max],
+            own: [own.min, own.max],
+            folders,
+        };
+    });
+    expect(shown).toMatchObject({
+        selected: S104,
+        visible: true,
+        title: `Timeline: ${S104}`,
+        folders: [
+            ['Dec 1-5 (3)', true],
+            ['Dec 5-9 (3)', false],
+            ['Dec 9-12 (3)', true],
+        ],
+    });
+    expect(shown.range).toEqual(shown.own);
+
+    // On the globe: the grids drawn on the plane, on the sphere instead
+    const globe = await page.evaluate(async (names) => {
+        APP.setProjection('spherical');
+        await new Promise((res) => setTimeout(res, 300));
+        const out = {};
+        for (const name of names) {
+            const layer = APP.layers.get(projectManager.getAllDatasets().find((d) => d.name === name).id);
+            out[name] = layer.tiles.map((t) => [t.surface.sphere.visible, t.surface.planar.visible]);
+        }
+        return out;
+    }, SURFACES);
+    expect(globe).toEqual(
+        Object.fromEntries(SURFACES.map((name) => [name, drawn[name].tiles.map((t) => [t[5], false])]))
+    );
     expect(filterKnownErrors(errors)).toEqual([]);
 });

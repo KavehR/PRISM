@@ -4,7 +4,7 @@
  * ('../' per folder), its title is escaped, its manifest comes back whole
  * whatever text it holds, nothing is left to fill; only spin-offs whose
  * datasets are all of moved types (coastlines, DEMs, tracks, volumes, vector
- * fields) get it.
+ * fields, 2-D fields) get it.
  */
 import { test, expect } from '@playwright/test';
 import { APP_BASE } from '../helpers/app-base.mjs';
@@ -82,7 +82,7 @@ test('the filled page: every link from the way back, the title escaped, the mani
     expect(r.install).toBe(false);
 });
 
-test('only spin-offs whose included datasets are all coastlines, DEMs, tracks, volumes or vector fields get the new page', async ({
+test('only spin-offs whose included datasets are all coastlines, DEMs, tracks, volumes, vector fields or 2-D fields get the new page', async ({
     page,
 }) => {
     const r = await page.evaluate(async () => {
@@ -93,15 +93,19 @@ test('only spin-offs whose included datasets are all coastlines, DEMs, tracks, v
             withTracks: thinPage([d('coastlines'), d('dem'), d('tracks'), d('tracks')]),
             withVolumes: thinPage([d('coastlines'), d('tracks'), d('volume'), d('volume')]),
             withCurrents: thinPage([d('coastlines'), d('volume'), d('vector-field'), d('vector-field')]),
+            withFields: thinPage([d('coastlines'), d('vector-field'), d('2d-field'), d('2d-field')]),
             aliases: thinPage([
                 d('Coastlines'),
                 d('Tiled DEM'),
                 d('Tracking Data'),
                 d('3D Volumetric'),
                 d('S-111 Current'),
+                d('S-102 Bathymetry'),
+                d('S-104 Water Level'),
+                d('WCS Coverage'),
             ]),
-            withFields: thinPage([d('coastlines'), d('vector-field'), d('2d-field')]),
-            fieldsLeftOut: thinPage([d('coastlines'), d('vector-field'), d('2d-field', false)]),
+            withFeatures: thinPage([d('coastlines'), d('2d-field'), d('vector-features')]),
+            featuresLeftOut: thinPage([d('coastlines'), d('2d-field'), d('vector-features', false)]),
             nothing: thinPage([d('dem', false)]),
         };
     });
@@ -110,9 +114,10 @@ test('only spin-offs whose included datasets are all coastlines, DEMs, tracks, v
         withTracks: true,
         withVolumes: true,
         withCurrents: true,
+        withFields: true,
         aliases: true,
-        withFields: false,
-        fieldsLeftOut: true,
+        withFeatures: false,
+        featuresLeftOut: true,
         nothing: false,
     });
 });

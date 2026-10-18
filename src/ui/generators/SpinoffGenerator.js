@@ -89,6 +89,7 @@ export const MOVED_TYPES = Object.freeze([
     DataSpec.TRACKING_DATA,
     DataSpec.VOLUMETRIC_3D,
     DataSpec.S111_CURRENT,
+    DataSpec.OVERLAY_2D,
 ]);
 
 /**
