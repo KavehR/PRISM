@@ -1,0 +1,9 @@
+# Browsers re-check PRISM's code, styles and shaders on every visit; an
+# unchanged file answers 304 Not Modified. A page published under programs/
+# loads these without version numbers, so after an update it would otherwise
+# run cached old modules beside new ones. Ignored where mod_headers is off.
+<IfModule mod_headers.c>
+    <FilesMatch "\.(js|mjs|css|glsl|html)$">
+        Header set Cache-Control "no-cache"
+    </FilesMatch>
+</IfModule>
