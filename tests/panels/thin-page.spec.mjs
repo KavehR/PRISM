@@ -1,6 +1,5 @@
 /**
- * A spin-off of coastlines, DEMs, tracks, volumes, vector fields, 2-D fields
- * and stations gets the new page (src/ui/generators/spinoff.html): made by
+ * A spin-off gets the new page (src/ui/generators/spinoff.html): made by
  * Create Spin-off from the app's project and served from memory where it is
  * published (never written), it boots its manifest through the shared start-up
  * (src/app/SpinoffPage.js): the datasets and their layers, the selection, its
@@ -18,12 +17,17 @@
  * timeline, its period folders, the globe; Tropical Signals stations drawn as
  * in the app (the author's eyes, interpolation and opacity), their controls,
  * timelines and period entries, the Outliner's country folders, the Data
- * Analysis probe, none on the globe.
+ * Analysis probe, none on the globe; vector features, WMS and SOS drawn as in
+ * the app (Prof. Mascle's layers, a WFS feature type, an earthquake catalogue,
+ * a WMS draped on GEBCO and one on its own plane, SOS stations, each service
+ * asked again), the catalogue's timeline and Shockwaves as the author set
+ * them, Raw Data rows, the station and quake tooltips; the catalogue saved to
+ * the author's disk left out, and the draped WMS when GEBCO is.
  */
 import { test, expect } from '@playwright/test';
 import { APP_BASE } from '../helpers/app-base.mjs';
 import { filterKnownErrors } from '../helpers/known-errors.mjs';
-import { OGC, routeOgc } from '../helpers/ogc-fixtures.mjs';
+import { OGC, OGC_DATASETS, routeOgc } from '../helpers/ogc-fixtures.mjs';
 
 test.setTimeout(180000);
 
@@ -492,6 +496,200 @@ function probeColumn(page, name) {
         const hit = layer.sampleAt(new THREE.Raycaster(origin, bottom.clone().sub(origin).normalize()));
         return hit && { samples: hit.samples.map((s) => +s.norm.toFixed(6)), depthRange: hit.depthRange };
     }, name);
+}
+
+const FEATURES_PUBLISHED = 'programs/HMS/__thin-features.html';
+
+/** The app boots coastlines, GEBCO, UU-P07 and Prof. Mascle's 36 layers over the Mediterranean, GEBCO selected */
+const FEATURES_BOOT = {
+    format: 'prism-boot/v1',
+    modes: {
+        minimal: {
+            label: 'Features spin-off',
+            bundles: ['coastlines', 'gebco', 'uup07', 'mascle'],
+            view: { viewport: { lonMin: 0, lonMax: 32, latMin: 34, latMax: 50 } },
+            select: 'gebco',
+        },
+    },
+};
+// A test earthquake service: five quakes in the view, 15 to 500 km deep, one a second
+const REST = 'https://rest.test/query';
+const QUAKES = {
+    type: 'FeatureCollection',
+    features: [
+        [10, 40, 15, 1000],
+        [12, 41, 80, 2000],
+        [14, 39, 150, 3000],
+        [16, 38, 300, 4000],
+        [18, 37, 500, 5000],
+    ].map(([lon, lat, depth, time], i) => ({
+        type: 'Feature',
+        id: `q${i}`,
+        geometry: { type: 'Point', coordinates: [lon, lat, depth] },
+        properties: { mag: 5 + i / 2, time, place: `Quake ${i}` },
+    })),
+};
+
+/**
+ * Each vector-features, WMS and SOS layer as drawn at timeline position
+ * `progress`: eye, group, opacity; the features (count, colour, point size,
+ * placement, the quakes revealed) and where they stand; a WMS's drape (the
+ * terrain it paints on) or its own plane; the SOS stations (series, point
+ * size, time and value ranges, colours) and where they stand. Heights on the
+ * ground are left out: they follow the ground's detail as its tiles come.
+ */
+function readFeatureLayers(page, progress) {
+    return page.evaluate((progress) => {
+        APP.timelineAnimator.setProgress(progress);
+        const r4 = (x) => +x.toFixed(4);
+        // The visible vertices under a root: [count, sum of world x, y, z]
+        const drawn = (root) => {
+            const s = [0, 0, 0, 0];
+            root?.updateMatrixWorld(true);
+            root?.traverseVisible((o) => {
+                const p = o.geometry?.attributes?.position;
+                if (!p) return;
+                const e = o.matrixWorld.elements;
+                const start = o.geometry.drawRange.start;
+                const end = Math.min(p.count, start + o.geometry.drawRange.count);
+                for (let i = start; i < end; i++) {
+                    const [x, y, z] = [p.getX(i), p.getY(i), p.getZ(i)];
+                    s[0]++;
+                    s[1] += e[0] * x + e[4] * y + e[8] * z + e[12];
+                    s[2] += e[1] * x + e[5] * y + e[9] * z + e[13];
+                    s[3] += e[2] * x + e[6] * y + e[10] * z + e[14];
+                }
+            });
+            return s.map(r4);
+        };
+        const onGround = ([n, x, , z]) => [n, x, z];
+        const out = {};
+        for (const ds of projectManager.getAllDatasets()) {
+            const layer = APP.layers.get(ds.id);
+            const base = {
+                visible: ds.visualization.visible,
+                group: ds.dataMetadata.group ?? null,
+                opacity: ds.visualization.opacity ?? null,
+            };
+            if (ds.dataSpec === 'vector-features') {
+                const r = layer.renderer;
+                const l = r?.layers.get(layer.layerName);
+                const quakes = !!ds.dataMetadata.colorQuantified;
+                out[ds.name] = {
+                    ...base,
+                    features: l?.data.features.length,
+                    color: l?.style.color,
+                    pointSize: l?.style.pointSize ?? null,
+                    placement: ds.visualization.placement ?? null,
+                    timeRange: ds.dataMetadata.timeRange ?? null,
+                    revealed: r?._seismicityMaterials.map((m) => r4(m.uniforms.u_timeThreshold.value)),
+                    // Earthquakes stand at their own depths
+                    drawn: quakes ? drawn(r?.groupPlanar) : onGround(drawn(r?.groupPlanar)),
+                };
+            } else if (ds.dataSpec === 'wms') {
+                const u = layer.drapeTerrain?.planeMaterial.uniforms;
+                out[ds.name] = {
+                    ...base,
+                    drapedOn: layer.drapeTerrain ? APP.layers.terrain.layer().dataset.name : null,
+                    overlay: u ? [!!u.overlayTexture.value, r4(u.overlayOpacity.value)] : null,
+                    plane: layer.draped ? null : [drawn(layer.root), r4(layer.renderer.planarMaterial.opacity)],
+                    time: ds.wmsMetadata.activeTime,
+                };
+            } else if (ds.dataSpec === 'sos') {
+                const sr = layer.renderer;
+                out[ds.name] = {
+                    ...base,
+                    series: sr._stations.map((s) => [s.name, s.timeseries?.length ?? 0]),
+                    pointSize: sr.pointSize,
+                    time: [sr._timeMin, sr._timeMax],
+                    values: [r4(sr._valueMin), r4(sr._valueMax)],
+                    colors: r4(sr._stationColors.reduce((a, b) => a + b, 0)),
+                    drawn: onGround(drawn(sr._group)),
+                };
+            }
+        }
+        return out;
+    }, progress);
+}
+
+/** Until the services answered: every SOS station's series, every draped WMS on its terrain */
+function featuresIn(page) {
+    return page.waitForFunction(
+        () =>
+            projectManager.getAllDatasets().every((ds) => {
+                const layer = APP.layers.get(ds.id);
+                if (ds.dataSpec === 'sos') return layer.renderer._stations.every((s) => s.timeseries?.length > 0);
+                if (ds.dataSpec === 'wms' && layer.draped)
+                    return !!layer.drapeTerrain?.planeMaterial.uniforms.overlayTexture.value;
+                return true;
+            }),
+        null,
+        { timeout: 60000 }
+    );
+}
+
+/** The Raw Data rows of those vector-features datasets (their type's table) */
+function featureRows(page, root, names) {
+    return page.evaluate(
+        async ({ root, names }) => {
+            const { typeRegistry } = await import(`${root}src/types/TypeRegistry.js`);
+            const type = typeRegistry.get('vector-features');
+            return names.map((name) => {
+                const ds = projectManager.getAllDatasets().find((d) => d.name === name);
+                return type.rawData(APP, ds)?.rows.length ?? null;
+            });
+        },
+        { root, names }
+    );
+}
+
+/** The Shockwaves row as shown: shown, on, model, propagation */
+function shockwavesShown(page) {
+    return page.evaluate(() => {
+        const row = document.getElementById('quake-shockwave-toggle');
+        return (
+            row && {
+                shown: row.style.display,
+                on: row.querySelector('.shockwave-cb').checked,
+                model: row.querySelector('input[name="quake-mode"]:checked').value,
+                propagation: row.querySelector('.ripple-radius').value,
+            }
+        );
+    });
+}
+
+/** A spot on the canvas, clear of the panels, over one of that dataset's points (features or stations) */
+function pointAt(page, name) {
+    return page.evaluate(async (name) => {
+        const THREE = await import('three');
+        const ds = projectManager.getAllDatasets().find((d) => d.name === name);
+        const layer = APP.layers.get(ds.id);
+        const points =
+            ds.dataSpec === 'sos' ? layer.renderer._planarMesh : layer.renderer.layers.get(layer.layerName)?.meshPoints;
+        if (!points?.visible) return null;
+        points.updateMatrixWorld(true);
+        const rect = APP.renderer.domElement.getBoundingClientRect();
+        const a = points.geometry.attributes.position;
+        for (let i = 0; i < a.count; i++) {
+            const p = new THREE.Vector3(a.getX(i), a.getY(i), a.getZ(i)).applyMatrix4(points.matrixWorld);
+            p.project(APP.camera);
+            const x = rect.left + ((p.x + 1) / 2) * rect.width;
+            const y = rect.top + ((1 - p.y) / 2) * rect.height;
+            const inside = x > rect.left + 50 && x < rect.right - 50 && y > rect.top + 50 && y < rect.bottom - 50;
+            if (inside && document.elementFromPoint(x, y) === APP.renderer.domElement) return { x, y };
+        }
+        return null;
+    }, name);
+}
+
+/** The pointer onto that spot; the dispatcher reads one move per 50 ms, so it settles there after the last */
+async function pointTo(page, at) {
+    await page.mouse.move(at.x - 40, at.y - 40);
+    await page.mouse.move(at.x, at.y, { steps: 5 });
+    await page.waitForTimeout(120);
+    await page.mouse.move(at.x + 1, at.y);
+    await page.waitForTimeout(120);
+    await page.mouse.move(at.x, at.y);
 }
 
 /** The timeline as shown: title and range */
@@ -1620,5 +1818,200 @@ test('a spin-off of Tropical Signals stations: the new page draws them as the ap
         return [planar, shown()];
     });
     expect(columns).toEqual([3, 0]);
+    expect(filterKnownErrors(errors)).toEqual([]);
+});
+
+test('a spin-off of vector features, WMS and SOS: the new page draws them as the app does', async ({ page }) => {
+    test.setTimeout(300000);
+    const asked = { rest: 0, wfs: 0, wms: 0, sos: 0 };
+    await page.route(`${REST}**`, (route) => {
+        asked.rest++;
+        return route.fulfill({
+            body: JSON.stringify(QUAKES),
+            headers: { 'Content-Type': 'application/json', 'Access-Control-Allow-Origin': '*' },
+        });
+    });
+    await routeOgc(page);
+    page.on('request', (req) => {
+        const service = req.url().startsWith(OGC) && new URL(req.url()).pathname.slice(1);
+        if (service in asked) asked[service]++;
+    });
+    await page.route('**/data/autoload.json', (route) => route.fulfill({ json: FEATURES_BOOT }));
+    await page.goto(`${APP_BASE}/prism-app.html?autoload=minimal`, { waitUntil: 'domcontentloaded' });
+    await page.waitForFunction(
+        () =>
+            typeof APP !== 'undefined' &&
+            APP.running &&
+            !!APP.spinoffPanel &&
+            !document.querySelector('.prism-splash') &&
+            projectManager.getAllDatasets().filter((d) => d.dataSpec === 'vector-features').length === 36 &&
+            projectManager.getActiveDataset()?.dataSpec === 'dem',
+        null,
+        { timeout: 120000 }
+    );
+
+    // The author: a WMS draped on GEBCO and one on its own plane at half opacity, a WFS feature type
+    // recoloured with larger points, SOS stations with larger points (as the Remote Data panel imports
+    // them), an earthquake catalogue from a REST service and the same catalogue saved to their disk
+    // (Convert to Static › Download); Mascle's active normal faults hidden, its reverse ones
+    // recoloured; the catalogue selected, its Shockwaves on PREM over 30
+    const made = await page.evaluate(
+        async ({ ogc, rest, quakes, path }) => {
+            const { Dataset } = await import('./src/project/Dataset.js');
+            const { eventBus } = await import('./src/utils/EventBus.js');
+            const { RemoteDataEvents } = await import('./src/ui/panels/RemoteDataPanel.js');
+            const { createBridgeForDataset } = await import('./src/ui/bridges/ControlBridges.js');
+            const { SpinoffGenerator, leftOut } = await import('./src/ui/generators/SpinoffGenerator.js');
+            for (const ds of projectManager.getAllDatasets()) await APP.layers.get(ds.id)?.ready;
+            const imported = async (options) => {
+                const ds = new Dataset(structuredClone(options));
+                eventBus.emit(RemoteDataEvents.DATASET_IMPORTED, { dataset: ds, schema: null });
+                projectManager.addDataset(ds);
+                await APP.layers.get(ds.id)?.ready;
+                return createBridgeForDataset(APP, ds);
+            };
+            await imported({
+                ...ogc.wms.a,
+                name: 'WMS draped',
+                dataSource: { type: 'wms' },
+                wmsMetadata: { ...ogc.wms.a.wmsMetadata, drapeOnTerrain: true, activeTime: '2025-01-01' },
+            });
+            (await imported({ ...ogc.wms.b, dataSource: { type: 'wms' } })).applyValue('opacity', 0.5);
+            const wfs = await imported({ ...ogc.wfs.a, dataSpec: 'vector-features', dataSource: { type: 'wfs' } });
+            wfs.applyValue('wfs_color', 0x33cc66);
+            wfs.applyValue('wfs_point_size', 12);
+            (await imported({ ...ogc.sos.a, dataSource: { type: 'sos' } })).applyValue('sos_point_size', 20);
+            const catalogue = (name, dataSource) =>
+                new Dataset({
+                    name,
+                    dataSpec: 'vector-features',
+                    dataSource,
+                    dataMetadata: {
+                        colorQuantified: true,
+                        geoTectonicLayer: name,
+                        remoteQuery: { type: 'rest-api', baseUrl: rest, requests: [{ label: 'all', params: {} }] },
+                    },
+                });
+            const catalog = catalogue('Quakes', { type: 'remote' });
+            const onDisk = catalogue('Quakes on disk', { type: 'file', format: 'geojson', path: 'Quakes.geojson' });
+            onDisk._geoJsonFeatures = quakes.features;
+            for (const ds of [catalog, onDisk]) {
+                await APP.layers.create(ds).ready;
+                projectManager.addDataset(ds);
+            }
+            const mascle = (layer) =>
+                projectManager.getAllDatasets().find((d) => d.dataMetadata.geoTectonicLayer === layer);
+            mascle('TA_Failles_Normales').setVisible(false);
+            createBridgeForDataset(APP, mascle('TA_Failles_Inverses')).applyValue('layer_color', '#33cc66');
+            projectManager.setActiveDataset(catalog.id);
+            await new Promise((res) => setTimeout(res, 300));
+            const row = document.getElementById('quake-shockwave-toggle');
+            const prem = row.querySelector('input[name="quake-mode"][value="1"]');
+            prem.checked = true;
+            prem.dispatchEvent(new Event('change'));
+            const propagation = row.querySelector('.ripple-radius');
+            propagation.value = 30;
+            propagation.dispatchEvent(new Event('input'));
+
+            const make = async (untick = []) => {
+                const config = APP.spinoffPanel.getSpinoffConfig();
+                config.about.title = 'Features probe';
+                config.about.publishPath = path;
+                for (const d of config.datasets) if (untick.includes(d.id)) d.included = false;
+                const html = await new SpinoffGenerator().generate(APP, config);
+                const manifest = JSON.parse(
+                    new DOMParser().parseFromString(html, 'text/html').getElementById('manifest').textContent
+                );
+                const count = (type) => manifest.entries.filter((e) => e.type === type).length;
+                return {
+                    html,
+                    leftOut: [...leftOut(APP, config)].map((id) => projectManager.getDataset(id).name).sort(),
+                    count: manifest.entries.length,
+                    types: [count('vector-features'), count('wms'), count('sos')],
+                    select: projectManager.getDataset(manifest.select)?.name,
+                    shockwaves: manifest.spinoff.timeline.shockwaves,
+                };
+            };
+            const gebco = projectManager.getAllDatasets().find((d) => d.dataSpec === 'dem').id;
+            return { ...(await make()), withoutGebco: (await make([gebco])).leftOut };
+        },
+        { ogc: OGC_DATASETS, rest: REST, quakes: QUAKES, path: FEATURES_PUBLISHED }
+    );
+    // The catalogue on the author's disk is read only by their app: not exported
+    expect(made.leftOut).toEqual(['Quakes on disk']);
+    // Without GEBCO no elevation DEM is left to drape the WMS on
+    expect(made.withoutGebco).toEqual(['Quakes on disk', 'WMS draped']);
+    // Mascle's 36 layers, the WFS feature type and the catalogue; two WMS; the stations
+    expect(made.types).toEqual([38, 2, 1]);
+    expect(made.select).toBe('Quakes');
+    expect(made.shockwaves).toEqual({ shockwavesEnabled: true, shockwaveMode: 1, rippleRadius: 30 });
+
+    // SOS sets the timeline's range when its series come in: the catalogue selected again once they did
+    await featuresIn(page);
+    await page.evaluate(() => projectManager.setActiveDataset(projectManager.getActiveDataset().id));
+    const { 'Quakes on disk': onDisk, ...drawn } = await readFeatureLayers(page, 0.5);
+    expect(onDisk.features).toBe(5);
+    const appTimeline = await timelineShown(page);
+    const appRows = await featureRows(page, './', ['WFS a', 'Quakes']);
+    expect(appRows).toEqual([10, 5]);
+
+    const errors = [];
+    page.on('pageerror', (err) => errors.push(`PAGE: ${err.message}`));
+    page.on('console', (msg) => {
+        if (msg.type() === 'error') errors.push(msg.text());
+    });
+    await page.route(`${APP_BASE}/${FEATURES_PUBLISHED}`, (route) =>
+        route.fulfill({ contentType: 'text/html', body: made.html })
+    );
+    const before = { ...asked };
+    await page.goto(`${APP_BASE}/${FEATURES_PUBLISHED}`);
+    await page.waitForFunction(
+        (n) =>
+            window.APP?.running &&
+            projectManager.getAllDatasets().length === n &&
+            !document.getElementById('no-data-message'),
+        made.count,
+        { timeout: 180000 }
+    );
+    // The catalogue selected as the author left it, its Shockwaves as they set them
+    expect(await page.evaluate(() => projectManager.getActiveDataset()?.name)).toBe('Quakes');
+    expect(await shockwavesShown(page)).toEqual({ shown: 'flex', on: true, model: '1', propagation: '30' });
+    await featuresIn(page);
+    // No "Data Not Loaded": every dataset on the page reads its data
+    expect(await page.locator('.prism-dialog-overlay').count()).toBe(0);
+    // The services asked again, without the Remote Data panel
+    expect([asked.rest, asked.wfs, asked.sos].map((n, i) => n - [before.rest, before.wfs, before.sos][i])).toEqual([
+        1, 1, 3,
+    ]);
+    expect(asked.wms).toBeGreaterThan(before.wms);
+    await clickRow(page, 'Quakes');
+    // Each layer where and as the app draws it, at the same timeline position
+    expect(await readFeatureLayers(page, 0.5)).toEqual(drawn);
+    expect(await timelineShown(page)).toEqual(appTimeline);
+    expect(await featureRows(page, '../../', ['WFS a', 'Quakes'])).toEqual(appRows);
+
+    // The pointer over a station, then over a quake, the other layers hidden: their tooltips
+    await page.evaluate(() => {
+        APP.timelineAnimator.setProgress(1);
+        for (const ds of projectManager.getAllDatasets()) {
+            if (['vector-features', 'wms'].includes(ds.dataSpec) && ds.name !== 'Quakes') ds.setVisible(false);
+        }
+    });
+    const tooltip = page.locator('#prism-tooltip');
+    const station = await pointAt(page, 'SOS a');
+    expect(station).not.toBeNull();
+    await pointTo(page, station);
+    await expect(tooltip).toBeVisible({ timeout: 10000 });
+    await expect(tooltip).toContainText('Station:');
+    await page.mouse.move(5, 5);
+    await page.evaluate(() => {
+        for (const ds of projectManager.getAllDatasets()) if (ds.dataSpec === 'sos') ds.setVisible(false);
+    });
+    const quake = await pointAt(page, 'Quakes');
+    expect(quake).not.toBeNull();
+    await pointTo(page, quake);
+    await expect(tooltip).toBeVisible({ timeout: 10000 });
+    await expect(tooltip).toContainText('Depth:');
+    await expect(tooltip).toContainText('Mag');
     expect(filterKnownErrors(errors)).toEqual([]);
 });

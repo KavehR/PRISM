@@ -8,6 +8,7 @@
  * data/autoload.json is a manifest of bundles.
  */
 import { saveEntry } from '../project/DatasetEntries.js';
+import { typeRegistry } from '../types/TypeRegistry.js';
 import { readBootMode } from './Bundles.js';
 
 export const MANIFEST_FORMAT = 'prism-manifest/v1';
@@ -53,8 +54,9 @@ function manifestOf(m) {
 
 /**
  * The manifest of a spin-off of the app's project (Create Spin-off): every
- * included dataset as its saved-project entry, by reference — one that
- * keeps its data only embedded (imported from disk) is not exported — the
+ * included dataset as its saved-project entry, by reference — one whose
+ * data only the author's app holds (embedded: imported from disk; a file on
+ * the author's disk, as its type says: onUserDisk) is not exported — the
  * project's view (camera and projection when the spin-off takes them, the
  * clipping box), the selected dataset, the deployment profile and the
  * spin-off's shell.
@@ -72,7 +74,7 @@ export function spinoffManifest(app, config) {
     for (const d of (config.datasets || []).filter((c) => c.included)) {
         const ds = pm.getDataset(d.id);
         const entry = ds ? saveEntry(ds) : null;
-        if (!entry || entry.assets) {
+        if (!entry || entry.assets || typeRegistry.get(ds.dataSpec)?.onUserDisk?.(ds)) {
             notExported.push(d.id);
             continue;
         }

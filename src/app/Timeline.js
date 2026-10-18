@@ -7,8 +7,8 @@
  * selected dataset's type (DatasetEventRouter shows and hides them): the
  * vector fields' display (Arrow Size and Vector Trail, Particles, Smoke,
  * physics), the tracks' Arrows & Trails and the earthquakes' Shockwaves,
- * whose state project files carry. Windows > Timeline toggles it
- * (toggleTimeline).
+ * whose state project files and spin-offs carry (shockwaveSettings).
+ * Windows > Timeline toggles it (toggleTimeline).
  */
 import { trackRendererOf } from '../layers/TrackLayer.js';
 import { vectorFeaturesLayerOf } from '../layers/VectorFeaturesLayer.js';
@@ -620,24 +620,46 @@ function shockwaveRow(app, mount) {
         app.volumeRenderer?.setQuakeStrict(strictCb.checked);
     });
     mount(container);
+    // A spin-off's row starts as its author left it
+    const start = app.manifest?.spinoff?.timeline?.shockwaves;
+    if (start) setShockwaveRow(container, start);
     return container;
 }
 
-/** The Shockwaves row's state in project files: on or off, model, propagation (none before the row is made). */
+/** Set the row as clicks would (its listeners follow): on or off, model, propagation. */
+function setShockwaveRow(container, state) {
+    const set = (el, key, value, type) => {
+        if (!el || value == null) return;
+        el[key] = value;
+        el.dispatchEvent(new Event(type));
+    };
+    set(container.querySelector('.shockwave-cb'), 'checked', state.shockwavesEnabled, 'change');
+    set(container.querySelector(`input[name="quake-mode"][value="${state.shockwaveMode}"]`), 'checked', true, 'change');
+    set(container.querySelector('.ripple-radius'), 'value', state.rippleRadius, 'input');
+}
+
+/**
+ * The Shockwaves row's on or off, model and propagation, as project files
+ * and spin-offs carry them; none before the row is made.
+ * @returns {{shockwavesEnabled: boolean, shockwaveMode: number, rippleRadius: number}|undefined}
+ */
+export function shockwaveSettings() {
+    const container = document.getElementById('quake-shockwave-toggle');
+    if (!container) return undefined;
+    const cb = container.querySelector('.shockwave-cb');
+    const modeRadio = container.querySelector('input[name="quake-mode"]:checked');
+    const radiusSlider = container.querySelector('.ripple-radius');
+    return {
+        shockwavesEnabled: cb?.checked ?? true,
+        shockwaveMode: modeRadio ? parseInt(modeRadio.value) : 0,
+        rippleRadius: radiusSlider ? parseFloat(radiusSlider.value) : 5,
+    };
+}
+
+/** The Shockwaves row's state in project files (shockwaveSettings). */
 function shockwaveState(app) {
     return {
-        serialize: () => {
-            const container = document.getElementById('quake-shockwave-toggle');
-            if (!container) return undefined;
-            const cb = container.querySelector('.shockwave-cb');
-            const modeRadio = container.querySelector('input[name="quake-mode"]:checked');
-            const radiusSlider = container.querySelector('.ripple-radius');
-            return {
-                shockwavesEnabled: cb?.checked ?? true,
-                shockwaveMode: modeRadio ? parseInt(modeRadio.value) : 0,
-                rippleRadius: radiusSlider ? parseFloat(radiusSlider.value) : 5,
-            };
-        },
+        serialize: shockwaveSettings,
         deserialize: (state) => {
             if (!state) return;
             const container = document.getElementById('quake-shockwave-toggle');

@@ -42,6 +42,16 @@ export function featuresPlacement(dataset) {
     return dataset.visualization?.placement ?? (dataset.dataMetadata?.colorQuantified ? 'data' : 'surface');
 }
 
+/**
+ * @returns {boolean} Whether a dataset's features are a GeoJSON saved to the
+ *   user's disk (Convert to Static › Download), which only the app reads
+ *   (host.localGeoJson)
+ */
+export function onUserDisk(dataset) {
+    const src = dataset.dataSource || {};
+    return src.type === 'file' && src.format === 'geojson' && !!src.path;
+}
+
 /** @returns {Object[]} The vector-features layers among the app's layers */
 export function vectorFeatureLayers(app) {
     return app?.layers ? [...app.layers.values()].filter((l) => l instanceof VectorFeaturesLayer) : [];
@@ -212,7 +222,7 @@ class VectorFeaturesLayer {
             ds._geoJsonFeatures = await fetchRestFeatures(query);
             return { features: ds._geoJsonFeatures };
         }
-        if (src.type === 'file' && src.format === 'geojson' && src.path) {
+        if (onUserDisk(ds)) {
             const features = await this.host.localGeoJson?.(ds.id, src.path);
             return features ? { features } : null;
         }

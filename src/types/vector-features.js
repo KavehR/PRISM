@@ -1,7 +1,12 @@
 import { typeRegistry } from './TypeRegistry.js';
 import { GROUP_FIELDS, PLANAR_SPHERICAL, elevationEntries, opacityControl, pick, placementControl } from './common.js';
 import { createGeoTectonicBridge } from '../ui/bridges/ControlBridges.js';
-import { createVectorFeaturesLayer, featuresPlacement, vectorFeaturesLayerOf } from '../layers/VectorFeaturesLayer.js';
+import {
+    createVectorFeaturesLayer,
+    featuresPlacement,
+    onUserDisk,
+    vectorFeaturesLayerOf,
+} from '../layers/VectorFeaturesLayer.js';
 import { createLogger } from '../utils/Logger.js';
 
 const log = createLogger('VectorImport');
@@ -20,6 +25,8 @@ typeRegistry.register({
     createLayer: createVectorFeaturesLayer,
     save: saveVectorFeatures,
     restore: restoreVectorFeatures,
+    // A GeoJSON saved to the user's disk: only the app reads it (spin-offs leave it out)
+    onUserDisk,
     // Colour-quantified layers (earthquakes) show their own magnitude ramp.
     loadGradient(app, ds) {
         const ramp = ds.dataMetadata?.colorQuantified && app.layers?.get(ds.id)?.gradient;

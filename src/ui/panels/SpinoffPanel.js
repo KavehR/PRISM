@@ -26,6 +26,7 @@ import { PLAYBACK_DURATION_S } from '../../utils/EngineConfig.js';
 import { dataUrl } from '../../utils/appUrls.js';
 import { CLIP_CONTROL_LABELS } from '../../app/ClippingManager.js';
 import { NEUTRAL_PROFILE } from '../../app/profile.js';
+import { shockwaveSettings } from '../../app/Timeline.js';
 import { DEFAULT_MENUS } from '../components/MenuBar.js';
 import { resolveFormatter } from '../Formatters.js';
 
@@ -1805,7 +1806,7 @@ export class SpinoffPanel {
      * spinoffManifest): each dataset included or not, with the control
      * groups, controls and clipping rows left out; the global settings it
      * takes (projection, camera) and the clipping box; About, profile, menus,
-     * sections, panels and the timeline's duration.
+     * sections, panels, the timeline's duration and its Shockwaves settings.
      * @returns {Object}
      */
     getSpinoffConfig() {
@@ -1856,6 +1857,7 @@ export class SpinoffPanel {
             panels: { ...this._selections.panels },
             timeline: {
                 duration: this.appRef?.timelineAnimator?.duration || PLAYBACK_DURATION_S,
+                shockwaves: shockwaveSettings(),
             },
         };
     }

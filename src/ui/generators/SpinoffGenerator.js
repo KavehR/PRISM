@@ -3,8 +3,9 @@
  * src/ui/generators/spinoff.html filled with the spin-off's title, the way
  * back to the app root from where it is published, and its manifest
  * (Manifest.js spinoffManifest). The manifest carries the included datasets
- * of the types spin-offs carry so far (CARRIED_TYPES); the others are left
- * out, as are those that keep their data only embedded (imported from disk).
+ * of the types spin-offs carry (CARRIED_TYPES); the others are left out, as
+ * are those whose data only the author's app holds (imported from disk,
+ * saved to the author's disk) and a draped WMS with no terrain on the page.
  *
  * @license MIT
  */
@@ -16,8 +17,8 @@ import { spinoffManifest } from '../../app/Manifest.js';
 import { NEUTRAL_PROFILE, spinoffTitle } from '../../app/profile.js';
 
 /**
- * The dataset types a spin-off carries so far (one type at a time); an
- * included dataset of another type is left out.
+ * The dataset types a spin-off carries: every type that draws a layer (the
+ * Metacube types do not); an included dataset of another type is left out.
  */
 export const CARRIED_TYPES = Object.freeze([
     DataSpec.COASTLINES,
@@ -27,6 +28,9 @@ export const CARRIED_TYPES = Object.freeze([
     DataSpec.S111_CURRENT,
     DataSpec.OVERLAY_2D,
     DataSpec.TS_WATER_COLUMN,
+    DataSpec.GEO_TECTONIC,
+    DataSpec.WMS_OVERLAY,
+    DataSpec.SOS_STATIONS,
 ]);
 
 /**
@@ -39,16 +43,39 @@ export function carried(dataset) {
 
 /**
  * The spin-off's manifest, and the included datasets it leaves out: those of
- * types not carried yet and those that keep their data only embedded.
- * @param {Object} app - The running app (its project, view and dock layout)
+ * types not carried, those whose data only the author's app holds and the
+ * draped WMS overlays when the page would hold no terrain to drape them on.
+ * @param {Object} app - The running app (its project, layers, view and dock layout)
  * @param {Object} config - from SpinoffPanel.getSpinoffConfig()
  * @returns {{manifest: Object, leftOut: Set<string>}}
  */
 function made(app, config) {
-    const uncarried = config.datasets.filter((d) => d.included && !carried(d)).map((d) => d.id);
-    const datasets = config.datasets.map((d) => (uncarried.includes(d.id) ? { ...d, included: false } : d));
-    const { manifest, notExported } = spinoffManifest(app, { ...config, datasets });
-    return { manifest, leftOut: new Set([...uncarried, ...notExported]) };
+    const left = new Set(config.datasets.filter((d) => d.included && !carried(d)).map((d) => d.id));
+    const write = () =>
+        spinoffManifest(app, {
+            ...config,
+            datasets: config.datasets.map((d) => (left.has(d.id) ? { ...d, included: false } : d)),
+        });
+    let { manifest, notExported } = write();
+    const draped = undraped(app, manifest);
+    if (draped.length) {
+        for (const id of draped) left.add(id);
+        ({ manifest, notExported } = write());
+    }
+    return { manifest, leftOut: new Set([...left, ...notExported]) };
+}
+
+/**
+ * The draped WMS overlays of a manifest without an elevation DEM: a draped
+ * overlay paints on the page's terrain (Terrain.js), so without one it shows
+ * nothing.
+ * @returns {string[]} Their ids
+ */
+function undraped(app, manifest) {
+    if (manifest.entries.some((e) => app.layers?.terrain?.accepts(e.id))) return [];
+    return manifest.entries
+        .filter((e) => app.projectManager.getDataset(e.id)?.wmsMetadata?.drapeOnTerrain)
+        .map((e) => e.id);
 }
 
 /**

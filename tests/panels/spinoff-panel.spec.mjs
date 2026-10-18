@@ -3,15 +3,19 @@
  * Generate publishes the spin-off page (src/ui/generators/spinoff.html, its
  * links relative to where it is published), after the dead global-clipping
  * UI, the unused generator locals and the old page were removed. Its rows
- * left out of the page (types spin-offs do not carry yet) say "not exported
- * yet"; every other one travels by reference.
+ * left out of the page (data only the author's app holds, a draped WMS
+ * without an elevation DEM) say "not exported yet"; every other one travels
+ * by reference.
  */
 import { test, expect } from '../fixtures/prism-app.fixture.mjs';
+import { routeOgc } from '../helpers/ogc-fixtures.mjs';
 
-/** The fixture's whole project in, its last bundle (Mascle's faults) too: a type spin-offs do not carry yet */
+/** The fixture's whole project in, its last bundle too (Mascle's 36 layers) */
 const projectIn = (page) =>
     page.waitForFunction(
-        () => !!bundledId('vgg') && projectManager.getAllDatasets().some((d) => d.dataSpec === 'vector-features'),
+        () =>
+            !!bundledId('vgg') &&
+            projectManager.getAllDatasets().filter((d) => d.dataSpec === 'vector-features').length === 36,
         null,
         { timeout: 60000 }
     );
@@ -80,7 +84,7 @@ test('spin-off panel builds, syncs and generates a page', async ({ prismPage: pa
 test('spin-off paths: the page finds PRISM from where it is published, the request goes to this install (H01)', async ({
     prismPage: page,
 }) => {
-    // The whole project, a type spin-offs do not carry yet with it
+    // The whole project
     await projectIn(page);
     await page.evaluate(() => APP.spinoffPanel.show());
     const r = await publish(page, 'programs/h01-probe.html');
@@ -96,36 +100,80 @@ test('spin-off paths: the page finds PRISM from where it is published, the reque
 });
 
 test('rows the spin-off page leaves out say "not exported yet" (K08)', async ({ prismPage: page }) => {
-    // The whole project: Mascle's faults are of a type spin-offs do not carry yet
+    // The whole project, an earthquake catalogue saved to the author's disk (Convert to Static ›
+    // Download) and a WMS draped on GEBCO
     await projectIn(page);
+    await routeOgc(page);
     const marks = await page.evaluate(async () => {
+        const { Dataset } = await import('./src/project/Dataset.js');
+        const { SpinoffGenerator } = await import('./src/ui/generators/SpinoffGenerator.js');
+        const onDisk = new Dataset({
+            name: 'Quakes on disk',
+            dataSpec: 'vector-features',
+            dataSource: { type: 'file', format: 'geojson', path: 'Quakes_on_disk.geojson' },
+        });
+        onDisk._geoJsonFeatures = [
+            { type: 'Feature', geometry: { type: 'Point', coordinates: [10, 40] }, properties: {} },
+        ];
+        await APP.layers.create(onDisk).ready;
+        projectManager.addDataset(onDisk);
+        const draped = new Dataset({
+            name: 'WMS draped',
+            dataSpec: 'wms',
+            dataSource: { type: 'wms' },
+            dataMetadata: { bounds: { lon: [2, 12], lat: [40, 46], depth: [0, 0] } },
+            wmsMetadata: {
+                serverUrl: 'https://ogc.test/wms',
+                layerName: 'a',
+                formats: ['image/png'],
+                tileMode: true,
+                drapeOnTerrain: true,
+            },
+        });
+        APP.layers.create(draped);
+        projectManager.addDataset(draped);
+
         const panel = APP.spinoffPanel;
         panel.show();
         await new Promise((res) => requestAnimationFrame(() => requestAnimationFrame(res)));
         const marked = (id) => panel._exportMarks.get(id)?.style.display !== 'none';
-        const fault = projectManager.getAllDatasets().find((d) => d.dataSpec === 'vector-features');
-        const { SpinoffGenerator } = await import('./src/ui/generators/SpinoffGenerator.js');
-        const html = await new SpinoffGenerator().generate(APP, panel.getSpinoffConfig());
-        const manifest = JSON.parse(
-            new DOMParser().parseFromString(html, 'text/html').getElementById('manifest').textContent
-        );
+        const tick = (id, on) => {
+            const name = projectManager.getDataset(id).name;
+            const row = [...document.querySelectorAll('.spinoff-dataset-row')].find((r) =>
+                [...r.children].some((c) => c.textContent === name)
+            );
+            const box = row.querySelector('.spinoff-checkbox');
+            box.checked = on;
+            box.dispatchEvent(new Event('change'));
+        };
+        const onPage = async () => {
+            const html = await new SpinoffGenerator().generate(APP, panel.getSpinoffConfig());
+            const doc = new DOMParser().parseFromString(html, 'text/html');
+            return JSON.parse(doc.getElementById('manifest').textContent).entries.map((e) => e.id);
+        };
+        const gebco = bundledId('gebco');
+        const mascle = (ds) => ds?.dataMetadata?.group === 'CIESM Geosciences';
+        const fault = projectManager.getAllDatasets().find(mascle);
+        const page1 = await onPage();
         const out = {
-            gebco: marked(bundledId('gebco')),
+            gebco: marked(gebco),
             vgga: marked(bundledId('vgg')),
             volume: marked(bundledId('uup07')),
             fault: marked(fault.id),
-            text: panel._exportMarks.get(fault.id)?.textContent,
-            faultsOnPage: manifest.entries.filter((e) => e.type === 'vector-features').length,
-            vggaOnPage: manifest.entries.some((e) => e.id === bundledId('vgg')),
+            draped: marked(draped.id),
+            onDisk: marked(onDisk.id),
+            text: panel._exportMarks.get(onDisk.id)?.textContent,
+            onPage: [fault.id, bundledId('vgg'), draped.id, onDisk.id].map((id) => page1.includes(id)),
+            faultsOnPage: page1.filter((id) => mascle(projectManager.getDataset(id))).length,
         };
+        // GEBCO unticked: no elevation DEM left to drape the WMS on (VGGA's values are not metres)
+        tick(gebco, false);
+        out.withoutGebco = { draped: marked(draped.id), onPage: (await onPage()).includes(draped.id) };
+        tick(gebco, true);
+        out.gebcoBack = marked(draped.id);
         // Left out of the page, a dataset needs no mark
-        const row = [...document.querySelectorAll('.spinoff-dataset-row')].find((r) =>
-            [...r.children].some((c) => c.textContent === fault.name)
-        );
-        const checkbox = row.querySelector('.spinoff-checkbox');
-        checkbox.checked = false;
-        checkbox.dispatchEvent(new Event('change'));
-        out.faultUnchecked = marked(fault.id);
+        tick(onDisk.id, false);
+        out.onDiskUnchecked = marked(onDisk.id);
         panel.hide();
         return out;
     });
@@ -133,54 +181,34 @@ test('rows the spin-off page leaves out say "not exported yet" (K08)', async ({ 
         gebco: false,
         vgga: false,
         volume: false,
-        fault: true,
+        fault: false,
+        draped: false,
+        onDisk: true,
         text: 'not exported yet',
-        faultsOnPage: 0,
-        vggaOnPage: true,
-        faultUnchecked: false,
+        // fault, VGGA, the draped WMS on the page; the disk file not
+        onPage: [true, true, true, false],
+        faultsOnPage: 36,
+        withoutGebco: { draped: true, onPage: false },
+        gebcoBack: false,
+        onDiskUnchecked: false,
     });
 });
 
-test('a spin-off of coastlines, DEMs, tracks, volumes, vector fields, 2-D fields and stations carries them all, by reference', async ({
-    prismPage: page,
-}) => {
-    // The whole project, before the other types are unticked
+test('a spin-off of the whole project carries every dataset, by reference', async ({ prismPage: page }) => {
+    // The whole project: coastlines, DEMs, tracks, UU-P07, the IHO files, the stations, Mascle's layers
     await projectIn(page);
     const r = await page.evaluate(async () => {
         const { carried } = await import('./src/ui/generators/SpinoffGenerator.js');
         const panel = APP.spinoffPanel;
         panel.show();
         await new Promise((res) => requestAnimationFrame(() => requestAnimationFrame(res)));
-        const rowOf = (name) =>
-            [...document.querySelectorAll('.spinoff-dataset-row')].find((row) =>
-                [...row.children].some((c) => c.textContent === name)
-            );
-        const kept = [];
-        for (const ds of projectManager.getAllDatasets()) {
-            if (carried(ds)) {
-                kept.push(ds.name);
-                continue;
-            }
-            const box = rowOf(ds.name).querySelector('.spinoff-checkbox');
-            box.checked = false;
-            box.dispatchEvent(new Event('change'));
-        }
-        // VGGA (the old page's per-type picks left it out), Yelkouan, UU-P07, the S-111 currents, the IHO
-        // surfaces and the stations travel by reference
+        const all = projectManager.getAllDatasets();
         const marked = (id) => panel._exportMarks.get(id)?.style.display !== 'none';
-        const named = (name) => projectManager.getAllDatasets().find((d) => d.name === name)?.id;
         return {
-            kept: kept.sort(),
-            marks: {
-                gebco: marked(bundledId('gebco')),
-                vgga: marked(bundledId('vgg')),
-                yelkouan: marked(bundledId('yelkouan')),
-                uup07: marked(bundledId('uup07')),
-                s111: marked(named('S-111 Surface Currents')),
-                s102: marked(named('S-102 Bathymetry')),
-                s104: marked(named('S-104 Water Level')),
-                station: marked(named('La Spezia Water Column')),
-            },
+            kept: all.map((d) => d.name).sort(),
+            uncarried: all.filter((d) => !carried(d)).map((d) => d.name),
+            marked: all.filter((d) => marked(d.id)).map((d) => d.name),
+            mascle: all.filter((d) => d.dataMetadata?.group === 'CIESM Geosciences').length,
         };
     });
     const made = await publish(page, 'programs/HMS/thin-probe.html');
@@ -200,16 +228,10 @@ test('a spin-off of coastlines, DEMs, tracks, volumes, vector fields, 2-D fields
     expect(r.kept).toContain('S-102 Bathymetry');
     expect(r.kept).toContain('S-104 Water Level');
     expect(r.kept).toContain('La Spezia Water Column');
-    expect(r.marks).toEqual({
-        gebco: false,
-        vgga: false,
-        yelkouan: false,
-        uup07: false,
-        s111: false,
-        s102: false,
-        s104: false,
-        station: false,
-    });
+    expect(r.mascle).toBe(36);
+    // Every type carried, nothing marked
+    expect(r.uncarried).toEqual([]);
+    expect(r.marked).toEqual([]);
     expect(made.posted?.path).toBe('programs/HMS/thin-probe.html');
     expect(page2.entry).toBe('../../src/app/SpinoffPage.js');
     expect(page2.entries).toEqual(r.kept);

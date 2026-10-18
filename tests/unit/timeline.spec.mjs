@@ -3,8 +3,9 @@
  * at the bottom, its animator linked and looping, playing the engine's
  * duration or a spin-off manifest's; the rows a dataset type adds sit under
  * the header, each made once, the newest on top, the page's own rows too;
- * the Shockwaves row's state travels in project files in the shape it had;
- * with Data Analysis it moves the playhead (piece 8); Windows > Timeline
+ * the Shockwaves row's state travels in project files in the shape it had,
+ * and a spin-off's row starts as its author left it; with Data Analysis it
+ * moves the playhead (piece 8); Windows > Timeline
  * toggles it with the selection's rows.
  */
 import { test, expect } from '@playwright/test';
@@ -185,6 +186,48 @@ test("the Shockwaves row's state travels in project files: none before the row i
         ],
     });
     expect(r.again).toEqual({ shockwavesEnabled: false, shockwaveMode: 1, rippleRadius: 20 });
+});
+
+test("a spin-off's Shockwaves row starts as its author left it, set as clicks would: on/off, model, propagation", async ({
+    page,
+}) => {
+    const r = await page.evaluate(async () => {
+        const { shockwaveSettings } = await import('../../src/app/Timeline.js');
+        // What Create Spin-off read from the author's row (getSpinoffConfig)
+        const shockwaves = { shockwavesEnabled: false, shockwaveMode: 2, rippleRadius: 30 };
+        const { app, rows, quake } = await window.probe.timeline({
+            spinoff: { timeline: { duration: 30, shockwaves } },
+        });
+        const before = shockwaveSettings() ?? null;
+        const row = rows.ensureShockwaveToggle();
+        return {
+            before,
+            settings: shockwaveSettings(),
+            row: {
+                checked: row.querySelector('.shockwave-cb').checked,
+                options: row.querySelector('.sw-options').style.display,
+                lateral: row.querySelector('.lat-distortion-group').style.display,
+                radius: [row.querySelector('.ripple-radius').value, row.querySelector('.ripple-val').textContent],
+                enabled: app._quakeShockwavesEnabled,
+                renderer: quake,
+            },
+        };
+    });
+    // Nothing to read before the row is made
+    expect(r.before).toBeNull();
+    expect(r.settings).toEqual({ shockwavesEnabled: false, shockwaveMode: 2, rippleRadius: 30 });
+    expect(r.row).toEqual({
+        checked: false,
+        options: 'none',
+        // Tomographic shows its Lateral Distortion slider
+        lateral: 'flex',
+        radius: ['30', '30'],
+        enabled: false,
+        renderer: [
+            ['mode', 2],
+            ['radius', 30],
+        ],
+    });
 });
 
 test('with Data Analysis the timeline moves its playhead too; the station stings read the frames of that date', async ({

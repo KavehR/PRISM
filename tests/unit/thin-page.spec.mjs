@@ -2,9 +2,10 @@
  * The new spin-off page (src/ui/generators/spinoff.html, filled by
  * SpinoffGenerator.js): its links find PRISM back from where it is published
  * ('../' per folder), its title is escaped, its manifest comes back whole
- * whatever text it holds, nothing is left to fill; spin-offs carry
- * coastlines, DEMs, tracks, volumes, vector fields, 2-D fields and Tropical
- * Signals stations, not yet vector features, WMS or SOS. The Yelkouan page
+ * whatever text it holds, nothing is left to fill; spin-offs carry every
+ * type that draws a layer (coastlines, DEMs, tracks, volumes, vector fields,
+ * 2-D fields, Tropical Signals stations, vector features, WMS, SOS), not
+ * the Metacube types. The Yelkouan page
  * (programs/HMS/Yelkouan_Shearwater) is that template filled with its own
  * manifest: when the template changes, fill it again (fillPage).
  */
@@ -124,16 +125,29 @@ test('the Yelkouan page is the template filled with its own manifest: 3 datasets
     });
 });
 
-test('spin-offs carry coastlines, DEMs, tracks, volumes, vector fields, 2-D fields and stations, not yet vector features, WMS or SOS', async ({
+test('spin-offs carry every type that draws a layer, vector features, WMS and SOS too; not the Metacube types', async ({
     page,
 }) => {
-    const r = await page.evaluate(async () => {
+    const TYPES = [
+        'coastlines',
+        'dem',
+        'tracks',
+        'volume',
+        'vector-field',
+        '2d-field',
+        'ts-water-column',
+        'vector-features',
+        'wms',
+        'sos',
+    ];
+    const r = await page.evaluate(async (all) => {
         const { carried } = await import('../../src/ui/generators/SpinoffGenerator.js');
-        // The stations' type and its alias come with their module (as in the app)
+        // Module types and their aliases come with their module (as in the app and MGS.2a.html)
         await import('../../src/modules/tropical-signals/index.js');
+        await import('../../src/modules/metacube/index.js');
         const types = (list) => list.filter((dataSpec) => carried({ dataSpec }));
         return {
-            types: types(['coastlines', 'dem', 'tracks', 'volume', 'vector-field', '2d-field', 'ts-water-column']),
+            types: types(all),
             aliases: types([
                 'Coastlines',
                 'Tiled DEM',
@@ -144,13 +158,15 @@ test('spin-offs carry coastlines, DEMs, tracks, volumes, vector fields, 2-D fiel
                 'S-104 Water Level',
                 'WCS Coverage',
                 'TS Water Column',
+                'Geo-Tectonic',
+                'wfs',
+                'WFS Vector',
+                'WMS Overlay',
+                'SOS Stations',
             ]).length,
-            notYet: types(['vector-features', 'Geo-Tectonic', 'wms', 'WMS Overlay', 'sos', 'SOS Stations']),
+            // No layer: a spin-off leaves them out
+            metacube: types(['kegg-network', 'KEGG Network', 'metagenome']),
         };
-    });
-    expect(r).toEqual({
-        types: ['coastlines', 'dem', 'tracks', 'volume', 'vector-field', '2d-field', 'ts-water-column'],
-        aliases: 9,
-        notYet: [],
-    });
+    }, TYPES);
+    expect(r).toEqual({ types: TYPES, aliases: 14, metacube: [] });
 });
