@@ -4,8 +4,10 @@
  * boot's phases as prism-app makes them, without prism-app's own (splash,
  * examples, project files, the Remote Data, Create Spin-off and Import
  * panels, lasso, Mantle Dynamics, its panel keys and developer readouts),
- * booting the manifest the page holds ('#manifest'). The status bar counts
- * the frames per second; the loading message goes once every dataset is in.
+ * booting the manifest the page holds ('#manifest'). The types modules
+ * register come with their module (Tropical Signals stations). The status
+ * bar counts the frames per second; the loading message goes once every
+ * dataset is in.
  */
 import { createApp, createVolumeEngine, linkProject, linkViewport } from './App.js';
 import { createCameraMotion } from './CameraMotion.js';
@@ -23,6 +25,8 @@ import { NEUTRAL_PROFILE } from './profile.js';
 import { createScene } from './SceneFactory.js';
 import { createTimeline } from './Timeline.js';
 import { ViewportManager } from './ViewportManager.js';
+// Dataset type modules
+import '../modules/tropical-signals/index.js';
 
 const app = createApp();
 // Signed by the manifest's profile once it is read (Prism.js)

@@ -1,8 +1,8 @@
 /**
- * A spin-off of coastlines, DEMs, tracks, volumes and vector fields gets the
- * new page (src/ui/generators/spinoff.html): made by Create Spin-off from the
- * app's project and served from memory where it is published (never
- * written), it boots its manifest through the shared start-up
+ * A spin-off of coastlines, DEMs, tracks, volumes, vector fields, 2-D fields
+ * and stations gets the new page (src/ui/generators/spinoff.html): made by
+ * Create Spin-off from the app's project and served from memory where it is
+ * published (never written), it boots its manifest through the shared start-up
  * (src/app/SpinoffPage.js): the datasets and their layers, the selection, its
  * menus, the Outliner, the loading message gone, the status bar's FPS and
  * mode, the pan buttons, no errors; the tracks drawn as in the app, with
@@ -15,7 +15,10 @@
  * read again), their timeline rows, Raw Data and arrow tooltip; 2-D fields
  * drawn as in the app (IHO S-102/S-104 files with the author's period eyes, a
  * surface stream and a WCS coverage read again), the selected field's
- * timeline, its period folders, the globe.
+ * timeline, its period folders, the globe; Tropical Signals stations drawn as
+ * in the app (the author's eyes, interpolation and opacity), their controls,
+ * timelines and period entries, the Outliner's country folders, the Data
+ * Analysis probe, none on the globe.
  */
 import { test, expect } from '@playwright/test';
 import { APP_BASE } from '../helpers/app-base.mjs';
@@ -381,6 +384,138 @@ function readSurfaces(page, names, progress) {
         },
         { names, progress }
     );
+}
+
+const STATIONS_PUBLISHED = 'programs/HMS/__thin-stations.html';
+
+/** The app boots coastlines, GEBCO and the Tropical Signals stations over the Mediterranean, GEBCO selected */
+const STATIONS_BOOT = {
+    format: 'prism-boot/v1',
+    modes: {
+        minimal: {
+            label: 'Stations spin-off',
+            bundles: ['coastlines', 'gebco', 'tropicalSignals'],
+            view: { viewport: { lonMin: 0, lonMax: 40, latMin: 28, latMax: 48 } },
+            select: 'gebco',
+        },
+    },
+};
+// Three of the ribbon's 795 projected stations, beside the 10 real ones
+const RIBBON = {
+    ribbon: [
+        ['ancona_to_venice_p10_wc.json', 'Italy'],
+        ['malta_south_to_bari_p10_wc.json', 'Malta'],
+        ['al_hoceima_to_gibraltar_p1_wc.json', 'Morocco'],
+    ],
+};
+const SPEZIA = 'La Spezia Water Column';
+const QAWRA = 'Qawra Water Column';
+const ANCONA = 'Ancona-Venice #10';
+
+/**
+ * Each station as drawn at timeline position `progress` (the selected
+ * station's range): its eye, interpolation and opacity, periods and span,
+ * group, subgroup and country, its column (drawn, placement and scale,
+ * opacity, filter), the period and frame shown and their values.
+ */
+function readStations(page, progress) {
+    return page.evaluate((progress) => {
+        APP.timelineAnimator.setProgress(progress);
+        const r6 = (x) => +x.toFixed(6);
+        return projectManager
+            .getAllDatasets()
+            .filter((d) => d.dataSpec === 'ts-water-column')
+            .map((ds) => {
+                const layer = APP.layers.get(ds.id);
+                const { mesh, texture } = layer;
+                const { group, subgroup, country, ribbonStation } = ds.dataMetadata;
+                return [
+                    ds.name,
+                    ds.visualization.visible,
+                    ds.visualization.renderMode,
+                    ds.visualization.opacity,
+                    Object.keys(ds.tsMetadata.hierarchy).length,
+                    ds.tsMetadata.timeRange,
+                    [group, subgroup, country, ribbonStation],
+                    mesh.visible,
+                    [...mesh.position.toArray(), ...mesh.scale.toArray()].map(r6),
+                    r6(mesh.material.uniforms.opacity.value),
+                    texture.magFilter,
+                    layer._shownPeriod?.startMs ?? null,
+                    layer._shownFrame,
+                    r6(texture.image.data.reduce((a, b) => a + b, 0)),
+                ];
+            })
+            .sort((a, b) => (a[0] < b[0] ? -1 : 1));
+    }, progress);
+}
+
+/** The station group's folders in the Outliner: title, depth, icon (flags), expanded, children */
+function stationFolders(page) {
+    return page.evaluate(() => {
+        let group = null;
+        APP.outlinerPanel.fancytree.visit((node) => {
+            if (!group && node.title === 'CIESM Tropical Signals') group = node;
+        });
+        const folders = [];
+        group.visit((node) => {
+            if (!node.folder || node.data?.datasetId) return;
+            const icon = node.data?.treeIcon?.char ?? node.data?.icon ?? null;
+            folders.push([node.title, node.getLevel(), icon, node.isExpanded(), node.children?.length ?? 0]);
+        });
+        return folders;
+    });
+}
+
+/** The selected station's Interpolation and Opacity controls as shown */
+function stationControls(page) {
+    return page.evaluate(() => {
+        const shown = {};
+        for (const label of document.querySelectorAll('.prism-control-label')) {
+            const name = label.textContent.trim();
+            if (!label.offsetParent || !['Interpolation', 'Opacity'].includes(name)) continue;
+            const row = label.closest('.prism-control-row') || label.parentElement;
+            const select = row.querySelector('select');
+            shown[name] = select ? select.options[select.selectedIndex]?.text : row.querySelector('input')?.value;
+        }
+        return shown;
+    });
+}
+
+/** Data Analysis's probe down a station's column (its layer's sampleAt): the values met, the depths */
+function probeColumn(page, name) {
+    return page.evaluate(async (name) => {
+        const THREE = await import('three');
+        const layer = APP.layers.get(projectManager.getAllDatasets().find((d) => d.name === name).id);
+        const { top, bottom } = layer.columnEnds();
+        const origin = top.clone().add(new THREE.Vector3(0, 0.01, 0));
+        const hit = layer.sampleAt(new THREE.Raycaster(origin, bottom.clone().sub(origin).normalize()));
+        return hit && { samples: hit.samples.map((s) => +s.norm.toFixed(6)), depthRange: hit.depthRange };
+    }, name);
+}
+
+/** The timeline as shown: title and range */
+function timelineShown(page) {
+    return page.evaluate(() => {
+        const tp = APP.timelinePanel;
+        return {
+            visible: tp.visible,
+            title: tp._headerTitle?.textContent,
+            range: [tp.timeRange?.min, tp.timeRange?.max],
+        };
+    });
+}
+
+/** Click the Outliner row of that title (one row has it) */
+async function clickRow(page, title) {
+    await page.evaluate(async (title) => {
+        let row = null;
+        APP.outlinerPanel.fancytree.visit((node) => {
+            if (!row && node.title === title) row = node;
+        });
+        await row.makeVisible();
+    }, title);
+    await page.locator('#outliner-tree').getByText(title, { exact: true }).click();
 }
 
 /** Right-click a dataset's Outliner row: the labels of the menu it opens (none when it opens none) */
@@ -1363,5 +1498,139 @@ test('a spin-off of 2-D fields: the new page draws the IHO S-102 and S-104 files
     expect(globe).toEqual(
         Object.fromEntries(SURFACES.map((name) => [name, drawn[name].tiles.map((t) => [t[5], false])]))
     );
+    expect(filterKnownErrors(errors)).toEqual([]);
+});
+
+test('a spin-off of Tropical Signals stations: the new page draws them as the app does', async ({ page }) => {
+    test.setTimeout(300000);
+    await page.route('**/data/TS/converted/ribbon_manifest.json', (route) => route.fulfill({ json: RIBBON }));
+    await page.route('**/data/autoload.json', (route) => route.fulfill({ json: STATIONS_BOOT }));
+    await page.goto(`${APP_BASE}/prism-app.html?autoload=minimal`, { waitUntil: 'domcontentloaded' });
+    await page.waitForFunction(
+        (n) =>
+            typeof APP !== 'undefined' &&
+            APP.running &&
+            !!APP.spinoffPanel &&
+            !document.querySelector('.prism-splash') &&
+            projectManager.getAllDatasets().filter((d) => d.dataSpec === 'ts-water-column').length === n,
+        10 + RIBBON.ribbon.length,
+        { timeout: 120000 }
+    );
+
+    // The author: La Spezia shown and selected, its depths blended (linear); Qawra shown at 0.6; a
+    // projected station shown; the depths exaggerated 50x
+    const made = await page.evaluate(
+        async ({ path, spezia, qawra, ancona }) => {
+            const { createBridgeForDataset } = await import('./src/ui/bridges/ControlBridges.js');
+            const { SpinoffGenerator, thinPage, leftOut } = await import('./src/ui/generators/SpinoffGenerator.js');
+            const find = (name) => projectManager.getAllDatasets().find((d) => d.name === name);
+            for (const name of [spezia, qawra, ancona]) find(name).setVisible(true);
+            createBridgeForDataset(APP, find(spezia)).applyValue('ts_render_mode', 'linear');
+            createBridgeForDataset(APP, find(qawra)).applyValue('ts_opacity', 0.6);
+            projectManager.setActiveDataset(find(spezia).id);
+            await new Promise((res) => setTimeout(res, 300));
+            APP.setDepthExaggeration(50);
+
+            const config = APP.spinoffPanel.getSpinoffConfig();
+            config.about.title = 'Stations probe';
+            config.about.publishPath = path;
+            const html = await new SpinoffGenerator().generateThin(APP, config);
+            const manifest = JSON.parse(
+                new DOMParser().parseFromString(html, 'text/html').getElementById('manifest').textContent
+            );
+            return {
+                html,
+                thin: thinPage(config.datasets),
+                leftOut: [...leftOut(APP, config)],
+                stations: manifest.entries.filter((e) => e.type === 'ts-water-column').length,
+                count: manifest.entries.length,
+                select: projectManager.getDataset(manifest.select)?.name,
+            };
+        },
+        { path: STATIONS_PUBLISHED, spezia: SPEZIA, qawra: QAWRA, ancona: ANCONA }
+    );
+    expect(made.thin).toBe(true);
+    // Stations read their bundled files: none is left out
+    expect(made.leftOut).toEqual([]);
+    expect(made.stations).toBe(13);
+    expect(made.select).toBe(SPEZIA);
+    const drawn = await readStations(page, 0.3);
+    expect(drawn.filter((row) => row[7]).map((row) => row[0])).toEqual([ANCONA, SPEZIA, QAWRA]);
+    const folders = await stationFolders(page);
+    expect(folders.map(([title, , icon]) => [title, icon])).toEqual(
+        expect.arrayContaining([
+            ['Projections', '🎀'],
+            ['Italy', '🇮🇹'],
+            ['Malta', '🇲🇹'],
+            ['Morocco', '🇲🇦'],
+        ])
+    );
+    const probe = await probeColumn(page, SPEZIA);
+    expect(probe.samples.length).toBeGreaterThan(0);
+
+    const errors = [];
+    page.on('pageerror', (err) => errors.push(`PAGE: ${err.message}`));
+    page.on('console', (msg) => {
+        if (msg.type() === 'error') errors.push(msg.text());
+    });
+    await page.route(`${APP_BASE}/${STATIONS_PUBLISHED}`, (route) =>
+        route.fulfill({ contentType: 'text/html', body: made.html })
+    );
+    await page.goto(`${APP_BASE}/${STATIONS_PUBLISHED}`);
+    await page.waitForFunction(
+        (n) =>
+            window.APP?.running &&
+            projectManager.getAllDatasets().length === n &&
+            !document.getElementById('no-data-message'),
+        made.count,
+        { timeout: 180000 }
+    );
+    // Each station where and as the app draws it, at the same timeline position
+    expect(await readStations(page, 0.3)).toEqual(drawn);
+    // Its Outliner folders (countries with their flags, the projected stations) as in the app
+    expect(await stationFolders(page)).toEqual(folders);
+    // Data Analysis's probe meets the same values down La Spezia's column
+    expect(await probeColumn(page, SPEZIA)).toEqual(probe);
+
+    // La Spezia selected as the author left it: its timeline over its own span, its controls as set
+    const spezia = await page.evaluate((name) => {
+        const ds = projectManager.getAllDatasets().find((d) => d.name === name);
+        const period = Object.values(ds.tsMetadata.hierarchy).find((p) => p.layerIndex === 2);
+        return {
+            span: [ds.tsMetadata.timeRange.min, ds.tsMetadata.timeRange.max],
+            period: { label: period.label, range: [period.firstEpoch * 1000, period.lastEpoch * 1000] },
+        };
+    }, SPEZIA);
+    expect(await timelineShown(page)).toEqual({ visible: true, title: `Timeline: TS – ${SPEZIA}`, range: spezia.span });
+    expect(await stationControls(page)).toEqual({ Interpolation: 'Linear', Opacity: '1' });
+    // One of its periods clicked: the timeline over that period
+    await clickRow(page, spezia.period.label);
+    await expect
+        .poll(() => timelineShown(page))
+        .toEqual({ visible: true, title: `Timeline: TS – ${spezia.period.label}`, range: spezia.period.range });
+    // Qawra: its own opacity in its controls
+    await clickRow(page, QAWRA);
+    await expect.poll(() => stationControls(page)).toEqual({ Interpolation: 'Nearest', Opacity: '0.6' });
+    // The stations' group: one timeline over all of them
+    await clickRow(page, 'CIESM Tropical Signals');
+    await expect
+        .poll(() =>
+            page.evaluate(() => [
+                projectManager.activeGroupChildren?.length,
+                APP.timelinePanel._headerTitle?.textContent,
+            ])
+        )
+        .toEqual([13, 'Timeline: CIESM Tropical Signals — 13 stations']);
+
+    // On the globe: no column (stations are planar only)
+    const columns = await page.evaluate(async () => {
+        const stations = projectManager.getAllDatasets().filter((d) => d.dataSpec === 'ts-water-column');
+        const shown = () => stations.filter((d) => APP.layers.get(d.id).mesh.visible).length;
+        const planar = shown();
+        APP.setProjection('spherical');
+        await new Promise((res) => setTimeout(res, 300));
+        return [planar, shown()];
+    });
+    expect(columns).toEqual([3, 0]);
     expect(filterKnownErrors(errors)).toEqual([]);
 });

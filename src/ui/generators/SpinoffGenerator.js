@@ -90,6 +90,7 @@ export const MOVED_TYPES = Object.freeze([
     DataSpec.VOLUMETRIC_3D,
     DataSpec.S111_CURRENT,
     DataSpec.OVERLAY_2D,
+    DataSpec.TS_WATER_COLUMN,
 ]);
 
 /**

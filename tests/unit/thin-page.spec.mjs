@@ -4,7 +4,7 @@
  * ('../' per folder), its title is escaped, its manifest comes back whole
  * whatever text it holds, nothing is left to fill; only spin-offs whose
  * datasets are all of moved types (coastlines, DEMs, tracks, volumes, vector
- * fields, 2-D fields) get it.
+ * fields, 2-D fields, Tropical Signals stations) get it.
  */
 import { test, expect } from '@playwright/test';
 import { APP_BASE } from '../helpers/app-base.mjs';
@@ -82,11 +82,13 @@ test('the filled page: every link from the way back, the title escaped, the mani
     expect(r.install).toBe(false);
 });
 
-test('only spin-offs whose included datasets are all coastlines, DEMs, tracks, volumes, vector fields or 2-D fields get the new page', async ({
+test('only spin-offs whose included datasets are all coastlines, DEMs, tracks, volumes, vector fields, 2-D fields or stations get the new page', async ({
     page,
 }) => {
     const r = await page.evaluate(async () => {
         const { thinPage } = await import('../../src/ui/generators/SpinoffGenerator.js');
+        // The stations' type and its alias come with their module (as in the app)
+        await import('../../src/modules/tropical-signals/index.js');
         const d = (dataSpec, included = true) => ({ dataSpec, included });
         return {
             coastDem: thinPage([d('coastlines'), d('dem'), d('dem')]),
@@ -94,6 +96,7 @@ test('only spin-offs whose included datasets are all coastlines, DEMs, tracks, v
             withVolumes: thinPage([d('coastlines'), d('tracks'), d('volume'), d('volume')]),
             withCurrents: thinPage([d('coastlines'), d('volume'), d('vector-field'), d('vector-field')]),
             withFields: thinPage([d('coastlines'), d('vector-field'), d('2d-field'), d('2d-field')]),
+            withStations: thinPage([d('coastlines'), d('2d-field'), d('ts-water-column'), d('ts-water-column')]),
             aliases: thinPage([
                 d('Coastlines'),
                 d('Tiled DEM'),
@@ -103,6 +106,7 @@ test('only spin-offs whose included datasets are all coastlines, DEMs, tracks, v
                 d('S-102 Bathymetry'),
                 d('S-104 Water Level'),
                 d('WCS Coverage'),
+                d('TS Water Column'),
             ]),
             withFeatures: thinPage([d('coastlines'), d('2d-field'), d('vector-features')]),
             featuresLeftOut: thinPage([d('coastlines'), d('2d-field'), d('vector-features', false)]),
@@ -115,6 +119,7 @@ test('only spin-offs whose included datasets are all coastlines, DEMs, tracks, v
         withVolumes: true,
         withCurrents: true,
         withFields: true,
+        withStations: true,
         aliases: true,
         withFeatures: false,
         featuresLeftOut: true,
