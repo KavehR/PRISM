@@ -83,7 +83,7 @@ export function notExported(datasets) {
  * The dataset types the new spin-off page draws so far (one type at a time);
  * a spin-off holding any other type keeps the old page.
  */
-export const MOVED_TYPES = Object.freeze([DataSpec.COASTLINES, DataSpec.DEM_TILED]);
+export const MOVED_TYPES = Object.freeze([DataSpec.COASTLINES, DataSpec.DEM_TILED, DataSpec.TRACKING_DATA]);
 
 /**
  * Whether Create Spin-off writes the new page: every included dataset is of

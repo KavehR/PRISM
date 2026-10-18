@@ -3,7 +3,7 @@
  * SpinoffGenerator.js): its links find PRISM back from where it is published
  * ('../' per folder), its title is escaped, its manifest comes back whole
  * whatever text it holds, nothing is left to fill; only spin-offs whose
- * datasets are all of moved types (coastlines, DEMs) get it.
+ * datasets are all of moved types (coastlines, DEMs, tracks) get it.
  */
 import { test, expect } from '@playwright/test';
 import { APP_BASE } from '../helpers/app-base.mjs';
@@ -81,17 +81,25 @@ test('the filled page: every link from the way back, the title escaped, the mani
     expect(r.install).toBe(false);
 });
 
-test('only spin-offs whose included datasets are all coastlines or DEMs get the new page', async ({ page }) => {
+test('only spin-offs whose included datasets are all coastlines, DEMs or tracks get the new page', async ({ page }) => {
     const r = await page.evaluate(async () => {
         const { thinPage } = await import('../../src/ui/generators/SpinoffGenerator.js');
         const d = (dataSpec, included = true) => ({ dataSpec, included });
         return {
             coastDem: thinPage([d('coastlines'), d('dem'), d('dem')]),
-            aliases: thinPage([d('Coastlines'), d('Tiled DEM')]),
-            withTracks: thinPage([d('coastlines'), d('tracks')]),
-            tracksLeftOut: thinPage([d('coastlines'), d('tracks', false)]),
+            withTracks: thinPage([d('coastlines'), d('dem'), d('tracks'), d('tracks')]),
+            aliases: thinPage([d('Coastlines'), d('Tiled DEM'), d('Tracking Data')]),
+            withVolume: thinPage([d('coastlines'), d('tracks'), d('volume')]),
+            volumeLeftOut: thinPage([d('coastlines'), d('tracks'), d('volume', false)]),
             nothing: thinPage([d('dem', false)]),
         };
     });
-    expect(r).toEqual({ coastDem: true, aliases: true, withTracks: false, tracksLeftOut: true, nothing: false });
+    expect(r).toEqual({
+        coastDem: true,
+        withTracks: true,
+        aliases: true,
+        withVolume: false,
+        volumeLeftOut: true,
+        nothing: false,
+    });
 });

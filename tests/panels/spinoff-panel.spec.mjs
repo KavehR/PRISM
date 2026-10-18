@@ -105,7 +105,7 @@ test('rows the spin-off page leaves out say "not exported yet" (K08)', async ({ 
     expect(marks).toEqual({ gebco: false, vgga: true, volume: false, text: 'not exported yet', vggaUnchecked: false });
 });
 
-test('a spin-off of only coastlines and DEMs gets the new page; its marks follow that page', async ({
+test('a spin-off of only coastlines, DEMs and tracks gets the new page; its marks follow that page', async ({
     prismPage: page,
 }) => {
     await page.waitForFunction(() => !!bundledId('vgg'), null, { timeout: 60000 });
@@ -120,7 +120,7 @@ test('a spin-off of only coastlines and DEMs gets the new page; its marks follow
             );
         const kept = [];
         for (const ds of projectManager.getAllDatasets()) {
-            if (['coastlines', 'dem'].includes(typeRegistry.resolve(ds.dataSpec))) {
+            if (['coastlines', 'dem', 'tracks'].includes(typeRegistry.resolve(ds.dataSpec))) {
                 kept.push(ds.name);
                 continue;
             }
@@ -128,9 +128,13 @@ test('a spin-off of only coastlines and DEMs gets the new page; its marks follow
             box.checked = false;
             box.dispatchEvent(new Event('change'));
         }
-        // The old page left VGGA out (one GEBCO-named DEM); the new page takes it by reference
+        // The old page left VGGA out (one GEBCO-named DEM); the new page takes it, and Yelkouan, by reference
         const marked = (id) => panel._exportMarks.get(id)?.style.display !== 'none';
-        const marks = { gebco: marked(bundledId('gebco')), vgga: marked(bundledId('vgg')) };
+        const marks = {
+            gebco: marked(bundledId('gebco')),
+            vgga: marked(bundledId('vgg')),
+            yelkouan: marked(bundledId('yelkouan')),
+        };
 
         // Publish without writing a file: capture the request, skip the new tab
         const realFetch = window.fetch;
@@ -163,7 +167,8 @@ test('a spin-off of only coastlines and DEMs gets the new page; its marks follow
                 .sort(),
         };
     });
-    expect(r.marks).toEqual({ gebco: false, vgga: false });
+    expect(r.kept).toContain('Yelkouan Tracking');
+    expect(r.marks).toEqual({ gebco: false, vgga: false, yelkouan: false });
     expect(r.path).toBe('programs/HMS/thin-probe.html');
     expect(r.entry).toBe('../../src/app/SpinoffPage.js');
     expect(r.old).toBe(false);
