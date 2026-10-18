@@ -2,7 +2,7 @@
  * Dataset entries (K04): embedded data travels as ZIP files and comes back
  * as bytes; a portable save embeds remote data; reading an older file, the
  * datasets its recipe steps restore with their data stay with those steps,
- * the others become entries.
+ * the others become entries; a dataset's own clipping travels with it.
  */
 import { test, expect } from '@playwright/test';
 import { APP_BASE } from '../helpers/app-base.mjs';
@@ -94,6 +94,46 @@ test('an older file keeps recipe-restored datasets with their steps', async ({ p
     });
     expect(r.entries).toEqual(['r1']);
     expect(r.datasets).toEqual(['g1']);
+});
+
+test("a dataset's own clipping travels in its entry when it is not the one it starts with", async ({ page }) => {
+    const r = await page.evaluate(async () => {
+        const { Dataset } = await import('../../src/project/Dataset.js');
+        const { saveEntry, entryDataset } = await import('../../src/project/DatasetEntries.js');
+        const make = () =>
+            new Dataset({
+                name: 'DEM a',
+                dataSpec: 'dem',
+                dataSource: { type: 'tiled', metadataPath: 'data/a.json' },
+                dataMetadata: { bounds: { depth: [-5000, -2815000] } },
+            });
+        const own = make();
+        own.clipping.geo = { west: 12, east: 20, south: 36, north: 42 };
+        own.clipping.allSync = false;
+        const cut = make();
+        cut.clipping.depth = { top: 100, bottom: 600 };
+        const [ownEntry, cutEntry] = [own, cut].map((ds) => JSON.parse(JSON.stringify(saveEntry(ds))));
+        return {
+            plain: 'clipping' in saveEntry(make()),
+            own: ownEntry.clipping,
+            cut: cutEntry.clipping,
+            ownBack: entryDataset(ownEntry).clipping,
+            cutBack: entryDataset(cutEntry).clipping,
+        };
+    });
+    expect(r.plain).toBe(false);
+    expect(r.own).toEqual({
+        geo: { west: 12, east: 20, south: 36, north: 42 },
+        depth: { top: 5, bottom: 2815 },
+        allSync: false,
+    });
+    expect(r.cut).toEqual({
+        geo: { west: -180, east: 180, south: -90, north: 90 },
+        depth: { top: 100, bottom: 600 },
+        allSync: true,
+    });
+    expect(r.ownBack).toEqual(r.own);
+    expect(r.cutBack).toEqual(r.cut);
 });
 
 test('an entry saved as a WFS layer restores as vector features', async ({ page }) => {

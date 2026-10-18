@@ -1,8 +1,8 @@
 /**
  * D4 step 4 in the app: a spin-off's manifest (src/app/Manifest.js
  * spinoffManifest) lists every included dataset as its saved-project entry,
- * by reference — a disk import is not exported — with the project's view,
- * selection, dock layout and the spin-off's choices. A reopened project
+ * by reference — a disk import is not exported — with the project's view
+ * and clipping box, selection, dock layout and the spin-off's choices. A reopened project
  * restores its entries through the bundle loader (P9-setup10a): those that
  * do not load are named in one dialog, the others come back.
  */
@@ -111,6 +111,7 @@ test('a spin-off manifest lists every included dataset by reference; a disk impo
         viewport: r.range,
         elevationExaggerationSurface: r.exag[0],
         elevationExaggerationDepth: r.exag[1],
+        clipping: { west: -10, east: 40, south: 30, north: 46 },
         currentProjection: 'planar',
         camera: r.camera,
     });
@@ -121,7 +122,6 @@ test('a spin-off manifest lists every included dataset by reference; a disk impo
         sections: { about: true },
         panels: { history: false },
         exclusions: { [ids.gebco]: { groups: ['Lighting'], controls: ['opacity'], clip: ['top'] } },
-        clipping: { west: -10, east: 40, south: 30, north: 46 },
         dockLayout: r.layout,
         timeline: { duration: 30 },
     });

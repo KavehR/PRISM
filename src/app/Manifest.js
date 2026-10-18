@@ -4,8 +4,8 @@
  * entries (DatasetEntries.js), its view in the project format, the dataset
  * it selects, the deployment profile it is signed with (profile.js) and, for
  * a spin-off, its shell (`spinoff`: about, menus, sections, panels,
- * per-dataset exclusions, clipping box, dock layout, timeline). A boot mode
- * of data/autoload.json is a manifest of bundles.
+ * per-dataset exclusions, dock layout, timeline). A boot mode of
+ * data/autoload.json is a manifest of bundles.
  */
 import { saveEntry } from '../project/DatasetEntries.js';
 import { readBootMode } from './Bundles.js';
@@ -55,8 +55,9 @@ function manifestOf(m) {
  * The manifest of a spin-off of the app's project (Create Spin-off): every
  * included dataset as its saved-project entry, by reference — one that
  * keeps its data only embedded (imported from disk) is not exported — the
- * project's view (camera and projection when the spin-off takes them), the
- * selected dataset, the deployment profile and the spin-off's shell.
+ * project's view (camera and projection when the spin-off takes them, the
+ * clipping box), the selected dataset, the deployment profile and the
+ * spin-off's shell.
  * @param {Object} app - projectManager, camera, controls, viewportManager,
  *   dockManager, elevationExaggerationSurface, elevationExaggerationDepth
  * @param {Object} config - SpinoffPanel.getSpinoffConfig()
@@ -97,7 +98,6 @@ export function spinoffManifest(app, config) {
             sections: config.sections ?? {},
             panels: config.panels ?? {},
             exclusions,
-            clipping: settings.clipping ?? null,
             dockLayout: app.dockManager?.getLayoutState() ?? null,
             timeline: config.timeline ?? null,
         },
@@ -105,13 +105,14 @@ export function spinoffManifest(app, config) {
     return { manifest, notExported };
 }
 
-/** The project's view (Prism.applyView): camera and projection when the spin-off takes them. */
+/** The project's view (Prism.applyView): camera and projection when the spin-off takes them, the clipping box. */
 function spinoffView(app, settings) {
     const view = {
         viewport: app.viewportManager.getEffectiveLatLonRange(),
         elevationExaggerationSurface: app.elevationExaggerationSurface,
         elevationExaggerationDepth: app.elevationExaggerationDepth,
     };
+    if (settings.clipping) view.clipping = { ...settings.clipping };
     if (settings.projection) view.currentProjection = settings.projection;
     if (settings.camera && app.camera && app.controls) {
         const { position: p, up: u } = app.camera;

@@ -783,6 +783,33 @@ export class ClippingManager {
     }
 
     // ====================================================================
+    // SHARED BOX (a saved view keeps it: project files, spin-offs)
+    // ====================================================================
+
+    /** @returns {{west:number, east:number, south:number, north:number}} The shared box (degrees) */
+    box() {
+        const { west, east, south, north } = this.APP.clipping;
+        return { west, east, south, north };
+    }
+
+    /**
+     * Set the shared box (a saved view's): every clipping layer gets its box
+     * again, the sliders show the selected dataset's.
+     * @param {{west:number, east:number, south:number, north:number}} box - Degrees
+     */
+    setBox(box) {
+        const clip = this.APP.clipping;
+        for (const side of ['west', 'east', 'south', 'north']) {
+            if (!Number.isFinite(box?.[side])) continue;
+            clip[side] = box[side];
+            clip[`user${side[0].toUpperCase()}${side.slice(1)}`] = box[side];
+        }
+        this.updateFromGeo();
+        const activeId = this.APP.projectManager?.activeDatasetId;
+        if (activeId) this.syncSlidersForDataset(activeId);
+    }
+
+    // ====================================================================
     // VIEWPORT SYNC
     // ====================================================================
 

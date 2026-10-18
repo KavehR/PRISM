@@ -84,6 +84,12 @@ test.beforeEach(async ({ page }) => {
                 },
                 recreateTexture() {},
             },
+            clippingManager: {
+                boxes: [],
+                setBox(box) {
+                    this.boxes.push({ box, afterViews: this.app.viewportManager.views.length });
+                },
+            },
             projectManager,
             currentProjection: 'planar',
             elevationExaggerationSurface: 1,
@@ -96,6 +102,7 @@ test.beforeEach(async ({ page }) => {
             page(log, extra = {}) {
                 const app = makeApp();
                 app.renderer.app = app;
+                app.clippingManager.app = app;
                 const step = (name) => () => log.push({ step: name, datasets: names(), running: !!app.running });
                 return {
                     app,
@@ -119,7 +126,10 @@ test('the page steps run around the boot phases; then view and selection', async
         const p = window.T.page(log);
         const manifest = {
             bundles: ['boot-probe', 'no-such-bundle'],
-            view: { viewport: { lonMin: 0, lonMax: 20, latMin: 35, latMax: 45 } },
+            view: {
+                viewport: { lonMin: 0, lonMax: 20, latMin: 35, latMax: 45 },
+                clipping: { west: 2, east: 18, south: 36, north: 44 },
+            },
             select: 'blueMarble',
         };
         const app = await PRISM.boot(manifest, p);
@@ -127,6 +137,7 @@ test('the page steps run around the boot phases; then view and selection', async
         const out = {
             log,
             views: app.viewportManager.views,
+            boxes: app.clippingManager.boxes,
             active,
             layers: app.layers.size,
             running: app.running,
@@ -147,6 +158,8 @@ test('the page steps run around the boot phases; then view and selection', async
         { step: 'ready', datasets: ['Coastlines', 'WMS probe'], running: true },
     ]);
     expect(r.views).toEqual([[0, 20, 35, 45]]);
+    // The view's clipping box, over its viewport
+    expect(r.boxes).toEqual([{ box: { west: 2, east: 18, south: 36, north: 44 }, afterViews: 1 }]);
     // The manifest's selection, not the first dataset added
     expect(r.active).toBe('WMS probe');
     expect(r.layers).toBe(2);

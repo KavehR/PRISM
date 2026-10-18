@@ -6,7 +6,7 @@
  * the datasets and their layers, the selection, its menus, the Outliner, the
  * loading message gone, the status bar's FPS and mode, the pan buttons, no
  * errors; the tracks drawn as in the app, with their timeline, Raw Data and
- * tooltip.
+ * tooltip; the author's clipping box and a DEM's own box.
  */
 import { test, expect } from '@playwright/test';
 import { APP_BASE } from '../helpers/app-base.mjs';
@@ -16,6 +16,7 @@ test.setTimeout(180000);
 
 const PUBLISHED = 'programs/HMS/__thin-coast-dem.html';
 const TRACKS_PUBLISHED = 'programs/HMS/Yelkouan_Shearwater/__thin-tracks.html';
+const CLIP_PUBLISHED = 'programs/HMS/__thin-clip.html';
 
 /** The app boots coastlines, GEBCO and Yelkouan over the Mediterranean, Yelkouan selected */
 const TRACKS_BOOT = {
@@ -29,6 +30,22 @@ const TRACKS_BOOT = {
         },
     },
 };
+
+/** The app boots coastlines and both DEMs over the Mediterranean, GEBCO selected */
+const CLIP_BOOT = {
+    format: 'prism-boot/v1',
+    modes: {
+        minimal: {
+            label: 'Clipping spin-off',
+            bundles: ['coastlines', 'gebco', 'vgg'],
+            view: { viewport: { lonMin: 0, lonMax: 40, latMin: 28, latMax: 48 } },
+            select: 'gebco',
+        },
+    },
+};
+// The author's shared clipping box and GEBCO's own (degrees)
+const CLIP_BOX = { west: 10, east: 30, south: 34, north: 44 };
+const GEBCO_BOX = { west: 12, east: 20, south: 36, north: 42 };
 
 test('a coastlines + DEM spin-off: the new page boots its manifest from where it is published', async ({ page }) => {
     await page.goto(`${APP_BASE}/prism-app.html?autoload=minimal`, { waitUntil: 'domcontentloaded' });
@@ -274,5 +291,90 @@ test('a coastlines + GEBCO + Yelkouan spin-off: the new page draws the tracks as
     await page.mouse.move(at.x, at.y);
     await expect(tooltip).toBeVisible({ timeout: 10000 });
     await expect(tooltip).toContainText('Time:');
+    expect(filterKnownErrors(errors)).toEqual([]);
+});
+
+test("the new page clips as the author did: the view's box, a DEM's own box", async ({ page }) => {
+    await page.route('**/data/autoload.json', (route) => route.fulfill({ json: CLIP_BOOT }));
+    await page.goto(`${APP_BASE}/prism-app.html?autoload=minimal`, { waitUntil: 'domcontentloaded' });
+    await page.waitForFunction(
+        () =>
+            typeof APP !== 'undefined' &&
+            APP.running &&
+            !!APP.spinoffPanel &&
+            !document.querySelector('.prism-splash') &&
+            projectManager.getActiveDataset()?.dataSpec === 'dem' &&
+            projectManager.getAllDatasets().some((d) => d.name === 'SWOT - VGGA 2025'),
+        null,
+        { timeout: 120000 }
+    );
+    const made = await page.evaluate(
+        async ({ path, box, gebcoBox }) => {
+            const { SpinoffGenerator } = await import('./src/ui/generators/SpinoffGenerator.js');
+            const gebco = projectManager.getActiveDataset();
+            // The shared box narrower than the view; GEBCO its own box
+            const cm = APP.clippingManager;
+            cm.setBox(box);
+            cm.setDatasetSyncEnabled(gebco.id, false);
+            Object.assign(gebco.clipping.geo, gebcoBox);
+            cm.updateUniforms();
+            const config = APP.spinoffPanel.getSpinoffConfig();
+            config.about.title = 'Clip probe';
+            config.about.publishPath = path;
+            const html = await new SpinoffGenerator().generateThin(APP, config);
+            const manifest = JSON.parse(
+                new DOMParser().parseFromString(html, 'text/html').getElementById('manifest').textContent
+            );
+            return {
+                html,
+                count: config.datasets.filter((d) => d.included).length,
+                view: manifest.view.clipping,
+                inSpinoff: 'clipping' in manifest.spinoff,
+                gebcoEntry: manifest.entries.find((e) => e.id === gebco.id).clipping,
+            };
+        },
+        { path: CLIP_PUBLISHED, box: CLIP_BOX, gebcoBox: GEBCO_BOX }
+    );
+    expect(made.view).toEqual(CLIP_BOX);
+    expect(made.inSpinoff).toBe(false);
+    expect(made.gebcoEntry).toMatchObject({ geo: GEBCO_BOX, allSync: false });
+
+    const errors = [];
+    page.on('pageerror', (err) => errors.push(`PAGE: ${err.message}`));
+    page.on('console', (msg) => {
+        if (msg.type() === 'error') errors.push(msg.text());
+    });
+    await page.route(`${APP_BASE}/${CLIP_PUBLISHED}`, (route) =>
+        route.fulfill({ contentType: 'text/html', body: made.html })
+    );
+    await page.goto(`${APP_BASE}/${CLIP_PUBLISHED}`);
+    await page.waitForFunction(
+        (n) =>
+            window.APP?.running &&
+            projectManager.getAllDatasets().length === n &&
+            !document.getElementById('no-data-message'),
+        made.count,
+        { timeout: 120000 }
+    );
+    const r = await page.evaluate(() => {
+        const values = APP.controlPanel.getValues();
+        const clipOf = (name) => APP.layers.get(projectManager.getAllDatasets().find((d) => d.name === name).id)._clip;
+        return {
+            box: APP.clippingManager.box(),
+            selected: projectManager.getActiveDataset()?.name,
+            gebco: clipOf('GEBCO_2024'),
+            vgga: clipOf('SWOT - VGGA 2025'),
+            sliders: ['West (°)', 'East (°)', 'South (°)', 'North (°)'].map((k) => values[k]),
+            synced: APP.controlPanel.getFolder('Geographic Clipping')._headerCheckbox.checked,
+        };
+    });
+    expect(r.box).toEqual(CLIP_BOX);
+    expect(r.selected).toBe('GEBCO_2024');
+    // GEBCO clips to its own box, VGGA (synced) to the shared one
+    expect(r.gebco).toEqual(GEBCO_BOX);
+    expect(r.vgga).toEqual(CLIP_BOX);
+    // The sliders show the selected GEBCO's own box, '(all sync)' off
+    expect(r.sliders).toEqual([GEBCO_BOX.west, GEBCO_BOX.east, GEBCO_BOX.south, GEBCO_BOX.north]);
+    expect(r.synced).toBe(false);
     expect(filterKnownErrors(errors)).toEqual([]);
 });

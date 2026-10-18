@@ -188,8 +188,9 @@ function notLoadedText(entries, total) {
 
 /**
  * A view in the saved-project format (project files, boot and example
- * manifests): camera, projection, exaggeration and data viewport, each
- * when given; the viewport comes back cell for cell.
+ * manifests): camera, projection, exaggeration, data viewport and the
+ * shared clipping box, each when given; the viewport comes back cell for
+ * cell, the box over it.
  * @param {Object} app
  * @param {Object} view
  */
@@ -222,6 +223,8 @@ export function applyView(app, view) {
         app.viewportManager.setViewportToRange(vp.lonMin, vp.lonMax, vp.latMin, vp.latMax);
         app.viewportManager.recreateTexture();
     }
+    // The box the synced datasets clip to (ClippingManager)
+    if (view.clipping) app.clippingManager?.setBox(view.clipping);
 }
 
 /**

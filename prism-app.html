@@ -189,7 +189,7 @@
             "./src/app/ViewportManager.js":                 "./src/app/ViewportManager.js?v=24",
             "./src/app/SceneFactory.js":                    "./src/app/SceneFactory.js?v=11",
             "./src/app/PrismOrbitControls.js":              "./src/app/PrismOrbitControls.js?v=11",
-            "./src/app/ClippingManager.js":                 "./src/app/ClippingManager.js?v=16",
+            "./src/app/ClippingManager.js":                 "./src/app/ClippingManager.js?v=17",
             "./src/ui/components/PrismDialog.js":           "./src/ui/components/PrismDialog.js?v=4",
             "./src/ui/components/ContextMenu.js":           "./src/ui/components/ContextMenu.js?v=1",
             "./src/app/GradientManager.js":                 "./src/app/GradientManager.js?v=18",
@@ -198,8 +198,8 @@
             "./src/app/BundledData.js":                     "./src/app/BundledData.js?v=3",
             "./src/app/Bundles.js":                         "./src/app/Bundles.js?v=4",
             "./src/app/Host.js":                            "./src/app/Host.js?v=2",
-            "./src/app/Prism.js":                           "./src/app/Prism.js?v=4",
-            "./src/app/Manifest.js":                        "./src/app/Manifest.js?v=1",
+            "./src/app/Prism.js":                           "./src/app/Prism.js?v=5",
+            "./src/app/Manifest.js":                        "./src/app/Manifest.js?v=2",
             "./src/app/App.js":                             "./src/app/App.js?v=2",
             "./src/app/CameraMotion.js":                    "./src/app/CameraMotion.js?v=3",
             "./src/app/ControlFolders.js":                  "./src/app/ControlFolders.js?v=1",
@@ -219,8 +219,8 @@
             "./src/ui/components/ControlFactory.js":         "./src/ui/components/ControlFactory.js?v=5",
             "./src/ui/Formatters.js":                          "./src/ui/Formatters.js?v=3",
             "./src/project/ProjectManager.js":              "./src/project/ProjectManager.js?v=10",
-            "./src/project/DatasetEntries.js":              "./src/project/DatasetEntries.js?v=5",
-            "./src/project/Dataset.js":                     "./src/project/Dataset.js?v=32",
+            "./src/project/DatasetEntries.js":              "./src/project/DatasetEntries.js?v=6",
+            "./src/project/Dataset.js":                     "./src/project/Dataset.js?v=33",
             "./src/data/loaders/ShapefileLoader.js":          "./src/data/loaders/ShapefileLoader.js?v=2",
             "./src/rendering/renderers/GeoTectonicRenderer.js":"./src/rendering/renderers/GeoTectonicRenderer.js?v=35",
             "./src/data/loaders/GeoPackageLoader.js":        "./src/data/loaders/GeoPackageLoader.js?v=2",
@@ -1570,6 +1570,8 @@
         async function _restoreEntries(loaded, label) {
             const entries = loaded?.entries || [];
             await APP.bundles.restore(label, entries);
+            // Their layers came after the view's box: each clips to its box now
+            clippingManager.updateUniforms();
             const active = loaded?.activeDatasetId;
             if (entries.some((e) => e.id === active) && projectManager.getDataset(active)) {
                 projectManager.setActiveDataset(active);
@@ -1976,6 +1978,7 @@
                         isOrthographic: APP.isOrthographic || false,
                         elevationExaggerationSurface: APP.elevationExaggerationSurface,
                         elevationExaggerationDepth: APP.elevationExaggerationDepth,
+                        clipping: clippingManager.box(),
                     };
                 },
 

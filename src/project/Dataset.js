@@ -19,7 +19,7 @@ const log = createLogger('Dataset');
  * extent, else the scene's depth frame until its data says (ClippingManager
  * narrows that one to the extent the first time it clips).
  */
-function startDepthClip(meta) {
+export function startDepthClip(meta) {
     const d = meta?.bounds?.depth;
     if (Array.isArray(d) && d.length === 2 && d.every(Number.isFinite)) {
         const km = d.map((m) => -m / 1000);

@@ -1,6 +1,6 @@
 /**
  * DatasetEntries.js - One save record per dataset, written and read by the
- * dataset's type: {type, id, name, source, state, assets?}.
+ * dataset's type: {type, id, name, source, state, clipping?, assets?}.
  *
  * `source` says where the data comes from (the registration's `save`;
  * `restore` turns it back into Dataset options). Data that exists only in
@@ -10,10 +10,12 @@
  * A portable save also embeds data read from remote services. `state` holds the
  * dataset's control values by control id plus `visible`; on restore they are
  * replayed through the type's bridge, so renderer and controls agree.
+ * `clipping` is the dataset's own clipping (box, depth window, whether it
+ * follows the shared box) when it is not the one it starts with.
  */
 import { typeRegistry } from '../types/TypeRegistry.js';
 import { controlFields, getField, setField } from '../types/common.js';
-import { Dataset } from './Dataset.js';
+import { Dataset, startDepthClip } from './Dataset.js';
 
 /** @returns {boolean} Whether the dataset's type saves and restores its datasets */
 export function savesItself(dataset) {
@@ -43,8 +45,24 @@ export function saveEntry(dataset, options = {}) {
         { portable: options.portable === true }
     );
     const entry = { type: type.id, id: dataset.id, name: dataset.name, source, state };
+    const clipping = ownClipping(dataset);
+    if (clipping) entry.clipping = clipping;
     if (Object.keys(assets).length > 0) entry.assets = assets;
     return entry;
+}
+
+/**
+ * The dataset's clipping when it is not the one it starts with: the whole
+ * world, its start depth window (Dataset.js), the shared box followed.
+ * @returns {{geo: Object, depth: Object, allSync: boolean}|null}
+ */
+function ownClipping(dataset) {
+    const { geo, depth, allSync } = dataset.clipping ?? {};
+    if (!geo || !depth) return null;
+    const start = startDepthClip(dataset.dataMetadata);
+    const world = geo.west === -180 && geo.east === 180 && geo.south === -90 && geo.north === 90;
+    if (world && allSync !== false && depth.top === start.top && depth.bottom === start.bottom) return null;
+    return { geo: { ...geo }, depth: { ...depth }, allSync: allSync !== false };
 }
 
 /**
@@ -84,7 +102,7 @@ export function unpackEntries(entries, files = {}) {
 }
 
 /**
- * The dataset an entry describes, with its control values (no layer yet).
+ * The dataset an entry describes, with its control values and clipping (no layer yet).
  * What the entry leaves out and its files' names say, the format that knows
  * them fills (TypeRegistry.registerFormat).
  * @param {Object} entry
@@ -97,6 +115,14 @@ export function entryDataset(entry) {
     const options = type.restore({ ...structuredClone(rest), assets });
     typeRegistry.format(options.dataSource?.format)?.complete?.(options);
     const dataset = new Dataset(options);
+    if (entry.clipping) {
+        const c = entry.clipping;
+        dataset.clipping = {
+            geo: { ...dataset.clipping.geo, ...c.geo },
+            depth: { ...dataset.clipping.depth, ...c.depth },
+            allSync: c.allSync !== false,
+        };
+    }
     const state = entry.state || {};
     dataset.visualization.visible = state.visible !== false;
     for (const [id, path] of controlFields(type, dataset)) if (id in state) setField(dataset, path, state[id]);
