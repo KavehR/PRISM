@@ -21,40 +21,9 @@
 import { ProtocolAdapter } from './ProtocolAdapter.js';
 import { parseCapabilities } from '../parsers/wfs/WfsCapabilitiesParser.js';
 import { createLogger } from '../../utils/Logger.js';
+import { presetServers } from '../servers.js';
 
 const log = createLogger('WFSAdapter');
-
-/**
- * Curated WFS endpoints. CORS posture varies across servers and over
- * time, so every preset except the GeoServer demo seeds with 'unknown'
- * and Kaveh flags working ones during the post-session QA batch.
- */
-export const WFS_PRESETS = [
-    {
-        id: 'wfs-geoserver-demo',
-        name: 'GeoServer Demo (Hocevar)',
-        url: 'https://ahocevar.com/geoserver/wfs',
-        status: 'ok',
-    },
-    {
-        id: 'wfs-emodnet-biology',
-        name: 'EMODnet Biology',
-        url: 'https://geo.vliz.be/geoserver/Emodnetbio/wfs',
-        status: 'unknown',
-    },
-    {
-        id: 'wfs-emodnet-humanactivities',
-        name: 'EMODnet Human Activities',
-        url: 'https://ows.emodnet-humanactivities.eu/wfs',
-        status: 'unknown',
-    },
-    {
-        id: 'wfs-seadatanet-cdi',
-        name: 'SeaDataNet CDI',
-        url: 'https://cdi.seadatanet.org/wfs',
-        status: 'unknown',
-    },
-];
 
 /**
  * Build the GetCapabilities URL for a WFS service root. Merges into any
@@ -91,12 +60,7 @@ export class WFSAdapter extends ProtocolAdapter {
     }
 
     async fetchServers() {
-        return WFS_PRESETS.map((p) => ({
-            id: p.id,
-            name: p.name,
-            url: p.url,
-            status: p.status,
-        }));
+        return presetServers('wfs');
     }
 
     /**

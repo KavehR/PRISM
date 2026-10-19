@@ -25,40 +25,9 @@
 import { ProtocolAdapter } from './ProtocolAdapter.js';
 import { parseCapabilities } from '../parsers/wcs/WcsCapabilitiesParser.js';
 import { createLogger } from '../../utils/Logger.js';
+import { presetServers } from '../servers.js';
 
 const log = createLogger('WCSAdapter');
-
-/**
- * Curated WCS endpoints. Only the GeoServer demo has been cross-verified
- * for CORS + WCS Core; everything else seeds 'unknown' and Kaveh flags
- * working ones during post-session QA.
- */
-export const WCS_PRESETS = [
-    {
-        id: 'wcs-geoserver-demo',
-        name: 'GeoServer Demo (Hocevar)',
-        url: 'https://ahocevar.com/geoserver/wcs',
-        status: 'ok',
-    },
-    {
-        id: 'wcs-emodnet-bathymetry',
-        name: 'EMODnet Bathymetry',
-        url: 'https://ows.emodnet-bathymetry.eu/wcs',
-        status: 'unknown',
-    },
-    {
-        id: 'wcs-mundialis-srtm',
-        name: 'Mundialis SRTM (public demo)',
-        url: 'https://ows.mundialis.de/services/service',
-        status: 'unknown',
-    },
-    {
-        id: 'wcs-rasdaman-demo',
-        name: 'Rasdaman EarthServer',
-        url: 'https://ows.rasdaman.org/rasdaman/ows',
-        status: 'unknown',
-    },
-];
 
 /**
  * Build the GetCapabilities URL for a WCS service root. Omits VERSION so
@@ -94,12 +63,7 @@ export class WCSAdapter extends ProtocolAdapter {
     }
 
     async fetchServers() {
-        return WCS_PRESETS.map((p) => ({
-            id: p.id,
-            name: p.name,
-            url: p.url,
-            status: p.status,
-        }));
+        return presetServers('wcs');
     }
 
     /**

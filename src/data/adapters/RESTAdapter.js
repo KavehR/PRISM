@@ -1,70 +1,23 @@
 /**
  * RESTAdapter.js — Generic REST API adapter for Remote Data Streams.
  *
- * Fields-agnostic: each server definition declares its query parameters
- * and response format. The adapter discovers available fields from server
- * metadata and generates parameter controls dynamically.
- *
- * USGS FDSNWS Earthquake Event Query is the first test case.
+ * Fields-agnostic: each listed server (data/servers.json) declares its
+ * endpoints with their query fields, query presets and response format;
+ * the panel builds the query controls from them.
  *
  * @license MIT
  */
 
 import { ProtocolAdapter } from './ProtocolAdapter.js';
 import { createLogger } from '../../utils/Logger.js';
+import { presetServers } from '../servers.js';
 
 const log = createLogger('RESTAdapter');
 
-/**
- * Server catalog. Each entry describes a REST API endpoint with its
- * available query fields and response format.
- */
-const SERVER_CATALOG = [
-    {
-        id: 'usgs-fdsnws',
-        name: 'USGS Earthquake Hazards',
-        url: 'https://earthquake.usgs.gov/fdsnws/event/1',
-        status: 'active',
-        endpoints: [
-            {
-                id: 'query',
-                title: 'Earthquake Event Query',
-                description: 'GeoJSON earthquake catalog (FDSNWS)',
-                responseFormat: 'geojson',
-                queryFields: [
-                    { id: 'starttime', label: 'Start date', type: 'date', default: '2000-01-01' },
-                    { id: 'endtime', label: 'End date', type: 'date', default: '' },
-                    { id: 'minmagnitude', label: 'Min magnitude', type: 'number', default: 5, min: 0, max: 10, step: 0.1 },
-                    { id: 'maxmagnitude', label: 'Max magnitude', type: 'number', default: '', min: 0, max: 10, step: 0.1 },
-                    { id: 'mindepth', label: 'Min depth (km)', type: 'number', default: '', min: 0, max: 700 },
-                    { id: 'maxdepth', label: 'Max depth (km)', type: 'number', default: '', min: 0, max: 700 },
-                    { id: 'limit', label: 'Max results', type: 'number', default: 20000, min: 1, max: 50000, step: 1 },
-                ],
-                presets: [
-                    {
-                        id: 'surface-m5',
-                        name: 'Surface M5+ (since 2000)',
-                        params: { format: 'geojson', starttime: '2000-01-01', minmagnitude: '5', limit: '20000' },
-                    },
-                    {
-                        id: 'deep-m4',
-                        name: 'Deep M4+ >70km (since 1970)',
-                        params: { format: 'geojson', starttime: '1970-01-01', minmagnitude: '4', mindepth: '70', limit: '20000' },
-                    },
-                    {
-                        id: 'combined',
-                        name: 'Combined catalog (surface + deep)',
-                        multi: [
-                            { format: 'geojson', starttime: '2000-01-01', minmagnitude: '5', limit: '20000' },
-                            { format: 'geojson', starttime: '1970-01-01', minmagnitude: '4', mindepth: '70', limit: '20000' },
-                        ],
-                        mergeStrategy: 'dedupe-by-id',
-                    },
-                ],
-            },
-        ],
-    },
-];
+/** The listed REST server at that URL, if any. */
+async function listedServer(serverUrl) {
+    return (await presetServers('rest')).find((s) => s.url === serverUrl);
+}
 
 export class RESTAdapter extends ProtocolAdapter {
     constructor() {
@@ -83,7 +36,7 @@ export class RESTAdapter extends ProtocolAdapter {
     }
 
     async fetchServers() {
-        return SERVER_CATALOG.map((s) => ({
+        return (await presetServers('rest')).map((s) => ({
             id: s.id,
             name: s.name,
             url: s.url,
@@ -93,7 +46,7 @@ export class RESTAdapter extends ProtocolAdapter {
 
     async fetchDatasets(serverUrl) {
         this._serverUrl = serverUrl;
-        const server = SERVER_CATALOG.find((s) => s.url === serverUrl);
+        const server = await listedServer(serverUrl);
         if (!server?.endpoints?.length) {
             return [{ id: 'query', title: 'Query' }];
         }
@@ -105,7 +58,7 @@ export class RESTAdapter extends ProtocolAdapter {
     }
 
     async fetchParameters(serverUrl, datasetId) {
-        const server = SERVER_CATALOG.find((s) => s.url === serverUrl);
+        const server = await listedServer(serverUrl);
         const endpoint = server?.endpoints?.find((ep) => ep.id === datasetId);
         this._selectedEndpoint = endpoint || null;
 

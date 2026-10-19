@@ -9,7 +9,7 @@
  *
  * Adapter shape mirrors WCS/WFS:
  *
- *   1. fetchServers()      → curated endpoints (unverified CORS status)
+ *   1. fetchServers()      → this install's endpoints (data/servers.json)
  *   2. fetchDatasets(url)  → flat list of observation offerings
  *   3. fetchParameters(url, offeringId)
  *                          → synthetic list keyed by observed-property;
@@ -30,40 +30,9 @@ import { ProtocolAdapter } from './ProtocolAdapter.js';
 import { parseCapabilities } from '../parsers/sos/SosCapabilitiesParser.js';
 import { parseGmlPoint } from '../parsers/sos/SosCapabilitiesParser.js';
 import { createLogger } from '../../utils/Logger.js';
+import { presetServers } from '../servers.js';
 
 const log = createLogger('SOSAdapter');
-
-/**
- * Curated SOS endpoints. Status = 'unknown' until live QA flags which
- * ones answer with CORS + SOS 2.0. The 52°North demo is the most
- * reliable starting point.
- */
-export const SOS_PRESETS = [
-    {
-        id: 'sos-52north-demo',
-        name: '52°North SOS Demo',
-        url: 'https://sensorweb.demo.52north.org/52n-sos-webapp/sos/kvp',
-        status: 'unknown',
-    },
-    {
-        id: 'sos-eea-airquality',
-        name: 'EEA Air Quality',
-        url: 'https://discomap.eea.europa.eu/SensorObservationService/sos',
-        status: 'unknown',
-    },
-    {
-        id: 'sos-cencoos',
-        name: 'CENCOOS (NOAA IOOS)',
-        url: 'https://data.cencoos.org/sos',
-        status: 'unknown',
-    },
-    {
-        id: 'sos-pegelonline',
-        name: 'PEGELONLINE (German rivers)',
-        url: 'https://www.pegelonline.wsv.de/webservices/zeitreihen/v2/sos',
-        status: 'unknown',
-    },
-];
 
 /** Build the KVP GetCapabilities URL for a SOS service root. @private */
 function _buildCapabilitiesUrl(serverUrl) {
@@ -191,12 +160,7 @@ export class SOSAdapter extends ProtocolAdapter {
     }
 
     async fetchServers() {
-        return SOS_PRESETS.map((p) => ({
-            id: p.id,
-            name: p.name,
-            url: p.url,
-            status: p.status,
-        }));
+        return presetServers('sos');
     }
 
     /**

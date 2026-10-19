@@ -10,7 +10,7 @@
  * (see WMSOverlayRenderer.js) is wired.
  *
  * Shape mirrors THREDDSAdapter:
- *   1. fetchServers()      → curated STAC root URLs
+ *   1. fetchServers()      → this install's STAC roots (data/servers.json)
  *   2. fetchDatasets(url)  → folder entries (child catalogs / collections)
  *                            + Item leaves whose `id` = absolute Item URL.
  *                            A "⬆ Parent catalog" back-entry is prepended
@@ -40,24 +40,9 @@ import {
     pickWmsAsset,
 } from '../parsers/cmems/StacCatalogParser.js';
 import { createLogger } from '../../utils/Logger.js';
+import { presetServers } from '../servers.js';
 
 const log = createLogger('CMEMSAdapter');
-
-/**
- * Curated STAC roots. The `stac.marine.copernicus.eu/metadata/catalog.stac.json`
- * endpoint is a public static CDN resource and is expected to answer with
- * permissive CORS — unlike the WMS data endpoints which typically will not.
- * That discrepancy shapes the session: catalog browsing works out of the
- * box; WMS GetMap fetches may block preflight in live testing.
- */
-export const CMEMS_PRESETS = [
-    {
-        id: 'cmems-stac',
-        name: 'Copernicus Marine Service (STAC)',
-        url: 'https://stac.marine.copernicus.eu/metadata/catalog.stac.json',
-        status: 'unknown',
-    },
-];
 
 export class CMEMSAdapter extends ProtocolAdapter {
     constructor() {
@@ -83,7 +68,7 @@ export class CMEMSAdapter extends ProtocolAdapter {
     }
 
     async fetchServers() {
-        return CMEMS_PRESETS.map((p) => ({ id: p.id, name: p.name, url: p.url, status: p.status }));
+        return presetServers('cmems');
     }
 
     /**

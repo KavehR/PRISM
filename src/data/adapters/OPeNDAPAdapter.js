@@ -2,8 +2,9 @@
  * OPeNDAPAdapter.js — OPeNDAP (DAP2) protocol adapter.
  *
  * OPeNDAP has no cross-server catalog, so the cascade collapses one level:
- *   • fetchServers() returns a curated list of COMPLETE dataset URLs
- *     (e.g. `.../air.mon.mean.nc`) plus the panel's built-in "Custom URL…".
+ *   • fetchServers() returns the COMPLETE dataset URLs this install lists
+ *     (data/servers.json, e.g. `.../air.mon.mean.nc`); the panel adds
+ *     "Custom URL…".
  *   • fetchDatasets(serverUrl) treats the URL as the dataset itself and
  *     returns a single entry so the Dataset dropdown still behaves like
  *     ERDDAP's cascade without any panel-side branching.
@@ -18,70 +19,9 @@ import { ProtocolAdapter } from './ProtocolAdapter.js';
 import { parseDDS, flattenDDS, splitCoordsAndData } from '../parsers/dap/DDSParser.js';
 import { parseDAS } from '../parsers/dap/DASParser.js';
 import { createLogger } from '../../utils/Logger.js';
-import { dataUrl } from '../../utils/appUrls.js';
+import { presetServers } from '../servers.js';
 
 const log = createLogger('OPeNDAPAdapter');
-
-/**
- * Curated preset dataset URLs. Each points at a complete OPeNDAP dataset
- * (not a server root). Status flag seeds the UI tooltip so users know
- * up-front which entries might need auth or might be CORS-blocked.
- *
- *   ok      — verified cross-origin-accessible public dataset
- *   unknown — public but not tested here; user may hit CORS
- *   auth    — requires login (EDL, Copernicus, etc.) — adapter surfaces
- *             the 401/403 with a friendly message in fetchParameters
- *
- * `viaProxy` entries go through this install's api/cors-proxy.php: their
- * `url` is relative to the data root and resolved in fetchServers().
- */
-export const OPENDAP_PRESETS = [
-    {
-        id: 'opendap-psl-ersst',
-        name: 'NOAA PSL — ERSST v5 monthly SST',
-        url: 'https://psl.noaa.gov/thredds/dodsC/Datasets/noaa.ersst.v5/sst.mnmean.nc',
-        status: 'unknown',
-    },
-    {
-        id: 'opendap-psl-reanalysis',
-        name: 'NOAA PSL — NCEP Reanalysis air.mon.mean',
-        url: 'https://psl.noaa.gov/thredds/dodsC/Datasets/ncep.reanalysis.derived/surface/air.mon.mean.nc',
-        status: 'unknown',
-    },
-    {
-        id: 'opendap-unidata-demo',
-        name: 'Unidata — Hyrax test (COADS climatology)',
-        url: 'https://test.opendap.org/opendap/data/nc/coads_climatology.nc',
-        status: 'unknown',
-    },
-    {
-        id: 'opendap-ncei-woa18',
-        name: 'NCEI — WOA18 temperature decav 1°',
-        url: 'https://www.ncei.noaa.gov/thredds/dodsC/ncei/woa/temperature/decav/1.00/woa18_decav_t00_01.nc',
-        status: 'unknown',
-    },
-    {
-        id: 'opendap-hycom-uv3z',
-        name: 'HYCOM GLBy0.08 — global currents (u/v, 40 depths)',
-        url: 'api/cors-proxy.php/tds.hycom.org/thredds/dodsC/GLBy0.08/expt_93.0/uv3z',
-        viaProxy: true,
-        status: 'ok',
-    },
-    {
-        id: 'opendap-cmems-medsea-phy',
-        name: 'CMEMS — MEDSEA multiyear physics (temp/sal/currents) 🔒',
-        url: 'api/cors-proxy.php/my.cmems-du.eu/thredds/dodsC/cmems_mod_med_phy_my_4.28km_P1D-m',
-        viaProxy: true,
-        status: 'auth',
-        credentialServiceId: 'cmems',
-    },
-    {
-        id: 'opendap-gesdisc-auth',
-        name: 'NASA GES DISC (requires Earthdata Login)',
-        url: 'https://opendap.earthdata.nasa.gov/',
-        status: 'auth',
-    },
-];
 
 /**
  * Derive a human-readable title from a dataset URL's trailing path segment.
@@ -117,13 +57,7 @@ export class OPeNDAPAdapter extends ProtocolAdapter {
     }
 
     async fetchServers() {
-        return OPENDAP_PRESETS.map((p) => ({
-            id: p.id,
-            name: p.status === 'auth' ? `${p.name} 🔒` : p.name,
-            url: p.viaProxy ? dataUrl(p.url) : p.url,
-            status: p.status,
-            ...(p.credentialServiceId ? { credentialServiceId: p.credentialServiceId } : {}),
-        }));
+        return presetServers('opendap');
     }
 
     /**

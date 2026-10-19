@@ -25,40 +25,9 @@ import { ProtocolAdapter } from './ProtocolAdapter.js';
 import { OPeNDAPAdapter } from './OPeNDAPAdapter.js';
 import { parseCatalog } from '../parsers/thredds/ThreddsCatalogParser.js';
 import { createLogger } from '../../utils/Logger.js';
+import { presetServers } from '../servers.js';
 
 const log = createLogger('THREDDSAdapter');
-
-/**
- * Curated THREDDS catalog roots. Status flags default to 'unknown' because
- * per-server CORS posture changes over time — Kaveh verifies each during
- * the post-session QA batch.
- */
-export const THREDDS_PRESETS = [
-    {
-        id: 'thredds-unidata',
-        name: 'Unidata — Community THREDDS',
-        url: 'https://thredds.ucar.edu/thredds/catalog.xml',
-        status: 'unknown',
-    },
-    {
-        id: 'thredds-ncei',
-        name: 'NCEI — NOAA National Centers',
-        url: 'https://www.ncei.noaa.gov/thredds/catalog.xml',
-        status: 'unknown',
-    },
-    {
-        id: 'thredds-psl',
-        name: 'NOAA PSL — Physical Sciences',
-        url: 'https://psl.noaa.gov/thredds/catalog.xml',
-        status: 'unknown',
-    },
-    {
-        id: 'thredds-marine-ie',
-        name: 'Marine Institute Ireland',
-        url: 'https://thredds.marine.ie/thredds/catalog.xml',
-        status: 'unknown',
-    },
-];
 
 /** OPeNDAP service-type tokens, case-insensitive. */
 const OPENDAP_TOKENS = /opendap|dods|odap/i;
@@ -84,12 +53,7 @@ export class THREDDSAdapter extends ProtocolAdapter {
     }
 
     async fetchServers() {
-        return THREDDS_PRESETS.map((p) => ({
-            id: p.id,
-            name: p.name,
-            url: p.url,
-            status: p.status,
-        }));
+        return presetServers('thredds');
     }
 
     /**

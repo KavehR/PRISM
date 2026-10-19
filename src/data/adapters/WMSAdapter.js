@@ -21,58 +21,9 @@
 import { ProtocolAdapter } from './ProtocolAdapter.js';
 import { parseCapabilities, flattenLayerTree } from '../parsers/wms/WmsCapabilitiesParser.js';
 import { createLogger } from '../../utils/Logger.js';
+import { presetServers } from '../servers.js';
 
 const log = createLogger('WMSAdapter');
-
-/**
- * Curated WMS endpoints. GetCapabilities + GetMap CORS posture changes over
- * time, so every preset seeds with `unknown` and Kaveh flags working ones
- * during the post-session QA batch.
- */
-export const WMS_PRESETS = [
-    {
-        id: 'wms-nasa-gibs',
-        name: 'NASA GIBS (Global Imagery)',
-        url: 'https://gibs.earthdata.nasa.gov/wms/epsg4326/best/wms.cgi',
-        status: 'ok',
-    },
-    {
-        id: 'wms-gebco',
-        name: 'GEBCO Bathymetry',
-        url: 'https://wms.gebco.net/mapserv',
-        status: 'ok',
-    },
-    {
-        id: 'wms-emodnet-bathymetry',
-        name: 'EMODnet Bathymetry',
-        url: 'https://ows.emodnet-bathymetry.eu/wms',
-        status: 'ok',
-    },
-    {
-        id: 'wms-geoserver-demo',
-        name: 'GeoServer Demo (Hocevar)',
-        url: 'https://ahocevar.com/geoserver/wms',
-        status: 'ok',
-    },
-    {
-        id: 'wms-copernicus-marine',
-        name: 'Copernicus Marine',
-        url: 'https://wms.marine.copernicus.eu/ows/wms',
-        status: 'unknown',
-    },
-    {
-        id: 'wms-nowcoast-rtma',
-        name: 'NOAA nowCOAST — RTMA',
-        url: 'https://nowcoast.noaa.gov/arcgis/services/nowcoast/analysis_meteohydro_sfc_rtma_time/MapServer/WMSServer',
-        status: 'unknown',
-    },
-    {
-        id: 'wms-emodnet-physics',
-        name: 'EMODnet Physics (ERDDAP WMS)',
-        url: 'https://erddap.emodnet-physics.eu/erddap/wms/EP_ERD_INT_PSAL_V_AL_RE/request',
-        status: 'unknown',
-    },
-];
 
 /**
  * Build the GetCapabilities URL for a given service root. If the URL already
@@ -112,12 +63,7 @@ export class WMSAdapter extends ProtocolAdapter {
     }
 
     async fetchServers() {
-        return WMS_PRESETS.map((p) => ({
-            id: p.id,
-            name: p.name,
-            url: p.url,
-            status: p.status,
-        }));
+        return presetServers('wms');
     }
 
     /**

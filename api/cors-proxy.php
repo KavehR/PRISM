@@ -12,7 +12,8 @@
  *
  * Security:
  *   - HTTPS upstream only
- *   - Host allowlist (no SSRF surface beyond known oceanographic servers)
+ *   - Host allowlist: proxyHosts of data/servers.json (no SSRF surface beyond
+ *     the hosts this install names); missing or broken file: every host refused
  *   - GET/HEAD only
  *   - Inbound Authorization forwarded only to allowlisted hosts (CMEMS etc.)
  *   - Cookie not forwarded
@@ -20,22 +21,23 @@
 
 declare(strict_types=1);
 
-const ALLOWED_HOSTS = [
-    'tds.hycom.org',
-    'coastwatch.pfeg.noaa.gov',
-    'upwell.pfeg.noaa.gov',
-    'oceanwatch.pfeg.noaa.gov',
-    'polarwatch.noaa.gov',
-    'my.cmems-du.eu',
-    'nrt.cmems-du.eu',
-    'earthquake.usgs.gov',
-    'rest.kegg.jp',
-    'string-db.org',
-];
+const SERVERS_FILE   = __DIR__ . '/../data/servers.json';
+const SERVERS_FORMAT = 'prism-servers/v1';
 
 const TIMEOUT_SECONDS    = 60;
 const CONNECT_TIMEOUT    = 10;
 const MAX_RESPONSE_BYTES = 64 * 1024 * 1024;
+
+/** @return string[] The hosts data/servers.json lets the proxy reach; none without a readable file. */
+function allowedHosts(): array
+{
+    $text = is_file(SERVERS_FILE) ? file_get_contents(SERVERS_FILE) : false;
+    $file = $text === false ? null : json_decode($text, true);
+    if (!is_array($file) || ($file['format'] ?? null) !== SERVERS_FORMAT || !is_array($file['proxyHosts'] ?? null)) {
+        return [];
+    }
+    return array_values(array_filter($file['proxyHosts'], 'is_string'));
+}
 
 header('Access-Control-Allow-Origin: *');
 header('Access-Control-Allow-Methods: GET, HEAD, OPTIONS');
@@ -70,7 +72,7 @@ if ($slashPos === false) {
     $rest = substr($pathInfo, $slashPos);
 }
 
-if (!in_array($host, ALLOWED_HOSTS, true)) {
+if (!in_array($host, allowedHosts(), true)) {
     http_response_code(403);
     header('Content-Type: text/plain; charset=utf-8');
     exit('Host not allowed: ' . htmlspecialchars($host, ENT_QUOTES, 'UTF-8'));

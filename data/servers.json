@@ -1,0 +1,161 @@
+{
+  "format": "prism-servers/v1",
+  "proxyHosts": [
+    "tds.hycom.org",
+    "coastwatch.pfeg.noaa.gov",
+    "upwell.pfeg.noaa.gov",
+    "oceanwatch.pfeg.noaa.gov",
+    "polarwatch.noaa.gov",
+    "my.cmems-du.eu",
+    "nrt.cmems-du.eu",
+    "earthquake.usgs.gov",
+    "rest.kegg.jp",
+    "string-db.org"
+  ],
+  "servers": {
+    "erddap": [
+      { "id": "erddap-ncei", "name": "NOAA NCEI", "url": "https://www.ncei.noaa.gov/erddap" },
+      { "id": "erddap-coastwatch", "name": "NOAA CoastWatch", "url": "https://coastwatch.pfeg.noaa.gov/erddap" },
+      { "id": "erddap-ioos", "name": "NOAA IOOS", "url": "https://erddap.sensors.ioos.us/erddap" },
+      { "id": "erddap-emodnet-physics", "name": "EMODNET Physics", "url": "https://erddap.emodnet-physics.eu/erddap" },
+      { "id": "erddap-copernicus", "name": "Copernicus Marine", "url": "https://erddap.marine.copernicus.eu/erddap" }
+    ],
+    "opendap": [
+      {
+        "id": "opendap-psl-ersst",
+        "name": "NOAA PSL — ERSST v5 monthly SST",
+        "url": "https://psl.noaa.gov/thredds/dodsC/Datasets/noaa.ersst.v5/sst.mnmean.nc",
+        "status": "unknown"
+      },
+      {
+        "id": "opendap-psl-reanalysis",
+        "name": "NOAA PSL — NCEP Reanalysis air.mon.mean",
+        "url": "https://psl.noaa.gov/thredds/dodsC/Datasets/ncep.reanalysis.derived/surface/air.mon.mean.nc",
+        "status": "unknown"
+      },
+      {
+        "id": "opendap-unidata-demo",
+        "name": "Unidata — Hyrax test (COADS climatology)",
+        "url": "https://test.opendap.org/opendap/data/nc/coads_climatology.nc",
+        "status": "unknown"
+      },
+      {
+        "id": "opendap-ncei-woa18",
+        "name": "NCEI — WOA18 temperature decav 1°",
+        "url": "https://www.ncei.noaa.gov/thredds/dodsC/ncei/woa/temperature/decav/1.00/woa18_decav_t00_01.nc",
+        "status": "unknown"
+      },
+      {
+        "id": "opendap-hycom-uv3z",
+        "name": "HYCOM GLBy0.08 — global currents (u/v, 40 depths)",
+        "url": "api/cors-proxy.php/tds.hycom.org/thredds/dodsC/GLBy0.08/expt_93.0/uv3z",
+        "status": "ok"
+      },
+      {
+        "id": "opendap-cmems-medsea-phy",
+        "name": "CMEMS — MEDSEA multiyear physics (temp/sal/currents)",
+        "url": "api/cors-proxy.php/my.cmems-du.eu/thredds/dodsC/cmems_mod_med_phy_my_4.28km_P1D-m",
+        "status": "auth",
+        "credentialServiceId": "cmems"
+      },
+      {
+        "id": "opendap-gesdisc-auth",
+        "name": "NASA GES DISC (requires Earthdata Login)",
+        "url": "https://opendap.earthdata.nasa.gov/",
+        "status": "auth"
+      }
+    ],
+    "thredds": [
+      { "id": "thredds-unidata", "name": "Unidata — Community THREDDS", "url": "https://thredds.ucar.edu/thredds/catalog.xml", "status": "unknown" },
+      { "id": "thredds-ncei", "name": "NCEI — NOAA National Centers", "url": "https://www.ncei.noaa.gov/thredds/catalog.xml", "status": "unknown" },
+      { "id": "thredds-psl", "name": "NOAA PSL — Physical Sciences", "url": "https://psl.noaa.gov/thredds/catalog.xml", "status": "unknown" },
+      { "id": "thredds-marine-ie", "name": "Marine Institute Ireland", "url": "https://thredds.marine.ie/thredds/catalog.xml", "status": "unknown" }
+    ],
+    "wms": [
+      { "id": "wms-nasa-gibs", "name": "NASA GIBS (Global Imagery)", "url": "https://gibs.earthdata.nasa.gov/wms/epsg4326/best/wms.cgi", "status": "ok" },
+      { "id": "wms-gebco", "name": "GEBCO Bathymetry", "url": "https://wms.gebco.net/mapserv", "status": "ok" },
+      { "id": "wms-emodnet-bathymetry", "name": "EMODnet Bathymetry", "url": "https://ows.emodnet-bathymetry.eu/wms", "status": "ok" },
+      { "id": "wms-geoserver-demo", "name": "GeoServer Demo (Hocevar)", "url": "https://ahocevar.com/geoserver/wms", "status": "ok" },
+      { "id": "wms-copernicus-marine", "name": "Copernicus Marine", "url": "https://wms.marine.copernicus.eu/ows/wms", "status": "unknown" },
+      {
+        "id": "wms-nowcoast-rtma",
+        "name": "NOAA nowCOAST — RTMA",
+        "url": "https://nowcoast.noaa.gov/arcgis/services/nowcoast/analysis_meteohydro_sfc_rtma_time/MapServer/WMSServer",
+        "status": "unknown"
+      },
+      {
+        "id": "wms-emodnet-physics",
+        "name": "EMODnet Physics (ERDDAP WMS)",
+        "url": "https://erddap.emodnet-physics.eu/erddap/wms/EP_ERD_INT_PSAL_V_AL_RE/request",
+        "status": "unknown"
+      }
+    ],
+    "wfs": [
+      { "id": "wfs-geoserver-demo", "name": "GeoServer Demo (Hocevar)", "url": "https://ahocevar.com/geoserver/wfs", "status": "ok" },
+      { "id": "wfs-emodnet-biology", "name": "EMODnet Biology", "url": "https://geo.vliz.be/geoserver/Emodnetbio/wfs", "status": "unknown" },
+      { "id": "wfs-emodnet-humanactivities", "name": "EMODnet Human Activities", "url": "https://ows.emodnet-humanactivities.eu/wfs", "status": "unknown" },
+      { "id": "wfs-seadatanet-cdi", "name": "SeaDataNet CDI", "url": "https://cdi.seadatanet.org/wfs", "status": "unknown" }
+    ],
+    "wcs": [
+      { "id": "wcs-geoserver-demo", "name": "GeoServer Demo (Hocevar)", "url": "https://ahocevar.com/geoserver/wcs", "status": "ok" },
+      { "id": "wcs-emodnet-bathymetry", "name": "EMODnet Bathymetry", "url": "https://ows.emodnet-bathymetry.eu/wcs", "status": "unknown" },
+      { "id": "wcs-mundialis-srtm", "name": "Mundialis SRTM (public demo)", "url": "https://ows.mundialis.de/services/service", "status": "unknown" },
+      { "id": "wcs-rasdaman-demo", "name": "Rasdaman EarthServer", "url": "https://ows.rasdaman.org/rasdaman/ows", "status": "unknown" }
+    ],
+    "sos": [
+      { "id": "sos-52north-demo", "name": "52°North SOS Demo", "url": "https://sensorweb.demo.52north.org/52n-sos-webapp/sos/kvp", "status": "unknown" },
+      { "id": "sos-eea-airquality", "name": "EEA Air Quality", "url": "https://discomap.eea.europa.eu/SensorObservationService/sos", "status": "unknown" },
+      { "id": "sos-cencoos", "name": "CENCOOS (NOAA IOOS)", "url": "https://data.cencoos.org/sos", "status": "unknown" },
+      { "id": "sos-pegelonline", "name": "PEGELONLINE (German rivers)", "url": "https://www.pegelonline.wsv.de/webservices/zeitreihen/v2/sos", "status": "unknown" }
+    ],
+    "cmems": [
+      { "id": "cmems-stac", "name": "Copernicus Marine Service (STAC)", "url": "https://stac.marine.copernicus.eu/metadata/catalog.stac.json", "status": "unknown" }
+    ],
+    "rest": [
+      {
+        "id": "usgs-fdsnws",
+        "name": "USGS Earthquake Hazards",
+        "url": "https://earthquake.usgs.gov/fdsnws/event/1",
+        "status": "active",
+        "endpoints": [
+          {
+            "id": "query",
+            "title": "Earthquake Event Query",
+            "description": "GeoJSON earthquake catalog (FDSNWS)",
+            "responseFormat": "geojson",
+            "queryFields": [
+              { "id": "starttime", "label": "Start date", "type": "date", "default": "2000-01-01" },
+              { "id": "endtime", "label": "End date", "type": "date", "default": "" },
+              { "id": "minmagnitude", "label": "Min magnitude", "type": "number", "default": 5, "min": 0, "max": 10, "step": 0.1 },
+              { "id": "maxmagnitude", "label": "Max magnitude", "type": "number", "default": "", "min": 0, "max": 10, "step": 0.1 },
+              { "id": "mindepth", "label": "Min depth (km)", "type": "number", "default": "", "min": 0, "max": 700 },
+              { "id": "maxdepth", "label": "Max depth (km)", "type": "number", "default": "", "min": 0, "max": 700 },
+              { "id": "limit", "label": "Max results", "type": "number", "default": 20000, "min": 1, "max": 50000, "step": 1 }
+            ],
+            "presets": [
+              {
+                "id": "surface-m5",
+                "name": "Surface M5+ (since 2000)",
+                "params": { "format": "geojson", "starttime": "2000-01-01", "minmagnitude": "5", "limit": "20000" }
+              },
+              {
+                "id": "deep-m4",
+                "name": "Deep M4+ >70km (since 1970)",
+                "params": { "format": "geojson", "starttime": "1970-01-01", "minmagnitude": "4", "mindepth": "70", "limit": "20000" }
+              },
+              {
+                "id": "combined",
+                "name": "Combined catalog (surface + deep)",
+                "multi": [
+                  { "format": "geojson", "starttime": "2000-01-01", "minmagnitude": "5", "limit": "20000" },
+                  { "format": "geojson", "starttime": "1970-01-01", "minmagnitude": "4", "mindepth": "70", "limit": "20000" }
+                ],
+                "mergeStrategy": "dedupe-by-id"
+              }
+            ]
+          }
+        ]
+      }
+    ]
+  }
+}

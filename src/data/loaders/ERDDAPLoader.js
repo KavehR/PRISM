@@ -12,32 +12,6 @@ import { createLogger } from '../../utils/Logger.js';
 
 const log = createLogger('ERDDAPLoader');
 
-/**
- * Well-known ERDDAP server presets
- */
-export const ERDDAP_PRESETS = [
-    {
-        name: 'NOAA NCEI',
-        url: 'https://www.ncei.noaa.gov/erddap'
-    },
-    {
-        name: 'NOAA CoastWatch',
-        url: 'https://coastwatch.pfeg.noaa.gov/erddap'
-    },
-    {
-        name: 'NOAA IOOS',
-        url: 'https://erddap.sensors.ioos.us/erddap'
-    },
-    {
-        name: 'EMODNET Physics',
-        url: 'https://erddap.emodnet-physics.eu/erddap'
-    },
-    {
-        name: 'Copernicus Marine',
-        url: 'https://erddap.marine.copernicus.eu/erddap'
-    }
-];
-
 export class ERDDAPLoader {
     constructor() {
         this._abortController = null;

@@ -2,15 +2,17 @@
  * ERDDAPAdapter.js - ERDDAP protocol adapter
  *
  * Wraps ERDDAPLoader to expose the uniform ProtocolAdapter interface.
- * Provides server presets, catalog browsing, variable inspection,
- * and geographic/temporal extent extraction from ERDDAP metadata.
+ * Lists this install's ERDDAP servers (data/servers.json), browses
+ * catalogs, inspects variables and extracts geographic/temporal extents
+ * from ERDDAP metadata.
  *
  * @license MIT
  */
 
 import { ProtocolAdapter } from './ProtocolAdapter.js';
-import { ERDDAPLoader, ERDDAP_PRESETS } from '../loaders/ERDDAPLoader.js';
+import { ERDDAPLoader } from '../loaders/ERDDAPLoader.js';
 import { ERDDAPCanonicalInfo } from './ERDDAPCanonicalInfo.js';
+import { presetServers } from '../servers.js';
 
 export class ERDDAPAdapter extends ProtocolAdapter {
     constructor() {
@@ -28,15 +30,8 @@ export class ERDDAPAdapter extends ProtocolAdapter {
         return ['erddap'];
     }
 
-    /**
-     * Return well-known ERDDAP servers plus a sentinel for custom URLs.
-     */
     async fetchServers() {
-        return ERDDAP_PRESETS.map((p, i) => ({
-            id: `erddap-preset-${i}`,
-            name: p.name,
-            url: p.url
-        }));
+        return presetServers('erddap');
     }
 
     /**
