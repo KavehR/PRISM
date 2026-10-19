@@ -6,6 +6,7 @@
     "upwell.pfeg.noaa.gov",
     "oceanwatch.pfeg.noaa.gov",
     "polarwatch.noaa.gov",
+    "psl.noaa.gov",
     "my.cmems-du.eu",
     "nrt.cmems-du.eu",
     "earthquake.usgs.gov",
@@ -24,14 +25,14 @@
       {
         "id": "opendap-psl-ersst",
         "name": "NOAA PSL — ERSST v5 monthly SST",
-        "url": "https://psl.noaa.gov/thredds/dodsC/Datasets/noaa.ersst.v5/sst.mnmean.nc",
-        "status": "unknown"
+        "url": "api/cors-proxy.php/psl.noaa.gov/thredds/dodsC/Datasets/noaa.ersst.v5/sst.mnmean.nc",
+        "status": "ok"
       },
       {
         "id": "opendap-psl-reanalysis",
         "name": "NOAA PSL — NCEP Reanalysis air.mon.mean",
-        "url": "https://psl.noaa.gov/thredds/dodsC/Datasets/ncep.reanalysis.derived/surface/air.mon.mean.nc",
-        "status": "unknown"
+        "url": "api/cors-proxy.php/psl.noaa.gov/thredds/dodsC/Datasets/ncep.reanalysis.derived/surface/air.mon.mean.nc",
+        "status": "ok"
       },
       {
         "id": "opendap-unidata-demo",

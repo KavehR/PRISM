@@ -153,6 +153,13 @@ test('the shipped file names every host its servers reach through the proxy', ()
     expect(proxied.filter((host) => !file.proxyHosts.includes(host))).toEqual([]);
 });
 
+test('the NOAA PSL presets go through the proxy: PSL sends no CORS header', () => {
+    const file = JSON.parse(fs.readFileSync(path.join(ROOT, 'data/servers.json'), 'utf8'));
+    const psl = file.servers.opendap.filter((s) => s.id.startsWith('opendap-psl-'));
+    expect(psl.length).toBe(2);
+    for (const s of psl) expect(s.url).toMatch(/^api\/cors-proxy\.php\/psl\.noaa\.gov\//);
+});
+
 test('the proxy reaches only the hosts data/servers.json names, none without a readable file', async ({ request }) => {
     // A copy of the proxy with its own data folder, removed after
     const dir = fs.mkdtempSync(path.join(ROOT, 'tests', '__proxy-'));
