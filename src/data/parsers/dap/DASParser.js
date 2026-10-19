@@ -21,14 +21,15 @@
  * ERDDAP wraps variables under a `s { ... }` block; Hyrax emits them flat.
  * Both are handled.
  *
- * Time axes use CF convention: `units = "<unit> since <epoch>"`. The parser
- * extracts an epoch + unit multiplier so the adapter can convert numeric time
- * values to ISO-8601 without re-parsing the string.
+ * Which variables are the axes is the CF resolver's call (cf.js); a time
+ * axis carries its units' epoch + unit length so numeric times convert
+ * without re-parsing the string.
  *
  * @license MIT
  */
 
 import { createLogger } from '../../../utils/Logger.js';
+import { resolveAxes, timeUnits, verticalAxis } from '../../cf.js';
 
 const log = createLogger('DASParser');
 
@@ -45,6 +46,8 @@ const log = createLogger('DASParser');
  * endpoint fetches before the panel reads them.
  *
  * @param {string} text
+ * @param {Iterable<string>} [coordinateNames] - The dataset's coordinate variables
+ *   (from its DDS or ERDDAP .info); without them any variable but bounds may be an axis
  * @returns {{
  *   axes: Record<'lat'|'lon'|'depth'|'time', {
  *       name: string,
@@ -54,12 +57,13 @@ const log = createLogger('DASParser');
  *       units: string|null,
  *       timeEpochMs?: number,
  *       timeUnitMs?: number,
+ *       vertical?: {down: boolean, metres: number|null, pressure: boolean, units: string},
  *   }>,
  *   variables: Record<string, Record<string, any>>,
  *   global: Record<string, any>,
  * }}
  */
-export function parseDAS(text) {
+export function parseDAS(text, coordinateNames) {
     const result = { axes: {}, variables: {}, global: {} };
     const stack = [];
     const lines = text.split(/\r?\n/);
@@ -103,16 +107,14 @@ export function parseDAS(text) {
         v[attr.name] = attr.value;
     }
 
-    // Classify variables as axes. Range information is derived from the
-    // `actual_range` tuple when present; otherwise the entry is emitted
-    // with null ranges and the adapter enriches it via coord-vector
-    // endpoint fetches. Splitting "is this an axis?" from "what's its
-    // range?" lets callers see the topology even when the server omits
-    // `actual_range` (HYCOM, most plain THREDDS deployments).
-    for (const [name, attrs] of Object.entries(result.variables)) {
-        const axis = classifyAxis(name, attrs);
-        if (!axis) continue;
-
+    // Range information is derived from the `actual_range` tuple when
+    // present; otherwise the entry is emitted with null ranges and the
+    // adapter enriches it via coord-vector endpoint fetches. Splitting
+    // "is this an axis?" from "what's its range?" lets callers see the
+    // topology even when the server omits `actual_range` (HYCOM, most
+    // plain THREDDS deployments).
+    for (const [axis, name] of Object.entries(resolveAxes(result.variables, coordinateNames))) {
+        const attrs = result.variables[name] || {};
         const units = typeof attrs.units === 'string' ? attrs.units : null;
         const entry = { name, actual_range: null, storageOrder: null, ascending: null, units };
 
@@ -128,12 +130,13 @@ export function parseDAS(text) {
         }
 
         if (axis === 'time' && entry.units) {
-            const ep = parseTimeUnits(entry.units);
+            const ep = timeUnits(entry.units);
             if (ep) {
                 entry.timeEpochMs = ep.epochMs;
                 entry.timeUnitMs = ep.unitMs;
             }
         }
+        if (axis === 'depth') entry.vertical = verticalAxis(attrs, name);
 
         result.axes[axis] = entry;
     }
@@ -202,102 +205,4 @@ function _parseStringValue(rest) {
     return rest;
 }
 
-// ─────────────────────────────────────────────────────────────────────────
-// CF time-units parsing — "<unit> since <epoch>"
-// ─────────────────────────────────────────────────────────────────────────
-
-const UNIT_MS = {
-    second: 1000,
-    seconds: 1000,
-    sec: 1000,
-    secs: 1000,
-    s: 1000,
-    minute: 60 * 1000,
-    minutes: 60 * 1000,
-    min: 60 * 1000,
-    hour: 3600 * 1000,
-    hours: 3600 * 1000,
-    hr: 3600 * 1000,
-    hrs: 3600 * 1000,
-    h: 3600 * 1000,
-    day: 86400 * 1000,
-    days: 86400 * 1000,
-    d: 86400 * 1000,
-};
-
-/**
- * Parse a CF-convention time-units string into `{epochMs, unitMs}`.
- * Returns null if the string doesn't match the pattern.
- *
- * Examples the parser accepts:
- *   "days since 1800-01-01 00:00:0.0"   → epoch=1800-01-01 UTC, unitMs=86400e3
- *   "hours since 1980-01-01T00:00:00Z"  → epoch=1980-01-01 UTC, unitMs=3600e3
- *   "seconds since 1970-01-01"          → epoch=1970-01-01 UTC, unitMs=1000
- *
- * @param {string} units
- * @returns {{epochMs: number, unitMs: number} | null}
- */
-export function parseTimeUnits(units) {
-    if (typeof units !== 'string') return null;
-    const m = units.match(/^(\w+)\s+since\s+(.+?)\s*$/i);
-    if (!m) return null;
-    const unitKey = m[1].toLowerCase();
-    const unitMs = UNIT_MS[unitKey];
-    if (!unitMs) return null;
-
-    // Normalize the epoch string: accept ISO-ish and loose CF forms.
-    // Replace first space between date & time with 'T' so Date.parse accepts.
-    let epochStr = m[2].trim().replace(/\s+/, 'T');
-    // Strip trailing "UTC"/"GMT" labels so we can force UTC unambiguously.
-    const hadExplicitTz = /Z$|[+-]\d{2}:?\d{2}$/.test(epochStr) || /\s+(UTC|GMT)$/i.test(epochStr);
-    epochStr = epochStr.replace(/\s+(UTC|GMT)$/i, '');
-    // CF convention: time axes are UTC unless the units string says
-    // otherwise. An epoch without explicit TZ would otherwise be read as
-    // local time by Date.parse — anchor it to UTC by appending 'Z'.
-    if (!hadExplicitTz) epochStr += 'Z';
-    const epochMs = Date.parse(epochStr);
-    if (!Number.isFinite(epochMs)) {
-        const dateOnly = epochStr.replace(/Z$/, '').split('T')[0];
-        const alt = Date.parse(dateOnly + 'T00:00:00Z');
-        if (!Number.isFinite(alt)) return null;
-        return { epochMs: alt, unitMs };
-    }
-    return { epochMs, unitMs };
-}
-
-// ─────────────────────────────────────────────────────────────────────────
-// Axis classification
-// ─────────────────────────────────────────────────────────────────────────
-
-/**
- * Classify a variable as a coordinate axis based on its name and
- * _CoordinateAxisType attribute. Returns null when the variable is not a
- * coordinate axis.
- *
- * @param {string} name
- * @param {Record<string, any>} attrs
- * @returns {'lat'|'lon'|'depth'|'time'|null}
- */
-export function classifyAxis(name, attrs) {
-    const lname = (name || '').toLowerCase();
-    const cat = attrs?._CoordinateAxisType || attrs?.axis;
-    if (cat === 'Time' || cat === 'T' || lname === 'time' || lname === 't') return 'time';
-    if (
-        cat === 'Height' ||
-        cat === 'Z' ||
-        lname === 'depth' ||
-        lname === 'altitude' ||
-        lname === 'z' ||
-        lname === 'lev' ||
-        lname === 'level' ||
-        lname === 'pressure' ||
-        lname === 'plev'
-    ) {
-        return 'depth';
-    }
-    if (cat === 'Lat' || cat === 'Y' || lname === 'latitude' || lname === 'lat' || lname === 'y') return 'lat';
-    if (cat === 'Lon' || cat === 'X' || lname === 'longitude' || lname === 'lon' || lname === 'x') return 'lon';
-    return null;
-}
-
-export default { parseDAS, parseTimeUnits, classifyAxis };
+export default { parseDAS };

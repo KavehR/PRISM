@@ -22,8 +22,9 @@ const CONCURRENCY = 3;
  * @param {{min: number, max: number}} request.lat
  * @param {{min: number, max: number}} request.lon
  * @param {{lat: number, lon: number, depth?: number}} request.strides
- * @param {boolean} [request.latAscending=true] - Server storage order
+ * @param {boolean} [request.latAscending=true] - Server storage order (the URL's bracket order)
  * @param {boolean} [request.lonAscending=true]
+ * @param {Record<string, string>} [request.axes] - The dataset's axis variable per kind
  * @param {number|null} [request.surfaceDepth] - Depth level of a surface stream (null: no depth axis)
  * @param {{values: number[], indices: number[], ascending: boolean}} [request.column] - Depth levels of a 3-D stream
  * @param {{timeEpochMs: number, timeUnitMs: number}} [request.timeAxis] - DAP time anchor
@@ -35,7 +36,11 @@ const CONCURRENCY = 3;
  */
 export async function fetchRemoteCurrents(request, { signal, onFrame, concurrency = CONCURRENCY, loaderOptions } = {}) {
     const Loader = request.loader === 'opendap' ? OPeNDAPStreamLoader : ERDDAPStreamLoader;
-    const loader = new Loader({ ...loaderOptions, ...(request.timeAxis && { timeAxis: request.timeAxis }) });
+    const loader = new Loader({
+        ...loaderOptions,
+        ...(request.timeAxis && { timeAxis: request.timeAxis }),
+        ...(request.axes && { axes: request.axes }),
+    });
     signal?.addEventListener('abort', () => loader.abort(), { once: true });
     const column = request.column;
     const strides = request.strides || {};
@@ -87,18 +92,21 @@ export async function fetchRemoteCurrents(request, { signal, onFrame, concurrenc
 }
 
 /**
- * Frames of paired u, v (server row order, `{u, v, lats, lons, nLat, nLon,
+ * Frames of paired u, v (server order, `{u, v, lats, lons, nLat, nLon,
  * timeMs}`, plus `depths`, `nDepth` for a column) as a vector-field grid:
  * speed |(u, v)|, direction atan2(u, v) in compass degrees, fill or NaN cells
- * no-data. A column keeps its surface slice for the arrows and the whole
- * column for particles and smoke.
+ * no-data, rows south first and columns west first whatever order the
+ * latitudes and longitudes came in. A column keeps its surface slice for the
+ * arrows and the whole column for particles and smoke.
  * @param {Object[]} frames - Time order
- * @param {{latAscending?: boolean, cf?: {scale?: number, offset?: number, fill?: number|null}}} [opts]
+ * @param {{cf?: {scale?: number, offset?: number, fill?: number|null}}} [opts]
  */
-export function currentsFromFrames(frames, { latAscending = true, cf } = {}) {
+export function currentsFromFrames(frames, { cf } = {}) {
     const { scale = 1, offset = 0, fill = null } = cf || {};
     const f0 = frames[0];
     const { nLat, nLon, lats, lons } = f0;
+    const northFirst = nLat > 1 && lats[0] > lats[nLat - 1];
+    const eastFirst = nLon > 1 && lons[0] > lons[nLon - 1];
     const nDepth = Array.isArray(f0.depths) && f0.nDepth > 1 ? f0.nDepth : 1;
     const slice = nLat * nLon;
     const volume = nDepth * slice;
@@ -113,10 +121,9 @@ export function currentsFromFrames(frames, { latAscending = true, cf } = {}) {
         const { u, v } = frames[f];
         for (let z = 0; z < nDepth; z++) {
             for (let r = 0; r < nLat; r++) {
-                // Rows run south → north: a descending source flips them
-                const srcRow = latAscending ? r : nLat - 1 - r;
+                const srcRow = northFirst ? nLat - 1 - r : r;
                 for (let c = 0; c < nLon; c++) {
-                    const src = z * slice + srcRow * nLon + c;
+                    const src = z * slice + srcRow * nLon + (eastFirst ? nLon - 1 - c : c);
                     const rawU = u[src];
                     const rawV = v[src];
                     let spd = NO_DATA;

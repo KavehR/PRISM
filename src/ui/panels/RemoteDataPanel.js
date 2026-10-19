@@ -18,6 +18,7 @@ import { OPeNDAPStreamLoader } from '../../data/loaders/OPeNDAPStreamLoader.js';
 import { fetchRemoteGrid } from '../../data/loaders/RemoteGridLoader.js';
 import { fetchRemoteCurrents } from '../../data/loaders/RemoteCurrentsLoader.js';
 import { fetchRemoteVolume } from '../../data/loaders/RemoteVolumeLoader.js';
+import { altitudeMetres, timeToIso, verticalAxis } from '../../data/cf.js';
 import { parseTime } from '../../layers/common.js';
 import { Dataset, DataSpec } from '../../project/Dataset.js';
 import { PrismDialog } from '../components/PrismDialog.js';
@@ -92,6 +93,11 @@ function _regionLabel({ west, east, south, north }) {
 /** Units of heights in metres (a 2-D field of them gets relief). */
 function _isMetres(unit) {
     return /^(m|meters?|metres?)$/i.test(String(unit || '').trim());
+}
+
+/** Whether an axis's fetched values run ascending (its storage order). */
+function _ascending(values) {
+    return !(values?.length > 1 && values[0] > values[values.length - 1]);
 }
 
 /**
@@ -730,43 +736,24 @@ export class RemoteDataPanel {
     /**
      * Merge canonical .das axis ranges into the coarser .info-derived extents.
      * When both are present, canonical wins (it's parsed from the authoritative
-     * actual_range tuple). Time bounds are serialized to ISO for consistency
-     * with the .info fallback shape.
+     * actual_range tuple); an axis whose range the server didn't give keeps
+     * the fallback's. Times are ISO by the axis's own units — without them
+     * the time range stays unknown.
      * @private
      */
     _mergeExtents(fallbackExtents, canonical) {
         const out = { ...(fallbackExtents || {}) };
-        if (!canonical || !canonical.axes) return out;
-
-        if (canonical.axes.lat) {
-            out.lat = { min: canonical.axes.lat.actual_range[0], max: canonical.axes.lat.actual_range[1] };
-        }
-        if (canonical.axes.lon) {
-            out.lon = { min: canonical.axes.lon.actual_range[0], max: canonical.axes.lon.actual_range[1] };
-        }
-        if (canonical.axes.depth) {
-            out.depth = { min: canonical.axes.depth.actual_range[0], max: canonical.axes.depth.actual_range[1] };
-        }
-        if (canonical.axes.time && Array.isArray(canonical.axes.time.actual_range)) {
-            const t = canonical.axes.time;
-            // Prefer the CF time-units anchors parsed by DASParser
-            // (timeEpochMs + timeUnitMs from "<unit> since <epoch>"). Falls
-            // back to a seconds-since-epoch heuristic for legacy ERDDAP
-            // shapes where the loader pre-converted to numeric seconds.
-            const toIso = (v) => {
-                const n = Number(v);
-                if (!Number.isFinite(n)) return String(v);
-                let ms;
-                if (Number.isFinite(t.timeEpochMs) && Number.isFinite(t.timeUnitMs)) {
-                    ms = t.timeEpochMs + n * t.timeUnitMs;
-                } else {
-                    // Legacy heuristic: > 1e12 looks like ms; else assume seconds.
-                    ms = Math.abs(n) > 1e12 ? n : n * 1000;
-                }
-                const d = new Date(ms);
-                return Number.isFinite(d.getTime()) ? d.toISOString() : String(v);
-            };
-            out.time = { min: toIso(t.actual_range[0]), max: toIso(t.actual_range[1]) };
+        for (const [kind, axis] of Object.entries(canonical?.axes || {})) {
+            const range = axis?.actual_range;
+            if (!Array.isArray(range)) continue;
+            if (kind !== 'time') {
+                out[kind] = { min: range[0], max: range[1] };
+                continue;
+            }
+            if (!Number.isFinite(axis.timeEpochMs) || !Number.isFinite(axis.timeUnitMs)) continue;
+            const units = { epochMs: axis.timeEpochMs, unitMs: axis.timeUnitMs };
+            const [min, max] = range.map((v) => timeToIso(v, units));
+            if (min && max) out.time = { min, max };
         }
         return out;
     }
@@ -1093,22 +1080,19 @@ export class RemoteDataPanel {
             }
         }
 
-        const axes = this._canonicalInfo?.axes || {};
-        const latAscending = axes.lat?.ascending ?? true;
-        const lonAscending = axes.lon?.ascending ?? true;
-        const depthAscending = axes.depth?.ascending ?? true;
+        const latAscending = await this._axisAscending('lat', loader);
+        const lonAscending = await this._axisAscending('lon', loader);
 
         // Resolve surface depth when a depth axis exists. We fetch the
-        // coordinate list so we can anchor `depthMin == depthMax == depth[0]`
-        // (the true surface level). If the fetch fails, fall back to the
-        // canonical extent's shallowest bound — not as precise but still
-        // inside the axis range.
+        // coordinate list so we can anchor `depthMin == depthMax` at its top
+        // level (one level: its storage order doesn't matter). If the fetch
+        // fails, fall back to the canonical extent's shallowest bound — not
+        // as precise but still inside the axis range.
         let depthMin;
         let depthMax;
         if (this._extents.depth) {
             try {
-                const depthValues = await this._getDepthCoord(this._selectedDataset.id, loader);
-                const surface = depthValues?.[0];
+                const surface = this._topLevel(await this._getDepthCoord(this._selectedDataset.id, loader));
                 if (Number.isFinite(surface)) {
                     depthMin = surface;
                     depthMax = surface;
@@ -1151,7 +1135,6 @@ export class RemoteDataPanel {
             lonStride,
             latAscending,
             lonAscending,
-            depthAscending,
         });
 
         if (!result) return null;
@@ -1172,12 +1155,10 @@ export class RemoteDataPanel {
     }
 
     /**
-     * Build the loader-options bag from the panel's current canonical info.
-     * Time-axis epoch + unit anchors (parsed by DASParser from CF time-units
-     * strings) are forwarded so the loader can convert raw numeric time
-     * values to Unix ms — without them, HYCOM-style "hours since 2000-01-01"
-     * coordinates collapse to 1970 and break both the time-density graph
-     * and `_resolveTimeIndex`. Caller-supplied options merge on top.
+     * Build the loader-options bag from the panel's current canonical info:
+     * the dataset's axis variables (the loader asks for them by kind) and
+     * the time axis's CF units (epoch + unit length, DASParser), without
+     * which numeric times can't be read. Caller-supplied options merge on top.
      * @private
      */
     _loaderOptions(extra = {}) {
@@ -1186,8 +1167,72 @@ export class RemoteDataPanel {
         if (t && Number.isFinite(t.timeEpochMs) && Number.isFinite(t.timeUnitMs)) {
             opts.timeAxis = { timeEpochMs: t.timeEpochMs, timeUnitMs: t.timeUnitMs };
         }
+        const axes = this._axisNames();
+        if (axes) opts.axes = axes;
         if (this._authHeaders) opts.authHeaders = this._authHeaders;
         return opts;
+    }
+
+    /**
+     * The dataset's axis variable per kind: the canonical (DAS) axes, else
+     * those the adapter read with the parameters; null when unknown.
+     * @returns {Record<string, string>|null}
+     * @private
+     */
+    _axisNames() {
+        const canonical = Object.entries(this._canonicalInfo?.axes || {}).filter(([, a]) => a?.name);
+        if (canonical.length) return Object.fromEntries(canonical.map(([kind, a]) => [kind, a.name]));
+        const info = this._adapter?.getLastDatasetInfo?.()?.axes;
+        return info && Object.keys(info).length ? { ...info } : null;
+    }
+
+    /**
+     * How the dataset's vertical axis reads (cf.verticalAxis): which way
+     * its values grow and their metres; null without one.
+     * @private
+     */
+    _verticalAxis() {
+        const axis = this._canonicalInfo?.axes?.depth;
+        return axis ? axis.vertical || verticalAxis({ units: axis.units }, axis.name) : null;
+    }
+
+    /** The top level of a vertical axis's values (the shallowest, or the highest). @private */
+    _topLevel(values) {
+        const vertical = this._verticalAxis() || verticalAxis();
+        const alt = (d) => altitudeMetres(d, vertical);
+        return values?.length ? values.reduce((top, d) => (alt(d) > alt(top) ? d : top)) : undefined;
+    }
+
+    /**
+     * Storage order of the latitude or longitude axis: the DAS's, else that
+     * of its values fetched through `loader`.
+     * @returns {Promise<boolean>}
+     * @private
+     */
+    async _axisAscending(kind, loader) {
+        const known = this._canonicalInfo?.axes?.[kind]?.ascending;
+        if (typeof known === 'boolean') return known;
+        return _ascending(await loader.fetchCoordinate(this._selectedServer, this._selectedDataset.id, kind));
+    }
+
+    /**
+     * Refuse a 3-D stream whose vertical axis is no depth in metres
+     * (pressure levels, level numbers): the scene places volumes by depth.
+     * @returns {boolean} true when refused (status and dialog shown)
+     * @private
+     */
+    _refuseLevelsNotInMetres() {
+        const vertical = this._verticalAxis();
+        if (!vertical || vertical.metres != null) return false;
+        const what = vertical.pressure ? 'pressure levels' : 'levels that are no depth';
+        const unit = vertical.units ? ` (${vertical.units})` : '';
+        PrismDialog.showWarning(
+            'Levels Not in Metres',
+            `This dataset's vertical axis is ${what}${unit}, not a depth in metres: ` +
+                'a 3-D stream cannot place it in the scene yet.'
+        );
+        this._setStatus('Stream refused — vertical axis not in metres', 'error');
+        return true;
     }
 
     /**
@@ -1710,13 +1755,15 @@ export class RemoteDataPanel {
             );
         }
         if (ext.depth) {
+            // The vertical axis's own unit (metres, kilometres, hPa…)
+            const units = this._verticalAxis()?.units;
             this._addExtentRow(
                 this._extentsContainer,
                 'Depth',
                 'depth',
                 ext.depth.min,
                 ext.depth.max,
-                'm',
+                units && units !== 'm' ? ` ${units}` : 'm',
                 roiDepth ? { initMin: roiDepth[0], initMax: roiDepth[1] } : null
             );
         }
@@ -2640,6 +2687,7 @@ export class RemoteDataPanel {
             this._setStatus('Stream aborted — time range in gap', 'error');
             return;
         }
+        if (this._refuseLevelsNotInMetres()) return;
 
         // Bounds that quantize the streamed Float32 voxels into [0,1].
         // The Import gate already ensured both are finite.
@@ -2696,9 +2744,8 @@ export class RemoteDataPanel {
             const frameCount = timeFrames.length;
             this._setStatus(`Streaming ${frameCount} frame(s)...`, 'info');
 
-            // Axis storage ordering from canonical .das (defaults to ascending).
-            const axes = this._canonicalInfo?.axes || {};
-            const timeAxis = this._loaderOptions().timeAxis;
+            // Axis storage order (the URL's bracket order): the DAS's, else the fetched values'
+            const { timeAxis, axes } = this._loaderOptions();
             const request = {
                 loader: this._adapter.protocol.loader,
                 serverUrl,
@@ -2712,12 +2759,14 @@ export class RemoteDataPanel {
                 lon: { min: lon.min, max: lon.max },
                 strides: { lat: this._strides.lat, lon: this._strides.lon },
                 ascending: {
-                    lat: axes.lat ? axes.lat.ascending : true,
-                    lon: axes.lon ? axes.lon.ascending : true,
-                    depth: axes.depth ? axes.depth.ascending : true,
+                    lat: await this._axisAscending('lat', coords),
+                    lon: await this._axisAscending('lon', coords),
+                    depth: _ascending(depthValues),
                 },
                 // Values scaled 0..1 over this range
                 range: { min: actualRange.min, max: actualRange.max },
+                ...(axes && { axes }),
+                positive: this._verticalAxis()?.down === false ? 'up' : 'down',
                 ...(timeAxis && { timeAxis }),
             };
 
@@ -2847,14 +2896,11 @@ export class RemoteDataPanel {
             const ev = this._extentValues || {};
             const lat = ev.lat || this._extents.lat;
             const lon = ev.lon || this._extents.lon;
-            const axes = this._canonicalInfo?.axes || {};
-            const timeAxis = this._loaderOptions().timeAxis;
+            const { timeAxis, axes } = this._loaderOptions();
+            const coords = _createStreamLoader(this._adapter, this._loaderOptions());
+            controller.signal.addEventListener('abort', () => coords.abort(), { once: true });
             const frames = this._extents.time
-                ? await this._resolveTimeFrameList(
-                      _createStreamLoader(this._adapter, this._loaderOptions()),
-                      serverUrl,
-                      datasetId
-                  )
+                ? await this._resolveTimeFrameList(coords, serverUrl, datasetId)
                 : [{ iso: null }];
             const loader = this._adapter.protocol.loader;
             const request = {
@@ -2866,8 +2912,9 @@ export class RemoteDataPanel {
                 lat: { min: lat.min, max: lat.max },
                 lon: { min: lon.min, max: lon.max },
                 strides: { lat: this._strides.lat, lon: this._strides.lon },
-                latAscending: axes.lat ? axes.lat.ascending : true,
-                lonAscending: axes.lon ? axes.lon.ascending : true,
+                latAscending: await this._axisAscending('lat', coords),
+                lonAscending: await this._axisAscending('lon', coords),
+                ...(axes && { axes }),
                 ...(timeAxis && { timeAxis }),
                 // DAP2 serves packed values; ERDDAP unpacks them server-side
                 ...(loader === 'opendap' && { cf: this._cfUnpack(variable) }),
@@ -2983,7 +3030,8 @@ export class RemoteDataPanel {
             let column = null;
             if (this._extents.depth) {
                 const depthValues = await this._getDepthCoord(datasetId, coords);
-                surfaceDepth = Number.isFinite(depthValues?.[0]) ? depthValues[0] : null;
+                const top = this._topLevel(depthValues);
+                surfaceDepth = Number.isFinite(top) ? top : null;
                 // Server indices inside the selected range, strided, the deepest
                 // always kept so the column spans the selection (as volume streams do)
                 const userDepth = ev.depth || this._extents.depth;
@@ -3001,18 +3049,14 @@ export class RemoteDataPanel {
                     const lastIn = inRange[inRange.length - 1];
                     if (picked[picked.length - 1] !== lastIn) picked.push(lastIn);
                     if (picked.length > 1) {
-                        column = {
-                            values: [...depthValues],
-                            indices: picked,
-                            ascending: this._canonicalInfo?.axes?.depth?.ascending ?? true,
-                        };
+                        if (this._refuseLevelsNotInMetres()) return null;
+                        column = { values: [...depthValues], indices: picked, ascending: _ascending(depthValues) };
                     }
                 }
             }
 
             const times = await this._resolveTimeFrameList(coords, serverUrl, datasetId);
-            const axes = this._canonicalInfo?.axes || {};
-            const timeAxis = this._loaderOptions().timeAxis;
+            const { timeAxis, axes } = this._loaderOptions();
             const request = {
                 loader: this._adapter.protocol.loader,
                 serverUrl,
@@ -3026,9 +3070,10 @@ export class RemoteDataPanel {
                     lon: this._strides.lon,
                     depth: Math.max(1, this._strides.depth || 1),
                 },
-                latAscending: axes.lat ? axes.lat.ascending : true,
-                lonAscending: axes.lon ? axes.lon.ascending : true,
+                latAscending: await this._axisAscending('lat', coords),
+                lonAscending: await this._axisAscending('lon', coords),
                 ...(column ? { column } : { surfaceDepth }),
+                ...(axes && { axes }),
                 ...(timeAxis && { timeAxis }),
                 // CF unpacking from the DAS (identity for ERDDAP, which unpacks server-side)
                 cf: this._currentsCFUnpack(),
@@ -3313,22 +3358,15 @@ export class RemoteDataPanel {
         const latMin = this._extentValues?.lat?.min ?? this._extents.lat.min;
         const latMax = this._extentValues?.lat?.max ?? this._extents.lat.max;
 
-        // Depth bounds — convert to signed altitude in METRES (Operation Sea
-        // Level Datum, S8). ERDDAP depth axes are positive-downward (standard
-        // oceanographic convention); altitude is positive-upward, so
-        // altitude = -depth. Units in the source file may be metres (NCOM,
-        // HYCOM) or already kilometres; normalise to metres before flipping
-        // sign so the layer places the mesh correctly against the sea-level
-        // datum.
-        const depthUnits = (this._canonicalInfo?.axes?.depth?.units || '').toLowerCase().trim();
+        // Depth bounds — signed altitude in METRES (Operation Sea Level
+        // Datum, S8), read by the vertical axis's own `positive` and units
+        // (cf.verticalAxis): a depth axis grows down, an altitude axis up.
+        const vertical = this._verticalAxis() || verticalAxis();
+        const toAltM = (v) => altitudeMetres(v, vertical);
         const depthMinRaw = this._extentValues?.depth?.min ?? this._extents.depth?.min ?? 0;
         const depthMaxRaw = this._extentValues?.depth?.max ?? this._extents.depth?.max ?? 0;
-        const kmToM = depthUnits === 'km' || depthUnits === 'kilometers' || depthUnits === 'kilometer' ? 1000 : 1;
-        // Altitude convention: top = shallowest (most negative depth flipped
-        // → largest altitude); bottom = deepest (most positive depth flipped
-        // → most negative altitude).
-        const topAltM = -Math.min(depthMinRaw, depthMaxRaw) * kmToM;
-        const bottomAltM = -Math.max(depthMinRaw, depthMaxRaw) * kmToM;
+        const topAltM = Math.max(toAltM(depthMinRaw), toAltM(depthMaxRaw));
+        const bottomAltM = Math.min(toAltM(depthMinRaw), toAltM(depthMaxRaw));
         const timeRange =
             frames.length > 1 ? { min: frames[0].timeMs, max: frames[frames.length - 1].timeMs } : undefined;
 
@@ -3356,8 +3394,8 @@ export class RemoteDataPanel {
                     // For NCOM's 0..5 km depth: [0, -5000]. S8 convention.
                     depth: [topAltM, bottomAltM],
                 },
-                // Depth of each level (the source's units)
-                ...(volume.depths?.length > 1 && { depthLevels: [...volume.depths] }),
+                // Depth of each level, metres down, top first (as the volume's levels)
+                ...(volume.depths?.length > 1 && { depthLevels: volume.depths.map((d) => 0 - toAltM(d)) }),
                 actualRange: { min: actualRange.min, max: actualRange.max },
                 valueRange: { min: selectedMin, max: selectedMax },
                 unit: param.units || '',
@@ -4084,11 +4122,11 @@ export class RemoteDataPanel {
      * Depth mapping: `dataset.clipping.depth.top|bottom` are in
      * POSITIVE-DOWN KILOMETRES (see `ClippingManager._datasetDepthBounds`:
      * `d = -altitudeMetres / 1000`). The query's `extents.depth` is in
-     * the ERDDAP native unit (typically positive-down metres; rarely km).
-     * Rather than sniffing the unit, we scale proportionally: position the
-     * new depth range as a fraction of the ORIGINAL query's range, then
-     * map that fraction onto the dataset's current km bucket derived from
-     * `bounds.depth`. This works for any unit and any altitude convention.
+     * the vertical axis's own unit and direction. Rather than converting,
+     * we scale proportionally: position the new depth range as a fraction
+     * of the ORIGINAL query's range (counted from the top: an axis growing
+     * up is turned over), then map that fraction onto the dataset's current
+     * km bucket derived from `bounds.depth`.
      * @private
      */
     _applySubsetInPlace(dataset, newQ) {
@@ -4140,8 +4178,9 @@ export class RemoteDataPanel {
             const nLo = Math.min(ext.depth.min, ext.depth.max);
             const nHi = Math.max(ext.depth.min, ext.depth.max);
             const oSpan = oHi - oLo || 1;
-            const fLo = Math.max(0, Math.min(1, (nLo - oLo) / oSpan));
-            const fHi = Math.max(0, Math.min(1, (nHi - oLo) / oSpan));
+            let fLo = Math.max(0, Math.min(1, (nLo - oLo) / oSpan));
+            let fHi = Math.max(0, Math.min(1, (nHi - oLo) / oSpan));
+            if (this._verticalAxis()?.down === false) [fLo, fHi] = [1 - fHi, 1 - fLo];
             if (!dataset.clipping.depth) dataset.clipping.depth = { top: bucketMinKm, bottom: bucketMaxKm };
             dataset.clipping.depth.top = bucketMinKm + fLo * bucketSpan;
             dataset.clipping.depth.bottom = bucketMinKm + fHi * bucketSpan;
@@ -4271,10 +4310,10 @@ export class RemoteDataPanel {
                   ? { min: actualRange.min, max: actualRange.max }
                   : null;
 
-        // Determine DataSpec from dimensions
-        const dims = info.dimensions;
+        // Determine DataSpec from the dataset's axes
+        const dims = info.dimensions || {};
         let dataSpec = DataSpec.OVERLAY_2D;
-        if (dims.z || dims.depth || dims.level || dims.lev) {
+        if (dims.depth) {
             dataSpec = DataSpec.VOLUMETRIC_3D;
         } else if (dims.time) {
             dataSpec = DataSpec.TRACKING_DATA;

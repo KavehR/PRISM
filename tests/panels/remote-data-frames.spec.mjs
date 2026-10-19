@@ -138,7 +138,7 @@ test.describe('Remote Data Stream — streamed frames (F15)', () => {
             active: true,
             frames: 2,
             timeline: true,
-            depth: [-0, -500],
+            depth: [0, -500],
             levels: [0, 500],
             filled: 0.4,
             globeTexture: null,

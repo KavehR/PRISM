@@ -23,6 +23,7 @@ const CONCURRENCY = 3;
  * @param {{lat: number, lon: number}} request.strides
  * @param {boolean} [request.latAscending=true] - Server storage order
  * @param {boolean} [request.lonAscending=true]
+ * @param {Record<string, string>} [request.axes] - The dataset's axis variable per kind
  * @param {{timeEpochMs: number, timeUnitMs: number}} [request.timeAxis] - DAP time anchor
  * @param {{scale?: number, offset?: number, fill?: number|null}} [request.cf] - Packed values (DAP)
  * @param {{signal?: AbortSignal, onFrame?: (done: number, total: number) => void}} [opts]
@@ -30,7 +31,10 @@ const CONCURRENCY = 3;
  */
 export async function fetchRemoteGrid(request, { signal, onFrame } = {}) {
     const Loader = request.loader === 'opendap' ? OPeNDAPStreamLoader : ERDDAPStreamLoader;
-    const loader = new Loader(request.timeAxis ? { timeAxis: request.timeAxis } : {});
+    const loader = new Loader({
+        ...(request.timeAxis && { timeAxis: request.timeAxis }),
+        ...(request.axes && { axes: request.axes }),
+    });
     signal?.addEventListener('abort', () => loader.abort(), { once: true });
     let done = 0;
     const tasks = request.times.map((timeISO) => async () => {

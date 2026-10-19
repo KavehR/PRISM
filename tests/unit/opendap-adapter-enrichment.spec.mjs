@@ -257,4 +257,59 @@ ${val}
         // Zero ASCII endpoint calls — DAS already had ranges.
         expect(result.asciiCalls).toBe(0);
     });
+
+    test('axes not named lat / lon get their ranges fetched too', async ({ page }) => {
+        const result = await page.evaluate(
+            async ({ url }) => {
+                const { OPeNDAPAdapter } = await import(url);
+                const dasText = `Attributes {
+    latitude {
+        String units "degrees_north";
+    }
+    longitude {
+        String units "degrees_east";
+    }
+}`;
+                const ddsText = `Dataset {
+    Float32 latitude[latitude = 10];
+    Float32 longitude[longitude = 20];
+    Float32 sst[latitude = 10][longitude = 20];
+} test;`;
+                const ascii = (name, val) => `Dataset { Float32 ${name}[${name} = 1]; } x;
+---------------------------------------------
+${name}[1]
+${val}
+`;
+                const responses = {
+                    'latitude%5B0:1:0%5D': ascii('latitude', 45),
+                    'latitude%5B9:1:9%5D': ascii('latitude', -45),
+                    'longitude%5B0:1:0%5D': ascii('longitude', -10),
+                    'longitude%5B19:1:19%5D': ascii('longitude', 28),
+                };
+                const origFetch = window.fetch;
+                window.fetch = async (input) => {
+                    const u = String(input);
+                    if (u.endsWith('.das')) return new Response(dasText, { status: 200 });
+                    if (u.endsWith('.dds')) return new Response(ddsText, { status: 200 });
+                    const key = Object.keys(responses).find((k) => u.endsWith(k));
+                    return key ? new Response(responses[key], { status: 200 }) : new Response('', { status: 404 });
+                };
+                try {
+                    const adapter = new OPeNDAPAdapter();
+                    const datasetUrl = 'https://test.example.org/dataset';
+                    await adapter.fetchParameters(datasetUrl, datasetUrl);
+                    const canonical = await adapter.fetchCanonicalInfo(datasetUrl, datasetUrl);
+                    return { lat: canonical.axes.lat, extents: adapter.getExtents() };
+                } finally {
+                    window.fetch = origFetch;
+                }
+            },
+            { url: MOD_URL }
+        );
+
+        expect(result.lat.name).toBe('latitude');
+        expect(result.lat.actual_range).toEqual([-45, 45]);
+        expect(result.lat.ascending).toBe(false);
+        expect(result.extents).toEqual({ lat: { min: -45, max: 45 }, lon: { min: -10, max: 28 } });
+    });
 });

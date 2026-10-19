@@ -30,6 +30,7 @@
 import { createLogger } from '../../utils/Logger.js';
 import { erddapResponseCache } from '../cache/ERDDAPResponseCache.js';
 import { NETWORK, MAX_RESPONSE_BYTES } from '../../utils/EngineConfig.js';
+import { resolveAxis } from '../cf.js';
 
 const log = createLogger('ERDDAPStreamLoader');
 
@@ -153,10 +154,18 @@ function _makeFixtureResponse(json) {
 }
 
 export class ERDDAPStreamLoader {
+    /**
+     * @param {Object} [options]
+     * @param {Record<string, string>} [options.axes] - The dataset's axis variable per kind
+     *   ('lat' | 'lon' | 'depth' | 'time'); without it response columns resolve by name and units
+     * @param {{timeEpochMs: number, timeUnitMs: number}} [options.timeAxis] - Units of a numeric time axis
+     */
     constructor(options = {}) {
         this.requestDelayMs = options.requestDelayMs ?? DEFAULT_REQUEST_DELAY_MS;
         this.maxRetries = options.maxRetries ?? DEFAULT_MAX_RETRIES;
         this.backoffBaseMs = options.backoffBaseMs ?? DEFAULT_BACKOFF_BASE_MS;
+        this._axes = options.axes || null;
+        this._timeAxis = options.timeAxis || null;
         this._abortController = null;
     }
 
@@ -206,14 +215,16 @@ export class ERDDAPStreamLoader {
      *
      * @param {string} serverUrl
      * @param {string} datasetId
-     * @param {string} dimName - 'depth', 'latitude', 'longitude', 'time', etc.
+     * @param {string} dimName - An axis kind ('depth', 'time', …: its variable when the loader
+     *   knows the dataset's axes) or a variable name
      * @returns {Promise<Array<number|string>>}
      */
     async fetchCoordinate(serverUrl, datasetId, dimName) {
         const ctrl = this._ensureController();
         const base = serverUrl.replace(/\/$/, '');
-        const url = `${base}/griddap/${datasetId}.json?${encodeURIComponent(dimName)}`;
-        log.info(`Fetching coordinate: ${dimName}`);
+        const name = this._axes?.[dimName] || dimName;
+        const url = `${base}/griddap/${datasetId}.json?${encodeURIComponent(name)}`;
+        log.info(`Fetching coordinate: ${name}`);
 
         // Fixture replay short-circuit — return the recorded JSON before
         // touching the network. Only active when enableFixture(key) has been
@@ -249,9 +260,9 @@ export class ERDDAPStreamLoader {
     /**
      * Fetch the time coordinate as Unix milliseconds. Mirrors the
      * `OPeNDAPStreamLoader.fetchTimestamps` contract so the panel can call
-     * the same method against either protocol. ERDDAP serves time as ISO
-     * strings (string branch) or seconds-since-epoch numerics (heuristic);
-     * neither path needs a CF-units anchor.
+     * the same method against either protocol. ERDDAP serves its time axis
+     * as ISO strings; numeric values convert by the axis's units (the
+     * loader's timeAxis) — without them the times can't be read.
      *
      * @returns {Promise<number[]>} Unix ms timestamps
      */
@@ -263,13 +274,11 @@ export class ERDDAPStreamLoader {
             return raw.map((v) => Date.parse(v)).filter(Number.isFinite);
         }
 
-        return raw
-            .map((v) => {
-                const n = Number(v);
-                if (!Number.isFinite(n)) return NaN;
-                return Math.abs(n) > 1e12 ? n : n * 1000;
-            })
-            .filter(Number.isFinite);
+        const t = this._timeAxis;
+        if (!Number.isFinite(t?.timeEpochMs) || !Number.isFinite(t?.timeUnitMs)) {
+            throw new Error('The time axis gives numbers without units that say what they count');
+        }
+        return raw.map((v) => t.timeEpochMs + Number(v) * t.timeUnitMs).filter(Number.isFinite);
     }
 
     // ───────────────────────────────────────────────────────────────────
@@ -1211,8 +1220,7 @@ export class ERDDAPStreamLoader {
             throw new Error('Invalid griddap JSON: missing table.rows or table.columnNames');
         }
         const cols = table.columnNames;
-        const idxLat = this._findColumn(cols, ['latitude', 'lat', 'y']);
-        const idxLon = this._findColumn(cols, ['longitude', 'lon', 'x']);
+        const { lat: idxLat = -1, lon: idxLon = -1 } = this._axisColumns(table, [variable]);
         const idxVar = cols.indexOf(variable);
 
         if (idxLat === -1 || idxLon === -1 || idxVar === -1) {
@@ -1273,9 +1281,7 @@ export class ERDDAPStreamLoader {
             throw new Error('Invalid griddap JSON: missing table.rows or table.columnNames');
         }
         const cols = table.columnNames;
-        const idxDepth = this._findColumn(cols, ['depth', 'altitude', 'z']);
-        const idxLat = this._findColumn(cols, ['latitude', 'lat', 'y']);
-        const idxLon = this._findColumn(cols, ['longitude', 'lon', 'x']);
+        const { depth: idxDepth = -1, lat: idxLat = -1, lon: idxLon = -1 } = this._axisColumns(table, [variable]);
         const idxVar = cols.indexOf(variable);
 
         if (idxDepth === -1 || idxLat === -1 || idxLon === -1 || idxVar === -1) {
@@ -1346,8 +1352,7 @@ export class ERDDAPStreamLoader {
             throw new Error('Invalid griddap JSON: missing table.rows or table.columnNames');
         }
         const cols = table.columnNames;
-        const idxLat = this._findColumn(cols, ['latitude', 'lat', 'y']);
-        const idxLon = this._findColumn(cols, ['longitude', 'lon', 'x']);
+        const { lat: idxLat = -1, lon: idxLon = -1 } = this._axisColumns(table, variables);
         const idxU = cols.indexOf(variables[0]);
         const idxV = cols.indexOf(variables[1]);
         if (idxLat === -1 || idxLon === -1 || idxU === -1 || idxV === -1) {
@@ -1401,9 +1406,7 @@ export class ERDDAPStreamLoader {
             throw new Error('Invalid griddap JSON: missing table.rows or table.columnNames');
         }
         const cols = table.columnNames;
-        const idxDepth = this._findColumn(cols, ['depth', 'altitude', 'z']);
-        const idxLat = this._findColumn(cols, ['latitude', 'lat', 'y']);
-        const idxLon = this._findColumn(cols, ['longitude', 'lon', 'x']);
+        const { depth: idxDepth = -1, lat: idxLat = -1, lon: idxLon = -1 } = this._axisColumns(table, variables);
         const idxU = cols.indexOf(variables[0]);
         const idxV = cols.indexOf(variables[1]);
         if (idxDepth === -1 || idxLat === -1 || idxLon === -1 || idxU === -1 || idxV === -1) {
@@ -1451,18 +1454,30 @@ export class ERDDAPStreamLoader {
         return { u: uArr, v: vArr, lats, lons, depths, nLat, nLon, nDepth };
     }
 
-    _findColumn(cols, candidates) {
-        for (const c of candidates) {
-            const i = cols.indexOf(c);
-            if (i !== -1) return i;
+    /**
+     * Column of each axis in a griddap response: the dataset's axis
+     * variables when the loader knows them, else what the CF resolver makes
+     * of each other column's name and units.
+     * @param {{columnNames: string[], columnUnits?: string[]}} table
+     * @param {string[]} variables - The data columns asked for
+     * @returns {Partial<Record<'lat'|'lon'|'depth'|'time', number>>}
+     * @private
+     */
+    _axisColumns(table, variables) {
+        const cols = table.columnNames;
+        const units = table.columnUnits || [];
+        const found = {};
+        for (const [kind, name] of Object.entries(this._axes || {})) {
+            const i = cols.indexOf(name);
+            if (i !== -1) found[kind] = i;
         }
-        // Try case-insensitive fallback
-        const lc = cols.map((c) => c.toLowerCase());
-        for (const c of candidates) {
-            const i = lc.indexOf(c.toLowerCase());
-            if (i !== -1) return i;
-        }
-        return -1;
+        const taken = new Set(Object.values(found));
+        cols.forEach((name, i) => {
+            if (taken.has(i) || variables.includes(name)) return;
+            const kind = resolveAxis(name, { units: units[i] });
+            if (kind && found[kind] === undefined) found[kind] = i;
+        });
+        return found;
     }
 
     /** Cancellable sleep — rejects with AbortError if the signal aborts. */

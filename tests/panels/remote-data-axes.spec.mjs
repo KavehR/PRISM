@@ -1,0 +1,81 @@
+/**
+ * H17a: a streamed volume is placed by its vertical axis's own direction
+ * and units (cf.verticalAxis) — an altitude axis grows up — and a vertical
+ * axis that is no depth in metres (pressure levels) is refused, saying why.
+ */
+import { test, expect } from '../fixtures/prism-app.fixture.mjs';
+
+/** The panel as a cascade leaves it for a 3-D variable whose vertical axis the DAS describes. */
+async function seed(page, das, depth) {
+    await page.evaluate(
+        async ({ das, depth }) => {
+            const { ERDDAPAdapter } = await import('./src/data/adapters/ERDDAPAdapter.js');
+            const { parseDAS } = await import('./src/data/parsers/dap/DASParser.js');
+            Object.assign(APP.remoteDataPanel, {
+                _adapter: new ERDDAPAdapter(),
+                _selectedServer: 'https://erddap.test/erddap',
+                _selectedDataset: { id: 'AXES', title: 'Axes volume' },
+                _selectedParameter: { id: 'temp', longName: 'Temperature', units: 'degC', range: [0, 30] },
+                _extents: { lat: { min: 30, max: 40 }, lon: { min: 0, max: 10 }, depth },
+                _extentValues: { lat: { min: 30, max: 40 }, lon: { min: 0, max: 10 }, depth },
+                _strides: { lat: 1, lon: 1, depth: 1 },
+                _canonicalInfo: parseDAS(das),
+                _validateTimeRangeForStream: () => ({ ok: true }),
+            });
+        },
+        { das, depth }
+    );
+}
+
+test('a volume on an altitude axis is placed by its own direction', async ({ prismPage: page }) => {
+    await seed(
+        page,
+        `Attributes {
+    altitude {
+        String positive "up";
+        String units "m";
+        Float64 actual_range -5000.0, 0.0;
+    }
+}`,
+        { min: -5000, max: 0 }
+    );
+    const r = await page.evaluate(() => {
+        const panel = APP.remoteDataPanel;
+        // Levels top first, as fetchRemoteVolume returns them
+        panel._finalizeStream(panel._selectedParameter, {
+            frames: [{ data: new Float32Array(12).fill(0.5), timeMs: Date.UTC(2024, 0, 1) }],
+            nLon: 2,
+            nLat: 2,
+            nDepth: 3,
+            depths: [0, -2500, -5000],
+        });
+        const ds = projectManager.getAllDatasets().find((d) => d.name === 'Axes volume — Temperature');
+        return { depth: ds.dataMetadata.bounds.depth, levels: ds.dataMetadata.depthLevels };
+    });
+    expect(r.depth).toEqual([0, -5000]);
+    expect(r.levels).toEqual([0, 2500, 5000]);
+});
+
+test('a volume on pressure levels is refused, saying why', async ({ prismPage: page }) => {
+    await seed(
+        page,
+        `Attributes {
+    level {
+        String units "millibar";
+        String positive "down";
+        Float32 actual_range 1000.0, 10.0;
+    }
+}`,
+        { min: 10, max: 1000 }
+    );
+    const r = await page.evaluate(async () => {
+        const panel = APP.remoteDataPanel;
+        const before = projectManager.getAllDatasets().length;
+        await panel._streamVolumeDataset();
+        return { status: panel._statusEl.textContent, added: projectManager.getAllDatasets().length - before };
+    });
+    expect(r).toEqual({ status: 'Stream refused — vertical axis not in metres', added: 0 });
+    const dialog = page.locator('.prism-dialog-overlay');
+    await expect(dialog.locator('.prism-dialog-title')).toHaveText('Levels Not in Metres');
+    await expect(dialog.locator('.prism-dialog-message')).toContainText('pressure levels (millibar)');
+});

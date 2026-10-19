@@ -182,51 +182,71 @@ test.describe('DASParser — DAP2 DAS parsing', () => {
         expect(Object.keys(parsed.axes)).toHaveLength(0);
     });
 
-    test('parseTimeUnits handles common CF forms', async ({ page }) => {
-        const result = await page.evaluate(
-            async ({ url }) => {
-                const m = await import(url);
-                return {
-                    daysSince1800: m.parseTimeUnits('days since 1800-01-01 00:00:0.0'),
-                    hoursSince1980: m.parseTimeUnits('hours since 1980-01-01T00:00:00Z'),
-                    secondsSince1970: m.parseTimeUnits('seconds since 1970-01-01'),
-                    invalid: m.parseTimeUnits('not a time string'),
-                    missingUnit: m.parseTimeUnits('fortnights since 2000-01-01'),
-                };
-            },
-            { url: MOD_URL }
-        );
-
-        expect(result.daysSince1800.unitMs).toBe(86400 * 1000);
-        expect(new Date(result.daysSince1800.epochMs).getUTCFullYear()).toBe(1800);
-
-        expect(result.hoursSince1980.unitMs).toBe(3600 * 1000);
-        expect(new Date(result.hoursSince1980.epochMs).getUTCFullYear()).toBe(1980);
-
-        expect(result.secondsSince1970.unitMs).toBe(1000);
-        expect(result.secondsSince1970.epochMs).toBe(0);
-
-        expect(result.invalid).toBeNull();
-        // Unrecognized unit → null (don't silently default)
-        expect(result.missingUnit).toBeNull();
+    test('axes resolve from their attributes whatever their names (COADS)', async ({ page }) => {
+        // test.opendap.org's COADS climatology: only units say which is which
+        const das = `Attributes {
+    COADSX {
+        String units "degrees_east";
+        String modulo " ";
+        String point_spacing "even";
+    }
+    COADSY {
+        String units "degrees_north";
+        String point_spacing "even";
+    }
+    TIME {
+        String units "hour since 0000-01-01 00:00:00";
+        String time_origin "1-JAN-0000 00:00:00";
+    }
+    SST {
+        Float32 missing_value -1.0E34;
+        String units "Deg C";
+    }
+}`;
+        const parsed = await parseText(page, das);
+        expect(parsed.axes.lon.name).toBe('COADSX');
+        expect(parsed.axes.lat.name).toBe('COADSY');
+        expect(parsed.axes.time.name).toBe('TIME');
+        expect(parsed.axes.time.timeUnitMs).toBe(3600 * 1000);
+        expect(parsed.axes.SST).toBeUndefined();
     });
 
-    test('classifyAxis uses _CoordinateAxisType when present', async ({ page }) => {
-        const result = await page.evaluate(
-            async ({ url }) => {
+    test('only coordinate variables are axes; a vertical one says how it reads', async ({ page }) => {
+        // ERDDAP etopo: a data variable named and described like an axis
+        const das = `Attributes {
+    latitude {
+        String _CoordinateAxisType "Lat";
+        Float64 actual_range -90.0, 90.0;
+        String units "degrees_north";
+    }
+    longitude {
+        String _CoordinateAxisType "Lon";
+        Float64 actual_range -180.0, 180.0;
+        String units "degrees_east";
+    }
+    altitude {
+        String positive "up";
+        String standard_name "altitude";
+        String units "m";
+    }
+}`;
+        const parsed = await page.evaluate(
+            async ({ url, text }) => {
                 const m = await import(url);
                 return {
-                    viaAttr: m.classifyAxis('weird_name', { _CoordinateAxisType: 'Time' }),
-                    viaName: m.classifyAxis('time', {}),
-                    axisT: m.classifyAxis('xyz', { axis: 'T' }),
-                    none: m.classifyAxis('sst', { units: 'degC' }),
+                    etopo: m.parseDAS(text, ['latitude', 'longitude']),
+                    vertical: m.parseDAS(`Attributes {
+    altitude {
+        String positive "up";
+        String units "km";
+    }
+}`).axes.depth.vertical,
                 };
             },
-            { url: MOD_URL }
+            { url: MOD_URL, text: das }
         );
-        expect(result.viaAttr).toBe('time');
-        expect(result.viaName).toBe('time');
-        expect(result.axisT).toBe('time');
-        expect(result.none).toBeNull();
+        expect(Object.keys(parsed.etopo.axes).sort()).toEqual(['lat', 'lon']);
+        expect(parsed.etopo.variables.altitude.units).toBe('m');
+        expect(parsed.vertical).toEqual({ down: false, metres: 1000, pressure: false, units: 'km' });
     });
 });

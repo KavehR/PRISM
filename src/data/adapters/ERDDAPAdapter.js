@@ -12,6 +12,7 @@
 import { ProtocolAdapter } from './ProtocolAdapter.js';
 import { ERDDAPLoader } from '../loaders/ERDDAPLoader.js';
 import { ERDDAPCanonicalInfo } from './ERDDAPCanonicalInfo.js';
+import { axisExtents } from '../cf.js';
 
 export class ERDDAPAdapter extends ProtocolAdapter {
     static protocol = {
@@ -28,6 +29,7 @@ export class ERDDAPAdapter extends ProtocolAdapter {
         this._loader = new ERDDAPLoader();
         this._canonical = new ERDDAPCanonicalInfo();
         this._lastDatasetInfo = null;
+        this._lastDatasetId = null;
     }
 
     get name() {
@@ -57,55 +59,32 @@ export class ERDDAPAdapter extends ProtocolAdapter {
         const info = await this._loader.fetchDatasetInfo(serverUrl, datasetId);
         if (!info) return [];
         this._lastDatasetInfo = info;
+        this._lastDatasetId = datasetId;
 
-        // Identify which dimension names exist
-        const dimNames = Object.keys(info.dimensions);
-
+        // The data variables: all but the axis variables (whatever their names)
+        const axisNames = new Set(info.axisNames?.length ? info.axisNames : Object.values(info.axes || {}));
         return info.variables
-            .filter(v => {
-                // Skip pure coordinate variables (lat, lon, time, depth, etc.)
-                const ln = v.name.toLowerCase();
-                return !['time', 't', 'latitude', 'lat', 'y', 'longitude', 'lon', 'x',
-                    'depth', 'altitude', 'z', 'lev', 'level'].includes(ln);
-            })
-            .map(v => ({
+            .filter((v) => !axisNames.has(v.name))
+            .map((v) => ({
                 id: v.name,
                 name: v.name,
                 longName: v.longName || v.name,
                 units: v.units,
-                dims: dimNames,
-                range: v.range
+                dims: v.dimensions,
+                range: v.range,
             }));
     }
 
     /**
-     * Extract geographic and temporal extents from the last fetched dataset metadata.
-     * Scans coordinate variables for actual_range values.
+     * Extract geographic and temporal extents from the last fetched dataset metadata:
+     * each axis variable's actual_range (sorted; times as ISO by its units).
      * @param {Object} [metadata] - Optional override; defaults to last fetchParameters result
      * @returns {{lat?: {min, max}, lon?: {min, max}, depth?: {min, max}, time?: {min, max}}}
      */
     getExtents(metadata) {
         const info = metadata || this._lastDatasetInfo;
         if (!info) return {};
-
-        const extents = {};
-
-        for (const v of info.variables) {
-            const ln = v.name.toLowerCase();
-            if (!v.range || v.range.length < 2) continue;
-
-            if (ln === 'latitude' || ln === 'lat' || ln === 'y') {
-                extents.lat = { min: v.range[0], max: v.range[1] };
-            } else if (ln === 'longitude' || ln === 'lon' || ln === 'x') {
-                extents.lon = { min: v.range[0], max: v.range[1] };
-            } else if (ln === 'depth' || ln === 'altitude' || ln === 'z' || ln === 'lev' || ln === 'level') {
-                extents.depth = { min: v.range[0], max: v.range[1] };
-            } else if (ln === 'time' || ln === 't') {
-                extents.time = { min: String(v.range[0]), max: String(v.range[1]) };
-            }
-        }
-
-        return extents;
+        return axisExtents(info.axes, (name) => info.variables.find((v) => v.name === name));
     }
 
     /**
@@ -129,7 +108,8 @@ export class ERDDAPAdapter extends ProtocolAdapter {
      * @returns {Promise<Object>} see ERDDAPCanonicalInfo for shape
      */
     fetchCanonicalInfo(serverUrl, datasetId, signal) {
-        return this._canonical.fetch(serverUrl, datasetId, signal);
+        const info = this._lastDatasetId === datasetId ? this._lastDatasetInfo : null;
+        return this._canonical.fetch(serverUrl, datasetId, signal, info?.axisNames?.length ? info.axisNames : undefined);
     }
 
     /** Return cached canonical info without fetching. */

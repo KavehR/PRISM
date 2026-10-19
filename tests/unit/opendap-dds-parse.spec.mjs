@@ -44,11 +44,11 @@ test.describe('DDSParser — DAP2 DDS parsing', () => {
         expect(flat[0].dims.map((d) => d.name)).toEqual(['time', 'lat', 'lon']);
         expect(flat[0].dims.map((d) => d.size)).toEqual([1857, 89, 180]);
 
-        // splitCoordsAndData doesn't see self-dim coords in a Grid-only DDS
-        // because the Grid's MAPS live inside the grid block, not at top
-        // level. Data should contain the sst var.
+        // A Grid's MAPS are its coordinate variables, with their lengths
         expect(split.data).toHaveLength(1);
         expect(split.data[0].name).toBe('sst');
+        expect(Object.keys(split.coords).sort()).toEqual(['lat', 'lon', 'time']);
+        expect(split.coords.time.dims).toEqual([{ name: 'time', size: 1857 }]);
     });
 
     test('parses top-level primitive arrays alongside data var (Hyrax-style)', async ({ page }) => {
@@ -120,40 +120,16 @@ test.describe('DDSParser — DAP2 DDS parsing', () => {
         expect(String(result.message).length).toBeGreaterThan(0);
     });
 
-    test('classifyAxis identifies lat/lon/time/depth from common variable names', async ({ page }) => {
-        const result = await page.evaluate(
-            async ({ url }) => {
-                const m = await import(url);
-                return {
-                    lat: m.classifyAxis('lat'),
-                    latitude: m.classifyAxis('latitude'),
-                    y: m.classifyAxis('y'),
-                    lon: m.classifyAxis('lon'),
-                    longitude: m.classifyAxis('longitude'),
-                    time: m.classifyAxis('time'),
-                    t: m.classifyAxis('t'),
-                    depth: m.classifyAxis('depth'),
-                    lev: m.classifyAxis('lev'),
-                    plev: m.classifyAxis('plev'),
-                    sst: m.classifyAxis('sst'),
-                    unknown: m.classifyAxis('unknown_var'),
-                };
-            },
-            { url: MOD_URL }
-        );
-        expect(result).toEqual({
-            lat: 'lat',
-            latitude: 'lat',
-            y: 'lat',
-            lon: 'lon',
-            longitude: 'lon',
-            time: 'time',
-            t: 'time',
-            depth: 'depth',
-            lev: 'depth',
-            plev: 'depth',
-            sst: null,
-            unknown: null,
-        });
+    test('coordinate variables are found by their shape, whatever their names', async ({ page }) => {
+        // test.opendap.org's COADS climatology names its axes COADSX/COADSY/TIME
+        const dds = `Dataset {
+    Float64 COADSX[COADSX = 180];
+    Float64 COADSY[COADSY = 90];
+    Float64 TIME[TIME = 12];
+    Float32 SST[TIME = 12][COADSY = 90][COADSX = 180];
+} coads_climatology.nc;`;
+        const { split } = await parse(page, dds);
+        expect(Object.keys(split.coords).sort()).toEqual(['COADSX', 'COADSY', 'TIME']);
+        expect(split.data.map((v) => v.name)).toEqual(['SST']);
     });
 });

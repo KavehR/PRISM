@@ -237,51 +237,34 @@ function _skipContainer(s) {
 }
 
 // ─────────────────────────────────────────────────────────────────────────
-// Convenience: axis classification + main-variable picking
+// Coordinate variables vs data variables
 // ─────────────────────────────────────────────────────────────────────────
 
-/** Case-insensitive axis-name patterns shared with DASParser._axisClassify. */
-const AXIS_NAMES = {
-    lat: /^(lat|latitude|y)$/i,
-    lon: /^(lon|longitude|x)$/i,
-    time: /^(time|t)$/i,
-    depth: /^(depth|altitude|z|lev|level|pressure|plev)$/i,
-};
-
-/**
- * Classify a variable name as a coordinate axis or null. Kept here so the
- * adapter can introspect DDS flatten() output without round-tripping DAS.
- */
-export function classifyAxis(name) {
-    if (!name) return null;
-    if (AXIS_NAMES.lat.test(name)) return 'lat';
-    if (AXIS_NAMES.lon.test(name)) return 'lon';
-    if (AXIS_NAMES.time.test(name)) return 'time';
-    if (AXIS_NAMES.depth.test(name)) return 'depth';
-    return null;
+/** One dimension, named as the variable (`lat[lat = 73]`) */
+function _isCoordinate(v) {
+    return v.dims?.length === 1 && v.dims[0].name === v.name;
 }
 
 /**
- * From a flattened DDS, separate coordinate-axis vars from data vars. A var
- * is considered a coord when its name matches AXIS_NAMES and it has one dim
- * whose name equals its own (`lat[lat = 73]`). Everything else is data.
+ * From a flattened DDS, separate coordinate variables from data variables:
+ * a coordinate variable has one dimension named as itself, and a Grid's
+ * MAPS are its coordinate variables. Which coordinate is which axis is the
+ * CF resolver's call (cf.js).
  *
  * @param {Array<Object>} flat
- * @returns {{data: Array<Object>, coords: Record<string, Object>}}
+ * @returns {{data: Array<Object>, coords: Record<string, Object>}} coords by variable name
  */
 export function splitCoordsAndData(flat) {
     const coords = {};
     const data = [];
     for (const v of flat) {
-        const axis = classifyAxis(v.name);
-        const selfDim = v.dims.length === 1 && v.dims[0].name === v.name;
-        if (axis && selfDim) {
-            coords[axis] = v;
-        } else {
-            data.push(v);
-        }
+        if (_isCoordinate(v)) coords[v.name] = v;
+        else data.push(v);
+    }
+    for (const v of flat) {
+        for (const m of v.maps || []) if (_isCoordinate(m) && !coords[m.name]) coords[m.name] = m;
     }
     return { data, coords };
 }
 
-export default { parseDDS, flattenDDS, classifyAxis, splitCoordsAndData, DDSParseError };
+export default { parseDDS, flattenDDS, splitCoordsAndData, DDSParseError };

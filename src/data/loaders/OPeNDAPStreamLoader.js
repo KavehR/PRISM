@@ -16,7 +16,9 @@
  * value-form with parens (ERDDAP's `(val):stride:(val)` convention) is NOT
  * universal across DAP2 servers (Hyrax rejects it by default). The caller
  * still passes physical bounds (latMin, timeISO, …); we resolve those to
- * indices via fetchCoordinate + memoised `_coordCache`.
+ * indices via fetchCoordinate + memoised `_coordCache`. The axis variables
+ * are the caller's (options.axes) or read once from the dataset's own DDS
+ * + DAS by the CF resolver (cf.js).
  *
  * Parsing: ASCII response format, e.g.
  *     Dataset: .../air.mon.mean.nc
@@ -44,6 +46,9 @@
 
 import { createLogger } from '../../utils/Logger.js';
 import { NETWORK, MAX_RESPONSE_BYTES } from '../../utils/EngineConfig.js';
+import { resolveAxis } from '../cf.js';
+import { parseDDS, flattenDDS, splitCoordsAndData } from '../parsers/dap/DDSParser.js';
+import { parseDAS } from '../parsers/dap/DASParser.js';
 
 const log = createLogger('OPeNDAPStreamLoader');
 
@@ -56,32 +61,31 @@ const DEFAULT_BACKOFF_BASE_MS = NETWORK.opendap.backoffBaseMs;
 // budget check runs on the caller-estimated cell count × 4 B (binary size),
 // so in practice we bail at ~5 MB ASCII which is still generous.
 
-/**
- * Which coordinate-variable names to probe when the caller asks for a
- * canonical axis ('lat' / 'lon' / 'time' / 'depth'). Ordered by preference.
- */
-const DIM_NAME_FALLBACKS = {
-    lat: ['lat', 'latitude', 'y'],
-    lon: ['lon', 'longitude', 'x'],
-    time: ['time', 't'],
-    depth: ['depth', 'lev', 'level', 'z', 'altitude', 'pressure', 'plev'],
-};
+/** Axis kinds a caller may name instead of a variable */
+const AXIS_KINDS = ['lat', 'lon', 'depth', 'time'];
 
 export class OPeNDAPStreamLoader {
+    /**
+     * @param {Object} [options]
+     * @param {Record<string, string>} [options.axes] - The dataset's axis variable per kind
+     *   ('lat' | 'lon' | 'depth' | 'time'); without it read from the dataset's DDS + DAS
+     * @param {{timeEpochMs: number, timeUnitMs: number}} [options.timeAxis] - Units of a numeric time axis
+     * @param {Object} [options.authHeaders]
+     */
     constructor(options = {}) {
         this.requestDelayMs = options.requestDelayMs ?? DEFAULT_REQUEST_DELAY_MS;
         this.maxRetries = options.maxRetries ?? DEFAULT_MAX_RETRIES;
         this.backoffBaseMs = options.backoffBaseMs ?? DEFAULT_BACKOFF_BASE_MS;
-        // CF time-axis anchor `{timeEpochMs, timeUnitMs}` from DASParser.
-        // When present, `fetchTimestamps` and `_resolveTimeIndex` use it
-        // to convert raw axis values (e.g. HYCOM's "hours since 2000-01-01")
-        // to Unix milliseconds. Without it, numeric axes fall back to a
-        // legacy heuristic that treats large numbers as ms and small as s.
+        // CF time units `{timeEpochMs, timeUnitMs}` (DASParser): numeric
+        // axis values (e.g. HYCOM's "hours since 2000-01-01") convert to
+        // Unix ms by them; without them the times can't be read.
         this._timeAxis = options.timeAxis || null;
+        this._axes = options.axes || null;
         /** Extra headers (e.g. Authorization) merged into every fetch. */
         this.authHeaders = options.authHeaders || null;
         this._abortController = null;
-        this._coordCache = new Map(); // `${datasetUrl}|${dim}` → Array
+        this._coordCache = new Map(); // `${datasetUrl}|${variable}` → Array
+        this._readAxes = new Map(); // datasetUrl → Promise of its axes
     }
 
     /** Update the time-axis anchor after construction (e.g. when the panel
@@ -110,9 +114,9 @@ export class OPeNDAPStreamLoader {
     // ─────────────────────────────────────────────────────────────────
 
     /**
-     * Fetch a 1D coordinate variable. `dimName` can be a canonical alias
-     * ('depth' / 'lat' / 'lon' / 'time') or the exact variable name. For
-     * aliases we probe DIM_NAME_FALLBACKS until one resolves.
+     * Fetch a 1D coordinate variable. `dimName` is an axis kind ('depth' /
+     * 'lat' / 'lon' / 'time': the dataset's variable for it) or a variable
+     * name.
      *
      * @param {string} serverUrl  — ignored (datasetId IS the URL)
      * @param {string} datasetId  — the full dataset URL
@@ -121,27 +125,48 @@ export class OPeNDAPStreamLoader {
      */
     async fetchCoordinate(serverUrl, datasetId, dimName) {
         const base = String(datasetId || '').replace(/\/$/, '');
-        const candidates = DIM_NAME_FALLBACKS[dimName] || [dimName];
+        const name = AXIS_KINDS.includes(dimName) ? (await this._axesOf(base))[dimName] : dimName;
+        if (!name) throw new Error(`No ${dimName} axis in ${base}`);
+        const key = `${base}|${name}`;
+        if (this._coordCache.has(key)) return this._coordCache.get(key);
+        const values = _parseCoordAscii(await this._fetchText(`${base}.ascii?${encodeURIComponent(name)}`), name);
+        if (!values.length) throw new Error(`No values for coordinate "${name}" on ${base}`);
+        this._coordCache.set(key, values);
+        return values;
+    }
 
-        for (const tryName of candidates) {
-            const key = `${base}|${tryName}`;
-            if (this._coordCache.has(key)) return this._coordCache.get(key);
-            const url = `${base}.ascii?${encodeURIComponent(tryName)}`;
-            try {
-                const text = await this._fetchText(url);
-                const parsed = _parseCoordAscii(text, tryName);
-                if (parsed && parsed.length > 0) {
-                    this._coordCache.set(key, parsed);
-                    return parsed;
+    /**
+     * The dataset's axis variable per kind: the loader's own when given,
+     * else read once from the dataset's DDS + DAS (CF resolver). A DAS
+     * also gives the time units a saved request may lack.
+     * @param {string} datasetUrl
+     * @returns {Promise<Record<string, string>>}
+     * @private
+     */
+    _axesOf(datasetUrl) {
+        if (this._axes) return Promise.resolve(this._axes);
+        const base = String(datasetUrl || '').replace(/\/$/, '');
+        if (!this._readAxes.has(base)) {
+            const reading = (async () => {
+                const [dds, das] = await Promise.all([
+                    this._fetchText(`${base}.dds`),
+                    this._fetchText(`${base}.das`).catch((err) => {
+                        if (err.name === 'AbortError') throw err;
+                        return ''; // names alone, then
+                    }),
+                ]);
+                const { coords } = splitCoordsAndData(flattenDDS(parseDDS(dds)));
+                const { axes } = parseDAS(das, Object.keys(coords));
+                const t = axes.time;
+                if (!this._timeAxis && Number.isFinite(t?.timeEpochMs)) {
+                    this._timeAxis = { timeEpochMs: t.timeEpochMs, timeUnitMs: t.timeUnitMs };
                 }
-            } catch (err) {
-                if (err.name === 'AbortError') throw err;
-                // Try the next fallback silently — servers return 400/500
-                // for unknown var names, not 404.
-                log.info(`fetchCoordinate: ${tryName} not found on ${base}: ${err.message}`);
-            }
+                return Object.fromEntries(Object.entries(axes).map(([kind, a]) => [kind, a.name]));
+            })();
+            reading.catch(() => this._readAxes.delete(base));
+            this._readAxes.set(base, reading);
         }
-        throw new Error(`No coordinate variable matching "${dimName}" (tried ${candidates.join(', ')})`);
+        return this._readAxes.get(base);
     }
 
     // ─────────────────────────────────────────────────────────────────
@@ -284,7 +309,7 @@ export class OPeNDAPStreamLoader {
 
         onProgress?.(0, 1, `Requesting volume (${nDepthExpected} depths)…`);
         const text = await this._fetchTextWithRetry(url, signal);
-        const parsed = _parseDataAscii(text, variable);
+        const parsed = _parseDataAscii(text, variable, await this._axesOf(datasetId));
 
         // Strictly, parsed.values is laid out as [d*nLat*nLon + lat*nLon + lon]
         // when we request brackets in (t, d, lat, lon) order. We also
@@ -324,7 +349,7 @@ export class OPeNDAPStreamLoader {
         });
         const ctrl = this._ensureController();
         const text = await this._fetchTextWithRetry(url, ctrl.signal);
-        const parsed = _parseDataAscii(text, variable);
+        const parsed = _parseDataAscii(text, variable, await this._axesOf(datasetId));
         const lats = parsed.coords.lat || _subsampleAxis(latCoord, latRange, latStride);
         const lons = parsed.coords.lon || _subsampleAxis(lonCoord, lonRange, lonStride);
         return {
@@ -357,14 +382,11 @@ export class OPeNDAPStreamLoader {
         const latRange = _indexRangeForPhysical(latCoord, latMin, latMax);
         const lonRange = _indexRangeForPhysical(lonCoord, lonMin, lonMax);
 
+        // A 2-D-native pair has no depth bracket
         let depthIdx = null;
-        if (surfaceDepth != null) {
-            try {
-                const depthCoord = await this.fetchCoordinate(serverUrl, datasetId, 'depth');
-                depthIdx = _indexOfClosest(depthCoord, surfaceDepth);
-            } catch {
-                depthIdx = null;
-            }
+        if (surfaceDepth != null && (await this._axesOf(datasetId)).depth) {
+            const depthCoord = await this.fetchCoordinate(serverUrl, datasetId, 'depth');
+            depthIdx = _indexOfClosest(depthCoord, surfaceDepth);
         }
 
         const url = this.buildCurrentsSurfaceUrl({
@@ -375,7 +397,7 @@ export class OPeNDAPStreamLoader {
 
         onProgress?.(0, 1, 'Requesting currents (u, v)…');
         const text = await this._fetchTextWithRetry(url, signal);
-        const parsed = _parseMultiVarAscii(text, variables);
+        const parsed = _parseMultiVarAscii(text, variables, await this._axesOf(datasetId));
         const u = parsed.vars[variables[0]];
         const v = parsed.vars[variables[1]];
         if (!u || !v) throw new Error(`Response missing one of [${variables.join(', ')}]`);
@@ -430,7 +452,7 @@ export class OPeNDAPStreamLoader {
 
         onProgress?.(0, 1, 'Requesting currents column…');
         const text = await this._fetchTextWithRetry(url, signal);
-        const parsed = _parseMultiVarAscii(text, variables);
+        const parsed = _parseMultiVarAscii(text, variables, await this._axesOf(datasetId));
         const u = parsed.vars[variables[0]];
         const v = parsed.vars[variables[1]];
         if (!u || !v) throw new Error(`Response missing one of [${variables.join(', ')}]`);
@@ -490,7 +512,7 @@ export class OPeNDAPStreamLoader {
 
         const ctrl = this._ensureController();
         const text = await this._fetchTextWithRetry(url, ctrl.signal);
-        const parsed = _parseDataAscii(text, variable);
+        const parsed = _parseDataAscii(text, variable, await this._axesOf(datasetId));
         if (!parsed.values || parsed.values.length === 0) return null;
         let min = Infinity;
         let max = -Infinity;
@@ -512,89 +534,53 @@ export class OPeNDAPStreamLoader {
     // Internals
     // ─────────────────────────────────────────────────────────────────
 
+    /**
+     * Index of the time step nearest `timeISO`. A time that can't be
+     * matched (none given, an axis without readable units or times) is an
+     * error, never step 0.
+     * @private
+     */
     async _resolveTimeIndex(datasetUrl, timeISO) {
-        if (timeISO == null) return 0;
         const ts = Date.parse(timeISO);
-        if (!Number.isFinite(ts)) return 0;
-        let timeCoord;
-        try {
-            timeCoord = await this.fetchCoordinate(datasetUrl, datasetUrl, 'time');
-        } catch {
-            return 0;
-        }
-        if (!timeCoord?.length) return 0;
-
-        // String axis (ISO timestamps) — direct date parse.
-        if (typeof timeCoord[0] === 'string') {
-            let best = 0;
-            let bestDelta = Infinity;
-            for (let i = 0; i < timeCoord.length; i++) {
-                const t = Date.parse(timeCoord[i]);
-                if (!Number.isFinite(t)) continue;
-                const d = Math.abs(t - ts);
-                if (d < bestDelta) { bestDelta = d; best = i; }
+        if (!Number.isFinite(ts)) throw new Error(`No time to pick a step by (${timeISO})`);
+        const times = await this._axisTimes(datasetUrl, datasetUrl);
+        let best = -1;
+        let bestDelta = Infinity;
+        times.forEach((t, i) => {
+            const d = Math.abs(t - ts);
+            if (d < bestDelta) {
+                bestDelta = d;
+                best = i;
             }
-            return best;
-        }
-
-        // Numeric axis with CF-units anchor — convert each value to Unix ms
-        // and find nearest. Without an anchor we'd be matching apples (user's
-        // ISO timestamp) to oranges (raw "hours since 2000-01-01" etc.) and
-        // index 0 would always win.
-        const ta = this._timeAxis;
-        if (ta && Number.isFinite(ta.timeEpochMs) && Number.isFinite(ta.timeUnitMs)) {
-            let best = 0;
-            let bestDelta = Infinity;
-            for (let i = 0; i < timeCoord.length; i++) {
-                const t = ta.timeEpochMs + Number(timeCoord[i]) * ta.timeUnitMs;
-                if (!Number.isFinite(t)) continue;
-                const d = Math.abs(t - ts);
-                if (d < bestDelta) { bestDelta = d; best = i; }
-            }
-            return best;
-        }
-
-        // Numeric axis with no anchor — treat the input as a literal index
-        // (legacy escape hatch). `parseInt('2019-01-20')` happens to return
-        // 2019, which is unlikely to be valid; safer to return 0.
-        const asIdx = parseInt(timeISO, 10);
-        return Number.isFinite(asIdx) && asIdx >= 0 && asIdx < timeCoord.length ? asIdx : 0;
+        });
+        if (best < 0) throw new Error(`The time axis of ${datasetUrl} has no readable times`);
+        return best;
     }
 
     /**
-     * Fetch the time coordinate as Unix milliseconds. Normalizes across
-     * server flavours so the panel doesn't have to:
-     *   - String values (ISO timestamps from ERDDAP-style servers) → Date.parse
-     *   - Numeric values + CF-units anchor (DAP2 / HYCOM style)     → epoch + raw × unit
-     *   - Numeric values, no anchor                                  → seconds-or-ms heuristic
+     * Each value of the time axis as Unix ms (NaN where unreadable): ISO
+     * strings parse; numbers convert by the axis's units, without which
+     * they can't be read.
+     * @private
+     */
+    async _axisTimes(serverUrl, datasetId) {
+        const raw = await this.fetchCoordinate(serverUrl, datasetId, 'time');
+        if (typeof raw[0] === 'string') return raw.map((v) => Date.parse(v));
+        const t = this._timeAxis;
+        if (!Number.isFinite(t?.timeEpochMs) || !Number.isFinite(t?.timeUnitMs)) {
+            throw new Error('The time axis gives numbers without units that say what they count');
+        }
+        return raw.map((v) => t.timeEpochMs + Number(v) * t.timeUnitMs);
+    }
+
+    /**
+     * Fetch the time coordinate as Unix milliseconds (ISO strings parsed,
+     * numbers converted by the axis's CF units).
      *
      * @returns {Promise<number[]>} sorted Unix ms timestamps
      */
     async fetchTimestamps(serverUrl, datasetId) {
-        const raw = await this.fetchCoordinate(serverUrl, datasetId, 'time');
-        if (!Array.isArray(raw) || raw.length === 0) return [];
-
-        if (typeof raw[0] === 'string') {
-            return raw.map((v) => Date.parse(v)).filter(Number.isFinite);
-        }
-
-        const ta = this._timeAxis;
-        if (ta && Number.isFinite(ta.timeEpochMs) && Number.isFinite(ta.timeUnitMs)) {
-            const out = [];
-            for (let i = 0; i < raw.length; i++) {
-                const ms = ta.timeEpochMs + Number(raw[i]) * ta.timeUnitMs;
-                if (Number.isFinite(ms)) out.push(ms);
-            }
-            return out;
-        }
-
-        return raw
-            .map((v) => {
-                const n = Number(v);
-                if (!Number.isFinite(n)) return NaN;
-                return Math.abs(n) > 1e12 ? n : n * 1000;
-            })
-            .filter(Number.isFinite);
+        return (await this._axisTimes(serverUrl, datasetId)).filter(Number.isFinite);
     }
 
     async _fetchText(url) {
@@ -758,8 +744,9 @@ export function _parseCoordAscii(text, varName) {
  * `{values, coords, dims}` where `coords` carries any embedded coord arrays
  * (lat, lon, time, depth) that showed up as sibling blocks — Hyrax + THREDDS
  * both echo the variable's maps after the data block in Grid responses.
+ * @param {Record<string, string>} [axes] - The dataset's axis variable per kind
  */
-export function _parseDataAscii(text, varName) {
+export function _parseDataAscii(text, varName, axes) {
     const blocks = _splitAsciiBlocks(text);
     let dataValues = [];
     let dims = [];
@@ -771,7 +758,7 @@ export function _parseDataAscii(text, varName) {
             dims = block.dims || [];
             continue;
         }
-        const axis = _axisKey(last);
+        const axis = _axisKind(last, axes);
         if (axis) coords[axis] = block.values;
     }
     return { values: dataValues, coords, dims };
@@ -780,8 +767,9 @@ export function _parseDataAscii(text, varName) {
 /**
  * Parse a multi-variable response (e.g. `?u[...],v[...]`). Returns
  * `{vars: {u: [...], v: [...]}, coords, dims}`.
+ * @param {Record<string, string>} [axes] - The dataset's axis variable per kind
  */
-export function _parseMultiVarAscii(text, varNames) {
+export function _parseMultiVarAscii(text, varNames, axes) {
     const blocks = _splitAsciiBlocks(text);
     const vars = {};
     const coords = {};
@@ -793,20 +781,16 @@ export function _parseMultiVarAscii(text, varNames) {
             dims = block.dims || dims;
             continue;
         }
-        const axis = _axisKey(last);
+        const axis = _axisKind(last, axes);
         if (axis) coords[axis] = block.values;
     }
     return { vars, coords, dims };
 }
 
-function _axisKey(name) {
-    const ln = (name || '').toLowerCase();
-    if (ln === 'lat' || ln === 'latitude' || ln === 'y') return 'lat';
-    if (ln === 'lon' || ln === 'longitude' || ln === 'x') return 'lon';
-    if (ln === 'time' || ln === 't') return 'time';
-    if (ln === 'depth' || ln === 'altitude' || ln === 'z' || ln === 'lev' || ln === 'level' || ln === 'pressure' || ln === 'plev')
-        return 'depth';
-    return null;
+/** Which axis a coordinate block is: by the dataset's axes when known, else by the CF resolver */
+function _axisKind(name, axes) {
+    if (axes) return Object.keys(axes).find((kind) => axes[kind] === name) || null;
+    return resolveAxis(name);
 }
 
 /**

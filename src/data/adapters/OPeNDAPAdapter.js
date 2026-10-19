@@ -18,6 +18,7 @@
 import { ProtocolAdapter } from './ProtocolAdapter.js';
 import { parseDDS, flattenDDS, splitCoordsAndData } from '../parsers/dap/DDSParser.js';
 import { parseDAS } from '../parsers/dap/DASParser.js';
+import { axisExtents } from '../cf.js';
 import { createLogger } from '../../utils/Logger.js';
 
 const log = createLogger('OPeNDAPAdapter');
@@ -100,21 +101,24 @@ export class OPeNDAPAdapter extends ProtocolAdapter {
             const dds = parseDDS(ddsText);
             const flat = flattenDDS(dds);
             const { data, coords } = splitCoordsAndData(flat);
-            const das = dasText ? parseDAS(dasText) : { axes: {}, variables: {}, global: {} };
+            // Without a DAS the axes still resolve, by their names alone
+            const das = parseDAS(dasText, Object.keys(coords));
 
             this._canonicalCache.set(base, das);
 
             // Build the flat info object that the panel's import path + getLastDatasetInfo read.
-            const dimNames = Object.keys(coords);
+            const axes = {};
             const dimensionsObj = {};
+            for (const [kind, entry] of Object.entries(das.axes)) {
+                axes[kind] = entry.name;
+                dimensionsObj[kind] = true;
+            }
+            // Coordinate variables are 1-D: their length, by name, lets
+            // axis-range enrichment probe the [size-1] endpoint
             const dimensionSizes = {};
-            for (const k of dimNames) {
-                dimensionsObj[k] = true;
-                // Coord vars are 1D in DAP2; the single dim's size is the
-                // axis length. Stored separately so axis-range enrichment
-                // can probe the [size-1] endpoint without re-parsing DDS.
-                const size = coords[k]?.dims?.[0]?.size;
-                if (Number.isFinite(size)) dimensionSizes[k] = size;
+            for (const [name, c] of Object.entries(coords)) {
+                const size = c.dims?.[0]?.size;
+                if (Number.isFinite(size)) dimensionSizes[name] = size;
             }
 
             const mergedVariables = [];
@@ -136,6 +140,7 @@ export class OPeNDAPAdapter extends ProtocolAdapter {
             this._lastDatasetInfo = {
                 variables: mergedVariables,
                 dimensions: dimensionsObj,
+                axes,
                 dimensionSizes,
                 globalAttributes: das.global,
             };
@@ -202,28 +207,14 @@ export class OPeNDAPAdapter extends ProtocolAdapter {
     }
 
     /**
-     * Extents from the last fetchParameters pass.  Prefers DAS actual_range
-     * tuples (sorted min/max) and falls back to the most-recent canonical
-     * info if available.
+     * Extents from the last fetchParameters pass: each axis's actual_range
+     * (sorted min/max; times as ISO by the axis's units), enriched ranges
+     * included.
      */
     getExtents(metadata) {
         const info = metadata || this._lastDatasetInfo;
         if (!info) return {};
-
-        const out = {};
-        for (const v of info.variables) {
-            const axis = _axisKey(v.name);
-            if (!axis) continue;
-            if (!Array.isArray(v.range) || v.range.length < 2) continue;
-            const a = Number(v.range[0]);
-            const b = Number(v.range[1]);
-            if (!Number.isFinite(a) || !Number.isFinite(b)) continue;
-            const min = Math.min(a, b);
-            const max = Math.max(a, b);
-            if (axis === 'time') out.time = { min: String(min), max: String(max) };
-            else out[axis] = { min, max };
-        }
-        return out;
+        return axisExtents(info.axes, (name) => info.variables.find((v) => v.name === name));
     }
 
     /** Panel's import path reads this via _finalizeStream. */
@@ -389,21 +380,6 @@ export function _parseSingleAsciiValue(asciiText) {
         if (Number.isFinite(num)) return num;
     }
     return NaN;
-}
-
-/**
- * Flip a coordinate variable name to the axis key used by the panel.
- * Centralized here so both getExtents and adapter consumers agree.
- * @private
- */
-function _axisKey(name) {
-    const ln = (name || '').toLowerCase();
-    if (ln === 'lat' || ln === 'latitude' || ln === 'y') return 'lat';
-    if (ln === 'lon' || ln === 'longitude' || ln === 'x') return 'lon';
-    if (ln === 'depth' || ln === 'altitude' || ln === 'z' || ln === 'lev' || ln === 'level' || ln === 'pressure' || ln === 'plev')
-        return 'depth';
-    if (ln === 'time' || ln === 't') return 'time';
-    return null;
 }
 
 export default OPeNDAPAdapter;

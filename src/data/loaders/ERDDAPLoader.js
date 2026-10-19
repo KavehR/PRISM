@@ -9,6 +9,7 @@
  */
 
 import { createLogger } from '../../utils/Logger.js';
+import { resolveAxes } from '../cf.js';
 
 const log = createLogger('ERDDAPLoader');
 
@@ -132,14 +133,17 @@ export class ERDDAPLoader {
     }
 
     /**
-     * Parse ERDDAP dataset info JSON into variable/dimension metadata.
+     * Parse ERDDAP dataset info JSON into variable/axis metadata. Griddap
+     * lists its axis variables as 'dimension' rows and each data variable's
+     * dimensions as the Value of its 'variable' row; which axis variable is
+     * which axis is the CF resolver's call (cf.js).
      * @private
      */
     _parseDatasetInfo(json) {
         const table = json.table;
         if (!table || !table.columnNames || !table.rows) {
             log.warn('Unexpected dataset info format');
-            return { variables: [], dimensions: {}, globalAttributes: {} };
+            return { variables: [], dimensions: {}, axes: {}, axisNames: [], globalAttributes: {} };
         }
 
         const cols = table.columnNames;
@@ -151,7 +155,21 @@ export class ERDDAPLoader {
 
         const variables = new Map();
         const globalAttributes = {};
-        const dimensions = {};
+        const axisNames = [];
+        const variable = (name) => {
+            if (!variables.has(name)) {
+                variables.set(name, {
+                    name,
+                    longName: null,
+                    units: null,
+                    dataType: null,
+                    dimensions: [],
+                    range: null,
+                    attributes: {},
+                });
+            }
+            return variables.get(name);
+        };
 
         for (const row of table.rows) {
             const rowType = row[idxType];
@@ -161,34 +179,20 @@ export class ERDDAPLoader {
             const value = row[idxValue];
 
             if (rowType === 'attribute' && varName === 'NC_GLOBAL') {
-                // Global attribute
                 globalAttributes[attrName] = value;
+            } else if (rowType === 'dimension') {
+                axisNames.push(varName);
+                variable(varName).dataType = dataType;
             } else if (rowType === 'variable') {
-                // Variable definition
-                if (!variables.has(varName)) {
-                    variables.set(varName, {
-                        name: varName,
-                        longName: null,
-                        units: null,
-                        dataType: dataType,
-                        dimensions: [],
-                        range: null
-                    });
-                }
-            } else if (rowType === 'attribute' && varName !== 'NC_GLOBAL') {
-                // Variable attribute
-                if (!variables.has(varName)) {
-                    variables.set(varName, {
-                        name: varName,
-                        longName: null,
-                        units: null,
-                        dataType: null,
-                        dimensions: [],
-                        range: null
-                    });
-                }
-                const v = variables.get(varName);
-
+                const v = variable(varName);
+                v.dataType = dataType;
+                v.dimensions = String(value || '')
+                    .split(',')
+                    .map((s) => s.trim())
+                    .filter(Boolean);
+            } else if (rowType === 'attribute') {
+                const v = variable(varName);
+                v.attributes[attrName] = value;
                 switch (attrName) {
                     case 'long_name':
                     case 'standard_name':
@@ -206,33 +210,23 @@ export class ERDDAPLoader {
                             }
                         }
                         break;
-                    case '_CoordinateAxisType':
-                        // Identify dimension variables
-                        if (value === 'Lat' || value === 'Lon' || value === 'Height' || value === 'Time') {
-                            const dimKey = value.toLowerCase();
-                            dimensions[dimKey] = true;
-                        }
-                        break;
                 }
             }
         }
 
-        // Identify dimension variables by convention
-        for (const [name, v] of variables) {
-            const ln = name.toLowerCase();
-            if (ln === 'time' || ln === 't') dimensions.time = true;
-            if (ln === 'latitude' || ln === 'lat' || ln === 'y') dimensions.y = true;
-            if (ln === 'longitude' || ln === 'lon' || ln === 'x') dimensions.x = true;
-            if (ln === 'depth' || ln === 'altitude' || ln === 'z' || ln === 'lev' || ln === 'level') dimensions.z = true;
-        }
+        const attributes = Object.fromEntries([...variables].map(([name, v]) => [name, v.attributes]));
+        const axes = resolveAxes(attributes, axisNames.length ? axisNames : undefined);
+        const dimensions = Object.fromEntries(Object.keys(axes).map((kind) => [kind, true]));
 
         const result = {
             variables: Array.from(variables.values()),
             dimensions,
+            axes,
+            axisNames,
             globalAttributes
         };
 
-        log.info(`Parsed dataset info: ${result.variables.length} variables, dims: ${Object.keys(dimensions).join(',')}`);
+        log.info(`Parsed dataset info: ${result.variables.length} variables, axes: ${Object.keys(axes).join(',')}`);
         return result;
     }
 }
