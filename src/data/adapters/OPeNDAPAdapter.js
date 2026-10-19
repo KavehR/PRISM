@@ -19,7 +19,6 @@ import { ProtocolAdapter } from './ProtocolAdapter.js';
 import { parseDDS, flattenDDS, splitCoordsAndData } from '../parsers/dap/DDSParser.js';
 import { parseDAS } from '../parsers/dap/DASParser.js';
 import { createLogger } from '../../utils/Logger.js';
-import { presetServers } from '../servers.js';
 
 const log = createLogger('OPeNDAPAdapter');
 
@@ -39,6 +38,15 @@ function _titleFromUrl(url) {
 }
 
 export class OPeNDAPAdapter extends ProtocolAdapter {
+    static protocol = {
+        id: 'opendap',
+        label: 'OPeNDAP',
+        kind: 'grid',
+        loader: 'opendap',
+        savedName: 'opendap',
+        urlExample: 'https://server.example.org/thredds/dodsC/dataset.nc',
+    };
+
     constructor() {
         super();
         this._abortControllers = new Set();
@@ -50,14 +58,6 @@ export class OPeNDAPAdapter extends ProtocolAdapter {
 
     get name() {
         return 'OPeNDAP';
-    }
-
-    get protocols() {
-        return ['opendap', 'dap', 'dap2'];
-    }
-
-    async fetchServers() {
-        return presetServers('opendap');
     }
 
     /**

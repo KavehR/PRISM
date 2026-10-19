@@ -218,7 +218,7 @@ export class WMSOverlayRenderer {
      * @param {number} [options.opacity=1.0]
      * @param {number} [options.yPosition=DEFAULT_Y_SLOT]
      * @param {string} [options.projection='planar'] — 'planar' | 'spherical'
-     * @param {{serviceId: string} | null} [options.authContext] — when set,
+     * @param {{serviceId: string, label?: string} | null} [options.authContext] — when set,
      *     GetMap fetches are authenticated via `credentialManager` lookup of
      *     the named service (Basic auth, HTTP Authorization header). An
      *     Image element cannot carry auth headers, so this flips the load
@@ -760,6 +760,7 @@ export class WMSOverlayRenderer {
             credentialManager.clearCredentials(this.authContext.serviceId);
             eventBus.emit('credentials:auth-failed', {
                 serviceId: this.authContext.serviceId,
+                label: this.authContext.label,
                 httpStatus: res.status,
             });
             throw new Error(`WMS auth failed: HTTP ${res.status}`);

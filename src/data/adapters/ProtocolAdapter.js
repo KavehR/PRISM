@@ -3,27 +3,60 @@
  *
  * Each adapter wraps a specific protocol (ERDDAP, OPeNDAP, THREDDS, WMS, etc.)
  * and exposes a uniform cascading API: servers → datasets → parameters → extents.
+ * It also describes itself (`static protocol`); the Remote Data panel reads
+ * that description instead of testing protocol names.
  *
  * @license MIT
  */
 
+import { presetServers } from '../servers.js';
+
 export class ProtocolAdapter {
+    /**
+     * What the adapter is, read by the Remote Data panel:
+     *   id          - its protocol id (menu value; its servers in data/servers.json)
+     *   label       - its menu label, also naming its errors
+     *   kind        - 'grid': streams numbers through `loader`; else the import it
+     *                 makes: 'wms-layer' | 'feature-type' | 'coverage' | 'stations' |
+     *                 'stac-item' | 'query'
+     *   loader      - grid: the stream loader, 'erddap' | 'opendap' (saved in requests)
+     *   savedName   - dataSource.type of what it makes ('<savedName>-stream' for streams)
+     *   datasetType - type id of what it imports (not grid)
+     *   version     - service version saved when the server names none
+     *   signIn      - {service, label} its data asks for (servers name their own in data/servers.json)
+     *   importLabel - action button label (not grid)
+     *   urlExample  - the Custom URL example
+     * @type {Object}
+     */
+    static protocol = {};
+
+    /** @returns {Object} The adapter's description (static protocol) */
+    get protocol() {
+        return this.constructor.protocol;
+    }
+
     /** @returns {string} Human-readable protocol name */
     get name() {
         throw new Error('ProtocolAdapter.name must be overridden');
     }
 
-    /** @returns {string[]} Protocol identifiers (e.g. ['erddap']) */
-    get protocols() {
-        throw new Error('ProtocolAdapter.protocols must be overridden');
-    }
-
     /**
-     * Fetch available servers for this protocol.
+     * The servers this install lists for the protocol (data/servers.json).
      * @returns {Promise<Array<{id: string, name: string, url: string, status?: string}>>}
      */
     async fetchServers() {
-        throw new Error('ProtocolAdapter.fetchServers() must be overridden');
+        return presetServers(this.protocol.id);
+    }
+
+    /**
+     * Where a dataset of a server is read, saved as its path. The dataset id
+     * is its URL unless the adapter says otherwise.
+     * @param {string} serverUrl
+     * @param {string} datasetId
+     * @returns {string}
+     */
+    datasetPath(serverUrl, datasetId) {
+        return datasetId;
     }
 
     /**

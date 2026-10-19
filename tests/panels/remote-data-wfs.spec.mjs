@@ -59,15 +59,13 @@ test.describe('Remote Data Stream — WFS adapter', () => {
         await page.evaluate(() => APP.remoteDataPanel.hide());
     });
 
-    test('_createStreamLoader does NOT route WFSAdapter to any numeric loader', async ({ prismPage: page }) => {
-        const routed = await page.evaluate(async () => {
+    test('WFSAdapter declares an import, never a numeric stream', async ({ prismPage: page }) => {
+        const protocol = await page.evaluate(async () => {
             const mod = await import('./src/data/adapters/WFSAdapter.js');
-            const adapter = new mod.WFSAdapter();
-            const ids = adapter.protocols;
-            // Mirror _createStreamLoader's routing predicate.
-            return Array.isArray(ids) && (ids.includes('opendap') || ids.includes('dap') || ids.includes('dap2'));
+            return new mod.WFSAdapter().protocol;
         });
-        expect(routed).toBe(false);
+        expect(protocol.kind).toBe('feature-type');
+        expect(protocol.loader).toBeUndefined();
     });
 
     test('fetchServers returns the curated preset list', async ({ prismPage: page }) => {

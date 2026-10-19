@@ -23,12 +23,12 @@
  *                            `cmemsAccessMethods` + `cmemsServerUrl`.
  *   4. getExtents(metadata) → bbox + temporal from the cached Item.
  *
- * `protocols` returns ['cmems'] with NO overlap with the stream loader
- * tokens so numeric streaming never runs — the panel's CMEMS import path
- * delegates to the existing WMS overlay pipeline.
+ * Its kind is 'stac-item', not 'grid': the panel imports the item's WMS
+ * layer through the WMS overlay pipeline and never streams it.
  *
- * Authentication (Basic auth against CMEMS credentials) lives at the
- * renderer's fetch layer, not here — the STAC catalog itself is public.
+ * Authentication (Basic auth against Copernicus Marine credentials, the
+ * sign-in it declares) lives at the renderer's fetch layer, not here — the
+ * STAC catalog itself is public.
  *
  * @license MIT
  */
@@ -40,11 +40,22 @@ import {
     pickWmsAsset,
 } from '../parsers/cmems/StacCatalogParser.js';
 import { createLogger } from '../../utils/Logger.js';
-import { presetServers } from '../servers.js';
 
 const log = createLogger('CMEMSAdapter');
 
 export class CMEMSAdapter extends ProtocolAdapter {
+    static protocol = {
+        id: 'cmems',
+        label: 'Copernicus Marine',
+        kind: 'stac-item',
+        savedName: 'cmems',
+        datasetType: 'wms',
+        version: '1.3.0',
+        signIn: { service: 'cmems', label: 'Copernicus Marine' },
+        importLabel: 'Import',
+        urlExample: 'https://stac.example.org/catalog.stac.json',
+    };
+
     constructor() {
         super();
         this._abortControllers = new Set();
@@ -61,14 +72,6 @@ export class CMEMSAdapter extends ProtocolAdapter {
 
     get name() {
         return 'CMEMS';
-    }
-
-    get protocols() {
-        return ['cmems'];
-    }
-
-    async fetchServers() {
-        return presetServers('cmems');
     }
 
     /**

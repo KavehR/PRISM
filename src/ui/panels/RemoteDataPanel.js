@@ -2,7 +2,8 @@
  * RemoteDataPanel.js - Multi-protocol remote data streaming panel
  *
  * Cascading dropdown UI: Protocol → Server → Dataset → Parameter → Extents → Time
- * First protocol adapter: ERDDAP. Extensible to OPeNDAP, THREDDS, WMS, etc.
+ * The protocols are the adapters of protocols.js; each describes itself
+ * (ProtocolAdapter.protocol) and the panel acts on that description.
  *
  * Replaces ERDDAPConnectorPanel with a generalized interface.
  *
@@ -11,15 +12,7 @@
 
 import { eventBus } from '../../utils/EventBus.js';
 import { createLogger } from '../../utils/Logger.js';
-import { ERDDAPAdapter } from '../../data/adapters/ERDDAPAdapter.js';
-import { OPeNDAPAdapter } from '../../data/adapters/OPeNDAPAdapter.js';
-import { THREDDSAdapter } from '../../data/adapters/THREDDSAdapter.js';
-import { WMSAdapter } from '../../data/adapters/WMSAdapter.js';
-import { WFSAdapter } from '../../data/adapters/WFSAdapter.js';
-import { WCSAdapter } from '../../data/adapters/WCSAdapter.js';
-import { SOSAdapter } from '../../data/adapters/SOSAdapter.js';
-import { CMEMSAdapter } from '../../data/adapters/CMEMSAdapter.js';
-import { RESTAdapter } from '../../data/adapters/RESTAdapter.js';
+import { PROTOCOLS } from '../../data/adapters/protocols.js';
 import { ERDDAPStreamLoader } from '../../data/loaders/ERDDAPStreamLoader.js';
 import { OPeNDAPStreamLoader } from '../../data/loaders/OPeNDAPStreamLoader.js';
 import { fetchRemoteGrid } from '../../data/loaders/RemoteGridLoader.js';
@@ -45,18 +38,15 @@ export const ERDDAPConnectorEvents = RemoteDataEvents;
 /** The Outliner group of every streamed dataset: its name and icon. */
 export const STREAMS_GROUP = Object.freeze({ group: 'Remote Streams', groupIcon: 'stream' });
 
-/** Registry of available protocol adapters */
-const PROTOCOL_REGISTRY = [
-    { id: 'erddap', label: 'ERDDAP', factory: () => new ERDDAPAdapter() },
-    { id: 'opendap', label: 'OPeNDAP', factory: () => new OPeNDAPAdapter() },
-    { id: 'thredds', label: 'THREDDS', factory: () => new THREDDSAdapter() },
-    { id: 'wms', label: 'WMS / WMTS', factory: () => new WMSAdapter() },
-    { id: 'wfs', label: 'WFS', factory: () => new WFSAdapter() },
-    { id: 'wcs', label: 'WCS', factory: () => new WCSAdapter() },
-    { id: 'sos', label: 'SOS', factory: () => new SOSAdapter() },
-    { id: 'cmems', label: 'Copernicus Marine', factory: () => new CMEMSAdapter() },
-    { id: 'rest', label: 'REST API', factory: () => new RESTAdapter() },
-];
+/** The panel's import for each kind of protocol that does not stream numbers (kind 'grid'). */
+const IMPORTERS = {
+    'wms-layer': '_importWmsDataset',
+    'feature-type': '_importWfsDataset',
+    coverage: '_importWcsDataset',
+    stations: '_importSosDataset',
+    'stac-item': '_importCmemsDataset',
+    query: '_importRestDataset',
+};
 
 /**
  * Native grid-cell degree size used to size-estimate lat/lon strides when a
@@ -83,23 +73,13 @@ const CURRENTS_U_NAMES = ['water_u', 'u', 'eastward_sea_water_velocity', 'uo'];
 const CURRENTS_V_NAMES = ['water_v', 'v', 'northward_sea_water_velocity', 'vo'];
 
 /**
- * Pick the right stream-loader class for the active adapter. Both loaders
- * implement the same duck-typed contract (stream, fetchCoordinate,
- * streamCurrentsSurface, fetchSurface, probeMinMax, abort, _ensureController),
- * so every call site in the panel is protocol-agnostic once it routes through
- * this helper.
+ * The stream loader the active adapter declares. Both loaders implement the
+ * same duck-typed contract (stream, fetchCoordinate, streamCurrentsSurface,
+ * fetchSurface, probeMinMax, abort, _ensureController), so every call site in
+ * the panel is protocol-agnostic once it routes through this helper.
  */
 function _createStreamLoader(adapter, options) {
-    return _streamLoaderKind(adapter) === 'opendap'
-        ? new OPeNDAPStreamLoader(options)
-        : new ERDDAPStreamLoader(options);
-}
-
-/** 'opendap' for DAP2 adapters (OPeNDAP, THREDDS), else 'erddap'. */
-function _streamLoaderKind(adapter) {
-    const ids = adapter?.protocols;
-    const dap = Array.isArray(ids) && (ids.includes('opendap') || ids.includes('dap') || ids.includes('dap2'));
-    return dap ? 'opendap' : 'erddap';
+    return adapter.protocol.loader === 'opendap' ? new OPeNDAPStreamLoader(options) : new ERDDAPStreamLoader(options);
 }
 
 /** Short label of a geographic extent, e.g. 34.0N-36.0N_32.0E-36.0E. */
@@ -362,10 +342,10 @@ export class RemoteDataPanel {
         this._serverSection = this._createCascadeRow(content, 'Server', 'Choose server...');
         this._serverSection.select.disabled = true;
         this._serverSection.select.addEventListener('change', () => this._onServerChanged());
-        // Custom URL input (hidden until "Custom URL..." selected)
+        // Custom URL input (hidden until "Custom URL..." selected; its
+        // placeholder is the chosen protocol's example)
         this._customUrlInput = document.createElement('input');
         this._customUrlInput.type = 'text';
-        this._customUrlInput.placeholder = 'https://server.example.org/erddap';
         this._customUrlInput.style.cssText = `
             width: 100%; box-sizing: border-box; margin: 4px 0; padding: 6px 8px;
             background: #252540; border: 1px solid #333355; border-radius: 3px;
@@ -509,12 +489,10 @@ export class RemoteDataPanel {
     _populateProtocolDropdown() {
         const sel = this._protocolSection.select;
         sel.innerHTML = '<option value="">Choose protocol...</option>';
-        for (const p of PROTOCOL_REGISTRY) {
+        for (const { protocol } of PROTOCOLS) {
             const opt = document.createElement('option');
-            opt.value = p.id;
-            opt.textContent = p.label;
-            opt.disabled = !p.factory;
-            if (!p.factory) opt.textContent += ' (coming soon)';
+            opt.value = protocol.id;
+            opt.textContent = protocol.label;
             sel.appendChild(opt);
         }
     }
@@ -535,10 +513,11 @@ export class RemoteDataPanel {
             return;
         }
 
-        const entry = PROTOCOL_REGISTRY.find((p) => p.id === id);
-        if (!entry || !entry.factory) return;
+        const Adapter = PROTOCOLS.find((A) => A.protocol.id === id);
+        if (!Adapter) return;
 
-        this._adapter = entry.factory();
+        this._adapter = new Adapter();
+        this._customUrlInput.placeholder = this._adapter.protocol.urlExample || '';
 
         // Fetch servers
         this._showSpinner(this._serverSection, true);
@@ -563,7 +542,8 @@ export class RemoteDataPanel {
         for (const s of this._servers) {
             const opt = document.createElement('option');
             opt.value = s.url;
-            opt.textContent = s.name;
+            // A lock on servers that ask for sign-in
+            opt.textContent = s.status === 'auth' ? `${s.name} 🔒` : s.name;
             sel.appendChild(opt);
         }
         // Custom URL option
@@ -590,11 +570,11 @@ export class RemoteDataPanel {
         if (!val) return;
         this._selectedServer = val;
 
-        // Prompt for credentials when the selected server requires auth
+        // Prompt for credentials when the selected server requires auth: the
+        // sign-in it names (else its own, by its id and name)
         const preset = this._servers?.find((s) => s.url === val);
         if (preset?.status === 'auth') {
-            const serviceId = preset.credentialServiceId || 'cmems';
-            const authOk = await this._ensureAuthHeaders(serviceId);
+            const authOk = await this._ensureAuthHeaders(preset.signIn ?? { service: preset.id, label: preset.name });
             if (!authOk) {
                 this._setStatus('Authentication cancelled', 'warn');
                 return;
@@ -871,92 +851,20 @@ export class RemoteDataPanel {
             return;
         }
 
-        // WMS branch: the "parameter" is a synthetic layer descriptor (no
-        // numeric range). Skip the probe / value-range row entirely and seed
-        // a dummy sub-range so `_updateImportGate` unblocks the Import button.
-        if (this._isWmsAdapter()) {
+        // Protocols that import a layer, features, a coverage, stations or a
+        // query's answer: the "parameter" is no numeric variable, its value
+        // range unknown until its layer reads it. Skip the probe and the
+        // value-range row; seed a dummy sub-range so `_updateImportGate`
+        // unblocks Import. A parameter that declares query fields shows them.
+        if (!this._streamsNumbers()) {
             this._selectedParameter = this._parameters.find((p) => p.id === id) || null;
             this._valueSubRange = { min: 0, max: 1 };
             this._valueRangeContainer.innerHTML = '';
             this._valueRangeContainer.style.display = 'none';
-            this._importBtn.style.display = 'block';
-            this._importBtn.disabled = false;
-            this._refreshActionLabel();
-            return;
-        }
-
-        // WFS branch: same shape as WMS — the "parameter" wraps a feature
-        // type, not a numeric variable. No probe, no value-range row.
-        if (this._isWfsAdapter()) {
-            this._selectedParameter = this._parameters.find((p) => p.id === id) || null;
-            this._valueSubRange = { min: 0, max: 1 };
-            this._valueRangeContainer.innerHTML = '';
-            this._valueRangeContainer.style.display = 'none';
-            this._importBtn.style.display = 'block';
-            this._importBtn.disabled = false;
-            this._refreshActionLabel();
-            return;
-        }
-
-        // WCS branch: the "parameter" wraps a coverage. Value range is
-        // unknown until GetCoverage + GeoTIFFDecoder complete, so seed a
-        // dummy sub-range and unblock Import — the dataset's layer finds the
-        // real range when it decodes the coverage.
-        if (this._isWcsAdapter()) {
-            this._selectedParameter = this._parameters.find((p) => p.id === id) || null;
-            this._valueSubRange = { min: 0, max: 1 };
-            this._valueRangeContainer.innerHTML = '';
-            this._valueRangeContainer.style.display = 'none';
-            this._importBtn.style.display = 'block';
-            this._importBtn.disabled = false;
-            this._refreshActionLabel();
-            return;
-        }
-
-        // SOS branch: the "parameter" is an observed-property × station
-        // bundle. Value range is unknown until the post-import
-        // GetObservation fan-out completes; mirror the WCS branch and
-        // seed a dummy sub-range so the Import gate unblocks.
-        if (this._isSosAdapter()) {
-            this._selectedParameter = this._parameters.find((p) => p.id === id) || null;
-            this._valueSubRange = { min: 0, max: 1 };
-            this._valueRangeContainer.innerHTML = '';
-            this._valueRangeContainer.style.display = 'none';
-            this._importBtn.style.display = 'block';
-            this._importBtn.disabled = false;
-            this._refreshActionLabel();
-            return;
-        }
-
-        // CMEMS branch: the "parameter" wraps an STAC Item variable; v1
-        // delegates rendering to the WMS overlay pipeline so the
-        // value-range row is always suppressed. Seed the dummy range
-        // like the WMS/WFS/WCS/SOS paths above.
-        if (this._isCmemsAdapter()) {
-            this._selectedParameter = this._parameters.find((p) => p.id === id) || null;
-            this._valueSubRange = { min: 0, max: 1 };
-            this._valueRangeContainer.innerHTML = '';
-            this._valueRangeContainer.style.display = 'none';
-            this._importBtn.style.display = 'block';
-            this._importBtn.disabled = false;
-            this._refreshActionLabel();
-            return;
-        }
-
-        // REST API branch: preset queries import directly; custom shows
-        // dynamic query fields. No value-range probe.
-        if (this._isRestAdapter()) {
-            this._selectedParameter = this._parameters.find((p) => p.id === id) || null;
-            this._valueSubRange = { min: 0, max: 1 };
-            this._valueRangeContainer.innerHTML = '';
-            this._valueRangeContainer.style.display = 'none';
-            this._restQueryContainer?.remove();
-            this._restQueryContainer = null;
-
-            if (this._selectedParameter?.isCustom) {
-                this._buildRestQueryFields(this._selectedParameter.queryFields);
+            this._removeQueryFields();
+            if (this._selectedParameter?.queryFields?.length) {
+                this._buildQueryFields(this._selectedParameter.queryFields);
             }
-
             this._importBtn.style.display = 'block';
             this._importBtn.disabled = false;
             this._refreshActionLabel();
@@ -1253,20 +1161,7 @@ export class RemoteDataPanel {
     /** Detect whether the current selection can be streamed as gridded data. */
     _isStreamable() {
         if (!this._selectedParameter || !this._extents) return false;
-        // WMS imports a raster overlay — never streams numeric data.
-        if (this._isWmsAdapter()) return false;
-        // WFS imports a GeoJSON vector overlay — never streams either.
-        if (this._isWfsAdapter()) return false;
-        // WCS delivers one binary blob via GetCoverage + GeoTIFFDecoder,
-        // bypassing the numeric stream loaders entirely.
-        if (this._isWcsAdapter()) return false;
-        // SOS delivers per-station timeseries via GetObservation,
-        // bypassing the numeric stream loaders entirely.
-        if (this._isSosAdapter()) return false;
-        // CMEMS delegates to the WMS overlay pipeline — no numeric stream.
-        if (this._isCmemsAdapter()) return false;
-        // REST API fetches pre-built responses — no numeric streaming.
-        if (this._isRestAdapter()) return false;
+        if (!this._streamsNumbers()) return false;
         const hasLat = !!this._extents.lat;
         const hasLon = !!this._extents.lon;
         if (!hasLat || !hasLon) return false;
@@ -1296,55 +1191,37 @@ export class RemoteDataPanel {
     }
 
     /**
-     * Prompt for credentials (or reuse cached ones) and wire auth headers
-     * onto the adapter instance. Returns true when headers are ready.
+     * Ask for a service's credentials unless they are stored.
+     * @param {{service: string, label: string}} signIn
+     * @returns {Promise<boolean>} true when they are stored
      * @private
      */
-    async _ensureAuthHeaders(serviceId) {
-        if (!credentialManager.hasCredentials(serviceId)) {
-            const creds = await credentialManager.promptForCredentials(serviceId, () =>
-                CredentialDialog.show({
-                    title: 'Sign in — Copernicus Marine',
-                    message: 'Enter your Copernicus Marine Service credentials.',
-                })
-            );
-            if (!creds) return false;
-        }
-        const authValue = credentialManager.buildBasicAuthHeader(serviceId);
+    async _signIn({ service, label }) {
+        if (credentialManager.hasCredentials(service)) return true;
+        const creds = await credentialManager.promptForCredentials(service, () =>
+            CredentialDialog.show({ title: `Sign in — ${label}`, message: `Enter your ${label} credentials.` })
+        );
+        return !!creds;
+    }
+
+    /**
+     * Prompt for credentials (or reuse cached ones) and wire auth headers
+     * onto the adapter instance. Returns true when headers are ready.
+     * @param {{service: string, label: string}} signIn
+     * @private
+     */
+    async _ensureAuthHeaders(signIn) {
+        if (!(await this._signIn(signIn))) return false;
+        const authValue = credentialManager.buildBasicAuthHeader(signIn.service);
         if (!authValue) return false;
         this._authHeaders = { Authorization: authValue };
         if (this._adapter) this._adapter.authHeaders = this._authHeaders;
         return true;
     }
 
-    /** @private — true when the active protocol adapter is WMS. */
-    _isWmsAdapter() {
-        return this._adapter?.name === 'WMS';
-    }
-
-    /** @private — true when the active protocol adapter is WFS. */
-    _isWfsAdapter() {
-        return this._adapter?.name === 'WFS';
-    }
-
-    /** @private — true when the active protocol adapter is WCS. */
-    _isWcsAdapter() {
-        return this._adapter?.name === 'WCS';
-    }
-
-    /** @private — true when the active protocol adapter is SOS. */
-    _isSosAdapter() {
-        return this._adapter?.name === 'SOS';
-    }
-
-    /** @private — true when the active protocol adapter is CMEMS. */
-    _isCmemsAdapter() {
-        return this._adapter?.name === 'CMEMS';
-    }
-
-    /** @private — true when the active protocol adapter is REST API. */
-    _isRestAdapter() {
-        return this._adapter?.name === 'REST API';
+    /** @returns {boolean} Whether the active protocol streams numbers (kind 'grid'), else it imports what its kind says @private */
+    _streamsNumbers() {
+        return (this._adapter?.protocol.kind ?? 'grid') === 'grid';
     }
 
     /**
@@ -1358,28 +1235,8 @@ export class RemoteDataPanel {
             this._importBtn.textContent = 'Apply';
             return;
         }
-        if (this._isWmsAdapter()) {
-            this._importBtn.textContent = 'Import Overlay';
-            return;
-        }
-        if (this._isWfsAdapter()) {
-            this._importBtn.textContent = 'Import Features';
-            return;
-        }
-        if (this._isWcsAdapter()) {
-            this._importBtn.textContent = 'Import Coverage';
-            return;
-        }
-        if (this._isSosAdapter()) {
-            this._importBtn.textContent = 'Import Stations';
-            return;
-        }
-        if (this._isCmemsAdapter()) {
-            this._importBtn.textContent = 'Import';
-            return;
-        }
-        if (this._isRestAdapter()) {
-            this._importBtn.textContent = 'Fetch & Import';
+        if (!this._streamsNumbers()) {
+            this._importBtn.textContent = this._adapter.protocol.importLabel;
             return;
         }
         const kind = this._isStreamable();
@@ -2843,7 +2700,7 @@ export class RemoteDataPanel {
             const axes = this._canonicalInfo?.axes || {};
             const timeAxis = this._loaderOptions().timeAxis;
             const request = {
-                loader: _streamLoaderKind(this._adapter),
+                loader: this._adapter.protocol.loader,
                 serverUrl,
                 datasetId,
                 variable: param.id,
@@ -2896,7 +2753,7 @@ export class RemoteDataPanel {
                 log.error('Stream failed:', err);
                 this._setStatus(`Stream failed: ${err.message}`, 'error');
                 PrismDialog.showError(
-                    'ERDDAP Stream Error',
+                    `${this._adapter.protocol.label} Stream Error`,
                     err.message || 'Stream failed with an unknown error.',
                     this._formatErrorDetails(err)
                 );
@@ -2999,7 +2856,7 @@ export class RemoteDataPanel {
                       datasetId
                   )
                 : [{ iso: null }];
-            const loader = _streamLoaderKind(this._adapter);
+            const loader = this._adapter.protocol.loader;
             const request = {
                 loader,
                 serverUrl,
@@ -3034,7 +2891,7 @@ export class RemoteDataPanel {
                 log.error('Surface stream failed:', err);
                 this._setStatus(`Stream failed: ${err.message}`, 'error');
                 PrismDialog.showError(
-                    'Stream Error',
+                    `${this._adapter.protocol.label} Stream Error`,
                     err.message || 'Stream failed with an unknown error.',
                     this._formatErrorDetails(err)
                 );
@@ -3157,7 +3014,7 @@ export class RemoteDataPanel {
             const axes = this._canonicalInfo?.axes || {};
             const timeAxis = this._loaderOptions().timeAxis;
             const request = {
-                loader: _streamLoaderKind(this._adapter),
+                loader: this._adapter.protocol.loader,
                 serverUrl,
                 datasetId,
                 variables: [this._currentsPair.u.id, this._currentsPair.v.id],
@@ -3199,7 +3056,7 @@ export class RemoteDataPanel {
                 log.error('Currents stream failed:', err);
                 this._setStatus(`Stream failed: ${err.message}`, 'error');
                 PrismDialog.showError(
-                    'ERDDAP Stream Error',
+                    `${this._adapter.protocol.label} Stream Error`,
                     err.message || 'Stream failed with an unknown error.',
                     this._formatErrorDetails(err)
                 );
@@ -3289,13 +3146,14 @@ export class RemoteDataPanel {
         const sourceName = `${ds.id}_${region}`;
         const is3D = !!grid.speed3D;
 
+        const { savedName } = this._adapter.protocol;
         const currentsDs = new Dataset({
             name: `${ds.title || ds.id} \u2014 Currents (${region})`,
             dataSpec: DataSpec.S111_CURRENT,
             dataSource: {
-                type: 'erddap-stream-currents',
-                path: `${this._selectedServer}/griddap/${ds.id}`,
-                format: 'erddap',
+                type: `${savedName}-stream-currents`,
+                path: this._adapter.datasetPath(this._selectedServer, ds.id),
+                format: savedName,
                 serverUrl: this._selectedServer,
                 datasetId: ds.id,
                 parameter: CURRENTS_UV_PSEUDO_ID,
@@ -3474,13 +3332,14 @@ export class RemoteDataPanel {
         const timeRange =
             frames.length > 1 ? { min: frames[0].timeMs, max: frames[frames.length - 1].timeMs } : undefined;
 
+        const { savedName } = this._adapter.protocol;
         const dataset = new Dataset({
             name: `${ds.title || ds.id} — ${param.longName || param.id}`,
             dataSpec: DataSpec.VOLUMETRIC_3D,
             dataSource: {
-                type: 'erddap-stream',
-                path: `${this._selectedServer}/griddap/${ds.id}`,
-                format: 'erddap',
+                type: `${savedName}-stream`,
+                path: this._adapter.datasetPath(this._selectedServer, ds.id),
+                format: savedName,
                 serverUrl: this._selectedServer,
                 datasetId: ds.id,
                 parameter: param.id,
@@ -3800,10 +3659,10 @@ export class RemoteDataPanel {
             this._onParameterChanged();
 
             // If custom was selected, populate the query field inputs
-            if (!matched && q.requests[0]?.params && this._restFieldInputs) {
+            if (!matched && q.requests[0]?.params && this._queryFieldInputs) {
                 for (const [key, val] of Object.entries(q.requests[0].params)) {
                     if (key === 'format') continue; // implicit
-                    const input = this._restFieldInputs[key];
+                    const input = this._queryFieldInputs[key];
                     if (input) input.value = val;
                 }
             }
@@ -4338,47 +4197,11 @@ export class RemoteDataPanel {
     _importDataset() {
         if (!this._selectedDataset || !this._selectedParameter) return;
 
-        // WMS branch: raster overlay — no streaming, no value range, no .dds.
-        if (this._isWmsAdapter()) {
-            void this._importWmsDataset();
-            return;
-        }
-
-        // WFS branch: vector overlay — GeoJSON feature collection, no
-        // numeric streaming. Sibling path to the WMS branch above.
-        if (this._isWfsAdapter()) {
-            this._importWfsDataset();
-            return;
-        }
-
-        // WCS branch: binary coverage — GetCoverage (GeoTIFF) decoded
-        // client-side. Sibling of the WMS / WFS paths.
-        if (this._isWcsAdapter()) {
-            this._importWcsDataset();
-            return;
-        }
-
-        // SOS branch: station points + per-station timeseries. The
-        // DATASET_IMPORTED handler fires GetObservation for each station
-        // post-import. Sibling of the WMS / WFS / WCS paths.
-        if (this._isSosAdapter()) {
-            this._importSosDataset();
-            return;
-        }
-
-        // CMEMS branch: STAC-browsed Copernicus Marine dataset. v1
-        // delegates rendering to the WMS overlay pipeline — we build a
-        // DataSpec.WMS_OVERLAY Dataset with an authContext flag the
-        // renderer reads to inject HTTP Basic auth on GetMap fetches.
-        if (this._isCmemsAdapter()) {
-            void this._importCmemsDataset();
-            return;
-        }
-
-        // REST API branch: fetch GeoJSON from the REST endpoint, create
-        // a GEO_TECTONIC dataset, and emit DATASET_IMPORTED.
-        if (this._isRestAdapter()) {
-            void this._importRestDataset();
+        // Protocols that don't stream numbers import what their kind says
+        // (a raster overlay, features, a coverage, stations, a STAC item's
+        // WMS layer, a query's answer): no value range, no .dds.
+        if (!this._streamsNumbers()) {
+            void this[IMPORTERS[this._adapter.protocol.kind]]();
             return;
         }
 
@@ -4479,13 +4302,14 @@ export class RemoteDataPanel {
             return;
         }
 
+        const { savedName } = this._adapter.protocol;
         const dataset = new Dataset({
             name: this._selectedDataset.title || this._selectedDataset.id,
             dataSpec,
             dataSource: {
-                type: 'erddap',
-                path: `${this._selectedServer}/griddap/${this._selectedDataset.id}`,
-                format: 'erddap',
+                type: savedName,
+                path: this._adapter.datasetPath(this._selectedServer, this._selectedDataset.id),
+                format: savedName,
                 serverUrl: this._selectedServer,
                 datasetId: this._selectedDataset.id,
                 parameter: this._selectedParameter.id,
@@ -4568,17 +4392,18 @@ export class RemoteDataPanel {
         const defaultStyle = (layer.styles && layer.styles[0]?.name) || '';
         const defaultTime = layer.dimensions?.time?.default || layer.dimensions?.time?.values?.[0] || '';
         const defaultElev = layer.dimensions?.elevation?.default || layer.dimensions?.elevation?.values?.[0] || '';
+        const { datasetType, savedName, version } = this._adapter.protocol;
 
         const dataset = new Dataset({
             name: layer.title || param.id,
-            dataSpec: DataSpec.WMS_OVERLAY,
+            dataSpec: datasetType,
             dataSource: {
-                type: 'wms',
+                type: savedName,
                 path: param.wmsServerUrl || this._selectedServer || '',
                 format: 'wms',
                 serverUrl: param.wmsServerUrl || this._selectedServer || '',
                 layerName: param.id,
-                version: param.wmsVersion || '1.3.0',
+                version: param.wmsVersion || version,
             },
             dataMetadata: {
                 description: layer.abstract || '',
@@ -4593,7 +4418,7 @@ export class RemoteDataPanel {
             wmsMetadata: {
                 serverUrl: param.wmsServerUrl || this._selectedServer || '',
                 layerName: param.id,
-                version: param.wmsVersion || '1.3.0',
+                version: param.wmsVersion || version,
                 styles: layer.styles || [],
                 dimensions: layer.dimensions || {},
                 formats: param.wmsFormats || [],
@@ -4633,17 +4458,18 @@ export class RemoteDataPanel {
         }
         const ft = param.wfsFeatureType;
         const bbox = ft.bbox || { west: -180, east: 180, south: -90, north: 90 };
+        const { datasetType, savedName, version } = this._adapter.protocol;
 
         const dataset = new Dataset({
             name: ft.title || param.id,
-            dataSpec: DataSpec.GEO_TECTONIC,
+            dataSpec: datasetType,
             dataSource: {
-                type: 'wfs',
+                type: savedName,
                 path: param.wfsServerUrl || this._selectedServer || '',
                 format: 'wfs',
                 serverUrl: param.wfsServerUrl || this._selectedServer || '',
                 typeName: param.id,
-                version: param.wfsVersion || '2.0.0',
+                version: param.wfsVersion || version,
             },
             dataMetadata: {
                 description: ft.abstract || '',
@@ -4658,7 +4484,7 @@ export class RemoteDataPanel {
             wfsMetadata: {
                 serverUrl: param.wfsServerUrl || this._selectedServer || '',
                 typeName: param.id,
-                version: param.wfsVersion || '2.0.0',
+                version: param.wfsVersion || version,
                 outputFormats: param.wfsOutputFormats || [],
                 featureCount: 0,
                 truncated: false,
@@ -4679,11 +4505,12 @@ export class RemoteDataPanel {
     }
 
     /**
-     * Build dynamic query field controls for REST API "Custom query".
+     * Build the query form of a parameter that declares query fields (REST
+     * API "Custom query").
      * @param {Array} fields — query field descriptors from the adapter
      * @private
      */
-    _buildRestQueryFields(fields) {
+    _buildQueryFields(fields) {
         if (!fields?.length) return;
 
         const container = document.createElement('div');
@@ -4695,7 +4522,7 @@ export class RemoteDataPanel {
         heading.style.cssText = 'font-size: 12px; color: #4fc3f7; margin-bottom: 2px;';
         container.appendChild(heading);
 
-        this._restFieldInputs = {};
+        this._queryFieldInputs = {};
 
         for (const field of fields) {
             const row = document.createElement('div');
@@ -4718,32 +4545,40 @@ export class RemoteDataPanel {
             if (field.type === 'date') input.placeholder = 'YYYY-MM-DD';
             row.appendChild(input);
 
-            this._restFieldInputs[field.id] = input;
+            this._queryFieldInputs[field.id] = input;
             container.appendChild(row);
         }
 
         // Insert before the import button's parent row
         this._importBtn.parentElement.before(container);
-        this._restQueryContainer = container;
+        this._queryContainer = container;
+    }
+
+    /** Remove the query form. @private */
+    _removeQueryFields() {
+        this._queryContainer?.remove();
+        this._queryContainer = null;
+        this._queryFieldInputs = null;
     }
 
     /**
-     * Collect custom query field values from the dynamic REST controls.
+     * Collect the values typed in the query form.
      * @returns {Object} — key/value pairs of non-empty fields
      * @private
      */
-    _collectRestQueryValues() {
+    _collectQueryValues() {
         const values = {};
-        if (!this._restFieldInputs) return values;
-        for (const [id, input] of Object.entries(this._restFieldInputs)) {
+        if (!this._queryFieldInputs) return values;
+        for (const [id, input] of Object.entries(this._queryFieldInputs)) {
             if (input.value !== '') values[id] = input.value;
         }
         return values;
     }
 
     /**
-     * Import a REST API dataset. Fetches data from the endpoint, creates
-     * a GEO_TECTONIC dataset, and emits DATASET_IMPORTED.
+     * Import a REST API dataset. Fetches data from the endpoint, creates a
+     * dataset of the type its endpoint declares (else the adapter's: vector
+     * features), and emits DATASET_IMPORTED.
      * @private
      */
     async _importRestDataset() {
@@ -4770,7 +4605,7 @@ export class RemoteDataPanel {
                 queryConfigs = [cfg.params];
             }
         } else if (param.isCustom) {
-            const values = this._collectRestQueryValues();
+            const values = this._collectQueryValues();
             queryConfigs = [{ format: 'geojson', ...values }];
         } else {
             this._setStatus('Unknown REST parameter type', 'error');
@@ -4790,7 +4625,7 @@ export class RemoteDataPanel {
                 return;
             }
 
-            const remoteQuery = adapter.buildRemoteQuery(param, param.isCustom ? this._collectRestQueryValues() : null);
+            const remoteQuery = adapter.buildRemoteQuery(param, param.isCustom ? this._collectQueryValues() : null);
             // The layer fetches `${baseUrl}/${endpoint}` again when a project reopens.
             remoteQuery.endpoint = endpointId;
 
@@ -4810,7 +4645,7 @@ export class RemoteDataPanel {
             } else {
                 const dataset = new Dataset({
                     name: `REST: ${param.name} (${features.length} features)`,
-                    dataSpec: DataSpec.GEO_TECTONIC,
+                    dataSpec: this._selectedDataset?.datasetType || adapter.protocol.datasetType,
                     dataSource: { type: 'remote' },
                     dataMetadata: {
                         ...STREAMS_GROUP,
@@ -4860,17 +4695,18 @@ export class RemoteDataPanel {
         }
         const cov = param.wcsCoverage;
         const bbox = cov.bbox || { west: -180, east: 180, south: -90, north: 90 };
+        const { datasetType, savedName, version } = this._adapter.protocol;
 
         const dataset = new Dataset({
             name: cov.title || param.id,
-            dataSpec: DataSpec.OVERLAY_2D,
+            dataSpec: datasetType,
             dataSource: {
-                type: 'wcs',
+                type: savedName,
                 path: param.wcsServerUrl || this._selectedServer || '',
                 format: 'wcs',
                 serverUrl: param.wcsServerUrl || this._selectedServer || '',
                 coverageId: param.id,
-                version: param.wcsVersion || '2.0.1',
+                version: param.wcsVersion || version,
             },
             dataMetadata: {
                 description: cov.abstract || '',
@@ -4885,7 +4721,7 @@ export class RemoteDataPanel {
             wcsMetadata: {
                 serverUrl: param.wcsServerUrl || this._selectedServer || '',
                 coverageId: param.id,
-                version: param.wcsVersion || '2.0.1',
+                version: param.wcsVersion || version,
                 formats: param.wcsFormats || [],
                 bbox: { ...bbox },
             },
@@ -4954,17 +4790,18 @@ export class RemoteDataPanel {
             }
         }
 
+        const { datasetType, savedName, version } = this._adapter.protocol;
         const dataset = new Dataset({
             name: `${offering.name || offering.id} — ${param.name}`,
-            dataSpec: DataSpec.SOS_STATIONS,
+            dataSpec: datasetType,
             dataSource: {
-                type: 'sos',
+                type: savedName,
                 path: param.sosServerUrl || this._selectedServer || '',
                 format: 'sos',
                 serverUrl: param.sosServerUrl || this._selectedServer || '',
                 offeringId: offering.id,
                 observedProperty: param.sosObservedProperty,
-                version: param.sosVersion || '2.0.0',
+                version: param.sosVersion || version,
             },
             dataMetadata: {
                 description: offering.description || '',
@@ -4980,7 +4817,7 @@ export class RemoteDataPanel {
                 serverUrl: param.sosServerUrl || this._selectedServer || '',
                 offeringId: offering.id,
                 observedProperty: param.sosObservedProperty,
-                version: param.sosVersion || '2.0.0',
+                version: param.sosVersion || version,
                 responseFormats: param.sosResponseFormats || [],
                 stations: stations.map((s) => ({ ...s, timeseries: [], uom: '' })),
                 bbox: { ...bbox },
@@ -5007,10 +4844,11 @@ export class RemoteDataPanel {
 
     /**
      * Import a Copernicus Marine (CMEMS) STAC Item as a WMS_OVERLAY
-     * Dataset. Prompts for credentials when none are cached; routes the
-     * credentials through `CredentialManager` so they ride in the
-     * `Authorization` header, never in a URL query string. Sibling of
-     * `_importWmsDataset` — deliberately skips the numeric stream path.
+     * Dataset. Prompts for the sign-in the adapter declares when its
+     * credentials are not cached; routes them through `CredentialManager`
+     * so they ride in the `Authorization` header, never in a URL query
+     * string. Sibling of `_importWmsDataset` — deliberately skips the
+     * numeric stream path.
      *
      * v1 scope = WMS delegation. ARCO / Subset / OPeNDAP access methods
      * are surfaced in the param descriptor for later sessions.
@@ -5040,34 +4878,25 @@ export class RemoteDataPanel {
 
         // Prompt for credentials when none cached. CredentialManager
         // dedupes concurrent prompts so rapid imports don't stack.
-        if (!credentialManager.hasCredentials('cmems')) {
-            const creds = await credentialManager.promptForCredentials('cmems', () =>
-                CredentialDialog.show({
-                    title: 'Copernicus Marine Credentials',
-                    message: 'Enter your Copernicus Marine Service credentials to access data layers.',
-                    usernameLabel: 'Username',
-                    secretLabel: 'Password',
-                })
-            );
-            if (!creds) {
-                this._setStatus('Import cancelled — credentials required', 'warn');
-                return;
-            }
+        const { datasetType, savedName, version, signIn } = this._adapter.protocol;
+        if (!(await this._signIn(signIn))) {
+            this._setStatus('Import cancelled — credentials required', 'warn');
+            return;
         }
 
         const bbox = item.bbox || { west: -180, east: 180, south: -90, north: 90 };
 
         const dataset = new Dataset({
             name: item.title || item.id || param.name,
-            dataSpec: DataSpec.WMS_OVERLAY,
+            dataSpec: datasetType,
             dataSource: {
-                type: 'cmems',
+                type: savedName,
                 path: wmsPick.href,
                 format: 'wms',
                 serverUrl: wmsPick.href,
                 layerName: wmsPick.layerName,
-                version: '1.3.0',
-                authContext: { serviceId: 'cmems' },
+                version,
+                authContext: { serviceId: signIn.service, label: signIn.label },
                 stacItemUrl: param.cmemsServerUrl || '',
             },
             dataMetadata: {
@@ -5083,7 +4912,7 @@ export class RemoteDataPanel {
             wmsMetadata: {
                 serverUrl: wmsPick.href,
                 layerName: wmsPick.layerName,
-                version: '1.3.0',
+                version,
                 styles: [],
                 dimensions: {},
                 formats: [],
@@ -5159,6 +4988,7 @@ export class RemoteDataPanel {
             this._currentsPair = null;
         }
         // Always reset extents + time + import from parameter level down
+        this._removeQueryFields();
         this._snapToViewport = false;
         this._extentRefreshers = {};
         this._extentsContainer.innerHTML = '';

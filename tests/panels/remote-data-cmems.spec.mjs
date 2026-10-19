@@ -111,14 +111,13 @@ test.describe('Remote Data Stream — CMEMS adapter', () => {
         await page.evaluate(() => APP.remoteDataPanel.hide());
     });
 
-    test('_createStreamLoader does NOT route CMEMSAdapter to any numeric loader', async ({ prismPage: page }) => {
-        const routed = await page.evaluate(async () => {
+    test('CMEMSAdapter declares an import, never a numeric stream', async ({ prismPage: page }) => {
+        const protocol = await page.evaluate(async () => {
             const mod = await import('./src/data/adapters/CMEMSAdapter.js');
-            const adapter = new mod.CMEMSAdapter();
-            const ids = adapter.protocols;
-            return Array.isArray(ids) && (ids.includes('opendap') || ids.includes('dap') || ids.includes('dap2'));
+            return new mod.CMEMSAdapter().protocol;
         });
-        expect(routed).toBe(false);
+        expect(protocol.kind).toBe('stac-item');
+        expect(protocol.loader).toBeUndefined();
     });
 
     test('fetchServers returns the curated preset list', async ({ prismPage: page }) => {
@@ -345,7 +344,7 @@ test.describe('Remote Data Stream — CMEMS adapter', () => {
         );
         expect(outcome.postCount).toBe(outcome.preCount + 1);
         expect(outcome.dataSpec).toBe('wms');
-        expect(outcome.authContext).toEqual({ serviceId: 'cmems' });
+        expect(outcome.authContext).toEqual({ serviceId: 'cmems', label: 'Copernicus Marine' });
         expect(outcome.layerName).toBe('sea_water_potential_temperature/instant');
         expect(outcome.bounds.lon[0]).toBeCloseTo(-180);
         expect(outcome.bounds.lon[1]).toBeCloseTo(180);
@@ -504,7 +503,7 @@ test.describe('Remote Data Stream — CMEMS adapter', () => {
             panel.show();
             panel._protocolSection.select.value = 'cmems';
             await panel._onProtocolChanged();
-            return panel._isCmemsAdapter() === true && panel._isStreamable() === false;
+            return panel._adapter.protocol.kind === 'stac-item' && panel._isStreamable() === false;
         });
         expect(ok).toBe(true);
         await page.evaluate(() => APP.remoteDataPanel.hide());

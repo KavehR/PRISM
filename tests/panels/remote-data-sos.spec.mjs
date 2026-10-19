@@ -109,14 +109,13 @@ test.describe('Remote Data Stream — SOS adapter', () => {
         await page.evaluate(() => APP.remoteDataPanel.hide());
     });
 
-    test('_createStreamLoader does NOT route SOSAdapter to any numeric loader', async ({ prismPage: page }) => {
-        const routed = await page.evaluate(async () => {
+    test('SOSAdapter declares an import, never a numeric stream', async ({ prismPage: page }) => {
+        const protocol = await page.evaluate(async () => {
             const mod = await import('./src/data/adapters/SOSAdapter.js');
-            const adapter = new mod.SOSAdapter();
-            const ids = adapter.protocols;
-            return Array.isArray(ids) && (ids.includes('opendap') || ids.includes('dap') || ids.includes('dap2'));
+            return new mod.SOSAdapter().protocol;
         });
-        expect(routed).toBe(false);
+        expect(protocol.kind).toBe('stations');
+        expect(protocol.loader).toBeUndefined();
     });
 
     test('fetchServers returns the curated preset list', async ({ prismPage: page }) => {

@@ -2,10 +2,11 @@
  * servers.js - The servers this install offers in the Remote Data panel
  * (data/servers.json): per protocol id (erddap, opendap, thredds, wms, wfs,
  * wcs, sos, cmems, rest) the servers of its server menu, {id, name, url,
- * status, credentialServiceId} — status 'ok' (answers cross-origin),
- * 'unknown' (untested here), 'auth' (asks for sign-in) — a REST server also
- * lists its endpoints with their query fields and query presets; and the
- * hosts api/cors-proxy.php may reach (proxyHosts, read by the proxy). A URL
+ * status, signIn} — status 'ok' (answers cross-origin), 'unknown' (untested
+ * here), 'auth' (asks for sign-in: signIn {service, label} names the
+ * credentials it takes) — a REST server also lists its endpoints with their
+ * query fields, query presets and dataset type; and the hosts
+ * api/cors-proxy.php may reach (proxyHosts, read by the proxy). A URL
  * without a scheme is a path on this install (its proxy) and resolves
  * against the data root. Read once; without the file no server is listed
  * (Custom URL still works) and the proxy refuses every host.
@@ -42,15 +43,11 @@ async function readServerFile() {
 
 /**
  * @param {string} protocol - A protocol id of the Remote Data panel
- * @returns {Promise<Object[]>} Its listed servers: URLs absolute, sign-in ones marked 🔒
+ * @returns {Promise<Object[]>} Its listed servers, URLs absolute
  */
 export async function presetServers(protocol) {
     const list = (await serverFile()).servers?.[protocol];
     return (Array.isArray(list) ? list : [])
         .filter((s) => typeof s?.url === 'string')
-        .map((s) => ({
-            ...s,
-            name: s.status === 'auth' ? `${s.name} 🔒` : s.name,
-            url: /^[a-z][a-z\d+.-]*:/i.test(s.url) ? s.url : dataUrl(s.url),
-        }));
+        .map((s) => ({ ...s, url: /^[a-z][a-z\d+.-]*:/i.test(s.url) ? s.url : dataUrl(s.url) }));
 }

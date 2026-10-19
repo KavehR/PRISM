@@ -14,10 +14,8 @@
  *      AFTER decode, at which point GradientManager uses the decoded
  *      min/max).
  *
- *   2. `protocols` is ['wcs'] which does NOT overlap the tokens
- *      `_createStreamLoader` tests for. WCS import bypasses the numeric
- *      stream loaders entirely and routes through a WCS-specific import
- *      helper in RemoteDataPanel.
+ *   2. Its kind is 'coverage', not 'grid': the panel imports the coverage
+ *      as a 2-D field (its layer reads it) and never streams it.
  *
  * @license MIT
  */
@@ -25,7 +23,6 @@
 import { ProtocolAdapter } from './ProtocolAdapter.js';
 import { parseCapabilities } from '../parsers/wcs/WcsCapabilitiesParser.js';
 import { createLogger } from '../../utils/Logger.js';
-import { presetServers } from '../servers.js';
 
 const log = createLogger('WCSAdapter');
 
@@ -43,6 +40,17 @@ function _buildCapabilitiesUrl(serverUrl) {
 }
 
 export class WCSAdapter extends ProtocolAdapter {
+    static protocol = {
+        id: 'wcs',
+        label: 'WCS',
+        kind: 'coverage',
+        savedName: 'wcs',
+        datasetType: '2d-field',
+        version: '2.0.1',
+        importLabel: 'Import Coverage',
+        urlExample: 'https://server.example.org/wcs',
+    };
+
     constructor() {
         super();
         this._abortControllers = new Set();
@@ -53,17 +61,6 @@ export class WCSAdapter extends ProtocolAdapter {
 
     get name() {
         return 'WCS';
-    }
-
-    // `wcs` does NOT overlap with _createStreamLoader's OPeNDAP tokens, so
-    // numeric streaming never runs for this adapter — WCS imports take the
-    // panel's `_importWcsDataset` path instead.
-    get protocols() {
-        return ['wcs'];
-    }
-
-    async fetchServers() {
-        return presetServers('wcs');
     }
 
     /**

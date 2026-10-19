@@ -298,8 +298,8 @@ export function linkViewport(app, { labels }) {
  * router (DatasetEventRouter) gives the selected dataset or group its
  * controls and timeline rows, without what a spin-off leaves out; a removed
  * dataset's layer goes; the earthquake dots follow the deepest visible
- * volume; rejected CMEMS credentials are asked again; the Outliner's order is
- * the render order.
+ * volume; rejected credentials are asked again; the Outliner's order is the
+ * render order.
  * @param {Object} app - projectManager, layers, manifest, volumeDepthReference
  * @param {Object} parts
  * @param {Object} parts.timeline - The timeline's rows (Timeline.js)
@@ -344,16 +344,18 @@ export function linkProject(app, { timeline, labelsChanged, mantle }) {
     eventBus.on(DatasetEvents.VISIBILITY_CHANGED, refreshQuakeDepths);
 
     // `credentials:auth-failed` fires from authenticated renderers
-    // (currently WMSOverlayRenderer against CMEMS) when a stored secret is
-    // rejected. `credentialManager` has already cleared the stale record;
-    // re-prompt and force a refresh on every overlay bound to the same
-    // service so the new header lands on the next GetMap fetch.
-    eventBus.on('credentials:auth-failed', async ({ serviceId }) => {
-        if (!serviceId || serviceId !== 'cmems') return;
+    // (currently WMSOverlayRenderer) when a stored secret is rejected.
+    // `credentialManager` has already cleared the stale record; re-prompt
+    // (naming the service when the layer saved its label) and force a
+    // refresh on every overlay bound to the same service so the new header
+    // lands on the next GetMap fetch.
+    eventBus.on('credentials:auth-failed', async ({ serviceId, label }) => {
+        if (!serviceId) return;
+        const saved = label ? `${label} credentials` : 'credentials';
         const creds = await credentialManager.promptForCredentials(serviceId, () =>
             CredentialDialog.show({
-                title: 'Copernicus Marine — Sign In Again',
-                message: 'Your saved CMEMS credentials were rejected. Enter them again to keep streaming.',
+                title: label ? `${label} — Sign In Again` : 'Sign In Again',
+                message: `Your saved ${saved} were rejected. Enter them again to keep streaming.`,
             })
         );
         if (!creds) return;

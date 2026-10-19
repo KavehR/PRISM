@@ -10,10 +10,8 @@
  *      the selected feature type — the panel's WFS branch shows no
  *      value-range probe and no extents depth row.
  *
- *   2. `protocols` is ['wfs'] which does NOT overlap the tokens
- *      `_createStreamLoader` tests for. WFS import bypasses the numeric
- *      stream loaders entirely and routes through a WFS-specific import
- *      helper in RemoteDataPanel.
+ *   2. Its kind is 'feature-type', not 'grid': the panel imports the
+ *      feature type as vector features and never streams it.
  *
  * @license MIT
  */
@@ -21,7 +19,6 @@
 import { ProtocolAdapter } from './ProtocolAdapter.js';
 import { parseCapabilities } from '../parsers/wfs/WfsCapabilitiesParser.js';
 import { createLogger } from '../../utils/Logger.js';
-import { presetServers } from '../servers.js';
 
 const log = createLogger('WFSAdapter');
 
@@ -40,6 +37,17 @@ function _buildCapabilitiesUrl(serverUrl) {
 }
 
 export class WFSAdapter extends ProtocolAdapter {
+    static protocol = {
+        id: 'wfs',
+        label: 'WFS',
+        kind: 'feature-type',
+        savedName: 'wfs',
+        datasetType: 'vector-features',
+        version: '2.0.0',
+        importLabel: 'Import Features',
+        urlExample: 'https://server.example.org/wfs',
+    };
+
     constructor() {
         super();
         this._abortControllers = new Set();
@@ -50,17 +58,6 @@ export class WFSAdapter extends ProtocolAdapter {
 
     get name() {
         return 'WFS';
-    }
-
-    // `wfs` does NOT overlap with _createStreamLoader's OPeNDAP tokens,
-    // so numeric streaming never runs for this adapter — WFS imports
-    // take the panel's `_importWfsDataset` path instead.
-    get protocols() {
-        return ['wfs'];
-    }
-
-    async fetchServers() {
-        return presetServers('wfs');
     }
 
     /**

@@ -19,9 +19,8 @@
  *   4. getExtents()        → lat/lon bbox from the offering's observedArea
  *                            (no depth row — v1 surface-only).
  *
- * `protocols` returns ['sos'] with no overlap with the numeric-stream
- * tokens, so the panel bypasses the stream loader entirely and routes
- * import through `_importSosDataset`.
+ * Its kind is 'stations', not 'grid': the panel imports the offering's
+ * stations and never streams them.
  *
  * @license MIT
  */
@@ -30,7 +29,6 @@ import { ProtocolAdapter } from './ProtocolAdapter.js';
 import { parseCapabilities } from '../parsers/sos/SosCapabilitiesParser.js';
 import { parseGmlPoint } from '../parsers/sos/SosCapabilitiesParser.js';
 import { createLogger } from '../../utils/Logger.js';
-import { presetServers } from '../servers.js';
 
 const log = createLogger('SOSAdapter');
 
@@ -139,6 +137,17 @@ export function parseFeaturesOfInterest(xmlText) {
 }
 
 export class SOSAdapter extends ProtocolAdapter {
+    static protocol = {
+        id: 'sos',
+        label: 'SOS',
+        kind: 'stations',
+        savedName: 'sos',
+        datasetType: 'sos',
+        version: '2.0.0',
+        importLabel: 'Import Stations',
+        urlExample: 'https://server.example.org/sos',
+    };
+
     constructor() {
         super();
         this._abortControllers = new Set();
@@ -150,17 +159,6 @@ export class SOSAdapter extends ProtocolAdapter {
 
     get name() {
         return 'SOS';
-    }
-
-    // `sos` does NOT overlap with _createStreamLoader's OPeNDAP tokens, so
-    // numeric streaming never runs for this adapter — SOS imports take the
-    // panel's `_importSosDataset` path instead.
-    get protocols() {
-        return ['sos'];
-    }
-
-    async fetchServers() {
-        return presetServers('sos');
     }
 
     /**

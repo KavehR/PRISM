@@ -54,22 +54,13 @@ test.describe('Remote Data Stream — THREDDS adapter', () => {
         await page.evaluate(() => APP.remoteDataPanel.hide());
     });
 
-    test('_createStreamLoader routes THREDDS adapters to OPeNDAPStreamLoader', async ({ prismPage: page }) => {
-        const ctor = await page.evaluate(async () => {
-            const adapterMod = await import('./src/data/adapters/THREDDSAdapter.js');
-            const adapter = new adapterMod.THREDDSAdapter();
-            const erddapMod = await import('./src/data/loaders/ERDDAPStreamLoader.js');
-            const opendapMod = await import('./src/data/loaders/OPeNDAPStreamLoader.js');
-            const pick = (a) => {
-                const ids = a.protocols;
-                if (ids && (ids.includes('opendap') || ids.includes('dap') || ids.includes('dap2'))) {
-                    return new opendapMod.OPeNDAPStreamLoader();
-                }
-                return new erddapMod.ERDDAPStreamLoader();
-            };
-            return pick(adapter).constructor.name;
+    test('THREDDS adapters declare the OPeNDAP stream loader', async ({ prismPage: page }) => {
+        // The panel's _createStreamLoader picks the loader the adapter declares
+        const protocol = await page.evaluate(async () => {
+            const { THREDDSAdapter } = await import('./src/data/adapters/THREDDSAdapter.js');
+            return new THREDDSAdapter().protocol;
         });
-        expect(ctor).toBe('OPeNDAPStreamLoader');
+        expect(protocol).toMatchObject({ kind: 'grid', loader: 'opendap' });
     });
 
     test('fetchServers returns the curated preset list', async ({ prismPage: page }) => {

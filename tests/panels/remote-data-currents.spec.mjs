@@ -96,6 +96,8 @@ test.describe('Remote Data Stream — Currents (u, v)', () => {
         const result = await page.evaluate(async () => {
             const panel = APP.erddapPanel;
             // Seed required state (normally populated by the cascade).
+            const { ERDDAPAdapter } = await import('./src/data/adapters/ERDDAPAdapter.js');
+            panel._adapter = new ERDDAPAdapter();
             panel._selectedServer = 'http://test.example/erddap';
             panel._selectedDataset = { id: 'TEST_CURRENTS', title: 'Test Currents DS' };
             panel._currentsPair = {

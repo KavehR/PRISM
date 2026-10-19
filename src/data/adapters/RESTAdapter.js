@@ -2,8 +2,9 @@
  * RESTAdapter.js — Generic REST API adapter for Remote Data Streams.
  *
  * Fields-agnostic: each listed server (data/servers.json) declares its
- * endpoints with their query fields, query presets and response format;
- * the panel builds the query controls from them.
+ * endpoints with their query fields, query presets, response format and
+ * the dataset type they make (default: vector features); the panel builds
+ * the query form from the fields.
  *
  * @license MIT
  */
@@ -20,6 +21,15 @@ async function listedServer(serverUrl) {
 }
 
 export class RESTAdapter extends ProtocolAdapter {
+    static protocol = {
+        id: 'rest',
+        label: 'REST API',
+        kind: 'query',
+        datasetType: 'vector-features',
+        importLabel: 'Fetch & Import',
+        urlExample: 'https://api.example.org/v1',
+    };
+
     constructor() {
         super();
         this._controller = null;
@@ -29,10 +39,6 @@ export class RESTAdapter extends ProtocolAdapter {
 
     get name() {
         return 'REST API';
-    }
-
-    get protocols() {
-        return ['rest'];
     }
 
     async fetchServers() {
@@ -54,6 +60,7 @@ export class RESTAdapter extends ProtocolAdapter {
             id: ep.id,
             title: ep.title,
             description: ep.description || '',
+            ...(ep.datasetType && { datasetType: ep.datasetType }),
         }));
     }
 

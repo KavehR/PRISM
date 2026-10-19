@@ -305,6 +305,8 @@ async function streamSurfaces(page) {
             panel._resolveTimeFrameList = async () =>
                 days.map((d) => ({ iso: `${d}T00:00:00Z`, ms: Date.parse(`${d}T00:00:00Z`) }));
             await panel._streamSurfaceDataset();
+            const { WCSAdapter } = await import('./src/data/adapters/WCSAdapter.js');
+            panel._adapter = new WCSAdapter();
             panel._selectedServer = wcs;
             panel._selectedParameter = {
                 id: 'cov',

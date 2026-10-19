@@ -12,9 +12,17 @@
 import { ProtocolAdapter } from './ProtocolAdapter.js';
 import { ERDDAPLoader } from '../loaders/ERDDAPLoader.js';
 import { ERDDAPCanonicalInfo } from './ERDDAPCanonicalInfo.js';
-import { presetServers } from '../servers.js';
 
 export class ERDDAPAdapter extends ProtocolAdapter {
+    static protocol = {
+        id: 'erddap',
+        label: 'ERDDAP',
+        kind: 'grid',
+        loader: 'erddap',
+        savedName: 'erddap',
+        urlExample: 'https://server.example.org/erddap',
+    };
+
     constructor() {
         super();
         this._loader = new ERDDAPLoader();
@@ -26,12 +34,8 @@ export class ERDDAPAdapter extends ProtocolAdapter {
         return 'ERDDAP';
     }
 
-    get protocols() {
-        return ['erddap'];
-    }
-
-    async fetchServers() {
-        return presetServers('erddap');
+    datasetPath(serverUrl, datasetId) {
+        return `${serverUrl}/griddap/${datasetId}`;
     }
 
     /**

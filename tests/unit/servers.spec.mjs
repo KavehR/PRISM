@@ -39,7 +39,7 @@ const STAND_IN = {
                 name: 'opendap X',
                 url: 'api/cors-proxy.php/example.test/x.nc',
                 status: 'auth',
-                credentialServiceId: 'svc',
+                signIn: { service: 'svc', label: 'Service' },
             },
         ],
         rest: [
@@ -85,14 +85,14 @@ test('each protocol lists the servers data/servers.json names', async ({ page })
     for (const p of ['erddap', 'thredds', 'wms', 'wfs', 'wcs', 'sos', 'cmems', 'rest']) {
         expect(lists[p], p).toEqual([server(p)]);
     }
-    // A path on this install resolves against it; sign-in shows a lock
+    // A path on this install resolves against it
     expect(lists.opendap).toEqual([
         {
             id: 'opendap-x',
-            name: 'opendap X 🔒',
+            name: 'opendap X',
             url: `${root}api/cors-proxy.php/example.test/x.nc`,
             status: 'auth',
-            credentialServiceId: 'svc',
+            signIn: { service: 'svc', label: 'Service' },
         },
     ]);
 });
@@ -153,9 +153,7 @@ test('the shipped file names every host its servers reach through the proxy', ()
     expect(proxied.filter((host) => !file.proxyHosts.includes(host))).toEqual([]);
 });
 
-test('the proxy reaches only the hosts data/servers.json names, none without a readable file', async ({
-    request,
-}) => {
+test('the proxy reaches only the hosts data/servers.json names, none without a readable file', async ({ request }) => {
     // A copy of the proxy with its own data folder, removed after
     const dir = fs.mkdtempSync(path.join(ROOT, 'tests', '__proxy-'));
     const file = path.join(dir, 'data', 'servers.json');

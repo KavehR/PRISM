@@ -15,8 +15,7 @@
  *      delegate to a composed OPeNDAPAdapter keyed off the leaf's resolved
  *      URL (datasetId).
  *
- *   3. `protocols` includes 'opendap' so RemoteDataPanel._createStreamLoader
- *      picks OPeNDAPStreamLoader without branching on protocol name.
+ *   3. It declares the OPeNDAP stream loader, which streams its leaves.
  *
  * @license MIT
  */
@@ -25,7 +24,6 @@ import { ProtocolAdapter } from './ProtocolAdapter.js';
 import { OPeNDAPAdapter } from './OPeNDAPAdapter.js';
 import { parseCatalog } from '../parsers/thredds/ThreddsCatalogParser.js';
 import { createLogger } from '../../utils/Logger.js';
-import { presetServers } from '../servers.js';
 
 const log = createLogger('THREDDSAdapter');
 
@@ -33,6 +31,15 @@ const log = createLogger('THREDDSAdapter');
 const OPENDAP_TOKENS = /opendap|dods|odap/i;
 
 export class THREDDSAdapter extends ProtocolAdapter {
+    static protocol = {
+        id: 'thredds',
+        label: 'THREDDS',
+        kind: 'grid',
+        loader: 'opendap',
+        savedName: 'thredds',
+        urlExample: 'https://server.example.org/thredds/catalog.xml',
+    };
+
     constructor() {
         super();
         this._opendap = new OPeNDAPAdapter();
@@ -45,15 +52,6 @@ export class THREDDSAdapter extends ProtocolAdapter {
 
     get name() {
         return 'THREDDS';
-    }
-
-    // Include OPeNDAP tokens so _createStreamLoader picks OPeNDAPStreamLoader.
-    get protocols() {
-        return ['thredds', 'opendap', 'dap', 'dap2'];
-    }
-
-    async fetchServers() {
-        return presetServers('thredds');
     }
 
     /**

@@ -83,12 +83,15 @@ test.describe('Remote Data Stream — streamed frames (F15)', () => {
     test('a finished stream is a volume dataset drawn by its own layer', async ({ prismPage: page }) => {
         const r = await page.evaluate(async (days) => {
             const panel = APP.remoteDataPanel;
+            const { ERDDAPAdapter } = await import('./src/data/adapters/ERDDAPAdapter.js');
             const saved = {
+                adapter: panel._adapter,
                 range: panel._resolveActualRange,
                 query: panel._buildRemoteQuery,
                 selected: panel._selectedDataset,
                 extents: panel._extentValues,
             };
+            panel._adapter = new ERDDAPAdapter();
             panel._resolveActualRange = () => ({ min: 10, max: 20 });
             panel._buildRemoteQuery = () => ({ test: true });
             panel._selectedDataset = { id: 'f15Stream', title: 'F15 stream' };
@@ -101,6 +104,7 @@ test.describe('Remote Data Stream — streamed frames (F15)', () => {
                 );
             } finally {
                 Object.assign(panel, {
+                    _adapter: saved.adapter,
                     _resolveActualRange: saved.range,
                     _buildRemoteQuery: saved.query,
                     _selectedDataset: saved.selected,

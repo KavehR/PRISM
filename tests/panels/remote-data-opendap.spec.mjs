@@ -60,29 +60,13 @@ test.describe('Remote Data Stream — OPeNDAP adapter', () => {
         await page.evaluate(() => APP.remoteDataPanel.hide());
     });
 
-    test('_createStreamLoader routes OPeNDAP adapters to OPeNDAPStreamLoader', async ({ prismPage: page }) => {
-        const ctor = await page.evaluate(async () => {
-            const adapterMod = await import('./src/data/adapters/OPeNDAPAdapter.js');
-            const adapter = new adapterMod.OPeNDAPAdapter();
-            const panel = APP.remoteDataPanel;
-            // _createStreamLoader is a module-private function; we exercise it
-            // via the panel's stream-loader path by installing the adapter and
-            // invoking a method that creates one. For a unit-level check,
-            // import both loader classes and check the adapter's protocols.
-            const erddapMod = await import('./src/data/loaders/ERDDAPStreamLoader.js');
-            const opendapMod = await import('./src/data/loaders/OPeNDAPStreamLoader.js');
-            // Mirror the dispatch logic the panel uses:
-            const pick = (a) => {
-                const ids = a.protocols;
-                if (ids && (ids.includes('opendap') || ids.includes('dap') || ids.includes('dap2'))) {
-                    return new opendapMod.OPeNDAPStreamLoader();
-                }
-                return new erddapMod.ERDDAPStreamLoader();
-            };
-            const loader = pick(adapter);
-            return loader.constructor.name;
+    test('OPeNDAP adapters declare the OPeNDAP stream loader', async ({ prismPage: page }) => {
+        // The panel's _createStreamLoader picks the loader the adapter declares
+        const protocol = await page.evaluate(async () => {
+            const { OPeNDAPAdapter } = await import('./src/data/adapters/OPeNDAPAdapter.js');
+            return new OPeNDAPAdapter().protocol;
         });
-        expect(ctor).toBe('OPeNDAPStreamLoader');
+        expect(protocol).toMatchObject({ kind: 'grid', loader: 'opendap' });
     });
 
     test('fetchServers returns the curated preset list with status flags', async ({ prismPage: page }) => {

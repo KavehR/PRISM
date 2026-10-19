@@ -65,16 +65,13 @@ test.describe('Remote Data Stream — WMS adapter', () => {
         await page.evaluate(() => APP.remoteDataPanel.hide());
     });
 
-    test('_createStreamLoader does NOT route WMSAdapter to any numeric loader', async ({ prismPage: page }) => {
-        const routed = await page.evaluate(async () => {
+    test('WMSAdapter declares an import, never a numeric stream', async ({ prismPage: page }) => {
+        const protocol = await page.evaluate(async () => {
             const mod = await import('./src/data/adapters/WMSAdapter.js');
-            const adapter = new mod.WMSAdapter();
-            const ids = adapter.protocols;
-            // Mirror _createStreamLoader's routing predicate.
-            return Array.isArray(ids) && (ids.includes('opendap') || ids.includes('dap') || ids.includes('dap2'));
+            return new mod.WMSAdapter().protocol;
         });
-        // WMS protocols are ['wms', 'wmts'] — never OPeNDAP tokens.
-        expect(routed).toBe(false);
+        expect(protocol.kind).toBe('wms-layer');
+        expect(protocol.loader).toBeUndefined();
     });
 
     test('fetchServers returns the curated preset list', async ({ prismPage: page }) => {

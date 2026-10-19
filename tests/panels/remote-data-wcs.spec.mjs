@@ -61,14 +61,13 @@ test.describe('Remote Data Stream — WCS adapter', () => {
         await page.evaluate(() => APP.remoteDataPanel.hide());
     });
 
-    test('_createStreamLoader does NOT route WCSAdapter to any numeric loader', async ({ prismPage: page }) => {
-        const routed = await page.evaluate(async () => {
+    test('WCSAdapter declares an import, never a numeric stream', async ({ prismPage: page }) => {
+        const protocol = await page.evaluate(async () => {
             const mod = await import('./src/data/adapters/WCSAdapter.js');
-            const adapter = new mod.WCSAdapter();
-            const ids = adapter.protocols;
-            return Array.isArray(ids) && (ids.includes('opendap') || ids.includes('dap') || ids.includes('dap2'));
+            return new mod.WCSAdapter().protocol;
         });
-        expect(routed).toBe(false);
+        expect(protocol.kind).toBe('coverage');
+        expect(protocol.loader).toBeUndefined();
     });
 
     test('fetchServers returns the curated preset list', async ({ prismPage: page }) => {

@@ -9,11 +9,8 @@
  *      selected layer — style/dimension pickers live in the "parameter"
  *      descriptor rather than in the cascade's extent/time rows.
  *
- *   2. `protocols` is ['wms', 'wmts'] which does NOT overlap the tokens
- *      `_createStreamLoader` tests for. That means the panel's stream-loader
- *      factory never picks a loader for this adapter — WMS import bypasses
- *      `_streamVolumeDataset` / `_streamCurrentsDataset` and routes through
- *      a WMS-specific import helper instead (see RemoteDataPanel).
+ *   2. Its kind is 'wms-layer', not 'grid': the panel imports the layer as
+ *      a raster overlay and never streams it.
  *
  * @license MIT
  */
@@ -21,7 +18,6 @@
 import { ProtocolAdapter } from './ProtocolAdapter.js';
 import { parseCapabilities, flattenLayerTree } from '../parsers/wms/WmsCapabilitiesParser.js';
 import { createLogger } from '../../utils/Logger.js';
-import { presetServers } from '../servers.js';
 
 const log = createLogger('WMSAdapter');
 
@@ -42,6 +38,17 @@ function _buildCapabilitiesUrl(serverUrl) {
 }
 
 export class WMSAdapter extends ProtocolAdapter {
+    static protocol = {
+        id: 'wms',
+        label: 'WMS / WMTS',
+        kind: 'wms-layer',
+        savedName: 'wms',
+        datasetType: 'wms',
+        version: '1.3.0',
+        importLabel: 'Import Overlay',
+        urlExample: 'https://server.example.org/wms',
+    };
+
     constructor() {
         super();
         this._abortControllers = new Set();
@@ -52,18 +59,6 @@ export class WMSAdapter extends ProtocolAdapter {
 
     get name() {
         return 'WMS';
-    }
-
-    // `wms` + `wmts` are the tokens the panel's `_createStreamLoader` uses
-    // when routing to ERDDAP / OPeNDAP stream loaders — neither matches, so
-    // the factory falls through to the numeric loader path that the panel
-    // bypasses entirely for WMS imports.
-    get protocols() {
-        return ['wms', 'wmts'];
-    }
-
-    async fetchServers() {
-        return presetServers('wms');
     }
 
     /**

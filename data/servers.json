@@ -56,13 +56,14 @@
         "name": "CMEMS — MEDSEA multiyear physics (temp/sal/currents)",
         "url": "api/cors-proxy.php/my.cmems-du.eu/thredds/dodsC/cmems_mod_med_phy_my_4.28km_P1D-m",
         "status": "auth",
-        "credentialServiceId": "cmems"
+        "signIn": { "service": "cmems", "label": "Copernicus Marine" }
       },
       {
         "id": "opendap-gesdisc-auth",
         "name": "NASA GES DISC (requires Earthdata Login)",
         "url": "https://opendap.earthdata.nasa.gov/",
-        "status": "auth"
+        "status": "auth",
+        "signIn": { "service": "earthdata", "label": "NASA Earthdata" }
       }
     ],
     "thredds": [
@@ -123,6 +124,7 @@
             "title": "Earthquake Event Query",
             "description": "GeoJSON earthquake catalog (FDSNWS)",
             "responseFormat": "geojson",
+            "datasetType": "vector-features",
             "queryFields": [
               { "id": "starttime", "label": "Start date", "type": "date", "default": "2000-01-01" },
               { "id": "endtime", "label": "End date", "type": "date", "default": "" },
