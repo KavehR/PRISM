@@ -61,6 +61,7 @@ export class RESTAdapter extends ProtocolAdapter {
             title: ep.title,
             description: ep.description || '',
             ...(ep.datasetType && { datasetType: ep.datasetType }),
+            ...(ep.style && { style: ep.style }),
         }));
     }
 

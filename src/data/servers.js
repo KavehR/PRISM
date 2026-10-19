@@ -5,7 +5,8 @@
  * status, signIn} — status 'ok' (answers cross-origin), 'unknown' (untested
  * here), 'auth' (asks for sign-in: signIn {service, label} names the
  * credentials it takes) — a REST server also lists its endpoints with their
- * query fields, query presets and dataset type; and the hosts
+ * query fields, query presets, dataset type and the style of what they
+ * answer (a data/styles key); and the hosts
  * api/cors-proxy.php may reach (proxyHosts, read by the proxy). A URL
  * without a scheme is a path on this install (its proxy) and resolves
  * against the data root. Read once; without the file no server is listed

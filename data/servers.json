@@ -126,6 +126,7 @@
             "description": "GeoJSON earthquake catalog (FDSNWS)",
             "responseFormat": "geojson",
             "datasetType": "vector-features",
+            "style": "USGS_Global_Earthquakes",
             "queryFields": [
               { "id": "starttime", "label": "Start date", "type": "date", "default": "2000-01-01" },
               { "id": "endtime", "label": "End date", "type": "date", "default": "" },

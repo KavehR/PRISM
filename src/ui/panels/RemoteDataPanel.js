@@ -4761,6 +4761,8 @@ export class RemoteDataPanel {
                         description: `${features.length} features from ${serverUrl}`,
                         layerColor: '#ff4400',
                         colorQuantified: true,
+                        // The style its endpoint names (data/styles), e.g. earthquakes
+                        ...(this._selectedDataset?.style && { geoTectonicLayer: this._selectedDataset.style }),
                         remoteQuery,
                     },
                 });
