@@ -720,6 +720,21 @@ export class RemoteDataPanel {
             this._buildExtentSliders();
             this._buildTimeControls();
             this._updateVoxelEstimate();
+
+            // A parameter picked while the axes were read: label, gate and probe it again with them
+            if (this._paramSection.select.value) this._onParameterChanged();
+            // Streaming needs lat and lon: name each axis read without a range
+            if (this._streamsNumbers()) {
+                const unread = ['lat', 'lon', 'depth', 'time'].filter(
+                    (k) => !this._extents[k] && (k === 'lat' || k === 'lon' || canonical?.axes?.[k])
+                );
+                if (unread.length) {
+                    this._setStatus(
+                        `${this._parameters.length} parameters available — no range read for ${unread.join(', ')}`,
+                        'warn'
+                    );
+                }
+            }
         } catch (err) {
             this._setStatus(`Failed to load variables: ${err.message}`, 'error');
             log.error('Failed to fetch parameters:', err);

@@ -3,6 +3,8 @@
  * and units (cf.verticalAxis) — an altitude axis grows up — and a vertical
  * axis that is no depth in metres (pressure levels) is refused, saying why.
  * H17c: the texture estimate counts the axes' own values.
+ * P10-02: a parameter picked while the axes are read is checked again once
+ * they land; an axis read without a range is named.
  */
 import { test, expect } from '../fixtures/prism-app.fixture.mjs';
 
@@ -106,4 +108,45 @@ test('the texture estimate counts the axes’ own values: grid spacing, depth le
     });
     expect(r.known).toEqual([121, 121, 4]);
     expect(r.unknown).toBeNull();
+});
+
+test('a parameter picked before the axes land is checked again with them; an axis without a range is named', async ({
+    prismPage: page,
+}) => {
+    const r = await page.evaluate(async () => {
+        const { OPeNDAPAdapter } = await import('./src/data/adapters/OPeNDAPAdapter.js');
+        const panel = APP.remoteDataPanel;
+        const url = 'https://dap.test/uv3z';
+        // The cascade at a dataset: its variables listed, its axes still being read
+        const pickEarly = async (axes) => {
+            let answer = null;
+            const adapter = new OPeNDAPAdapter();
+            adapter.fetchParameters = async () => [
+                { id: 'water_u', name: 'water_u', units: 'm/s' },
+                { id: 'water_v', name: 'water_v', units: 'm/s' },
+            ];
+            adapter.fetchCanonicalInfo = () => new Promise((resolve) => (answer = resolve));
+            adapter.getExtents = () => ({});
+            Object.assign(panel, { _adapter: adapter, _selectedServer: url, _datasets: [{ id: url, title: 'uv3z' }] });
+            panel._populateDatasetDropdown(panel._datasets);
+            panel._datasetSection.select.value = url;
+            const reading = panel._onDatasetChanged();
+            while (!answer) await new Promise((res) => setTimeout(res, 20));
+            const select = panel._paramSection.select;
+            select.value = '__currents_uv__';
+            select.dispatchEvent(new Event('change'));
+            const before = panel._importBtn.textContent;
+            answer({ axes });
+            await reading;
+            return { before, after: panel._importBtn.textContent, status: panel._statusEl.textContent };
+        };
+        const lon = { name: 'lon', actual_range: [-6, 36] };
+        return {
+            read: await pickEarly({ lat: { name: 'lat', actual_range: [30, 46] }, lon }),
+            unread: await pickEarly({ lat: { name: 'lat' }, lon }),
+        };
+    });
+    expect(r.read).toMatchObject({ before: 'Import Dataset', after: 'Stream Currents' });
+    expect(r.unread.after).toBe('Import Dataset');
+    expect(r.unread.status).toContain('no range read for lat');
 });

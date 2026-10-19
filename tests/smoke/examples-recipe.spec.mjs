@@ -177,6 +177,7 @@ test('Examples → HYCOM uv3z currents (?example=hycom-uv3z): cascade pre-filled
             adapter: panel._adapter?.name,
             customUrl: panel._customUrlInput?.value,
             selectedParam: panel._selectedParameter?.id,
+            label: panel._importBtn?.textContent,
             latMin: panel._extentValues?.lat?.min,
             latMax: panel._extentValues?.lat?.max,
             lonMin: panel._extentValues?.lon?.min,
@@ -189,6 +190,7 @@ test('Examples → HYCOM uv3z currents (?example=hycom-uv3z): cascade pre-filled
     expect(state.adapter).toBe('OPeNDAP');
     expect(state.customUrl).toContain('GLBy0.08/expt_93.0/uv3z');
     expect(state.selectedParam).toBe('__currents_uv__');
+    expect(state.label).toBe('Stream Currents');
     expect(state.latMin).toBe(30);
     expect(state.latMax).toBe(46);
     expect(state.lonMin).toBe(-6);
