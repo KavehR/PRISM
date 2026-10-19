@@ -127,17 +127,19 @@ test('flies VGG from its manifest: its own tiles, levels and ramp, no drape, no 
         )
         .toBe(true);
 
-    // Descend far below its last level: the levels stop at 7, no request above it
+    // Descend far below its last level: the levels stop at 7, no request above it.
+    // Zoom 7 commits at once on its parents' tiles; its own answer later under load.
     await page.evaluate(() => {
         window._flightApp.nav.viewScale = 0.5;
     });
     await expect
         .poll(() => page.evaluate(() => window._flightApp.terrain.dem._renderedZoom), { timeout: 60000 })
         .toBe(7);
+    const deepest = () => Math.max(...tiles.map(([u]) => Number(u.split('/').at(-3))));
+    await expect.poll(deepest, { timeout: 90000, message: 'no tile of its last level answered' }).toBe(7);
     await page.waitForTimeout(2000);
 
-    const levels = [...new Set(tiles.map(([u]) => Number(u.split('/').at(-3))))].sort((a, b) => a - b);
-    expect(levels.at(-1)).toBe(7);
+    expect(deepest()).toBe(7);
     const failed = tiles.filter(([, s]) => s !== 200);
     expect(failed, 'every tile request answered').toEqual([]);
     expect(tiles.every(([u]) => u.includes('/data/vgg_smooth_Oct16_tile_lz4/'))).toBe(true);
