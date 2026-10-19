@@ -15,7 +15,7 @@ test.describe('R19 — Tessellation Guard', () => {
     test('static helpers report correct safe level under the 25M index budget', async ({ prismPage: page }) => {
         const result = await page.evaluate(async () => {
             // Relative to the page URL so it resolves under any checkout base path
-            const mod = await import('./src/rendering/renderers/DEMTileRenderer.js?v=39');
+            const mod = await import('./src/rendering/renderers/DEMTileRenderer.js');
             const D = mod.DEMTileRenderer;
             return {
                 cap: D.MAX_SAFE_INDEX_COUNT,

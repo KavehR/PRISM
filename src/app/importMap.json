@@ -1,0 +1,6 @@
+{
+    "three": "libs/three.js-master/build/three.module.min.js",
+    "three/addons/": "libs/three.js-master/examples/jsm/",
+    "xlsx": "node_modules/xlsx/xlsx.mjs",
+    "fflate": "node_modules/fflate/esm/browser.js"
+}

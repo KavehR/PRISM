@@ -58,7 +58,7 @@ test.describe('Dock Layout Persistence', () => {
                 if (this === localStorage) throw new DOMException('blocked', 'SecurityError');
                 return origGet.apply(this, arguments);
             };
-            const { prismStorage } = await import('./src/utils/PrismStorage.js?v=1');
+            const { prismStorage } = await import('./src/utils/PrismStorage.js');
             const tier = prismStorage.setItem('cascade-probe', 'v1');
             const got = prismStorage.getItem('cascade-probe');
             Storage.prototype.setItem = origSet;
@@ -80,7 +80,7 @@ test.describe('Dock Layout Persistence', () => {
             Storage.prototype.getItem = function () {
                 throw new DOMException('blocked', 'SecurityError');
             };
-            const { prismStorage } = await import('./src/utils/PrismStorage.js?v=1');
+            const { prismStorage } = await import('./src/utils/PrismStorage.js');
             const tier = prismStorage.setItem('mem-probe', 'v2');
             const got = prismStorage.getItem('mem-probe');
             Storage.prototype.setItem = origSet;

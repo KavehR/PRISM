@@ -197,7 +197,7 @@ Scope: source files, bundled builds, addons, internal hooks, disguised overrides
 - **Init activation order**: Coastline auto-activated during `initCoastlineRenderer()` before handler exists. Volume activated in `autoLoadTestData()` after handler. `OutlinerPanel._onDatasetSelected()` always fires `setActiveDataset` (no skip-if-same-ID).
 - Site uses WordPress + Elementor — do NOT block wp-admin paths in security configs
 - **Viewport-relative coords**: CoastlineRenderer and TrackingRenderer both use: lat/lon → [0,1] viewport-normalized → `(norm - 0.5) * meshScale` for scene position.
-- **Cache busting**: Centralized via `<script type="importmap">` in `<head>` of prism-app.html. Bump version numbers there (not in import statements).
+- **Module caching**: no `?v=` version numbers; browsers re-check `src/` on every visit (`src/.htaccess`). The one import map (libraries by name) is `src/app/importMap.json`; `node tools/import-map.mjs` writes it into prism-app.html, MGS.2a.html, the flight and the spin-off template (`tests/unit/import-map.spec.mjs` checks).
 - **Outliner groups**: Datasets with `dataMetadata.group` are nested under a group folder in the Outliner. Known groups: "CIESM C1" (globe), "CNES / NASA" (satellite), "CIESM HMS" (bird), "IHO S-111" (anchor), "IHO S-102" (anchor), "IHO S-104" (anchor), "CIESM Tropical Signals" (palm). Group icons mapped in `OutlinerPanel._buildTreeData()`.
 - **Dataset names**: "UU-P07 - Mantle Temperature Anomalies" (volume), "SWOT - VGGA 2025" (DEM), "Yelkouan Tracking" (tracking), "S-111 Surface Currents" (IHO S-111 group), "S-102 Bathymetry" (IHO S-102 group), "S-104 Water Level" (IHO S-104 group)
 - **activeGroupId**: `projectManager.activeGroupId` / `activeGroupChildren` — mutually exclusive with `activeDatasetId`. Click group node in Outliner → `setActiveGroup(key, childIds)` fires `ACTIVE_GROUP_CHANGED`. Click dataset → clears group. Eye toggles on groups cascade to all children (tri-state). "Go to layer" aggregates all children bounds. Multi-child groups get merged controls (`createMergedBridge`), composite timeline, aggregated MHW. Single-child groups early-return to per-dataset paths (no group header). `_clearGroupState()` consolidates cleanup (placeholder + composite timeline + MHW group mode) — both handlers call it at the top.
@@ -220,7 +220,7 @@ Scope: source files, bundled builds, addons, internal hooks, disguised overrides
 
 ## DEM Renderer
 - `src/rendering/renderers/DEMTileRenderer.js` — All DEM shader and renderer logic
-- `prism-app.html` — Visibility wiring, planar scale fix, cache busters
+- `prism-app.html` — Visibility wiring, planar scale fix
 - **Elevation normalization**: Shader defaults to `mean ± stdDevMult * stdDev`. Set `normMin`/`normMax` in metadata JSON to override with explicit physical bounds. GradientManager reads the same fields for label computation.
 - See memory file `history_dem.md` for detailed session history and UV pipeline documentation
 
