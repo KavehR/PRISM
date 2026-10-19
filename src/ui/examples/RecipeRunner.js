@@ -273,6 +273,12 @@ async function panelSetServer(APP, step) {
     const select = panel._serverSection?.select;
     if (!select) throw new Error('Server dropdown not available (panel._serverSection.select)');
     if (typeof step.value !== 'string') throw new Error('panel.setServer requires `value`');
+    // The list (data/servers.json) arrives after the protocol is picked
+    await waitFor(
+        () => Array.from(select.options).some((o) => o.value === step.value),
+        step.timeoutMs ?? DEFAULT_TIMEOUTS['panel.setServer'],
+        `server "${step.value}" listed`
+    );
     setSelect(select, step.value);
     if (step.wait === false) return;
     if (step.value === '__custom__') {
