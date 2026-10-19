@@ -46,20 +46,20 @@ const LINE = {
 const QUAKES = {
     name: 'Placed quakes',
     dataSpec: 'vector-features',
-    // An earthquake catalogue: magnitude colours, its own depths
+    // An earthquake catalogue: magnitude colours, its own depths (km, the third coordinate, as USGS gives them)
     dataMetadata: { colorQuantified: true, geoTectonicLayer: 'USGS_Global_Earthquakes' },
     localData: {
         geomType: 'Point',
         features: [
             {
                 type: 'Feature',
-                properties: { mag: 5, Depth: 10, time: 1 },
-                geometry: { type: 'Point', coordinates: [6, 43] },
+                properties: { mag: 5, time: 1 },
+                geometry: { type: 'Point', coordinates: [6, 43, 10] },
             },
             {
                 type: 'Feature',
-                properties: { mag: 6, Depth: 40, time: 2 },
-                geometry: { type: 'Point', coordinates: [7, 44] },
+                properties: { mag: 6, time: 2 },
+                geometry: { type: 'Point', coordinates: [7, 44, 40] },
             },
         ],
     },

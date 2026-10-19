@@ -191,10 +191,11 @@ test("earthquake dots stand on the host's depth reference, else at their physica
                 localData: {
                     geomType: 'Point',
                     features: [
+                        // USGS gives the depth (km) as the third coordinate
                         {
                             type: 'Feature',
-                            properties: { mag: 6, Depth: 660, time: 1 },
-                            geometry: { type: 'Point', coordinates: [20, 40] },
+                            properties: { mag: 6, time: 1 },
+                            geometry: { type: 'Point', coordinates: [20, 40, 660] },
                         },
                     ],
                 },
