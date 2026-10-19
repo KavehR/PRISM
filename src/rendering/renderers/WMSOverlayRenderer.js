@@ -7,7 +7,7 @@
  * numeric data — colour is baked by the remote server.
  *
  * Viewport-reactive: `setViewport(scaleX, scaleZ, lonMin, lonMax, latMin, latMax)`
- * is called from LayerSync on every viewport change. The renderer:
+ * is called by its layer (WmsLayer) on every viewport change. The renderer:
  *
  *   1. Clips the layer's geographic BBox against the current viewport.
  *   2. Recomputes the plane's scene position + scale to match the clipped
@@ -296,7 +296,7 @@ export class WMSOverlayRenderer {
         // Recovery timer target epoch for advancing-timer comparison.
         this._recoveryTarget = null;
 
-        // Viewport state driven by LayerSync (updated via setViewport()).
+        // Viewport state driven by its layer (updated via setViewport()).
         this._vp = null;
 
         // Abortable fetch for the in-flight image load.
@@ -373,7 +373,7 @@ export class WMSOverlayRenderer {
     }
 
     /**
-     * Accept the current viewport extent + mesh scale from LayerSync. Clips
+     * Accept the current viewport extent + mesh scale from its layer. Clips
      * the layer BBox to the viewport, recomputes plane position/scale, and
      * schedules a debounced GetMap refresh.
      *

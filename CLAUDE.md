@@ -183,7 +183,7 @@ Scope: source files, bundled builds, addons, internal hooks, disguised overrides
 
 4. **Where the shaders live**:
    - Volume (ISO/MIP), coastline and DEM shaders are inline GLSL strings in `VolumeRenderer.js`, `CoastlineRenderer.js` and `DEMTileRenderer.js`
-   - IHO surface shaders are files in `src/rendering/shaders/iho/` (`surface.vert.glsl`, `surface-sphere.vert.glsl`, `surface.frag.glsl`), fetched at runtime by `IHOSurfaceManager.js` (and `AppInitializer.js` in spin-offs)
+   - IHO surface shaders are files in `src/rendering/shaders/iho/` (`surface.vert.glsl`, `surface-sphere.vert.glsl`, `surface.frag.glsl`), fetched at runtime by `FieldSurface.js`
 
 ## Architecture Notes
 - **APP object state**: No id slots for bundled data: code and tests find it by source (`src/app/BundledData.js`: `bundledDataset(projectManager, 'gebco')`, `isBundled(ds, 'uup07')`). Viewport state (sourceRegion, viewportSize, fractionalOffset, keys, moveSpeed) lives on `viewportManager` (not APP). Volume textures: `volumeTexture` and `sphericalTexture` live on `VolumeRenderer` (use `createPlanarTexture()`, `createSphericalTexture()`, `applyProjectionTexture(mode)`). Raw world data (`worldData`) lives on `viewportManager`. Both managers are exposed as `APP.projectManager` and `APP.viewportManager` for cross-module access.
@@ -205,7 +205,7 @@ Scope: source files, bundled builds, addons, internal hooks, disguised overrides
 - **Camera animation**: `animateCameraTo()` / `_tickCameraAnimation()` in prism-app.html — smooth lerp with ease-in-out quadratic. Used by `switchCameraView()` (400ms) and `_frameCameraOnTarget()` (400ms). Controls disabled during animation. `APP.switchCameraView` and `APP.animateCameraTo` exposed on APP object.
 - **Camera stability rules**: (1) Arrow/zoom keys suppressed when INPUT/SELECT/TEXTAREA focused (`ViewportManager.setupKeyboardControls`). (2) `ACTIVE_DATASET_CHANGED` must NEVER move camera — only "Go to layer" repositions. (3) Ortho toggle accounts for `camera.zoom` in frustum↔distance conversion.
 - **Elevation exaggeration**: Global "Elevation" folder has two sliders — "Exaggeration (surface)" and "Exaggeration (depth)" (max 1000x). `APP.setElevationExaggeration(mult)` sets both and fans out to DEM renderers, IHO surfaces, volumetric slots, earthquake dots, and the depth ruler. ALL datasets participate — positive altitudes use surfExag, negative use depthExag. The "(all sync)" checkbox (per-dataset, checked by default) controls whether a layer follows the global exag. USGS earthquakes track `elevationExaggerationDepth` via `GeoTectonicRenderer.setSeismicityExaggeration()`.
-- **Depth-Glue invariant** (planar): every dataset participating in shared exag maps metres → world-Y through the *same* `WORLD_Y_PER_METER × exag` factor, so −5000 m on a DEM sits at the same world-Y as −5000 m of a streamed NCOM volume at every multiplier. Enforced by: (a) DEM `settings.rescaleY = WORLD_Y_PER_METER × exag` (set at init, scaled by `setElevationExaggeration`); (b) `LayerSync._syncDEM` pins `planeMesh.scale.z = 1.0` so viewport zoom does not re-scale the vertical axis; (c) `ViewportManager.updateMeshScale` writes `meshScale.z = |topM−bottomM| × WORLD_Y_PER_METER × exag` per volumetric slot. Regression test: `tests/controls/exaggeration-sync.spec.mjs` — "Depth-Glue invariant". Spherical path uses a different base (`sphericalRescaleY ≈ 5e-6`) tuned for globe visibility and is not part of the planar glue contract.
+- **Depth-Glue invariant** (planar): every dataset participating in shared exag maps metres → world-Y through the *same* `WORLD_Y_PER_METER × exag` factor, so −5000 m on a DEM sits at the same world-Y as −5000 m of a streamed NCOM volume at every multiplier. Enforced by: (a) DEM `settings.rescaleY = WORLD_Y_PER_METER × exag` (set at init, scaled by `setElevationExaggeration`); (b) `DemLayer._sync` pins `planeMesh.scale.z = 1.0` so viewport zoom does not re-scale the vertical axis; (c) `ViewportManager.updateMeshScale` writes `meshScale.z = |topM−bottomM| × WORLD_Y_PER_METER × exag` per volumetric slot. Regression test: `tests/controls/exaggeration-sync.spec.mjs` — "Depth-Glue invariant". Spherical path uses a different base (`sphericalRescaleY ≈ 5e-6`) tuned for globe visibility and is not part of the planar glue contract.
 
 ## Coastlines HD Tile Pyramid
 - `tools/coastline_tiles.py` — Converts OSM shapefile (870K features, 1.3GB) into JSON tile pyramid
@@ -216,7 +216,7 @@ Scope: source files, bundled builds, addons, internal hooks, disguised overrides
 - **Merged LineSegments**: all linestrings per rebuild are collected into a single `THREE.LineSegments` (1 draw call instead of ~870K). Planar uses flat `verts[]` array; spherical uses pre-allocated `Float32Array`.
 - **Spherical**: z3 fixed zoom (32 tiles, 4.2M points). `cameraPosition` is Three.js built-in (auto-updates per frame for view-dependent opacity fade).
 - **Planar cutoff**: lonRange > 180° bails to low-res fallback. Below that, z3-z9 via `zoomForViewport()`.
-- Outliner: "Coastlines HD" dataset (DataSpec.COASTLINES), visibility toggle, LayerSync wired
+- Outliner: "Coastlines HD" dataset (DataSpec.COASTLINES), visibility toggle, viewport via its layer (CoastlineLayer)
 
 ## DEM Renderer
 - `src/rendering/renderers/DEMTileRenderer.js` — All DEM shader and renderer logic
@@ -379,7 +379,6 @@ Both prism-app.html and spin-offs import the same shared modules — zero code d
 - `ClippingManager.js` — clipping state, geographic↔normalized conversion, uniform propagation, projection cache, UI folder
 - `GradientManager.js` — grapick editor, gradient texture (THREE.Color.lerpColors), labels, mode switching, dockable panel
 - `CornerLabels.js` — 4 CSS2DObject corner labels with geographic coordinates
-- `LayerSync.js` — coastline/DEM/tracking viewport sync, DEM positioning/zoom/clipping
 
 ## Panel Font Sizes
 - Global +2px bump via CSS rules in prism-app.html `<style>` block (targets `.prism-panel`, `.spinoff-panel`, etc.)

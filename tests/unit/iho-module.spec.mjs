@@ -1,8 +1,8 @@
 /**
  * IHO module (S3 T-IHO): IHO S-100 format knowledge lives in src/modules/iho
  * and reaches core code only as arguments from IHO callers; core code never
- * imports a module (hosts may: prism-app and the spin-off start-ups,
- * AppInitializer and SpinoffPage).
+ * imports a module (hosts may: prism-app and the spin-off start-up,
+ * SpinoffPage).
  */
 import fs from 'node:fs';
 import path from 'node:path';
@@ -65,7 +65,7 @@ test('IHO S-111 files are one vector field, grids in folders by period', () => {
 });
 
 test('core code never imports a module', () => {
-    const HOSTS = new Set(['src/app/AppInitializer.js', 'src/app/SpinoffPage.js']);
+    const HOSTS = new Set(['src/app/SpinoffPage.js']);
     const offenders = jsFiles('src')
         .filter((f) => !f.startsWith('src/modules/') && !HOSTS.has(f))
         .filter((f) =>

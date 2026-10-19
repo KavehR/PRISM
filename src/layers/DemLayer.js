@@ -317,7 +317,7 @@ class DemLayer {
 
     /**
      * Place the plane under the view: zoom covering it, offset on its centre,
-     * scale from the rendered coverage, cut at the frame (LayerSync rule).
+     * scale from the rendered coverage, cut at the frame.
      * @param {boolean} force - Render the tiles even if the centre barely moved
      */
     _sync(force) {

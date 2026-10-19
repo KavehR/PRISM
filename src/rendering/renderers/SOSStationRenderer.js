@@ -18,7 +18,7 @@
  *   - `setTimeRange(min, max)`      — ms-epoch range
  *   - `setValueRange(min, max)`     — numeric range for colormap normalization
  *   - `setProgress(0..1)`           — timeline binding; updates per-station color
- *   - `setViewport(...)`            — LayerSync hands the viewport for planar
+ *   - `setViewport(...)`            — its layer (SosLayer) hands the viewport for planar
  *   - `setOpacity / setPointSize / setProjection / setVisible / dispose`
  *
  * @license MIT

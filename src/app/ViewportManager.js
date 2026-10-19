@@ -142,7 +142,7 @@ export class ViewportManager {
      * Aspect-preserved fit of effective ROI inside gridSize × gridSize.
      * Uses _continuousSizeX/Y for geographic extent so the mesh scale
      * changes smoothly during zoom (no integer-quantization jitter).
-     * Returned shape matches LayerSync._computeViewportScale's contract.
+     * Returned shape is the layers' view (Host.js `view`, LayerList.setViewport).
      */
     getSubRectDims(gridSize = this.APP.SCENE_GRID_SIZE ?? 2) {
         // Derive geographic extent from the continuous (float) zoom level

@@ -59,35 +59,19 @@ test('vendor scripts load from the code root', async ({ prismPage: page }) => {
     expect(r.gpkgError).toMatch(/not a database/i);
 });
 
-test('old spin-off pages read data from the data root, 2-D field shaders from the code root', async ({
-    prismPage: page,
-}) => {
+test('2-D field shaders load from the code root', async ({ prismPage: page }) => {
     const r = await page.evaluate(async () => {
-        const { oldManifest } = await import('./src/app/AppInitializer.js');
         // A copy of its own: the app's has fetched the shaders already
         const { loadFieldShaders } = await import(`./src/rendering/renderers/FieldSurface.js?copy=${Date.now()}`);
         const fetched = [];
         const realFetch = window.fetch;
         window.fetch = (url, opts) => {
-            if (/bundles\/gebco|shaders\/iho\//.test(String(url))) {
+            if (/shaders\/iho\//.test(String(url))) {
                 fetched.push(new URL(String(url), location.href).href);
             }
             return realFetch(url, opts);
         };
         try {
-            // The base path old pages carry is not read
-            await oldManifest({
-                _basePath: '/elsewhere/',
-                datasets: [
-                    {
-                        id: 'g',
-                        name: 'GEBCO_2024',
-                        dataSpec: 'Tiled DEM',
-                        included: true,
-                        dataSource: { type: 'tiled', metadataPath: 'data/GEBCO_2024_metadata.json' },
-                    },
-                ],
-            });
             await loadFieldShaders();
         } finally {
             window.fetch = realFetch;
@@ -95,7 +79,6 @@ test('old spin-off pages read data from the data root, 2-D field shaders from th
         return { fetched, root: new URL('./', location.href).href };
     });
     expect(r.fetched).toEqual([
-        `${r.root}data/bundles/gebco.json`,
         `${r.root}src/rendering/shaders/iho/surface.vert.glsl?v=2`,
         `${r.root}src/rendering/shaders/iho/surface-sphere.vert.glsl?v=2`,
         `${r.root}src/rendering/shaders/iho/surface.frag.glsl?v=2`,

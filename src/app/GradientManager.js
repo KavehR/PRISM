@@ -25,7 +25,7 @@ const log = createLogger('GradientManager');
 export class GradientManager {
     /**
      * Create the gradient editor DOM elements if they don't exist.
-     * Called by AppInitializer to ensure the DOM is ready before init().
+     * Called by createGradientEditor to ensure the DOM is ready before init().
      */
     static ensureDOM() {
         if (document.getElementById('gradient-editor-container')) return;

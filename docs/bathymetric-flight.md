@@ -167,7 +167,7 @@ The camera is fixed at scene position (0, 2, 0). Terrain streams underneath the 
 
 F and + zoom in (decrease viewScale); R and - zoom out. The zoom factor uses `ViewportManager.zoomFactor(direction, rate, dt)` — the same shared static method that the main PRISM viewport uses for its +/- keyboard zoom. The flight passes its own rate constant and frame-rate-independent dt. Geographic zoom is independent of vertical gain — Scale30's vertical presentation is preserved at all zoom levels, and horizontal zoom no longer proportionally magnifies relief. The existing topography/bathymetry exaggeration sliders are the sole authority for vertical gain.
 
-As viewScale decreases, the DEM mesh grows (continuous descent effect) and finer-resolution tiles load (higher zoom level). The DEM LOD selection uses `getMaxZoomForCoverage()` via `LayerSync.syncStandaloneDEM()` — the same code path as the main viewport's `_syncDEM()`.
+As viewScale decreases, the DEM mesh grows (continuous descent effect) and finer-resolution tiles load (higher zoom level). The DEM LOD selection uses `getMaxZoomForCoverage()` via `DemSync.syncStandaloneDEM()` (`src/spinoffs/bathymetric-flight/DemSync.js`, the flight's own DEM streaming since S6).
 
 ### Camera frustum footprint
 
