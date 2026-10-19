@@ -27,6 +27,8 @@ test.beforeEach(async ({ page }) => {
 async function setup(page) {
     await page.evaluate(async () => {
         const THREE = await import('three');
+        // The pages' modules: the seismology module's volume effect is in the shaders
+        await import('../../src/modules/seismology/index.js');
         const { VolumeRenderer } = await import('../../src/rendering/renderers/VolumeRenderer.js');
         const scene = new THREE.Scene();
         const renderer = new THREE.WebGLRenderer({ antialias: false, alpha: true });
@@ -131,14 +133,20 @@ test('a slot takes its camera uniforms from the camera drawing it', async ({ pag
 
 test('removing the slots frees their GPU objects', async ({ page }) => {
     await setup(page);
-    const out = await page.evaluate(() => {
+    const out = await page.evaluate(async () => {
         const { engine, renderer, slot, render, top, textures } = window.T;
         const memory = () => ({ ...renderer.info.memory, programs: renderer.info.programs.length });
         render(top);
         const base = memory();
         slot('a');
         slot('b');
-        for (const id of ['a', 'b']) engine.setSlotQuakeRipples(id, new Float32Array([0.5, 0.5, 0.5, 1]), 1);
+        // An effect's own GPU objects too (the earthquake shells' quake texture)
+        const { setQuakes } = await import('../../src/modules/seismology/shockwave.js');
+        for (const id of ['a', 'b']) {
+            for (const u of engine.slotEffectUniforms(id, 'seismic-shockwave')) {
+                setQuakes(u, new Float32Array([0.5, 0.5, 0.5, 5.9]), 1);
+            }
+        }
         render(top);
         const drawn = memory();
         engine.unregisterDataset('a');

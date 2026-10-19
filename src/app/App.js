@@ -318,7 +318,8 @@ export function linkProject(app, { timeline, labelsChanged, mantle }) {
         ensureS111SmokeToggle: timeline.ensureS111SmokeToggle,
         ensureS111PhysicsToggles: timeline.ensureS111PhysicsToggles,
         ensureTrackingArrowToggle: timeline.ensureTrackingArrowToggle,
-        ensureShockwaveToggle: timeline.ensureShockwaveToggle,
+        effectRow: timeline.effectRow,
+        effectRows: timeline.effectRows,
         ensureMantleDynamicsToggle: mantle,
         updateCornerLabels: labelsChanged,
         // A spin-off manifest's left-out controls (none in the app's boot modes)

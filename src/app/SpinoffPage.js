@@ -26,8 +26,9 @@ import { createScene } from './SceneFactory.js';
 import { createTimeline } from './Timeline.js';
 import { ViewportManager } from './ViewportManager.js';
 import { setDataRoot } from '../utils/appUrls.js';
-// Dataset type modules
+// Modules: their dataset types and volume effects
 import '../modules/tropical-signals/index.js';
+import '../modules/seismology/index.js';
 
 const root = document.getElementById('manifest')?.dataset.root;
 if (root !== undefined) setDataRoot(new URL(root, location.href).href);

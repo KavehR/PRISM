@@ -307,9 +307,9 @@
       "width": 1.5,
       "description": "Head scarps of submarine mass failures"
     },
-    "Seismes_M4_M8_1974_2011": { "label": "Earthquakes M4-M8", "color": "#ffcc00", "pointSize": 2, "seismicity": true },
-    "Seismes_M5_M9_74_2011": { "label": "Earthquakes M5-M9", "color": "#ff4400", "pointSize": 4, "seismicity": true },
-    "USGS_Global_Earthquakes": { "label": "USGS Earthquakes (M4.5+)", "color": "#ff4400", "pointSize": 4, "seismicity": true },
+    "Seismes_M4_M8_1974_2011": { "label": "Earthquakes M4-M8", "color": "#ffcc00", "pointSize": 2, "seismicity": { "depth": "Depth", "magnitude": "Magnitude", "time": "time" } },
+    "Seismes_M5_M9_74_2011": { "label": "Earthquakes M5-M9", "color": "#ff4400", "pointSize": 4, "seismicity": { "depth": "Depth", "magnitude": "Magnitude", "time": "time" } },
+    "USGS_Global_Earthquakes": { "label": "USGS Earthquakes (M4.5+)", "color": "#ff4400", "pointSize": 4, "seismicity": { "magnitude": "mag", "time": "time" } },
     "Nav_total": { "label": "Survey Navigation", "color": "#555566", "width": 0.5 },
     "PRISMED1": { "label": "PRISMED1 Profiles", "color": "#666688", "width": 0.8 },
     "MULTITRACES": { "label": "Multi-Trace Profiles", "color": "#666688", "width": 0.8 },

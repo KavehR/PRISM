@@ -539,11 +539,12 @@ class VolumeLayer {
     }
 
     /**
-     * Frame earthquake ripples are placed in: the box the shown texture
-     * covers (degrees) and the depth levels (km down) of its depth axis.
+     * The frame of the shown texture, where volume effects place what they
+     * draw: the box it covers (degrees) and the depth levels (km down) of
+     * its depth axis.
      * @returns {{lonMin: number, lonMax: number, latMin: number, latMax: number, levelsKm: number[]}}
      */
-    quakeFrame() {
+    textureFrame() {
         const b = this._mode === 'spherical' && this._grid?.world ? WORLD : this.textureBox;
         return {
             lonMin: b.west,
@@ -554,9 +555,15 @@ class VolumeLayer {
         };
     }
 
-    /** Earthquake ripples in this volume (quakeFrame coordinates; VolumeRenderer packing). */
-    setQuakeRipples(data, count) {
-        this.engine.setSlotQuakeRipples(this.dataset.id, data, count);
+    /**
+     * A volume effect's uniforms in this volume (planar, spherical), the
+     * effect switched on here first when `use` (VolumeRenderer.slotEffectUniforms).
+     * @param {string} effectId
+     * @param {boolean} [use=true]
+     * @returns {Object[]} Empty when the effect is off here and `use` is false
+     */
+    effectUniforms(effectId, use = true) {
+        return this.engine.slotEffectUniforms(this.dataset.id, effectId, use);
     }
 
     /** Render mode, interpolation, thresholds, lighting, ray steps and opacity from the dataset. */

@@ -27,7 +27,6 @@ import { PLAYBACK_DURATION_S } from '../../utils/EngineConfig.js';
 import { dataUrl } from '../../utils/appUrls.js';
 import { CLIP_CONTROL_LABELS } from '../../app/ClippingManager.js';
 import { NEUTRAL_PROFILE } from '../../app/profile.js';
-import { shockwaveSettings } from '../../app/Timeline.js';
 import { DEFAULT_MENUS } from '../components/MenuBar.js';
 import { resolveFormatter } from '../Formatters.js';
 
@@ -1879,7 +1878,13 @@ export class SpinoffPanel {
             panels: { ...this._selections.panels },
             timeline: {
                 duration: this.appRef?.timelineAnimator?.duration || PLAYBACK_DURATION_S,
-                shockwaves: shockwaveSettings(),
+                // The volume effects' settings, by their keys (e.g. shockwaves)
+                ...Object.fromEntries(
+                    typeRegistry
+                        .volumeEffects()
+                        .filter((e) => e.timeline?.spinoff)
+                        .map((e) => [e.timeline.spinoff.key, e.timeline.spinoff.settings(this.appRef)])
+                ),
             },
         };
     }

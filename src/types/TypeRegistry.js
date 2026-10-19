@@ -3,7 +3,8 @@
  *
  * Datasets store the type id. Files and spin-off pages written by older
  * versions hold the old type strings, which resolve through each type's
- * aliases. Core types register in src/types/; modules register their own.
+ * aliases. Core types register in src/types/; modules register their own,
+ * and what else they add: importers, file formats, volume effects.
  */
 
 export class TypeRegistry {
@@ -12,6 +13,7 @@ export class TypeRegistry {
         this._aliases = new Map(); // alias → id
         this._importers = new Map(); // id → importer
         this._formats = new Map(); // dataSource.format → format knowledge
+        this._volumeEffects = new Map(); // id → volume effect
     }
 
     /**
@@ -98,6 +100,40 @@ export class TypeRegistry {
     /** @returns {Object|null} The format registered under that id */
     format(id) {
         return this._formats.get(id) || null;
+    }
+
+    /**
+     * A volume effect (a module's): a GLSL piece the volume shaders include
+     * once, behind the effect's define, whose `apply` function colours a
+     * sample — `vec3 apply(vec3 color, vec3 coord)`, coord in texture space;
+     * it may read the volume (`map`) and PI — and the uniforms it reads
+     * (`uniforms()` makes a volume's own, added the first time the effect is
+     * used there; `dispose(uniforms)` frees them). Its controls, if any, sit
+     * on the timeline: `timeline` {row(app, mount) → element, shows(dataset)
+     * → whether its row shows, feed(app) → {setProgress} the animator plays,
+     * state(app) → {key, serialize, deserialize} for project files,
+     * spinoff → {key, settings(app)} for spin-off manifests}.
+     * Registered before the volume renderer makes its shaders (at import).
+     * @param {{id: string, glsl: string, apply: string, uniforms: Function, dispose?: Function, timeline?: Object}} def
+     * @returns {Object} The effect
+     */
+    registerVolumeEffect(def) {
+        if (!def?.id || typeof def.glsl !== 'string' || !def.apply || typeof def.uniforms !== 'function') {
+            throw new Error('Volume effect needs an id, glsl, apply and uniforms()');
+        }
+        if (this._volumeEffects.has(def.id)) throw new Error(`Volume effect already registered: ${def.id}`);
+        this._volumeEffects.set(def.id, def);
+        return def;
+    }
+
+    /** @returns {Object|null} */
+    volumeEffect(id) {
+        return this._volumeEffects.get(id) || null;
+    }
+
+    /** @returns {Object[]} All volume effects, in registration order */
+    volumeEffects() {
+        return [...this._volumeEffects.values()];
     }
 }
 

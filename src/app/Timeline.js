@@ -1,20 +1,20 @@
 /**
  * Timeline.js - The timeline the timed layers play to: its panel (docked at
  * the bottom, hidden until a timed dataset is selected) and its looping
- * animator, which also drives the earthquakes' volume shockwaves and the
- * Data Analysis playhead. A spin-off's manifest sets how long a playback
- * lasts. Under the panel's header, the newest on top, sit the rows of the
- * selected dataset's type (DatasetEventRouter shows and hides them): the
- * vector fields' display (Arrow Size and Vector Trail, Particles, Smoke,
- * physics), the tracks' Arrows & Trails and the earthquakes' Shockwaves,
- * whose state project files and spin-offs carry (shockwaveSettings).
- * Windows > Timeline toggles it (toggleTimeline).
+ * animator, which also drives the volume effects modules register (their
+ * feeds, e.g. the earthquakes' shockwaves) and the Data Analysis playhead.
+ * A spin-off's manifest sets how long a playback lasts. Under the panel's
+ * header, the newest on top, sit the rows of the selected dataset's type
+ * (DatasetEventRouter shows and hides them): the vector fields' display
+ * (Arrow Size and Vector Trail, Particles, Smoke, physics), the tracks'
+ * Arrows & Trails and the volume effects' rows (e.g. Shockwaves), whose
+ * state project files and spin-offs carry. Windows > Timeline toggles it
+ * (toggleTimeline).
  */
 import { trackRendererOf } from '../layers/TrackLayer.js';
-import { vectorFeaturesLayerOf } from '../layers/VectorFeaturesLayer.js';
 import { DEFAULT_DISPLAY, vectorFieldLayerOf } from '../layers/VectorFieldLayer.js';
-import { volumeLayers } from '../layers/VolumeLayer.js';
 import { TimelineAnimator } from '../rendering/controllers/TimelineAnimator.js';
+import { typeRegistry } from '../types/TypeRegistry.js';
 import { TimelinePanel } from '../ui/panels/TimelinePanel.js';
 import { PLAYBACK_DURATION_S } from '../utils/EngineConfig.js';
 
@@ -27,8 +27,9 @@ import { PLAYBACK_DURATION_S } from '../utils/EngineConfig.js';
  * @param {Object} page.dock - The panel dock (PanelDock.js)
  * @returns {Object} The rows, each made when first asked for (the router's
  *   ensureS111TrailSlider, ensureS111ParticleToggle, ensureS111SmokeToggle,
- *   ensureS111PhysicsToggles, ensureTrackingArrowToggle,
- *   ensureShockwaveToggle), and mount(row) for the page's own rows
+ *   ensureS111PhysicsToggles, ensureTrackingArrowToggle; effectRow(effect)
+ *   and effectRows() for the volume effects' rows), and mount(row) for the
+ *   page's own rows
  */
 export function createTimeline(app, page) {
     // How long a playback lasts: a spin-off's own, else the app's
@@ -40,9 +41,13 @@ export function createTimeline(app, page) {
     app.timelinePanel = panel;
     app.timelineAnimator = animator;
 
-    // The active earthquake dataset's shockwaves (the Shockwaves row turns them off)
-    app._quakeShockwavesEnabled = true;
-    animator.registerRenderer(quakeShockwaves(app));
+    // The volume effects' feeds play on it; their state travels with .prism files
+    const effects = typeRegistry.volumeEffects().filter((e) => e.timeline);
+    for (const effect of effects) {
+        if (effect.timeline.feed) animator.registerRenderer(effect.timeline.feed(app));
+        const state = effect.timeline.state?.(app);
+        if (state) app.projectManager.registerExtension(state.key, state);
+    }
     // The Data Analysis playhead (MHW graph, station stings) where the page has the panel
     if (app.dataAnalysisPanel) animator.registerRenderer(mhwPlayhead(app));
     page.dock.add(panel, 'bottom');
@@ -52,8 +57,12 @@ export function createTimeline(app, page) {
 
     const fields = vectorFieldRows(app, mount);
     app._syncVectorFieldWidgets = fields.sync;
-    // The Shockwaves row's state travels with .prism files
-    app.projectManager.registerExtension('timelineState', shockwaveState(app));
+    // A volume effect's row, made when first shown
+    const effectRows = new Map();
+    const effectRow = (effect) => {
+        if (!effectRows.has(effect.id)) effectRows.set(effect.id, effect.timeline.row(app, mount));
+        return effectRows.get(effect.id);
+    };
 
     return {
         ensureS111TrailSlider: fields.trailRow,
@@ -61,7 +70,8 @@ export function createTimeline(app, page) {
         ensureS111SmokeToggle: fields.smokeRow,
         ensureS111PhysicsToggles: fields.physicsRow,
         ensureTrackingArrowToggle: () => tracksRow(app, mount),
-        ensureShockwaveToggle: () => shockwaveRow(app, mount),
+        effectRow,
+        effectRows: () => [...effectRows.values()],
         mount,
     };
 }
@@ -533,189 +543,6 @@ function tracksRow(app, mount) {
 
     mount(container);
     return container;
-}
-
-/**
- * The earthquakes' "Shockwaves" checkbox + Strict, the propagation model
- * (Radial, PREM, Tomographic), its distance and the Tomographic lateral
- * distortion. Made once.
- * @returns {HTMLDivElement} The row
- */
-function shockwaveRow(app, mount) {
-    let container = document.getElementById('quake-shockwave-toggle');
-    if (container) return container;
-    container = document.createElement('div');
-    container.id = 'quake-shockwave-toggle';
-    container.style.cssText = 'display:none;align-items:center;gap:8px;margin-left:16px;padding:8px 0 4px;';
-    container.innerHTML = `
-        <label style="display:flex;align-items:center;gap:4px;cursor:pointer;color:#aaa;font-size:11px;white-space:nowrap;" title="Toggle P-wave shell visualization on/off.">
-            <input type="checkbox" class="shockwave-cb" style="accent-color:#ff6644;cursor:pointer;width:14px;height:14px;" checked>
-            Shockwaves
-        </label>
-        <label style="display:flex;align-items:center;gap:4px;cursor:pointer;color:#777;font-size:10px;white-space:nowrap;margin-left:4px;" title="When unchecked (default): pedagogical mode &#8212; shells render as opaque white masks that cut through the volume for maximum visibility. Geometric spreading (1/r amplitude decay) is omitted so wavefronts stay readable at distance. Magnitude floor is raised so M4&#8211;M5 events produce clearly visible shells alongside larger earthquakes. Shells stay fully opaque during active propagation, then fade over an extended period.&#10;&#10;When checked: physically strict mode &#8212; shells blend semi-transparently with the volume (70% mix). Geometric spreading attenuates amplitude with distance (1/r). True magnitude scaling: smaller quakes produce proportionally weaker wavefronts. Fade begins at the halfway point of propagation. Produces a more physically accurate but subtler visualization.">
-            <input type="checkbox" class="strict-cb" style="accent-color:#888;cursor:pointer;width:12px;height:12px;">
-            Strict
-        </label>
-        <span class="sw-options" style="display:flex;align-items:center;gap:10px;">
-            <span style="display:flex;align-items:center;gap:6px;">
-                <label style="display:flex;align-items:center;gap:3px;cursor:pointer;color:#aaa;font-size:11px;white-space:nowrap;" title="Isotropic expanding spherical P-wave shell. Uniform propagation speed in all directions.">
-                    <input type="radio" name="quake-mode" value="0" checked style="accent-color:#ff6644;cursor:pointer;width:12px;height:12px;">
-                    Radial
-                </label>
-                <label style="display:flex;align-items:center;gap:3px;cursor:pointer;color:#aaa;font-size:11px;white-space:nowrap;" title="PREM (Preliminary Reference Earth Model) — 1D velocity profile (Dziewonski &amp; Anderson 1981). Shell elongates with depth as P-wave velocity increases ~6.8 km/s (crust) → 13.7 km/s (lower mantle). Shell thickness also increases in faster media (longer dominant wavelength).">
-                    <input type="radio" name="quake-mode" value="1" style="accent-color:#ff6644;cursor:pointer;width:12px;height:12px;">
-                    PREM
-                </label>
-                <label style="display:flex;align-items:center;gap:3px;cursor:pointer;color:#aaa;font-size:11px;white-space:nowrap;" title="PREM (Preliminary Reference Earth Model) 1D profile + lateral P-wave velocity anomalies from UU-P07 tomography (Amaru 2007, Utrecht; Bijwaard, Spakman &amp; Engdahl 1998 JGR). Shell bulges through cold/rigid subducting slabs (faster Vp) and lags through hot mantle plumes (slower Vp). Use the Lateral Distortion slider to control exaggeration of the &#177;1-3% real velocity anomalies.">
-                    <input type="radio" name="quake-mode" value="2" style="accent-color:#ff6644;cursor:pointer;width:12px;height:12px;">
-                    Tomographic
-                </label>
-            </span>
-            <span style="display:flex;align-items:center;gap:4px;">
-                <span style="color:#888;font-size:11px;white-space:nowrap;" title="Maximum propagation distance of the expanding P-wave shell in texture-coordinate units. Controls how far the wavefront travels from the hypocenter. Set high enough for the shell to exit the volume completely.">Propagation</span>
-                <input type="range" class="ripple-radius" min="5" max="80" value="50" step="1"
-                       style="min-width:50px;flex:1;accent-color:#ff6644;cursor:pointer;">
-                <span class="ripple-val" style="color:#aaa;font-size:11px;min-width:20px;">50</span>
-            </span>
-            <span class="lat-distortion-group" style="display:none;align-items:center;gap:4px;">
-                <span style="color:#888;font-size:11px;white-space:nowrap;" title="Exaggeration factor for lateral P-wave velocity anomalies from UU-P07 tomography. Real anomalies are only &#177;1-3%, so exaggeration (default 15&#215;) makes the wavefront distortion visible: the shell bulges through cold/rigid subducting slabs (faster Vp) and lags through hot mantle plumes (slower Vp).">Lateral Distortion</span>
-                <input type="range" class="lat-exag" min="1" max="40" value="15" step="1"
-                       style="min-width:40px;flex:1;accent-color:#ff6644;cursor:pointer;">
-                <span class="lat-exag-val" style="color:#aaa;font-size:11px;min-width:24px;">15&#215;</span>
-            </span>
-        </span>`;
-    const cb = container.querySelector('.shockwave-cb');
-    const strictCb = container.querySelector('.strict-cb');
-    const optionsSpan = container.querySelector('.sw-options');
-    const radiusSlider = container.querySelector('.ripple-radius');
-    const radiusVal = container.querySelector('.ripple-val');
-    const latGroup = container.querySelector('.lat-distortion-group');
-    const latSlider = container.querySelector('.lat-exag');
-    const latVal = container.querySelector('.lat-exag-val');
-    app._quakeShockwavesEnabled = true;
-    cb.addEventListener('change', () => {
-        app._quakeShockwavesEnabled = cb.checked;
-        optionsSpan.style.display = cb.checked ? 'flex' : 'none';
-        if (!cb.checked) for (const layer of volumeLayers(app)) layer.setQuakeRipples(null, 0);
-    });
-    container.querySelectorAll('input[name="quake-mode"]').forEach((r) => {
-        r.addEventListener('change', () => {
-            const mode = parseInt(r.value);
-            app.volumeRenderer?.setQuakeMode(mode);
-            // Show lateral distortion slider only in Tomographic mode
-            latGroup.style.display = mode === 2 ? 'flex' : 'none';
-        });
-    });
-    radiusSlider.addEventListener('input', () => {
-        const v = parseFloat(radiusSlider.value);
-        radiusVal.textContent = v;
-        app.volumeRenderer?.setQuakeRadius(v);
-    });
-    latSlider.addEventListener('input', () => {
-        const v = parseFloat(latSlider.value);
-        latVal.textContent = v + '\u00d7';
-        app.volumeRenderer?.setQuakeLatExag(v);
-    });
-    strictCb.addEventListener('change', () => {
-        app.volumeRenderer?.setQuakeStrict(strictCb.checked);
-    });
-    mount(container);
-    // A spin-off's row starts as its author left it
-    const start = app.manifest?.spinoff?.timeline?.shockwaves;
-    if (start) setShockwaveRow(container, start);
-    return container;
-}
-
-/** Set the row as clicks would (its listeners follow): on or off, model, propagation. */
-function setShockwaveRow(container, state) {
-    const set = (el, key, value, type) => {
-        if (!el || value == null) return;
-        el[key] = value;
-        el.dispatchEvent(new Event(type));
-    };
-    set(container.querySelector('.shockwave-cb'), 'checked', state.shockwavesEnabled, 'change');
-    set(container.querySelector(`input[name="quake-mode"][value="${state.shockwaveMode}"]`), 'checked', true, 'change');
-    set(container.querySelector('.ripple-radius'), 'value', state.rippleRadius, 'input');
-}
-
-/**
- * The Shockwaves row's on or off, model and propagation, as project files
- * and spin-offs carry them; none before the row is made.
- * @returns {{shockwavesEnabled: boolean, shockwaveMode: number, rippleRadius: number}|undefined}
- */
-export function shockwaveSettings() {
-    const container = document.getElementById('quake-shockwave-toggle');
-    if (!container) return undefined;
-    const cb = container.querySelector('.shockwave-cb');
-    const modeRadio = container.querySelector('input[name="quake-mode"]:checked');
-    const radiusSlider = container.querySelector('.ripple-radius');
-    return {
-        shockwavesEnabled: cb?.checked ?? true,
-        shockwaveMode: modeRadio ? parseInt(modeRadio.value) : 0,
-        rippleRadius: radiusSlider ? parseFloat(radiusSlider.value) : 5,
-    };
-}
-
-/** The Shockwaves row's state in project files (shockwaveSettings). */
-function shockwaveState(app) {
-    return {
-        serialize: shockwaveSettings,
-        deserialize: (state) => {
-            if (!state) return;
-            const container = document.getElementById('quake-shockwave-toggle');
-            if (!container) return;
-            const cb = container.querySelector('.shockwave-cb');
-            const optionsSpan = container.querySelector('.sw-options');
-            const radiusSlider = container.querySelector('.ripple-radius');
-            const radiusVal = container.querySelector('.ripple-val');
-            if (cb && state.shockwavesEnabled != null) {
-                cb.checked = state.shockwavesEnabled;
-                app._quakeShockwavesEnabled = state.shockwavesEnabled;
-                if (optionsSpan) optionsSpan.style.display = state.shockwavesEnabled ? 'flex' : 'none';
-            }
-            if (state.shockwaveMode != null) {
-                const radio = container.querySelector(`input[name="quake-mode"][value="${state.shockwaveMode}"]`);
-                if (radio) radio.checked = true;
-                app.volumeRenderer?.setQuakeMode(state.shockwaveMode);
-            }
-            if (state.rippleRadius != null && radiusSlider) {
-                radiusSlider.value = state.rippleRadius;
-                if (radiusVal) radiusVal.textContent = state.rippleRadius;
-                app.volumeRenderer?.setQuakeRadius(state.rippleRadius);
-            }
-        },
-    };
-}
-
-/**
- * Volume shockwaves: while an earthquake dataset is active, its
- * layer's recent quakes ripple through every volume that holds them,
- * each in its own frame. (Each earthquake layer reveals its own
- * points with the timeline.)
- */
-function quakeShockwaves(app) {
-    let rippling = true; // clear once, then only after ripples were set
-    const none = () => {
-        if (rippling) for (const layer of volumeLayers(app)) layer.setQuakeRipples(null, 0);
-        rippling = false;
-    };
-    return {
-        setProgress(p) {
-            const aId = app.projectManager?.activeDatasetId;
-            const aDs = aId && app.projectManager.getDataset(aId);
-            const quakeLayer = aDs?.dataMetadata?.colorQuantified && vectorFeaturesLayerOf(app, aId);
-            const quakes = quakeLayer?.renderer;
-            if (!quakes || !app._quakeShockwavesEnabled) return none();
-            // The quakes revealed by the shown date ripple
-            const revealed = quakeLayer.revealAt(p);
-            for (const layer of volumeLayers(app)) {
-                const frame = layer.quakeFrame();
-                const { data, count } = quakes.getActiveQuakeUVWs(revealed, frame, frame.levelsKm);
-                layer.setQuakeRipples(data, count);
-            }
-            rippling = true;
-        },
-    };
 }
 
 /** The Data Analysis playhead follows the timeline; the station stings read the frames the layers show for its date. */

@@ -33,6 +33,7 @@ import { BaseRenderer, RendererState } from './BaseRenderer.js';
 import { eventBus } from '../../utils/EventBus.js';
 import { createLogger } from '../../utils/Logger.js';
 import { INNER_RADIUS } from '../../utils/CoordinateTransforms.js';
+import { typeRegistry } from '../../types/TypeRegistry.js';
 
 const log = createLogger('VolumeRenderer');
 
@@ -85,6 +86,30 @@ export const VolumeRendererEvents = {
     PROJECTION_CHANGE: 'volume:projectionChange',
     TEXTURE_UPDATE: 'volume:textureUpdate',
 };
+
+// ============================================================================
+// VOLUME EFFECTS (modules': TypeRegistry.registerVolumeEffect)
+// ============================================================================
+
+/** A volume effect's define: VOLUME_EFFECT_<ID> */
+function effectDefine(effect) {
+    return `VOLUME_EFFECT_${effect.id.toUpperCase().replace(/[^A-Z0-9]/g, '_')}`;
+}
+
+/**
+ * The registered volume effects' GLSL, each behind its define, and
+ * volumeEffects(color, coord), which applies the effects a slot switched on.
+ */
+function volumeEffectsGLSL() {
+    const effects = typeRegistry.volumeEffects();
+    return [
+        ...effects.map((e) => `#ifdef ${effectDefine(e)}\n${e.glsl}\n#endif`),
+        'vec3 volumeEffects(vec3 color, vec3 coord) {',
+        ...effects.map((e) => `#ifdef ${effectDefine(e)}\n    color = ${e.apply}(color, coord);\n#endif`),
+        '    return color;',
+        '}',
+    ].join('\n');
+}
 
 // ============================================================================
 // VOLUME RENDERER CLASS
@@ -253,13 +278,6 @@ export class VolumeRenderer extends BaseRenderer {
             debugVoxelUVW: { value: new THREE.Vector3(-1, -1, -1) },
             debugVoxelEnabled: { value: false },
             debugVoxelTime: { value: 0.0 },
-            // Earthquake ripple (progressive timeline)
-            quakeMap: { value: null },
-            quakeCount: { value: 0 },
-            quakeRadius: { value: 50.0 },
-            quakeMode: { value: 0 }, // 0 = radial, 1 = PREM, 2 = tomographic
-            quakeLatExag: { value: 15.0 }, // lateral distortion multiplier (tomo only)
-            quakeStrict: { value: 0 }, // 0 = pedagogical (opaque masks), 1 = physically strict
         };
 
         // TEMPLATE planar material — slots clone this.
@@ -404,6 +422,8 @@ export class VolumeRenderer extends BaseRenderer {
             // updateMeshScale positions the mesh within the viewport
             // instead of filling it. null = fill the viewport (default).
             viewportGeo: opts.viewportGeo || null,
+            // Volume effects switched on here (slotEffectUniforms)
+            effects: new Set(),
         };
         this._datasetSlots.set(datasetId, slot);
         this._bindSlotTextures(slot);
@@ -534,7 +554,7 @@ export class VolumeRenderer extends BaseRenderer {
             if (slot.meshSpherical.parent) slot.meshSpherical.parent.remove(slot.meshSpherical);
         }
         for (const mat of [slot.materialPlanar, slot.materialSpherical]) {
-            mat?.uniforms?.quakeMap?.value?.dispose?.();
+            for (const id of slot.effects) typeRegistry.volumeEffect(id)?.dispose?.(mat.uniforms);
             mat?.dispose?.();
         }
         slot.depthRemapTex?.dispose?.();
@@ -742,14 +762,6 @@ export class VolumeRenderer extends BaseRenderer {
             uniform bool debugVoxelEnabled;
             uniform float debugVoxelTime;
 
-            // Earthquake ripple — expanding P-wave shell
-            uniform sampler2D quakeMap;  // Nx1 RGBA Float32: u, v, w, packed(mag+freshness)
-            uniform int quakeCount;
-            uniform float quakeRadius;   // max propagation extent (texel units)
-            uniform int quakeMode;       // 0 = radial, 1 = PREM, 2 = tomographic
-            uniform float quakeLatExag;  // lateral distortion multiplier (tomo mode)
-            uniform int quakeStrict;     // 0 = pedagogical, 1 = physically strict
-
             const float PI = 3.14159265359;
 
             // HSV-to-RGB: hue in [0,1] → saturated rainbow
@@ -769,110 +781,13 @@ export class VolumeRenderer extends BaseRenderer {
                 return w.x * w.y * w.z;
             }
 
-            // PREM P-wave velocity approximation (Dziewonski & Anderson 1981).
-            // depthFrac: texture z-fraction [0,1], 0=~5km, 1=~2815km.
-            // Returns velocity in km/s. Captures Moho jump + 660 discontinuity.
-            float premVelocity(float f) {
-                float base = 8.1 + f * 5.6; // linear ramp 8.1→13.7
-                float moho = mix(6.8, base, smoothstep(0.0, 0.03, f));
-                return moho + smoothstep(0.18, 0.25, f) * 0.5; // 660 step
-            }
-
             // Rainbow ramp: hue 0→0.83 (red→yellow→green→cyan→blue→purple).
             // Standalone HSV→RGB so both planar and spherical shaders have it.
             vec3 rainbowHue(float h) {
                 return clamp(abs(mod(h * 6.0 + vec3(0.0, 4.0, 2.0), 6.0) - 3.0) - 1.0, 0.0, 1.0);
             }
 
-            // Expanding P-wave shell: physically-motivated wavefront visualization.
-            // The shell expands outward from the hypocenter over time (driven by
-            // freshness), with shape governed by velocity structure:
-            //   Mode 0 — Radial: isotropic spherical shell.
-            //   Mode 1 — PREM: egg-shaped (faster downward, 6.8→13.7 km/s).
-            //   Mode 2 — Tomographic: PREM + lateral warping from UU-P07 anomalies.
-            // Opacity: fully opaque white for the first half of propagation,
-            // then fades out linearly. Shell exits the volume naturally.
-            vec4 quakeFlash(vec3 coord) {
-                if (quakeCount <= 0) return vec4(0.0);
-                vec3 texSz = vec3(textureSize(map, 0));
-                float maxR = quakeRadius * (quakeMode > 0 ? 2.5 : 1.0);
-                float intensityAcc = 0.0;
-                for (int i = 0; i < quakeCount; i++) {
-                    vec4 q = texelFetch(quakeMap, ivec2(i, 0), 0);
-                    vec3 dv = (coord - q.xyz) * texSz;
-                    vec3 adv = abs(dv);
-                    if (adv.x > maxR || adv.y > maxR || adv.z > maxR) continue;
-
-                    // Unpack: magnitude = integer part, freshness = fractional × 10
-                    float mag = floor(q.w);
-                    float freshness = clamp(fract(q.w) * 10.0, 0.0, 1.0);
-                    if (freshness < 0.01) continue;
-
-                    // Shell radius expands as freshness decays (1→0)
-                    float shellR = (1.0 - freshness) * quakeRadius;
-                    if (shellR < 0.3) continue; // too small to see
-
-                    // Compute effective distance based on mode
-                    float dist;
-                    float thickMult = 1.0; // velocity-dependent thickness
-                    if (quakeMode == 0) {
-                        dist = length(dv);
-                    } else {
-                        // PREM: stretch vertically by velocity ratio
-                        float vQ = premVelocity(q.z);
-                        float vMid = premVelocity((q.z + coord.z) * 0.5);
-                        float depthStretch = vMid / vQ;
-                        float effRxy = 1.0;
-                        float effRz = depthStretch;
-                        thickMult = sqrt(depthStretch); // longer λ in faster media
-                        if (quakeMode == 2) {
-                            // Tomographic: lateral warping from volume data
-                            vec3 mid = clamp((q.xyz + coord) * 0.5, 0.002, 0.998);
-                            float volVal = texture(map, mid).r;
-                            float latFactor = 1.0 + (0.5 - volVal) * quakeLatExag;
-                            effRxy *= clamp(latFactor, 0.3, 3.0);
-                        }
-                        vec3 nDv = vec3(dv.x / effRxy, dv.y / effRxy, dv.z / effRz);
-                        dist = length(nDv);
-                    }
-
-                    // Shell profile: Gaussian envelope with wave-train stripes.
-                    // Physically represents the wave packet nature of a seismic
-                    // pulse — multiple oscillation crests within a finite envelope.
-                    float halfThick = max(shellR * 0.14, 0.6) * thickMult;
-                    float envelope = exp(-pow((dist - shellR) / halfThick, 2.0));
-                    if (envelope < 0.01) continue;
-                    // Cosine modulation: ~4 concentric wavefronts within envelope
-                    float wavePhase = (dist - shellR) / halfThick * 4.0 * PI;
-                    float waves = 0.55 + 0.45 * cos(wavePhase);
-                    float ring = envelope * waves;
-
-                    // Smooth exit at volume boundaries (no hard cutoff)
-                    float edge = min(
-                        min(coord.x, 1.0 - coord.x),
-                        min(min(coord.y, 1.0 - coord.y), min(coord.z, 1.0 - coord.z))
-                    ) * 6.0;
-                    edge = clamp(edge, 0.0, 1.0);
-
-                    float fade, magScale;
-                    if (quakeStrict == 0) {
-                        // Pedagogical: fully opaque for first 2/3, then fade.
-                        // Magnitude floor raised so small quakes stay visible.
-                        fade = smoothstep(0.0, 0.67, freshness);
-                        magScale = max((mag - 3.0) / 6.0, 0.4);
-                    } else {
-                        // Physically strict: geometric spreading (1/r decay),
-                        // real magnitude scaling, earlier fade (first half opaque).
-                        float spreading = 1.0 / (1.0 + shellR * 0.12);
-                        fade = smoothstep(0.0, 0.5, freshness) * spreading;
-                        magScale = (mag - 3.0) / 6.0;
-                    }
-                    float intensity = ring * fade * edge * magScale;
-                    intensityAcc += intensity;
-                }
-                float totalI = clamp(intensityAcc, 0.0, 1.0);
-                return vec4(vec3(1.0), totalI);
-            }
+            ${volumeEffectsGLSL()}
 
             // Rotation functions for clipping
             vec3 rotateX(vec3 p, float angle) {
@@ -1217,10 +1132,8 @@ export class VolumeRenderer extends BaseRenderer {
                                 // Blend between flat color (0) and lit color (1) based on intensity
                                 vec3 litColor = (diff1 + diff2) * gradColor;
                                 vec3 finalColor = mix(gradColor, litColor, lightingIntensity);
-                                // Seismic wave shell
-                                vec4 qf = quakeFlash(p + 0.5);
-                                if (quakeStrict == 0) { if (qf.a > 0.1) finalColor = vec3(1.0); }
-                                else if (qf.a > 0.01) finalColor = mix(finalColor, vec3(1.0), qf.a * 0.7);
+                                // The volume effects this slot switched on (modules')
+                                finalColor = volumeEffects(finalColor, p + 0.5);
                                 // Debug: trilinear rainbow blend on hovered voxel
                                 float dbgW = debugVoxelWeight(p + 0.5);
                                 if (dbgW > 0.0) {
@@ -1297,10 +1210,8 @@ export class VolumeRenderer extends BaseRenderer {
                                     }
                                 }
 
-                                // Seismic wave shell
-                                vec4 qfm = quakeFlash(p + 0.5);
-                                if (quakeStrict == 0) { if (qfm.a > 0.1) gradColor = vec3(1.0); }
-                                else if (qfm.a > 0.01) gradColor = mix(gradColor, vec3(1.0), qfm.a * 0.7);
+                                // The volume effects this slot switched on (modules')
+                                gradColor = volumeEffects(gradColor, p + 0.5);
 
                                 // Debug: trilinear rainbow blend on hovered voxel
                                 float dbgW = debugVoxelWeight(p + 0.5);
@@ -1363,10 +1274,8 @@ export class VolumeRenderer extends BaseRenderer {
                                         gradColor = mix(gradColor, litColor, lightingIntensity);
                                     }
                                 }
-                                // Seismic wave shell
-                                vec4 qf2 = quakeFlash(p + 0.5);
-                                if (quakeStrict == 0) { if (qf2.a > 0.1) gradColor = vec3(1.0); }
-                                else if (qf2.a > 0.01) gradColor = mix(gradColor, vec3(1.0), qf2.a * 0.7);
+                                // The volume effects this slot switched on (modules')
+                                gradColor = volumeEffects(gradColor, p + 0.5);
                                 // Debug: trilinear rainbow blend on hovered voxel
                                 float dbgW = debugVoxelWeight(p + 0.5);
                                 if (dbgW > 0.0) {
@@ -1470,108 +1379,13 @@ export class VolumeRenderer extends BaseRenderer {
             // Local ambient occlusion
             uniform bool aoEnabled;
 
-            // Earthquake ripple + flash
-            uniform sampler2D quakeMap;
-            uniform int quakeCount;
-            uniform float quakeRadius;
-            uniform int quakeMode;       // 0 = radial, 1 = PREM, 2 = tomographic
-            uniform float quakeLatExag;
-            uniform int quakeStrict;     // 0 = pedagogical, 1 = physically strict
-
             // Out-threshold preview (shows out-of-range at reduced opacity)
             uniform bool outThresholdPreview;
             uniform float outThresholdOpacity;
 
             const float PI = 3.14159265359;
 
-            // PREM P-wave velocity (same as planar shader)
-            float premVelocity(float f) {
-                float base = 8.1 + f * 5.6;
-                float moho = mix(6.8, base, smoothstep(0.0, 0.03, f));
-                return moho + smoothstep(0.18, 0.25, f) * 0.5;
-            }
-
-            // Earthquake flash — expanding P-wave shell (full planar shader version)
-            vec4 quakeFlash(vec3 coord) {
-                if (quakeCount <= 0) return vec4(0.0);
-                vec3 texSz = vec3(textureSize(map, 0));
-                float maxR = quakeRadius * (quakeMode > 0 ? 2.5 : 1.0);
-                float intensityAcc = 0.0;
-                for (int i = 0; i < quakeCount; i++) {
-                    vec4 q = texelFetch(quakeMap, ivec2(i, 0), 0);
-                    vec3 dv = (coord - q.xyz) * texSz;
-                    vec3 adv = abs(dv);
-                    if (adv.x > maxR || adv.y > maxR || adv.z > maxR) continue;
-                    float mag = floor(q.w);
-                    float freshness = clamp(fract(q.w) * 10.0, 0.0, 1.0);
-                    if (freshness < 0.01) continue;
-                    float shellR = (1.0 - freshness) * quakeRadius;
-                    if (shellR < 0.3) continue;
-                    float dist;
-                    float thickMult = 1.0;
-                    if (quakeMode == 0) {
-                        dist = length(dv);
-                    } else {
-                        float vQ = premVelocity(q.z);
-                        float vMid = premVelocity((q.z + coord.z) * 0.5);
-                        float depthStretch = vMid / vQ;
-                        float effRxy = 1.0;
-                        float effRz = depthStretch;
-                        thickMult = sqrt(depthStretch);
-                        if (quakeMode == 2) {
-                            vec3 mid = clamp((q.xyz + coord) * 0.5, 0.002, 0.998);
-                            float volVal = texture(map, mid).r;
-                            float latFactor = 1.0 + (0.5 - volVal) * quakeLatExag;
-                            effRxy *= clamp(latFactor, 0.3, 3.0);
-                        }
-                        vec3 nDv = vec3(dv.x / effRxy, dv.y / effRxy, dv.z / effRz);
-                        dist = length(nDv);
-                    }
-                    float halfThick = max(shellR * 0.14, 0.6) * thickMult;
-                    float envelope = exp(-pow((dist - shellR) / halfThick, 2.0));
-                    if (envelope < 0.01) continue;
-                    float wavePhase = (dist - shellR) / halfThick * 4.0 * PI;
-                    float waves = 0.55 + 0.45 * cos(wavePhase);
-                    float ring = envelope * waves;
-                    float edge = min(
-                        min(coord.x, 1.0 - coord.x),
-                        min(min(coord.y, 1.0 - coord.y), min(coord.z, 1.0 - coord.z))
-                    ) * 6.0;
-                    edge = clamp(edge, 0.0, 1.0);
-                    float fade, magScale;
-                    if (quakeStrict == 0) {
-                        fade = smoothstep(0.0, 0.67, freshness);
-                        magScale = max((mag - 3.0) / 6.0, 0.4);
-                    } else {
-                        float spreading = 1.0 / (1.0 + shellR * 0.12);
-                        fade = smoothstep(0.0, 0.5, freshness) * spreading;
-                        magScale = (mag - 3.0) / 6.0;
-                    }
-                    float intensity = ring * fade * edge * magScale;
-                    intensityAcc += intensity;
-                }
-                float totalI = clamp(intensityAcc, 0.0, 1.0);
-                return vec4(vec3(1.0), totalI);
-            }
-
-            // Earthquake ripple: radial sinusoidal displacement, 3-voxel diameter
-            vec3 quakeRipple(vec3 coord) {
-                if (quakeCount <= 0) return coord;
-                vec3 texSz = vec3(textureSize(map, 0));
-                vec3 invSz = 1.0 / texSz;
-                vec3 total = vec3(0.0);
-                for (int i = 0; i < quakeCount; i++) {
-                    vec4 q = texelFetch(quakeMap, ivec2(i, 0), 0);
-                    vec3 dv = (coord - q.xyz) * texSz;
-                    vec3 adv = abs(dv);
-                    if (adv.x > 1.5 || adv.y > 1.5 || adv.z > 1.5) continue;
-                    float dist = length(dv);
-                    if (dist < 0.001 || dist > 1.5) continue;
-                    float wave = sin(dist / 1.5 * PI) * q.w;
-                    total += normalize(dv) * wave * invSz;
-                }
-                return coord + total;
-            }
+            ${volumeEffectsGLSL()}
 
             // Rotation functions for clipping
             vec3 rotateX(vec3 p, float angle) {
@@ -1871,9 +1685,7 @@ export class VolumeRenderer extends BaseRenderer {
                 if (inRange || outThresholdPreview) {
                     float gradPos = getGradientPosition(d);
                     vec3 gradColor = texture(gradientMap, vec2(gradPos, 0.5)).rgb;
-                    vec4 qfS = quakeFlash(vec3(x, y, z));
-                    if (quakeStrict == 0) { if (qfS.a > 0.1) gradColor = vec3(1.0); }
-                    else if (qfS.a > 0.01) gradColor = mix(gradColor, vec3(1.0), qfS.a * 0.7);
+                    gradColor = volumeEffects(gradColor, vec3(x, y, z));
                     // Alpha = d (positive = in-range, negative = out-of-threshold)
                     return vec4(gradColor, inRange ? max(d, 0.001) : -max(d, 0.001));
                 }
@@ -2348,58 +2160,29 @@ export class VolumeRenderer extends BaseRenderer {
     }
 
     /**
-     * Earthquake ripples of one slot, in its texture's coordinates.
+     * A volume effect's uniforms in one slot (planar, spherical), switching
+     * the effect on there first when `use` (its define and its own uniforms:
+     * the slot's shaders compile again, once). Empty when the slot or the
+     * effect is unknown, or the effect is off there and `use` is false.
      * @param {string} datasetId
-     * @param {Float32Array} data - Packed RGBA: u,v,w,amplitude (4 floats per quake)
-     * @param {number} count - Number of active quakes
+     * @param {string} effectId - A registered volume effect (TypeRegistry)
+     * @param {boolean} [use=true]
+     * @returns {Object[]}
      */
-    setSlotQuakeRipples(datasetId, data, count) {
+    slotEffectUniforms(datasetId, effectId, use = true) {
         const slot = this._datasetSlots.get(datasetId);
-        if (!slot) return;
-        for (const mat of [slot.materialPlanar, slot.materialSpherical]) {
-            mat.uniforms.quakeCount.value = count;
-            if (count > 0) {
-                let tex = mat.uniforms.quakeMap.value;
-                const width = data.length / 4;
-                if (!tex || tex.image.width !== width) {
-                    tex?.dispose();
-                    tex = new THREE.DataTexture(data, width, 1, THREE.RGBAFormat, THREE.FloatType);
-                    tex.minFilter = THREE.NearestFilter;
-                    tex.magFilter = THREE.NearestFilter;
-                    mat.uniforms.quakeMap.value = tex;
-                }
-                tex.image.data.set(data);
-                tex.needsUpdate = true;
+        const effect = typeRegistry.volumeEffect(effectId);
+        if (!slot || !effect) return [];
+        if (!slot.effects.has(effectId)) {
+            if (!use) return [];
+            slot.effects.add(effectId);
+            for (const mat of [slot.materialPlanar, slot.materialSpherical]) {
+                mat.defines = { ...mat.defines, [effectDefine(effect)]: '' };
+                Object.assign(mat.uniforms, effect.uniforms());
+                mat.needsUpdate = true;
             }
         }
-    }
-
-    setQuakeRadius(radius) {
-        for (const { mat } of this._iterMaterials()) {
-            if (!mat) continue;
-            mat.uniforms.quakeRadius.value = radius;
-        }
-    }
-
-    setQuakeMode(mode) {
-        for (const { mat } of this._iterMaterials()) {
-            if (!mat) continue;
-            mat.uniforms.quakeMode.value = mode;
-        }
-    }
-
-    setQuakeLatExag(value) {
-        for (const { mat } of this._iterMaterials()) {
-            if (!mat) continue;
-            mat.uniforms.quakeLatExag.value = value;
-        }
-    }
-
-    setQuakeStrict(enabled) {
-        for (const { mat } of this._iterMaterials()) {
-            if (!mat) continue;
-            mat.uniforms.quakeStrict.value = enabled ? 1 : 0;
-        }
+        return [slot.materialPlanar.uniforms, slot.materialSpherical.uniforms];
     }
 
     // ========================================================================

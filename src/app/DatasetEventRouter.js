@@ -14,6 +14,7 @@
 import * as THREE from 'three';
 import { DataSpec, DatasetEvents } from '../project/Dataset.js';
 import { ProjectEvents } from '../project/ProjectManager.js';
+import { typeRegistry } from '../types/TypeRegistry.js';
 import { createLogger } from '../utils/Logger.js';
 import { isBundled } from './BundledData.js';
 
@@ -32,7 +33,8 @@ export class DatasetEventRouter {
      * @param {Function} opts.ensureS111SmokeToggle
      * @param {Function} opts.ensureS111PhysicsToggles
      * @param {Function} opts.ensureTrackingArrowToggle
-     * @param {Function} opts.ensureShockwaveToggle
+     * @param {Function} [opts.effectRow] - A volume effect's timeline row, made once (Timeline.js)
+     * @param {Function} [opts.effectRows] - The volume effects' rows made so far
      * @param {Function} [opts.ensureMantleDynamicsToggle] - The page's Mantle Dynamics row (prism-app)
      * @param {Function} opts.updateCornerLabels
      * @param {Object} [opts.exclusions] - The dataset controls a spin-off
@@ -49,7 +51,8 @@ export class DatasetEventRouter {
         this._ensureS111SmokeToggle = opts.ensureS111SmokeToggle;
         this._ensureS111PhysicsToggles = opts.ensureS111PhysicsToggles;
         this._ensureTrackingArrowToggle = opts.ensureTrackingArrowToggle;
-        this._ensureShockwaveToggle = opts.ensureShockwaveToggle;
+        this._effectRow = opts.effectRow;
+        this._effectRows = opts.effectRows;
         this._ensureMantleDynamicsToggle = opts.ensureMantleDynamicsToggle;
         this._updateCornerLabels = opts.updateCornerLabels;
         this._exclusions = opts.exclusions ?? null;
@@ -116,11 +119,16 @@ export class DatasetEventRouter {
         if (s111Physics) s111Physics.style.display = 'none';
         const trackingToggle = document.getElementById('tracking-arrow-toggle');
         if (trackingToggle) trackingToggle.style.display = 'none';
-        const shockwaveToggle = document.getElementById('quake-shockwave-toggle');
-        if (shockwaveToggle) shockwaveToggle.style.display = 'none';
+        for (const row of this._effectRows?.() || []) row.style.display = 'none';
         const mantleToggle = document.getElementById('mantle-dynamics-toggle');
         if (mantleToggle) mantleToggle.style.display = 'none';
         APP._disableMantleDynamics?.();
+        // The volume effects' rows this dataset shows (e.g. an earthquake dataset's Shockwaves)
+        for (const effect of typeRegistry.volumeEffects()) {
+            if (!effect.timeline?.shows?.(dataset)) continue;
+            const row = this._effectRow?.(effect);
+            if (row) row.style.display = 'flex';
+        }
 
         // The bundled UU-P07 volume — Mantle Dynamics simulation (no supportsTimeline
         // flag), on a page that has it; elsewhere a volume without time
@@ -198,8 +206,6 @@ export class DatasetEventRouter {
             if (tr) APP.timelinePanel.setTimeRange(tr);
             APP.timelinePanel.setTitle(`Timeline: ${dataset.name}`);
             APP.timelinePanel.show();
-            const swToggle = this._ensureShockwaveToggle?.();
-            if (swToggle) swToggle.style.display = 'flex';
             return;
         }
 
@@ -243,8 +249,7 @@ export class DatasetEventRouter {
         if (s111Physics) s111Physics.style.display = 'none';
         const trackingToggle = document.getElementById('tracking-arrow-toggle');
         if (trackingToggle) trackingToggle.style.display = 'none';
-        const shockwaveToggle2 = document.getElementById('quake-shockwave-toggle');
-        if (shockwaveToggle2) shockwaveToggle2.style.display = 'none';
+        for (const row of this._effectRows?.() || []) row.style.display = 'none';
         const mantleToggle2 = document.getElementById('mantle-dynamics-toggle');
         if (mantleToggle2) mantleToggle2.style.display = 'none';
         APP._disableMantleDynamics?.();

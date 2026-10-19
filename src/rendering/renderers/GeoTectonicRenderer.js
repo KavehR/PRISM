@@ -26,7 +26,7 @@ import {
 } from '../../utils/CoordinateTransforms.js';
 import { FinestGround, placedR, placedY, placementMetres } from '../../utils/placement.js';
 import { loadShapefile } from '../../data/loaders/ShapefileLoader.js';
-import { featureStyle } from '../../data/featureStyles.js';
+import { featureStyle, quakeFields } from '../../data/featureStyles.js';
 
 const log = createLogger('GeoTectonicRenderer');
 
@@ -474,43 +474,12 @@ export class GeoTectonicRenderer {
     }
 
     /**
-     * Return active earthquake positions in volume UVW space for ripple effect.
-     * @param {number} threshold - current timeline progress 0-1
-     * @param {{lonMin,lonMax,latMin,latMax}} viewport - geographic extent
-     * @param {number[]} depthLevels - depth level table in km
-     * @param {number} [maxCount=16] - max quakes to return
-     * @returns {Float32Array} packed RGBA: u, v, w, amplitude (4 floats per quake)
+     * The earthquakes drawn, in time order: {lon, lat, depthKm, mag, timeNorm}
+     * (timeNorm 0..1 over their times), e.g. for the seismology module's shells.
+     * @returns {Object[]}
      */
-    getActiveQuakeUVWs(threshold, viewport, depthLevels, maxCount = 8) {
-        const buf = new Float32Array(maxCount * 4);
-        if (!this._quakeCatalog.length || !viewport || !depthLevels?.length) return { data: buf, count: 0 };
-        const lonRange = viewport.lonMax - viewport.lonMin;
-        const latRange = viewport.latMax - viewport.latMin;
-        const pw = 0.09; // extended pulse: 1/3 opaque + 2/3 fade-out
-        let count = 0;
-        // Scan from most recent arrivals backward (catalog is sorted by timeNorm)
-        for (let i = this._quakeCatalog.length - 1; i >= 0 && count < maxCount; i--) {
-            const q = this._quakeCatalog[i];
-            const age = threshold - q.timeNorm;
-            if (age < 0) continue; // not yet arrived
-            if (age > pw) break; // past pulse window; all earlier are older
-            const freshness = 1.0 - age / pw;
-            const u = (q.lon - viewport.lonMin) / lonRange;
-            // Texture row 0 = north (latMax), so v is inverted
-            const v = (viewport.latMax - q.lat) / latRange;
-            const w = depthToTexFrac(q.depthKm, depthLevels);
-            if (u < 0 || u > 1 || v < 0 || v > 1) continue; // outside viewport
-            // Pack magnitude (integer) + freshness (fractional × 0.1) into q.w
-            // Shader recovers: mag = floor(q.w), freshness = fract(q.w) * 10.0
-            const packed = Math.floor(Math.min(q.mag, 9)) + freshness * 0.1;
-            const off = count * 4;
-            buf[off] = u;
-            buf[off + 1] = v;
-            buf[off + 2] = w;
-            buf[off + 3] = packed;
-            count++;
-        }
-        return { data: buf, count };
+    get quakeCatalog() {
+        return this._quakeCatalog;
     }
 
     /**
@@ -916,9 +885,11 @@ export class GeoTectonicRenderer {
         const decorTriVerts = []; // filled triangles for sawteeth decorations
         const fillGeoms = [];
         const isSeismicity = !!style.seismicity;
+        const fields = quakeFields(style);
         // Sort seismicity features chronologically so timeNorm is time-proportional
         if (isSeismicity) {
-            features.sort((a, b) => (a.properties?.time || 0) - (b.properties?.time || 0));
+            const time = (f) => f.properties?.[fields.time] || 0;
+            features.sort((a, b) => time(a) - time(b));
         }
         const seismicGeo = []; // per-layer catalog for volume ripple
         const seismicDepthKm = []; // per point, to place the dots again (refreshSeismicDepths)
@@ -937,8 +908,8 @@ export class GeoTectonicRenderer {
                 const pts = g.type === 'Point' ? [g.coordinates] : g.coordinates;
                 for (const coord of pts) {
                     if (isSeismicity) {
-                        const depth = coord[2] || f.properties?.Depth || 0;
-                        const mag = f.properties?.Magnitude || f.properties?.mag || 4;
+                        const depth = coord[2] || f.properties?.[fields.depth] || 0;
+                        const mag = f.properties?.[fields.magnitude] || 4;
                         pointVerts.push(
                             lonToX(coord[0]),
                             this._depthToWorldY(depth) * (this._seismicityExag || 1),
@@ -950,7 +921,7 @@ export class GeoTectonicRenderer {
                         pointSizes.push(_magnitudeToSize(mag));
                         pointMags.push(mag);
                         seismicGeo.push({ lon: coord[0], lat: coord[1], depthKm: Math.abs(depth), mag });
-                        pointTimes.push(f.properties?.time || 0);
+                        pointTimes.push(f.properties?.[fields.time] || 0);
                     } else {
                         pointVerts.push(lonToX(coord[0]), baseY, latToZ(coord[1]));
                     }
@@ -1329,9 +1300,11 @@ export class GeoTectonicRenderer {
         const features = layer.data.features;
         const style = layer.style;
         const isSeismicity = !!style.seismicity;
+        const fields = quakeFields(style);
         // Sort seismicity features chronologically so timeNorm is time-proportional
         if (isSeismicity) {
-            features.sort((a, b) => (a.properties?.time || 0) - (b.properties?.time || 0));
+            const time = (f) => f.properties?.[fields.time] || 0;
+            features.sort((a, b) => time(a) - time(b));
         }
         const decorType = style.decor || DECOR.NONE;
         const decorSpacing = style.decorSpacing || 0.5;
@@ -1360,8 +1333,8 @@ export class GeoTectonicRenderer {
                 const pts = g.type === 'Point' ? [g.coordinates] : g.coordinates;
                 for (const coord of pts) {
                     if (isSeismicity) {
-                        const depth = coord[2] || f.properties?.Depth || 0;
-                        const mag = f.properties?.Magnitude || f.properties?.mag || 4;
+                        const depth = coord[2] || f.properties?.[fields.depth] || 0;
+                        const mag = f.properties?.[fields.magnitude] || 4;
                         // Place at depth inside the globe
                         const depthR = SPHERE_R * (1.0 - Math.abs(depth) / EARTH_RADIUS_KM);
                         const [x, y, z] = toSphere(coord[0], coord[1], depthR);
@@ -1371,7 +1344,7 @@ export class GeoTectonicRenderer {
                         pointColors.push(r, gg, b);
                         pointSizes.push(_magnitudeToSize(mag));
                         pointMags.push(mag);
-                        pointTimes.push(f.properties?.time || 0);
+                        pointTimes.push(f.properties?.[fields.time] || 0);
                     } else {
                         const [x, y, z] = toSphere(coord[0], coord[1], R);
                         pointVerts.push(x, y, z);

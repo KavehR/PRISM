@@ -1,8 +1,9 @@
 /**
  * Earthquakes vs volumes (Kaveh's choice, S4c): every visible volume that
- * holds a quake ripples, placed by its own box and depth levels; quake dots
- * sit at the deepest visible volume's depth levels (its texture depth axis
- * is level space), else at their physical depth.
+ * holds a quake ripples, placed by its own box and depth levels — the
+ * seismology module's volume effect, which a volume no quake reaches never
+ * takes (H09); quake dots sit at the deepest visible volume's depth levels
+ * (its texture depth axis is level space), else at their physical depth.
  */
 import { test, expect } from '../fixtures/prism-app.fixture.mjs';
 
@@ -87,10 +88,10 @@ test('every volume holding a quake ripples, in its own frame', async ({ prismPag
         const holding = await window.__volume('ripple holder', [10, 30], -100000);
         const away = await window.__volume('ripple away', [100, 110], -100000);
         projectManager.setActiveDataset(window.__quake.ds.id);
-        APP._quakeShockwavesEnabled = true;
         APP.timelineAnimator.setProgress(0.01, true);
         const ripples = (ds) => {
-            const u = APP.layers.get(ds.id).slot.materialPlanar.uniforms;
+            const [u] = APP.layers.get(ds.id).effectUniforms('seismic-shockwave', false);
+            if (!u) return null;
             return {
                 count: u.quakeCount.value,
                 uvw: u.quakeCount.value ? [...u.quakeMap.value.image.data.slice(0, 3)] : null,
@@ -99,7 +100,7 @@ test('every volume holding a quake ripples, in its own frame', async ({ prismPag
         const out = {
             holding: ripples(holding),
             away: ripples(away),
-            uu: ripples(projectManager.getDataset(bundledId('uup07'))).count,
+            uu: ripples(projectManager.getDataset(bundledId('uup07')))?.count,
         };
         for (const d of [holding, away, window.__quake.ds]) projectManager.removeDataset(d.id);
         return out;
@@ -107,6 +108,7 @@ test('every volume holding a quake ripples, in its own frame', async ({ prismPag
     // Lon 20 / lat 40 in the box 10..30 × 30..50; 10 km of 0..100 km
     expect(r.holding.count).toBe(1);
     expect(r.holding.uvw.map((v) => +v.toFixed(3))).toEqual([0.5, 0.5, 0.1]);
-    expect(r.away.count).toBe(0);
+    // No quake reached it: no shockwave uniforms at all
+    expect(r.away).toBeNull();
     expect(r.uu).toBe(1);
 });

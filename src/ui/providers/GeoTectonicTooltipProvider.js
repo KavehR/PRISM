@@ -12,6 +12,7 @@
 
 import { eventBus } from '../../utils/EventBus.js';
 import * as THREE from 'three';
+import { quakeFields } from '../../data/featureStyles.js';
 
 const SKIP_FIELDS = new Set(['Id', 'FID_1', 'Rowid_', 'Rowid_1', 'Rowid_12', 'Shape_Leng', 'SHAPE_len', 'Shape_Leng']);
 const _v3 = new THREE.Vector3();
@@ -235,7 +236,7 @@ function _buildTooltipHTML(renderer, layer, feature, style) {
 
     // Earthquakes: the colour of their dot (the dataset's own magnitude ramp)
     let colorHex;
-    const mag = style.seismicity ? props.mag || props.Magnitude : null;
+    const mag = style.seismicity ? props[quakeFields(style).magnitude] : null;
     if (mag != null) {
         colorHex = _hex(renderer.magnitudeColor(mag));
     } else {

@@ -3,9 +3,11 @@
  * (data/styles/<key>.json, listed by index.json), each a set of styles keyed
  * by layer name — colour, line width, point size, fill, decoration along the
  * lines (FGDC geological symbology: tick, tooth, half-arrow, chevron-out,
- * chevron-in, spread), label, legend description — with the legend
- * categories they show in and the set's credits. A layer takes the style
- * whose key matches its name (styleKey); the legend shows every listed file.
+ * chevron-in, spread), label, legend description, and for an earthquake
+ * layer (`seismicity`) the fields of its quakes' depth, magnitude and time —
+ * with the legend categories they show in and the set's credits. A layer
+ * takes the style whose key matches its name (styleKey); the legend shows
+ * every listed file.
  *
  * @license MIT
  */
@@ -65,6 +67,17 @@ async function readJson(path) {
     const res = await fetch(dataUrl(path));
     if (!res.ok) throw new Error(`${path}: HTTP ${res.status}`);
     return res.json();
+}
+
+/**
+ * The fields an earthquake layer's features hold their depth, magnitude and
+ * time in, as its style names them (`seismicity`); a point's third
+ * coordinate is its depth first.
+ * @param {Object} style
+ * @returns {{depth?: string, magnitude?: string, time?: string}}
+ */
+export function quakeFields(style) {
+    return style?.seismicity && typeof style.seismicity === 'object' ? style.seismicity : {};
 }
 
 /**

@@ -190,7 +190,8 @@ test("the project: the router made and bound with the timeline's rows and the pa
         const rows = {
             ensureS111TrailSlider: () => 'trail',
             ensureTrackingArrowToggle: () => 'tracks',
-            ensureShockwaveToggle: () => 'quakes',
+            effectRow: (effect) => `effect ${effect.id}`,
+            effectRows: () => ['effect rows'],
         };
         let labelled = 0;
         const router = linkProject(app, { timeline: rows, labelsChanged: () => labelled++, mantle: () => 'mantle' });
@@ -204,7 +205,8 @@ test("the project: the router made and bound with the timeline's rows and the pa
             rows: [
                 router._ensureS111TrailSlider(),
                 router._ensureTrackingArrowToggle(),
-                router._ensureShockwaveToggle(),
+                router._effectRow({ id: 'x' }),
+                router._effectRows()[0],
             ],
             mantle: router._ensureMantleDynamicsToggle(),
             labelled,
@@ -216,7 +218,7 @@ test("the project: the router made and bound with the timeline's rows and the pa
     });
     expect(r).toEqual({
         bound: true,
-        rows: ['trail', 'tracks', 'quakes'],
+        rows: ['trail', 'tracks', 'effect x', 'effect rows'],
         mantle: 'mantle',
         labelled: 1,
         removed: ['gone'],

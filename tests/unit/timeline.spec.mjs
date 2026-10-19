@@ -3,8 +3,9 @@
  * at the bottom, its animator linked and looping, playing the engine's
  * duration or a spin-off manifest's; the rows a dataset type adds sit under
  * the header, each made once, the newest on top, the page's own rows too;
- * the Shockwaves row's state travels in project files in the shape it had,
- * and a spin-off's row starts as its author left it; with Data Analysis it
+ * a volume effect's row (the seismology module's Shockwaves) is made there,
+ * its state travels in project files in the shape it had, and a spin-off's
+ * row starts as its author left it; with Data Analysis it
  * moves the playhead (piece 8); Windows > Timeline
  * toggles it with the selection's rows.
  */
@@ -27,25 +28,28 @@ test.beforeEach(async ({ page }) => {
         })
     );
     await page.goto(HARNESS_URL);
-    // The probe's helper: the timeline made for a manifest, with the dock calls and the volume renderer's quake settings it got
+    // The probe's helper: the timeline made for a manifest (the seismology module loaded, as pages do), with
+    // the dock calls, the Shockwaves row and the module's settings for the app
     await page.evaluate(() => {
         window.probe = {
             async timeline(manifest) {
+                const { shockwaveSettingsOf, SHOCKWAVE_EFFECT } = await import('../../src/modules/seismology/index.js');
+                const { typeRegistry } = await import('../../src/types/TypeRegistry.js');
                 const { createTimeline } = await import('../../src/app/Timeline.js');
                 const { projectManager } = await import('../../src/project/ProjectManager.js');
                 const docked = [];
-                const quake = [];
-                const app = {
-                    projectManager,
-                    layers: new Map(),
-                    manifest,
-                    volumeRenderer: {
-                        setQuakeMode: (v) => quake.push(['mode', v]),
-                        setQuakeRadius: (v) => quake.push(['radius', v]),
-                    },
-                };
+                const app = { projectManager, layers: new Map(), manifest };
                 const dock = { add: (panel, edge) => docked.push([panel.panelId, edge]) };
-                return { app, rows: createTimeline(app, { dock }), docked, quake };
+                const rows = createTimeline(app, { dock });
+                const effect = typeRegistry.volumeEffect(SHOCKWAVE_EFFECT);
+                return {
+                    app,
+                    rows,
+                    docked,
+                    shockwaveRow: () => rows.effectRow(effect),
+                    spinoffSettings: () => effect.timeline.spinoff.settings(app),
+                    settings: () => ({ ...shockwaveSettingsOf(app) }),
+                };
             },
         };
     });
@@ -55,7 +59,7 @@ test('made hidden and docked at the bottom, its animator linked and looping; a s
     page,
 }) => {
     const r = await page.evaluate(async () => {
-        const { app, docked } = await window.probe.timeline({ spinoff: { timeline: { duration: 30 } } });
+        const { app, docked, settings } = await window.probe.timeline({ spinoff: { timeline: { duration: 30 } } });
         const panel = app.timelinePanel;
         const animator = app.timelineAnimator;
         return {
@@ -65,9 +69,9 @@ test('made hidden and docked at the bottom, its animator linked and looping; a s
             linked: animator.timelinePanel === panel,
             loop: animator.loop,
             durations: [panel.duration, animator.duration],
-            // The earthquakes' volume shockwaves play on it, on until the Shockwaves row turns them off
+            // The volume effects' feeds (the earthquakes' shockwaves) play on it, on until their row turns them off
             adapters: animator.renderers.size,
-            shockwaves: app._quakeShockwavesEnabled,
+            shockwaves: settings().enabled,
         };
     });
     expect(r).toEqual({
@@ -102,14 +106,15 @@ test('rows sit under the header, each made once, the newest on top; the page mou
     page,
 }) => {
     const r = await page.evaluate(async () => {
-        const { app, rows } = await window.probe.timeline({ spinoff: null });
+        const { app, rows, shockwaveRow } = await window.probe.timeline({ spinoff: null });
         const trail = rows.ensureS111TrailSlider();
         const again = rows.ensureS111TrailSlider();
         rows.ensureS111ParticleToggle();
         rows.ensureS111SmokeToggle();
         rows.ensureS111PhysicsToggles();
         rows.ensureTrackingArrowToggle();
-        rows.ensureShockwaveToggle();
+        shockwaveRow();
+        const effectRowsOnce = rows.effectRows().length === 1 && shockwaveRow() === rows.effectRows()[0];
         const own = document.createElement('div');
         own.id = 'page-row';
         rows.mount(own);
@@ -117,7 +122,7 @@ test('rows sit under the header, each made once, the newest on top; the page mou
         app._syncVectorFieldWidgets();
         const panel = app.timelinePanel;
         return {
-            once: trail === again && document.querySelectorAll('#s111-trail-slider').length === 1,
+            once: trail === again && document.querySelectorAll('#s111-trail-slider').length === 1 && effectRowsOnce,
             header: panel.panel.children[0] === panel.headerElement,
             order: [...panel.panel.children].slice(1, 9).map((el) => el.id || 'controls'),
             controls: panel.panel.children[8].contains(panel.playBtn),
@@ -149,10 +154,10 @@ test("the Shockwaves row's state travels in project files: none before the row i
     page,
 }) => {
     const r = await page.evaluate(async () => {
-        const { app, rows, quake } = await window.probe.timeline({ spinoff: null });
+        const { app, shockwaveRow, settings } = await window.probe.timeline({ spinoff: null });
         const saved = () => app.projectManager.serialize().extensions?.timelineState ?? null;
         const before = saved();
-        const row = rows.ensureShockwaveToggle();
+        const row = shockwaveRow();
         const made = saved();
         // A project file's state, opened
         app.projectManager._extensions
@@ -166,8 +171,7 @@ test("the Shockwaves row's state travels in project files: none before the row i
                 options: row.querySelector('.sw-options').style.display,
                 mode: row.querySelector('input[name="quake-mode"]:checked').value,
                 radius: [row.querySelector('.ripple-radius').value, row.querySelector('.ripple-val').textContent],
-                enabled: app._quakeShockwavesEnabled,
-                renderer: quake,
+                settings: settings(),
             },
             again: saved(),
         };
@@ -179,11 +183,7 @@ test("the Shockwaves row's state travels in project files: none before the row i
         options: 'none',
         mode: '1',
         radius: ['20', '20'],
-        enabled: false,
-        renderer: [
-            ['mode', 1],
-            ['radius', 20],
-        ],
+        settings: { enabled: false, mode: 1, radius: 20, latExag: 15, strict: false },
     });
     expect(r.again).toEqual({ shockwavesEnabled: false, shockwaveMode: 1, rippleRadius: 20 });
 });
@@ -192,24 +192,22 @@ test("a spin-off's Shockwaves row starts as its author left it, set as clicks wo
     page,
 }) => {
     const r = await page.evaluate(async () => {
-        const { shockwaveSettings } = await import('../../src/app/Timeline.js');
         // What Create Spin-off read from the author's row (getSpinoffConfig)
         const shockwaves = { shockwavesEnabled: false, shockwaveMode: 2, rippleRadius: 30 };
-        const { app, rows, quake } = await window.probe.timeline({
+        const { shockwaveRow, spinoffSettings, settings } = await window.probe.timeline({
             spinoff: { timeline: { duration: 30, shockwaves } },
         });
-        const before = shockwaveSettings() ?? null;
-        const row = rows.ensureShockwaveToggle();
+        const before = spinoffSettings() ?? null;
+        const row = shockwaveRow();
         return {
             before,
-            settings: shockwaveSettings(),
+            settings: spinoffSettings(),
             row: {
                 checked: row.querySelector('.shockwave-cb').checked,
                 options: row.querySelector('.sw-options').style.display,
                 lateral: row.querySelector('.lat-distortion-group').style.display,
                 radius: [row.querySelector('.ripple-radius').value, row.querySelector('.ripple-val').textContent],
-                enabled: app._quakeShockwavesEnabled,
-                renderer: quake,
+                settings: settings(),
             },
         };
     });
@@ -222,11 +220,7 @@ test("a spin-off's Shockwaves row starts as its author left it, set as clicks wo
         // Tomographic shows its Lateral Distortion slider
         lateral: 'flex',
         radius: ['30', '30'],
-        enabled: false,
-        renderer: [
-            ['mode', 2],
-            ['radius', 30],
-        ],
+        settings: { enabled: false, mode: 2, radius: 30, latExag: 15, strict: false },
     });
 });
 
@@ -234,6 +228,8 @@ test('with Data Analysis the timeline moves its playhead too; the station stings
     page,
 }) => {
     const r = await page.evaluate(async () => {
+        // The pages' modules: the seismology module's shockwave feed plays on the timeline too
+        await import('../../src/modules/seismology/index.js');
         const { createTimeline } = await import('../../src/app/Timeline.js');
         const { projectManager } = await import('../../src/project/ProjectManager.js');
         const calls = [];

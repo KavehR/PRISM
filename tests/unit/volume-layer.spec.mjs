@@ -30,6 +30,8 @@ test.beforeEach(async ({ page }) => {
 async function setup(page) {
     await page.evaluate(async () => {
         const THREE = await import('three');
+        // The pages' modules: the seismology module's volume effect is in the shaders
+        await import('../../src/modules/seismology/index.js');
         const { Dataset } = await import('../../src/project/Dataset.js');
         const { createVolumeLayer } = await import('../../src/layers/VolumeLayer.js');
         const state = { projection: 'planar', progress: 0 };
@@ -304,22 +306,23 @@ test('a deep volume shows its own depth ruler, planar only', async ({ page }) =>
     });
 });
 
-test('earthquake ripples belong to each volume, in its own frame', async ({ page }) => {
+test('an effect belongs to each volume that uses it (earthquake shells), in its own frame', async ({ page }) => {
     await setup(page);
     const out = await page.evaluate(async () => {
         const { volume } = window.T;
+        const { SHOCKWAVE_EFFECT } = await import('../../src/modules/seismology/index.js');
+        const { setQuakes } = await import('../../src/modules/seismology/shockwave.js');
         const options = (lon) => ({
             dataMetadata: { dimensions: { x: 2, y: 2, z: 2 }, bounds: { lon, lat: [40, 50], depth: [0, -100000] } },
             localData: { frames: [{ data: new Float32Array(8) }] },
         });
         const a = await volume(options([10, 20]));
         const b = await volume(options([20, 30]));
-        const frame = a.layer.quakeFrame();
-        a.layer.setQuakeRipples(new Float32Array([0.5, 0.5, 0.5, 5.1]), 1);
-        const count = (l) => [
-            l.slot.materialPlanar.uniforms.quakeCount.value,
-            l.slot.materialSpherical.uniforms.quakeCount.value,
-        ];
+        const frame = a.layer.textureFrame();
+        for (const u of a.layer.effectUniforms(SHOCKWAVE_EFFECT))
+            setQuakes(u, new Float32Array([0.5, 0.5, 0.5, 5.1]), 1);
+        // The effect's uniforms where it is on (planar, globe); none where it never was
+        const count = (l) => l.effectUniforms(SHOCKWAVE_EFFECT, false).map((u) => u.quakeCount.value);
         return {
             frame: { ...frame, levelsKm: frame.levelsKm.map((v) => v + 0) },
             a: count(a.layer),
@@ -328,7 +331,7 @@ test('earthquake ripples belong to each volume, in its own frame', async ({ page
     });
     expect(out.frame).toEqual({ lonMin: 10, lonMax: 20, latMin: 40, latMax: 50, levelsKm: [0, 100] });
     expect(out.a).toEqual([1, 1]);
-    expect(out.b).toEqual([0, 0]);
+    expect(out.b).toEqual([]);
 });
 
 test('the pick finds the first visible voxel; readouts are in the volume frame', async ({ page }) => {

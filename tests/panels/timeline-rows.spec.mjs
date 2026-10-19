@@ -171,10 +171,14 @@ test('earthquakes show their Shockwaves row; its state goes into the project fil
         projectManager.setActiveDataset(ds.id);
     });
     expect(await shown(page)).toEqual(['quake-shockwave-toggle']);
-    const quakes = await page.evaluate(() => {
+    const quakes = await page.evaluate(async () => {
+        const { shockwaveSettingsOf } = await import('./src/modules/seismology/index.js');
         document.querySelector('#quake-shockwave-toggle .shockwave-cb').click();
         document.querySelector('#quake-shockwave-toggle input[name="quake-mode"][value="1"]').click();
-        return { enabled: APP._quakeShockwavesEnabled, saved: projectManager.serialize().extensions?.timelineState };
+        return {
+            enabled: shockwaveSettingsOf(APP).enabled,
+            saved: projectManager.serialize().extensions?.timelineState,
+        };
     });
     expect(quakes).toEqual({
         enabled: false,
