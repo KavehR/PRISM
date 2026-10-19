@@ -143,7 +143,7 @@ export class ERDDAPLoader {
         const table = json.table;
         if (!table || !table.columnNames || !table.rows) {
             log.warn('Unexpected dataset info format');
-            return { variables: [], dimensions: {}, axes: {}, axisNames: [], globalAttributes: {} };
+            return { variables: [], dimensions: {}, axes: {}, axisNames: [], axisSizes: {}, globalAttributes: {} };
         }
 
         const cols = table.columnNames;
@@ -156,6 +156,7 @@ export class ERDDAPLoader {
         const variables = new Map();
         const globalAttributes = {};
         const axisNames = [];
+        const axisSizes = {};
         const variable = (name) => {
             if (!variables.has(name)) {
                 variables.set(name, {
@@ -183,6 +184,9 @@ export class ERDDAPLoader {
             } else if (rowType === 'dimension') {
                 axisNames.push(varName);
                 variable(varName).dataType = dataType;
+                // "nValues=4320, evenlySpaced=true, averageSpacing=0.041666666666666664"
+                const n = Number(/nValues=(\d+)/.exec(String(value || ''))?.[1]);
+                if (n > 0) axisSizes[varName] = n;
             } else if (rowType === 'variable') {
                 const v = variable(varName);
                 v.dataType = dataType;
@@ -223,6 +227,7 @@ export class ERDDAPLoader {
             dimensions,
             axes,
             axisNames,
+            axisSizes,
             globalAttributes
         };
 

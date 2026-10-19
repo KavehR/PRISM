@@ -23,6 +23,7 @@ const CONCURRENCY = 3;
  * @param {{min: number, max: number}} request.lat
  * @param {{min: number, max: number}} request.lon
  * @param {{lat: number, lon: number, depth?: number}} request.strides
+ * @param {{lat: number|null, lon: number|null}} [request.spacing] - Degrees per axis value (size check)
  * @param {boolean} [request.latAscending=true] - Server storage order (the URL's bracket order)
  * @param {boolean} [request.lonAscending=true]
  * @param {Record<string, string>} [request.axes] - The dataset's axis variable per kind
@@ -59,6 +60,8 @@ export async function fetchRemoteCurrents(request, { signal, onFrame, concurrenc
             lonMax: request.lon.max,
             latStride: strides.lat,
             lonStride: strides.lon,
+            latSpacing: request.spacing?.lat,
+            lonSpacing: request.spacing?.lon,
             latAscending: request.latAscending !== false,
             lonAscending: request.lonAscending !== false,
             onFrameReady: (parsed) => {

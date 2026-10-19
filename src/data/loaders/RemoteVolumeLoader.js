@@ -27,6 +27,7 @@ const CONCURRENCY = 3;
  * @param {{min: number, max: number}} request.lat
  * @param {{min: number, max: number}} request.lon
  * @param {{lat: number, lon: number}} request.strides
+ * @param {{lat: number|null, lon: number|null}} [request.spacing] - Degrees per axis value (size check)
  * @param {{lat: boolean, lon: boolean, depth: boolean}} request.ascending - Server storage order
  * @param {{min: number, max: number}} request.range - Values scaled to 0..1
  * @param {Object} [request.cf] - Packed values (DAP2; cf.cfUnpack)
@@ -69,6 +70,8 @@ export async function fetchRemoteVolume(request, { signal, loaderOptions, concur
             lonMax: request.lon.max,
             latStride: request.strides.lat,
             lonStride: request.strides.lon,
+            latSpacing: request.spacing?.lat,
+            lonSpacing: request.spacing?.lon,
             latAscending: request.ascending.lat,
             lonAscending: request.ascending.lon,
             depthAscending: request.ascending.depth,

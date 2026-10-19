@@ -552,6 +552,8 @@ export class ERDDAPStreamLoader {
      * @param {number} args.lonMax
      * @param {number} args.latStride
      * @param {number} args.lonStride
+     * @param {number} [args.latSpacing]     - Degrees per value of each axis (the size check;
+     * @param {number} [args.lonSpacing]       none: unchecked)
      * @param {boolean} [args.latAscending=true]
      * @param {boolean} [args.lonAscending=true]
      * @param {boolean} [args.depthAscending=true]
@@ -575,6 +577,8 @@ export class ERDDAPStreamLoader {
         lonMax,
         latStride,
         lonStride,
+        latSpacing,
+        lonSpacing,
         latAscending = true,
         lonAscending = true,
         depthAscending = true,
@@ -601,25 +605,12 @@ export class ERDDAPStreamLoader {
             Math.floor((depthIndices.length - 1) / Math.max(1, depthStride)) + 1,
         );
 
-        // Crude voxel-count estimate for the size-budget check. lat/lon
-        // counts are unknown pre-fetch (the caller's estimate is the only
-        // signal we have) — but nDepth × est lat × est lon × 4 bytes is
-        // accurate enough to gate pathologically-large whole-world queries
-        // before the GET fires.
-        const estLatCount = Math.max(1, Math.floor(Math.abs(latMax - latMin) * 8)); // 0.125° ≈ NCOM
-        const estLonCount = Math.max(1, Math.floor(Math.abs(lonMax - lonMin) * 8));
-        const estBytes = estLatCount * estLonCount * nDepthExpected * 4;
-        if (estBytes > MAX_RESPONSE_BYTES) {
-            const mb = (estBytes / (1024 * 1024)).toFixed(1);
-            const budgetMb = (MAX_RESPONSE_BYTES / (1024 * 1024)).toFixed(0);
-            throw this._enrichError(
-                new Error(
-                    `Volume subset too large: ~${mb} MB exceeds the ${budgetMb} MB single-request budget. ` +
-                        `Narrow the geographic extent, or increase the stride, and try again.`,
-                ),
-                { estimatedBytes: estBytes, budgetBytes: MAX_RESPONSE_BYTES },
-            );
-        }
+        this._checkSize(
+            { latMin, latMax, lonMin, lonMax, latStride, lonStride, latSpacing, lonSpacing },
+            nDepthExpected * 4,
+            'Volume subset',
+            'Narrow the geographic extent, or increase the stride, and try again.',
+        );
 
         const url = this.buildVolumeUrl({
             serverUrl,
@@ -734,6 +725,8 @@ export class ERDDAPStreamLoader {
         lonMax,
         latStride,
         lonStride,
+        latSpacing,
+        lonSpacing,
         latAscending = true,
         lonAscending = true,
         onFrameReady,
@@ -748,21 +741,13 @@ export class ERDDAPStreamLoader {
             throw new Error('streamCurrentsSurface(): need at least 2 variables (u, v)');
         }
 
-        const estLatCount = Math.max(1, Math.floor(Math.abs(latMax - latMin) * 8));
-        const estLonCount = Math.max(1, Math.floor(Math.abs(lonMax - lonMin) * 8));
         // 2 variables × Float32 at a single depth level.
-        const estBytes = estLatCount * estLonCount * variables.length * 4;
-        if (estBytes > MAX_RESPONSE_BYTES) {
-            const mb = (estBytes / (1024 * 1024)).toFixed(1);
-            const budgetMb = (MAX_RESPONSE_BYTES / (1024 * 1024)).toFixed(0);
-            throw this._enrichError(
-                new Error(
-                    `Currents subset too large: ~${mb} MB exceeds the ${budgetMb} MB single-request budget. ` +
-                        `Narrow the geographic extent, or increase the stride, and try again.`,
-                ),
-                { estimatedBytes: estBytes, budgetBytes: MAX_RESPONSE_BYTES },
-            );
-        }
+        this._checkSize(
+            { latMin, latMax, lonMin, lonMax, latStride, lonStride, latSpacing, lonSpacing },
+            variables.length * 4,
+            'Currents subset',
+            'Narrow the geographic extent, or increase the stride, and try again.',
+        );
 
         const url = this.buildCurrentsSurfaceUrl({
             serverUrl,
@@ -858,6 +843,8 @@ export class ERDDAPStreamLoader {
         lonMax,
         latStride,
         lonStride,
+        latSpacing,
+        lonSpacing,
         latAscending = true,
         lonAscending = true,
         depthAscending = true,
@@ -883,20 +870,12 @@ export class ERDDAPStreamLoader {
             Math.floor((depthIndices.length - 1) / Math.max(1, depthStride)) + 1,
         );
 
-        const estLatCount = Math.max(1, Math.floor(Math.abs(latMax - latMin) * 8));
-        const estLonCount = Math.max(1, Math.floor(Math.abs(lonMax - lonMin) * 8));
-        const estBytes = estLatCount * estLonCount * nDepthExpected * variables.length * 4;
-        if (estBytes > MAX_RESPONSE_BYTES) {
-            const mb = (estBytes / (1024 * 1024)).toFixed(1);
-            const budgetMb = (MAX_RESPONSE_BYTES / (1024 * 1024)).toFixed(0);
-            throw this._enrichError(
-                new Error(
-                    `Currents volume subset too large: ~${mb} MB exceeds the ${budgetMb} MB single-request budget. ` +
-                        `Narrow the geographic extent or depth range, or increase a stride, and try again.`,
-                ),
-                { estimatedBytes: estBytes, budgetBytes: MAX_RESPONSE_BYTES },
-            );
-        }
+        this._checkSize(
+            { latMin, latMax, lonMin, lonMax, latStride, lonStride, latSpacing, lonSpacing },
+            nDepthExpected * variables.length * 4,
+            'Currents volume subset',
+            'Narrow the geographic extent or depth range, or increase a stride, and try again.',
+        );
 
         const url = this.buildCurrentsVolumeUrl({
             serverUrl,
@@ -1184,6 +1163,27 @@ export class ERDDAPStreamLoader {
                 await this._sleep(wait, signal);
             }
         }
+    }
+
+    /**
+     * Refuse a request over MAX_RESPONSE_BYTES before it is sent: its cells
+     * counted from the axes' spacing (degrees per value, from the dataset's
+     * axes) and the strides. A request naming no spacing (saved before
+     * requests kept it) is sent unchecked.
+     * @private
+     */
+    _checkSize({ latMin, latMax, lonMin, lonMax, latStride, lonStride, latSpacing, lonSpacing }, bytesPerCell, what, advice) {
+        if (!(latSpacing > 0) || !(lonSpacing > 0)) return;
+        const count = (span, spacing, stride) => Math.floor(Math.abs(span) / spacing / Math.max(1, stride || 1) + 1e-6) + 1;
+        const estBytes =
+            count(latMax - latMin, latSpacing, latStride) * count(lonMax - lonMin, lonSpacing, lonStride) * bytesPerCell;
+        if (estBytes <= MAX_RESPONSE_BYTES) return;
+        const mb = (estBytes / (1024 * 1024)).toFixed(1);
+        const budgetMb = (MAX_RESPONSE_BYTES / (1024 * 1024)).toFixed(0);
+        throw this._enrichError(
+            new Error(`${what} too large: ~${mb} MB exceeds the ${budgetMb} MB single-request budget. ${advice}`),
+            { estimatedBytes: estBytes, budgetBytes: MAX_RESPONSE_BYTES },
+        );
     }
 
     /**

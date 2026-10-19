@@ -107,9 +107,20 @@ export class ERDDAPAdapter extends ProtocolAdapter {
      * @param {AbortSignal} [signal]
      * @returns {Promise<Object>} see ERDDAPCanonicalInfo for shape
      */
-    fetchCanonicalInfo(serverUrl, datasetId, signal) {
+    async fetchCanonicalInfo(serverUrl, datasetId, signal) {
         const info = this._lastDatasetId === datasetId ? this._lastDatasetInfo : null;
-        return this._canonical.fetch(serverUrl, datasetId, signal, info?.axisNames?.length ? info.axisNames : undefined);
+        const canonical = await this._canonical.fetch(
+            serverUrl,
+            datasetId,
+            signal,
+            info?.axisNames?.length ? info.axisNames : undefined
+        );
+        // Each axis's number of values, from the .info dimension rows (estimates)
+        for (const axis of Object.values(canonical.axes)) {
+            const size = info?.axisSizes?.[axis.name];
+            if (size > 0) axis.size = size;
+        }
+        return canonical;
     }
 
     /** Return cached canonical info without fetching. */

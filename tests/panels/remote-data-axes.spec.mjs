@@ -2,6 +2,7 @@
  * H17a: a streamed volume is placed by its vertical axis's own direction
  * and units (cf.verticalAxis) — an altitude axis grows up — and a vertical
  * axis that is no depth in metres (pressure levels) is refused, saying why.
+ * H17c: the texture estimate counts the axes' own values.
  */
 import { test, expect } from '../fixtures/prism-app.fixture.mjs';
 
@@ -78,4 +79,31 @@ test('a volume on pressure levels is refused, saying why', async ({ prismPage: p
     const dialog = page.locator('.prism-dialog-overlay');
     await expect(dialog.locator('.prism-dialog-title')).toHaveText('Levels Not in Metres');
     await expect(dialog.locator('.prism-dialog-message')).toContainText('pressure levels (millibar)');
+});
+
+test('the texture estimate counts the axes’ own values: grid spacing, depth levels', async ({ prismPage: page }) => {
+    const r = await page.evaluate(() => {
+        const panel = APP.remoteDataPanel;
+        Object.assign(panel, {
+            _selectedDataset: { id: 'EST', title: 'Estimate' },
+            // A 1/24° grid; six uneven depth levels
+            _canonicalInfo: {
+                axes: {
+                    lat: { name: 'latitude', actual_range: [-90, 90], size: 4321 },
+                    lon: { name: 'longitude', actual_range: [-180, 180], size: 8641 },
+                    depth: { name: 'depth', actual_range: [0, 5000], size: 6 },
+                },
+            },
+            _extents: { lat: { min: -90, max: 90 }, lon: { min: -180, max: 180 }, depth: { min: 0, max: 5000 } },
+            _extentValues: { lat: { min: 30, max: 40 }, lon: { min: 0, max: 5 }, depth: { min: 0, max: 100 } },
+            _strides: { lat: 2, lon: 1, depth: 1 },
+        });
+        panel._depthCoordCache.set('EST', [0, 10, 50, 100, 1000, 5000]);
+        const known = panel._estimateTextureDims();
+        // Sizes unknown: no estimate rather than a guess
+        delete panel._canonicalInfo.axes.lat.size;
+        return { known: [known.nLat, known.nLon, known.nDepth], unknown: panel._estimateTextureDims() };
+    });
+    expect(r.known).toEqual([121, 121, 4]);
+    expect(r.unknown).toBeNull();
 });

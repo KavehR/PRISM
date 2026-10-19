@@ -107,18 +107,20 @@ export class OPeNDAPAdapter extends ProtocolAdapter {
             this._canonicalCache.set(base, das);
 
             // Build the flat info object that the panel's import path + getLastDatasetInfo read.
-            const axes = {};
-            const dimensionsObj = {};
-            for (const [kind, entry] of Object.entries(das.axes)) {
-                axes[kind] = entry.name;
-                dimensionsObj[kind] = true;
-            }
             // Coordinate variables are 1-D: their length, by name, lets
             // axis-range enrichment probe the [size-1] endpoint
             const dimensionSizes = {};
             for (const [name, c] of Object.entries(coords)) {
                 const size = c.dims?.[0]?.size;
                 if (Number.isFinite(size)) dimensionSizes[name] = size;
+            }
+            const axes = {};
+            const dimensionsObj = {};
+            for (const [kind, entry] of Object.entries(das.axes)) {
+                axes[kind] = entry.name;
+                dimensionsObj[kind] = true;
+                // Its number of values (estimates: spacing = range / (size - 1))
+                if (dimensionSizes[entry.name] > 0) entry.size = dimensionSizes[entry.name];
             }
 
             const mergedVariables = [];

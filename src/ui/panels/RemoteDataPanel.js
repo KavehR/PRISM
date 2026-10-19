@@ -51,14 +51,6 @@ const IMPORTERS = {
 };
 
 /**
- * Native grid-cell degree size used to size-estimate lat/lon strides when a
- * dataset's resolution isn't otherwise known. Matches NCOM / HYCOM; denser
- * grids give the caller fewer effective samples and sparser ones give more —
- * both are tolerable for coarse probe + voxel-count estimation.
- */
-const NATIVE_GRID_DEG = 0.125;
-
-/**
  * Phase C1 — paired-u/v currents rendering. When a dataset exposes BOTH
  * `water_u` and `water_v` (HYCOM convention), the parameter dropdown shows a
  * synthetic "Currents (u, v)" entry above the individual components. Selecting
@@ -219,6 +211,7 @@ export class RemoteDataPanel {
         //                       → { range: [min,max], fromHeuristic, ts }
         this._depthCoordCache = new Map();
         this._probeCache = new Map();
+        this._depthLevelsAsked = null; // dataset whose depth levels the estimate asked for
 
         // Stride / streaming state
         this._strides = { lat: 4, lon: 4, depth: 1 };
@@ -1104,21 +1097,18 @@ export class RemoteDataPanel {
             }
             if (depthMin === undefined) {
                 // Axis exists but coord fetch failed — pin both ends to
-                // whichever bound is shallowest in the canonical extent.
-                const dLo = Math.min(this._extents.depth.min, this._extents.depth.max);
-                depthMin = dLo;
-                depthMax = dLo;
+                // whichever bound is the top in the canonical extent.
+                const top = this._topLevel([this._extents.depth.min, this._extents.depth.max]);
+                depthMin = top;
+                depthMax = top;
             }
         }
 
-        // Coarse lat/lon stride — aim for ~30×30 samples across the dataset's
-        // native extent. Stays well under the 20 MB single-request budget.
-        const latDeg = Math.abs(this._extents.lat.max - this._extents.lat.min) || NATIVE_GRID_DEG;
-        const lonDeg = Math.abs(this._extents.lon.max - this._extents.lon.min) || NATIVE_GRID_DEG;
-        const nLat = Math.max(1, Math.round(latDeg / NATIVE_GRID_DEG));
-        const nLon = Math.max(1, Math.round(lonDeg / NATIVE_GRID_DEG));
-        const latStride = Math.max(1, Math.floor(nLat / 30));
-        const lonStride = Math.max(1, Math.floor(nLon / 30));
+        // Coarse lat/lon stride — about 30×30 samples over the dataset's
+        // extent, from its axes' number of values. Stays well under the
+        // 20 MB single-request budget.
+        const latStride = Math.max(1, Math.floor((await this._axisLength('lat', loader)) / 30));
+        const lonStride = Math.max(1, Math.floor((await this._axisLength('lon', loader)) / 30));
 
         const result = await loader.probeMinMax({
             serverUrl: this._selectedServer,
@@ -1204,6 +1194,39 @@ export class RemoteDataPanel {
         const vertical = this._verticalAxis() || verticalAxis();
         const alt = (d) => altitudeMetres(d, vertical);
         return values?.length ? values.reduce((top, d) => (alt(d) > alt(top) ? d : top)) : undefined;
+    }
+
+    /**
+     * Degrees (an axis's units) between two values of an axis: its range over
+     * its number of values; null when either is unknown.
+     * @private
+     */
+    _axisSpacing(kind) {
+        const axis = this._canonicalInfo?.axes?.[kind];
+        const range = axis?.actual_range;
+        return axis?.size > 1 && Array.isArray(range) ? Math.abs(range[1] - range[0]) / (axis.size - 1) : null;
+    }
+
+    /** How many values of an axis a request over [lo, hi] at `stride` reads; null when unknown. @private */
+    _axisCount(kind, lo, hi, stride) {
+        const spacing = this._axisSpacing(kind);
+        return spacing > 0 ? Math.floor(Math.abs(hi - lo) / spacing / Math.max(1, stride || 1) + 1e-6) + 1 : null;
+    }
+
+    /** An axis's number of values: its size, else the length of its values fetched through `loader`. @private */
+    async _axisLength(kind, loader) {
+        const size = this._canonicalInfo?.axes?.[kind]?.size;
+        if (size > 0) return size;
+        return (await loader.fetchCoordinate(this._selectedServer, this._selectedDataset.id, kind)).length;
+    }
+
+    /** The depth levels a volume stream reads: every stride-th level within [lo, hi] (indices). @private */
+    _depthIndices(values, lo, hi) {
+        const out = [];
+        for (let i = 0; i < values.length; i += this._strides.depth) {
+            if (values[i] >= lo && values[i] <= hi) out.push(i);
+        }
+        return out;
     }
 
     /**
@@ -2572,9 +2595,9 @@ export class RemoteDataPanel {
     }
 
     /**
-     * Compute approximate 3D texture dimensions from the current geographic
-     * extents + strides. The dataset's native cell size is inferred from the
-     * full coordinate range and an assumed grid (defaults to 0.125° if unknown).
+     * The 3D texture dimensions the current extents + strides read, from the
+     * dataset's axes: lat/lon counted by their spacing, depth by its levels
+     * (fetched once, then the estimate updates). Null while unknown.
      */
     _estimateTextureDims() {
         const ev = this._extentValues || {};
@@ -2588,13 +2611,32 @@ export class RemoteDataPanel {
         const dpLo = ev.depth?.min ?? ext.depth?.min ?? 0;
         const dpHi = ev.depth?.max ?? ext.depth?.max ?? 0;
 
-        const nLat = Math.max(1, Math.round(Math.abs(latHi - latLo) / (NATIVE_GRID_DEG * this._strides.lat)));
-        const nLon = Math.max(1, Math.round(Math.abs(lonHi - lonLo) / (NATIVE_GRID_DEG * this._strides.lon)));
-        // Depth is intrinsically uneven — assume 40 levels native (NCOM).
-        const nDepthRaw = ext.depth ? 40 : 0;
-        const nDepth = nDepthRaw > 0 ? Math.max(1, Math.ceil(nDepthRaw / this._strides.depth)) : 0;
+        const nLat = this._axisCount('lat', latLo, latHi, this._strides.lat);
+        const nLon = this._axisCount('lon', lonLo, lonHi, this._strides.lon);
+        if (!nLat || !nLon) return null;
+        let nDepth = 0;
+        if (ext.depth) {
+            const levels = this._depthCoordCache.get(this._selectedDataset?.id);
+            if (!levels) {
+                this._readDepthLevelsForEstimate();
+                return null;
+            }
+            nDepth = this._depthIndices(levels, Math.min(dpLo, dpHi), Math.max(dpLo, dpHi)).length;
+        }
 
         return { nLat, nLon, nDepth, latLo, latHi, lonLo, lonHi, dpLo, dpHi };
+    }
+
+    /** Read the dataset's depth levels once (a stream reads them anyway), then show the estimate. @private */
+    _readDepthLevelsForEstimate() {
+        const id = this._selectedDataset?.id;
+        if (!id || this._depthLevelsAsked === id) return;
+        this._depthLevelsAsked = id; // once per dataset picked, read or not
+        this._getDepthCoord(id, _createStreamLoader(this._adapter, this._loaderOptions()))
+            .then(() => {
+                if (this._selectedDataset?.id === id) this._updateVoxelEstimate();
+            })
+            .catch((err) => log.warn(`Depth levels not read for the estimate: ${err.message}`));
     }
 
     // ───────────────────────────────────────────────────────────────────
@@ -2730,11 +2772,7 @@ export class RemoteDataPanel {
             );
 
             // Pick depth indices that fall in [depth.min, depth.max] and respect stride
-            const depthIndices = [];
-            for (let i = 0; i < depthValues.length; i += this._strides.depth) {
-                const v = depthValues[i];
-                if (v >= depth.min && v <= depth.max) depthIndices.push(i);
-            }
+            const depthIndices = this._depthIndices(depthValues, depth.min, depth.max);
             if (depthIndices.length === 0) {
                 throw new Error('No depth levels match the selected range');
             }
@@ -2761,6 +2799,8 @@ export class RemoteDataPanel {
                 lat: { min: lat.min, max: lat.max },
                 lon: { min: lon.min, max: lon.max },
                 strides: { lat: this._strides.lat, lon: this._strides.lon },
+                // Degrees per value: the loader's size check before each request
+                spacing: { lat: this._axisSpacing('lat'), lon: this._axisSpacing('lon') },
                 ascending: {
                     lat: await this._axisAscending('lat', coords),
                     lon: await this._axisAscending('lon', coords),
@@ -3075,6 +3115,7 @@ export class RemoteDataPanel {
                     lon: this._strides.lon,
                     depth: Math.max(1, this._strides.depth || 1),
                 },
+                spacing: { lat: this._axisSpacing('lat'), lon: this._axisSpacing('lon') },
                 latAscending: await this._axisAscending('lat', coords),
                 lonAscending: await this._axisAscending('lon', coords),
                 ...(column ? { column } : { surfaceDepth }),
