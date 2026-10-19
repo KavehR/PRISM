@@ -10,7 +10,8 @@
  *
  * Terrain: a dedicated TerrainScene (own DEMTileRenderer, 2048 mosaic, own
  * THREE.Scene) centred on the feature, so the flight's streaming is never
- * disturbed.  It follows the flight's surface mode and exaggerations.
+ * disturbed.  It flies the flight's DEM and imagery drape and follows its
+ * surface mode and exaggerations.
  *
  * Framing: the feature's framing circle (details.json `spy`: centre, radius
  * km, relief range — tools/undersea_features_build.mjs) is mapped to
@@ -51,9 +52,9 @@ export class SpyView {
     /**
      * @param {object} opts
      * @param {THREE.WebGLRenderer} opts.renderer
-     * @param {TerrainScene} opts.flightTerrain  source of surface mode / exaggeration
+     * @param {TerrainScene} opts.flightTerrain  source of DEM, drape, surface mode, exaggeration
      * @param {object} opts.card                 FeatureLabels card (needs .root, .spy)
-     * @param {number} opts.refViewScale         flight reference scale (START_SCALE)
+     * @param {number} opts.refViewScale         flight reference scale (terrain.supportRefViewScale)
      */
     constructor({ renderer, flightTerrain, card, refViewScale }) {
         this.renderer = renderer;
@@ -158,7 +159,9 @@ export class SpyView {
         if (this._initPromise) return this._initPromise;
         const t = new TerrainScene(this.scene, this.renderer, {
             camera: null,
-            imagery: this.flight.surfaceMode === 'nasa' ? 'nasa' : null,
+            dem: this.flight.demSource,
+            imagery: this.flight.imagerySource,
+            surfaceMode: this.flight.surfaceMode === 'imagery' ? 'imagery' : 'ramp',
             mosaicSize: SPY_MOSAIC,
             supportRefViewScale: this.refViewScale,
             fixedSupportRadius: SPY_RADIUS,

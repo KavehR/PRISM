@@ -34,7 +34,7 @@ async function waitForFlight(page) {
 
 // ── HUD select structure, labels, and default ────────────────────────
 
-test('HUD select: three labelled options in order, default GEBCO, exact labels', async ({ page }) => {
+test('HUD select: three options in order, default DEM ramp, named from the manifest', async ({ page }) => {
     await page.goto(FLIGHT_URL, { waitUntil: 'domcontentloaded', timeout: 20000 });
     await waitForFlight(page);
 
@@ -53,12 +53,12 @@ test('HUD select: three labelled options in order, default GEBCO, exact labels',
     });
     expect(info.exists).toBe(true);
     expect(info.options).toEqual([
-        { value: 'nasa',      label: 'NASA Blue Marble' },
-        { value: 'gebco',     label: 'GEBCO' },
+        { value: 'imagery',   label: 'NASA Blue Marble' },
+        { value: 'ramp',      label: 'GEBCO_2024' },
         { value: 'wireframe', label: 'Wireframe (Debug)' },
     ]);
-    expect(info.value).toBe('gebco');
-    expect(info.surfaceMode).toBe('gebco');
+    expect(info.value).toBe('ramp');
+    expect(info.surfaceMode).toBe('ramp');
 });
 
 // ── ?imagery=nasa boots NASA with synced select ──────────────────────
@@ -75,8 +75,8 @@ test('?imagery=nasa: boots NASA mode, WMS created, select synced', async ({ page
         hasWms: !!window._flightApp.terrain.wms,
         wmsVisible: window._flightApp.terrain.wms?._datasetVisible ?? false,
     }));
-    expect(info.selectValue).toBe('nasa');
-    expect(info.surfaceMode).toBe('nasa');
+    expect(info.selectValue).toBe('imagery');
+    expect(info.surfaceMode).toBe('imagery');
     expect(info.hasWms).toBe(true);
     expect(info.wmsVisible).toBe(true);
 });
@@ -145,19 +145,19 @@ test('wireframe mode: material state, debug ramp texels, filled restore', async 
     // Return to GEBCO
     const restored = await page.evaluate(() => {
         const t = window._flightApp.terrain;
-        t.setSurfaceMode('gebco');
+        t.setSurfaceMode('ramp');
         const mat = t.dem.planeMaterial;
         return {
             wireframe: mat.wireframe,
             debugRampStops: mat.uniforms.debugRampStops?.value,
-            gradientIsGebco: t.dem.gradientTexture === t._gebcoRamp,
+            gradientIsOwn: t.dem.gradientTexture === t._ownRamp,
             selectValue: document.getElementById('surface-select')?.value,
         };
     });
     expect(restored.wireframe).toBe(false);
     expect(restored.debugRampStops).toBe(0);
-    expect(restored.gradientIsGebco).toBe(true);
-    expect(restored.selectValue).toBe('gebco');
+    expect(restored.gradientIsOwn).toBe(true);
+    expect(restored.selectValue).toBe('ramp');
 });
 
 // ── Index version + rendered line counts across disk rebuilds ─────────
@@ -206,7 +206,7 @@ test('disk index identity; rendered wireframe line counts change with latitude',
         const wireTri3 = t._diskTriCount;
 
         // Switch back to filled, rebuild, render
-        t.setSurfaceMode('gebco');
+        t.setSurfaceMode('ramp');
         t._buildDiskIndex(Math.cos(45 * Math.PI / 180));
         const rebuild5 = geom.index !== prevIdx; prevIdx = geom.index;
         renderer.render(scene, camera);
@@ -273,7 +273,7 @@ test('NASA: black fallback shader semantics, stale composite blocked after switc
     // Switch to NASA — shader suppresses gradient when overlayOpacity > 0
     const nasaEntry = await page.evaluate(() => {
         const t = window._flightApp.terrain;
-        t.setSurfaceMode('nasa');
+        t.setSurfaceMode('imagery');
         const mat = t.dem.planeMaterial;
         return {
             surfaceMode: t.surfaceMode,
@@ -284,7 +284,7 @@ test('NASA: black fallback shader semantics, stale composite blocked after switc
             debugRampStops: mat.uniforms.debugRampStops?.value,
         };
     });
-    expect(nasaEntry.surfaceMode).toBe('nasa');
+    expect(nasaEntry.surfaceMode).toBe('imagery');
     expect(nasaEntry.overlayOpacity).toBe(1);
     expect(nasaEntry.hasWms).toBe(true);
     expect(nasaEntry.wmsVisible).toBe(true);
@@ -292,9 +292,9 @@ test('NASA: black fallback shader semantics, stale composite blocked after switc
     expect(nasaEntry.debugRampStops).toBe(0);
 
     // Switch to GEBCO — late WMS composites must not override
-    const afterGebco = await page.evaluate(() => {
+    const afterRamp = await page.evaluate(() => {
         const t = window._flightApp.terrain;
-        t.setSurfaceMode('gebco');
+        t.setSurfaceMode('ramp');
         if (t.wms?.onTileComposite) {
             const fakeTex = { isTexture: true };
             const fakeBounds = { west: 0, east: 10, south: 40, north: 50 };
@@ -306,8 +306,8 @@ test('NASA: black fallback shader semantics, stale composite blocked after switc
             wmsVisible: t.wms?._datasetVisible,
         };
     });
-    expect(afterGebco.overlayOpacity).toBe(0);
-    expect(afterGebco.wmsVisible).toBe(false);
+    expect(afterRamp.overlayOpacity).toBe(0);
+    expect(afterRamp.wmsVisible).toBe(false);
 
     // Move position via navigation API AND update terrain, then re-enter NASA
     const reEntry = await page.evaluate(() => {
@@ -317,7 +317,7 @@ test('NASA: black fallback shader semantics, stale composite blocked after switc
         nav.geoLon += 5;
         // Update terrain with new position so DEM commits changed location
         t.update(nav.geoLat, nav.geoLon, nav.viewScale, nav.heading);
-        t.setSurfaceMode('nasa');
+        t.setSurfaceMode('imagery');
         const mat = t.dem.planeMaterial;
         return {
             surfaceMode: t.surfaceMode,
@@ -326,7 +326,7 @@ test('NASA: black fallback shader semantics, stale composite blocked after switc
             wmsVisible: t.wms?._datasetVisible,
         };
     });
-    expect(reEntry.surfaceMode).toBe('nasa');
+    expect(reEntry.surfaceMode).toBe('imagery');
     expect(reEntry.overlayOpacity).toBe(1);
     expect(reEntry.movedLon).toBe(true);
     expect(reEntry.wmsVisible).toBe(true);
@@ -394,10 +394,10 @@ test('mode cycles preserve position, heading, speed, camera', async ({ page }) =
         const before = snap();
         const t = window._flightApp.terrain;
         t.setSurfaceMode('wireframe');
-        t.setSurfaceMode('nasa');
-        t.setSurfaceMode('gebco');
+        t.setSurfaceMode('imagery');
+        t.setSurfaceMode('ramp');
         t.setSurfaceMode('wireframe');
-        t.setSurfaceMode('gebco');
+        t.setSurfaceMode('ramp');
         const after = snap();
         return { before, after };
     });
@@ -418,14 +418,14 @@ test('debug ramp created once; disposal cleans up exactly', async ({ page }) => 
         t.setSurfaceMode('wireframe');
         const ramp1 = t._debugRamp;
 
-        t.setSurfaceMode('gebco');
+        t.setSurfaceMode('ramp');
         t.setSurfaceMode('wireframe');
         const ramp2 = t._debugRamp;
 
         const isSingleton = ramp1 === ramp2;
 
-        t.setSurfaceMode('gebco');
-        const gradientBeforeDispose = t.dem.gradientTexture === t._gebcoRamp;
+        t.setSurfaceMode('ramp');
+        const gradientBeforeDispose = t.dem.gradientTexture === t._ownRamp;
 
         t.dispose();
         return {
@@ -433,7 +433,7 @@ test('debug ramp created once; disposal cleans up exactly', async ({ page }) => 
             isSingleton,
             gradientBeforeDispose,
             debugRampAfterDispose: t._debugRamp,
-            gebcoRampAfterDispose: t._gebcoRamp,
+            ownRampAfterDispose: t._ownRamp,
             demAfterDispose: t.dem,
             callbackAfterDispose: t.onSurfaceModeChange,
         };
@@ -442,7 +442,7 @@ test('debug ramp created once; disposal cleans up exactly', async ({ page }) => 
     expect(result.isSingleton).toBe(true);
     expect(result.gradientBeforeDispose).toBe(true);
     expect(result.debugRampAfterDispose).toBeNull();
-    expect(result.gebcoRampAfterDispose).toBeNull();
+    expect(result.ownRampAfterDispose).toBeNull();
     expect(result.demAfterDispose).toBeNull();
     expect(result.callbackAfterDispose).toBeNull();
 });
@@ -460,7 +460,7 @@ test('setSurfaceMode is no-op after dispose', async ({ page }) => {
         return { surfaceMode: t.surfaceMode, disposed: t._disposed };
     });
     expect(result.disposed).toBe(true);
-    expect(result.surfaceMode).toBe('gebco');
+    expect(result.surfaceMode).toBe('ramp');
 });
 
 // ── Select change + programmatic sync ────────────────────────────────
@@ -484,12 +484,12 @@ test('DOM select change drives mode; programmatic setSurfaceMode syncs select', 
 
     // Model → DOM (programmatic)
     await page.evaluate(() => {
-        window._flightApp.terrain.setSurfaceMode('gebco');
+        window._flightApp.terrain.setSurfaceMode('ramp');
     });
     const modelDriven = await page.evaluate(() =>
         document.getElementById('surface-select')?.value
     );
-    expect(modelDriven).toBe('gebco');
+    expect(modelDriven).toBe('ramp');
 });
 
 // ── Input isolation: dropdown keys/wheel don't leak to flight ────────
@@ -567,12 +567,12 @@ test('setSurfaceMode before metadata applies after init completes', async ({ pag
         const t = window._flightApp.terrain;
         return {
             surfaceMode: t.surfaceMode,
-            gebcoRampNull: t._gebcoRamp === null,
+            ownRampNull: t._ownRamp === null,
             ready: t.ready,
         };
     });
     expect(whileHeld.surfaceMode).toBe('wireframe');
-    expect(whileHeld.gebcoRampNull).toBe(true);
+    expect(whileHeld.ownRampNull).toBe(true);
     expect(whileHeld.ready).toBe(false);
 
     // Release metadata — boot()/init() will complete and apply deferred mode.
@@ -602,7 +602,7 @@ test('setSurfaceMode before metadata applies after init completes', async ({ pag
             surfaceMode: t.surfaceMode,
             wireframe: mat.wireframe,
             debugRampStops: mat.uniforms.debugRampStops?.value,
-            gebcoRampSaved: t._gebcoRamp !== null,
+            ownRampSaved: t._ownRamp !== null,
             selectValue: document.getElementById('surface-select')?.value,
             lines,
             triCount,
@@ -611,7 +611,7 @@ test('setSurfaceMode before metadata applies after init completes', async ({ pag
     expect(afterInit.surfaceMode).toBe('wireframe');
     expect(afterInit.wireframe).toBe(false);
     expect(afterInit.debugRampStops).toBe(7);
-    expect(afterInit.gebcoRampSaved).toBe(true);
+    expect(afterInit.ownRampSaved).toBe(true);
     expect(afterInit.selectValue).toBe('wireframe');
     expect(afterInit.lines).toBe(afterInit.triCount * 3);
 });

@@ -219,7 +219,7 @@ test.describe('Bathymetric Flight — Wireframe Edge Cache', () => {
         );
 
         await page.evaluate(() => {
-            window._flightApp.terrain.setSurfaceMode('gebco');
+            window._flightApp.terrain.setSurfaceMode('ramp');
         });
 
         const filled = await page.evaluate(() => {
@@ -624,7 +624,7 @@ test.describe('Bathymetric Flight — Wireframe GL Lifetime', () => {
             t.setResolution(1024);
             renderer.render(scene, camera);
 
-            t.setSurfaceMode('gebco');
+            t.setSurfaceMode('ramp');
             renderer.render(scene, camera);
             t.setSurfaceMode('wireframe');
             renderer.render(scene, camera);

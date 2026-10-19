@@ -448,7 +448,7 @@ test.describe('Potential FPS Estimate — Controlled', () => {
                 fps: pm.potentialFps,
                 epochBumped: pm._epoch > epochBeforeSwitch,
             };
-            app.terrain.setSurfaceMode('gebco');
+            app.terrain.setSurfaceMode('ramp');
 
             // Dispose
             pm.show(); // ensure visible for dispose coverage

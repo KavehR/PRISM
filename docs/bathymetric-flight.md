@@ -1,48 +1,63 @@
 # Bathymetric Free Flight
 
-Desktop-only free-flight camera experience over GEBCO 2024 bathymetric terrain with continuous DEM tile streaming. Default mode uses the local GEBCO elevation-colour gradient. Append `?imagery=nasa` for NASA Blue Marble WMS imagery draped on terrain.
+Desktop-only free-flight camera experience over a tiled DEM with continuous DEM tile streaming. The page's manifest names what it flies; the shipped page flies GEBCO 2024 bathymetric terrain. Default mode uses the DEM's own colour ramp. Append `?imagery=1` (older links: `?imagery=nasa`) for the manifest's imagery drape — NASA Blue Marble WMS on the shipped page.
 
 ## Launch
 
-Default (local GEBCO gradient):
+Default (the DEM's own colour ramp):
 
     http://localhost/prism/programs/bathymetric-flight/
 
-NASA Blue Marble WMS overlay:
+Imagery drape (NASA Blue Marble WMS on the shipped page):
 
-    http://localhost/prism/programs/bathymetric-flight/?imagery=nasa
+    http://localhost/prism/programs/bathymetric-flight/?imagery=1
 
-Requires the PRISM repository served by Apache/XAMPP at `/prism/`.
+Requires the PRISM repository served by Apache/XAMPP (any folder: code and data paths are relative to the checkout).
 
 ### URL parameters
 
 | Parameter | Values | Effect |
 |---|---|---|
-| `imagery` | `nasa` | NASA Blue Marble WMS draped on terrain (default: local GEBCO gradient) |
+| `imagery` | anything but `0` (`1`, `nasa`) | Starts on the manifest's imagery drape (default: the DEM's own ramp); ignored when the manifest names none |
 | `mosaic` | `2048` \| `4096` \| `8192` \| `16384` | DEM mosaic size in texels per side (default 8192). Also settable from the HUD, which applies it by reloading with this parameter. See [Mosaic resolution](#mosaic-resolution-2026-09-28). |
 | `log` | `none` \| `error` \| `warn` \| `info` \| `debug` \| `trace` | Re-enables PRISM logging, which this page silences by default. See [Logging](#logging). |
 
+## Manifest (E3, 2026-10-19)
+
+The page holds what it flies in `<script type="application/json" id="manifest">` (`prism-manifest/v1`), read by `FlightManifest.js`:
+
+| Part | Field | Shipped page |
+|---|---|---|
+| DEM | `entries[]` of type `dem`: `source.dataSource.metadataPath` | GEBCO_2024 — `data/GEBCO_2024_metadata.json` |
+| Imagery drape (optional) | `entries[]` of type `wms`: `source.wmsMetadata` with `drapeOnTerrain` | NASA Blue Marble (GIBS WMS) |
+| Start pose | `view.flight`: `lat`, `lon`, `heading` (degrees from north), `scale` (degrees of longitude) | 42.9, 5.9, 135, 30 |
+| Exaggerations | `view.elevationExaggerationSurface` / `elevationExaggerationDepth` | 4 / 4 |
+| Name files | `spinoff.labels[]`: `kind` (`undersea` \| `places`), `path`, `details` | features.json + details.json, places.json |
+| Credits | `spinoff.about.credits` (one line each) | help panel |
+
+The DEM's tile pyramid comes from its metadata's `pyramid` block (`src/utils/demPyramid.js`: tile folder, zoom range, formats, alignment), as the app's DEM layer reads it; a pyramid PRISM cannot draw is refused with the reason on the status overlay, and so is a manifest without a DEM. Any tiled DEM flies, its values drawn as heights the way the app draws them (VGG's Eötvös as metres). Another DEM = another page with its own manifest. A name kind the manifest leaves out is not loaded and its HUD and help rows are hidden; name heights come from their files (sampled from GEBCO when they were built). The flight's tuning stays in code: speeds, camera, mesh and mosaic sizes, shading, the support law, the Quest profile.
+
 ## Surface Mode
 
-A HUD `<select>` in the bottom-left panel (id `surface-select`) switches the terrain surface between three modes at runtime. The select control has `pointer-events: auto` within the `pointer-events: none` HUD overlay. No camera, navigation, geometry, or DEM streaming state is modified by mode changes.
+A HUD `<select>` in the bottom-left panel (id `surface-select`) switches the terrain surface between three modes at runtime (two when the manifest names no imagery drape); the ramp and drape choices are named after the manifest's entries. The select control has `pointer-events: auto` within the `pointer-events: none` HUD overlay. No camera, navigation, geometry, or DEM streaming state is modified by mode changes.
 
 ### Modes
 
 | Value | Label | Behaviour |
 |-------|-------|-----------|
-| `gebco` | GEBCO | Default. Original GEBCO elevation-colour gradient. `overlayOpacity=0`, `debugRampStops=0`, `wireframe=false`. |
-| `nasa` | NASA Blue Marble | WMS draped on DEM. Lazy WMS init on first selection. Immediate black fallback (`overlayOpacity=1`, null overlay texture — shader suppresses gradient to `vec3(0.0)`). `setOverlayTexture(null)` clears stale composites on entry. Fresh tile fetch guarded by `_tilesRendered` — during init the first refresh comes via `onTilesRendered`; runtime switches refresh immediately. |
+| `ramp` | the DEM's name (GEBCO_2024) | Default. The DEM's own colour ramp (its metadata's stops). `overlayOpacity=0`, `debugRampStops=0`, `wireframe=false`. |
+| `imagery` | the drape's name (NASA Blue Marble) | Only with a drape in the manifest. WMS draped on DEM. Lazy WMS init on first selection. Immediate black fallback (`overlayOpacity=1`, null overlay texture — shader suppresses gradient to `vec3(0.0)`). `setOverlayTexture(null)` clears stale composites on entry. Fresh tile fetch guarded by `_tilesRendered` — during init the first refresh comes via `onTilesRendered`; runtime switches refresh immediately. |
 | `wireframe` | Wireframe (Debug) | Same mesh/displacement rendered via a `THREE.LineSegments` companion (native `gl.LINES`). Companion shares vertex attributes (position/normal/uv) with DEM geometry — same GPU buffers, no duplication — and owns its own edge index with `drawRange`. 7-stop debug ramp. `overlayOpacity=0`, `debugRampStops=7`. |
 
 ### Surface mode URL parameter
 
-`?imagery=nasa` sets the initial mode to `nasa` at boot. The select element syncs to the URL-derived mode before the first render. Without the parameter, mode defaults to `gebco`. See [URL parameters](#url-parameters) for the full list.
+`?imagery=1` (or the older `?imagery=nasa`) sets the initial mode to `imagery` at boot when the manifest names a drape. The select element syncs to the URL-derived mode before the first render. Without the parameter, mode defaults to `ramp`. See [URL parameters](#url-parameters) for the full list.
 
 ### State management
 
-`TerrainScene._surfaceMode` is the single authoritative mode enum (`'gebco'|'nasa'|'wireframe'`). Read-only via `terrain.surfaceMode` getter. `setSurfaceMode(mode)` records the mode immediately (even before DEM metadata loads), applies material changes if `_gebcoRamp` is ready, and fires `onSurfaceModeChange` for DOM sync.
+`TerrainScene._surfaceMode` is the single authoritative mode enum (`'ramp'|'imagery'|'wireframe'`; `terrain.surfaceModes` lists the ones this terrain offers). Read-only via `terrain.surfaceMode` getter. `setSurfaceMode(mode)` records the mode immediately (even before DEM metadata loads), applies material changes if `_ownRamp` is ready, and fires `onSurfaceModeChange` for DOM sync; `imagery` without a drape is refused.
 
-`_applySurfaceMode()` requires `_gebcoRamp` (set in `init()` after metadata) and `this.dem`. During init, it runs once after `_gebcoRamp` is saved (line 203). The `_tilesRendered` guard inside the NASA case prevents premature `refreshFromDEM` before the DEM has committed its first tiles with valid `mosaicOrigin`.
+`_applySurfaceMode()` requires `_ownRamp` (set in `init()` after metadata) and `this.dem`. During init, it runs once after `_ownRamp` is saved. The `_tilesRendered` guard inside the imagery case prevents premature `refreshFromDEM` before the DEM has committed its first tiles with valid `mosaicOrigin`.
 
 ### Debug wireframe ramp
 
@@ -58,11 +73,11 @@ A HUD `<select>` in the bottom-left panel (id `surface-select`) switches the ter
 | 5 | 5/6 | (1, 0, 0) | (255, 0, 0) | red |
 | 6 | 6/6 | (1, 1, 1) | (255, 255, 255) | white |
 
-Domain: existing `normMin`/`normMax` from GEBCO metadata (fixed −10984..8849 m). Midpoint at `fragElev=0.5` = −1067.5 m (sea level is above midpoint). The GEBCO palette is not affected — `debugRampStops=0` bypasses the remap branch entirely.
+Domain: the DEM metadata's `normMin`/`normMax` (GEBCO: fixed −10984..8849 m; midpoint at `fragElev=0.5` = −1067.5 m, sea level above it). The DEM's own palette is not affected — `debugRampStops=0` bypasses the remap branch entirely.
 
 ### Material-swap resilience
 
-`_applySurfaceMode` swaps `dem.gradientTexture` to the active ramp (GEBCO's `_gebcoRamp` or the debug ramp). Since `_ensurePlanarMaterial(false)` reads `this.gradientTexture` for the CPU material's `rampTexture`, and `_ensurePlanarMaterial(true)` preserves atlas uniforms, CPU↔atlas material swaps automatically pick up the correct ramp. The `debugRampStops` uniform is synced explicitly in `_ensurePlanarMaterial` (line 470).
+`_applySurfaceMode` swaps `dem.gradientTexture` to the active ramp (the DEM's own `_ownRamp` or the debug ramp). Since `_ensurePlanarMaterial(false)` reads `this.gradientTexture` for the CPU material's `rampTexture`, and `_ensurePlanarMaterial(true)` preserves atlas uniforms, CPU↔atlas material swaps automatically pick up the correct ramp. The `debugRampStops` uniform is synced explicitly in `_ensurePlanarMaterial` (line 470).
 
 ### Wireframe edge cache
 
@@ -96,8 +111,8 @@ Edge cache capacity persists until resolution replacement or final `dispose()`. 
 
 ### Lifecycle
 
-- `dispose()` restores `dem.gradientTexture = _gebcoRamp`, clears `onSurfaceModeChange`, disposes the debug ramp, and nulls `_gebcoRamp`/`_debugRamp`.
-- `setSurfaceMode()` after dispose is a no-op (`_disposed` flag prevents `_applySurfaceMode` from running; `_gebcoRamp` is also null as a secondary guard).
+- `dispose()` restores `dem.gradientTexture = _ownRamp`, clears `onSurfaceModeChange`, disposes the debug ramp, and nulls `_ownRamp`/`_debugRamp`.
+- `setSurfaceMode()` after dispose is a no-op (`_disposed` flag prevents `_applySurfaceMode` from running; `_ownRamp` is also null as a secondary guard).
 - `forceSinglePass` is never modified (ShaderMaterial defaults `true`).
 
 ## Controls
@@ -177,7 +192,7 @@ R(S) = FIXED_SUPPORT_RADIUS * m(S)
 
 | constant | value | source |
 |---|---|---|
-| `S_ref` | 30° | `main.js START_SCALE`, passed as `supportRefViewScale` — a fixed constant, never a runtime capture |
+| `S_ref` | 30° | `TerrainScene` `DEFAULT_SUPPORT_REF_VIEW_SCALE` (the flight's canonical startup scale; `supportRefViewScale` overrides it) — a fixed constant, never a runtime capture, not the manifest's start scale |
 | `FIXED_SUPPORT_RADIUS` | 35.162 (`48·cos 42.9°`) | existing baseline, the value at `m = 1` |
 | `SUPPORT_ALPHA` | 0.5 | provisional visual tuning, not an optimum |
 | `SUPPORT_M_MIN` / `MAX` | 1.0 / 4.0 | never below the established baseline; clamp engages at S = 1.88 |
@@ -304,6 +319,8 @@ Displayed speed is in km/s geographic ground speed, range [−1000, +1000]. Posi
 | `tests/unit/wms-overlay-streaming.spec.mjs` | WMS tile scheduling, cache, recovery, compositor, registration, seam unit tests (26 cases) |
 | `tests/camera/bathymetric-flight-nasa.spec.mjs` | NASA browser integration: WMS opt-in, disposal, uniform alignment, simulated flight scenario (5 cases) |
 | `tests/camera/bathymetric-flight-surface.spec.mjs` | Surface Mode selector: HUD select, mode transitions, ramp texels, wireframe cache, material-swap resilience, NASA fallback, navigation preservation, input isolation |
+| `tests/unit/flight-manifest.spec.mjs` | The page's manifest read into the flight's content; no DEM refused; what a manifest leaves out (3 cases) |
+| `tests/camera/bathymetric-flight-any-dem.spec.mjs` | VGG flown from a routed copy of the page (own tiles, levels 0-7, alignment, no drape, no names); the page's own manifest (2 cases) |
 
 ### Shared modules (cumulative streaming history)
 
@@ -356,9 +373,9 @@ The overlay (WMS imagery) pan offset uses geographic centre comparison: each atl
 
 ## Data
 
-GEBCO 2024 Grid — 15 arc-second continuous terrain model. Tiles: `data/GEBCO_2024_tile_lz4/` — raw Float32 `.bin` at zoom 0-9 (256x256 px). Metadata: `data/GEBCO_2024_metadata.json` (EPSG:4326, 86400x43200, +/-180 lon, +/-90 lat).
+Shipped page (its [manifest](#manifest-e3-2026-10-19)): GEBCO 2024 Grid — 15 arc-second continuous terrain model. Tiles: `data/GEBCO_2024_tile_lz4/` (the folder its metadata's `pyramid` block names) — raw Float32 `.bin` at zoom 0-9 (256x256 px). Metadata: `data/GEBCO_2024_metadata.json` (EPSG:4326, 86400x43200, +/-180 lon, +/-90 lat, alignment −1/−1 source px). Also flown in the tests: SWOT VGGA (`data/vgg_smooth_Oct16_metadata.json`, Eötvös, ±80° lat, zoom 0-7).
 
-NASA Blue Marble WMS (opt-in via `?imagery=nasa`): `https://gibs.earthdata.nasa.gov/wms/epsg4326/best/wms.cgi`, layer `BlueMarble_ShadedRelief_Bathymetry`, WMS 1.1.1, draped on DEM via `onTileComposite`. Not instantiated in default local mode.
+NASA Blue Marble WMS (the shipped manifest's drape; opt-in via `?imagery=1`): `https://gibs.earthdata.nasa.gov/wms/epsg4326/best/wms.cgi`, layer `BlueMarble_ShadedRelief_Bathymetry`, WMS 1.1.1, draped on DEM via `onTileComposite`. Not instantiated in default ramp mode.
 
 ## Tests
 

@@ -284,7 +284,7 @@ test.describe('Bathymetric Flight — Signed Speed Domain', () => {
                 lon: nav.geoLon,
             };
         });
-        expect(modeState.surfaceMode).toBe('nasa');
+        expect(modeState.surfaceMode).toBe('imagery');
         expect(modeState.ready).toBe(true);
 
         // S tap → reverse, brief movement ~1s

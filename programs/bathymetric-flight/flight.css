@@ -300,6 +300,9 @@ html, body {
     gap: 6px;
 }
 
+/* Rows of name files the page's manifest does not list */
+#hud-labels[hidden], #hud-places[hidden] { display: none; }
+
 #hud-labels label, #hud-places label {
     cursor: pointer;
     white-space: nowrap;

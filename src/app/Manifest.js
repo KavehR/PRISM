@@ -10,8 +10,9 @@
 import { saveEntry } from '../project/DatasetEntries.js';
 import { typeRegistry } from '../types/TypeRegistry.js';
 import { readBootMode } from './Bundles.js';
+import { MANIFEST_FORMAT, checkedManifest, manifestInPage } from './ManifestFormat.js';
 
-export const MANIFEST_FORMAT = 'prism-manifest/v1';
+export { MANIFEST_FORMAT };
 
 /**
  * @param {string|Object} source - A boot mode's name, '#id' of a JSON script
@@ -22,20 +23,10 @@ export async function readManifest(source) {
     if (source && typeof source === 'object') return manifestOf(source);
     if (typeof source !== 'string' || !source) throw new Error('No manifest');
     if (/^[A-Za-z0-9_-]+$/.test(source)) return manifestOf(await readBootMode(source));
-    if (source.startsWith('#')) {
-        const el = document.querySelector(source);
-        if (!el) throw new Error(`No manifest element ${source}`);
-        return manifestOf(checked(JSON.parse(el.textContent), source));
-    }
+    if (source.startsWith('#')) return manifestOf(manifestInPage(source));
     const res = await fetch(new URL(source, document.baseURI));
     if (!res.ok) throw new Error(`${source}: HTTP ${res.status}`);
-    return manifestOf(checked(await res.json(), source));
-}
-
-/** A manifest file or element names its format. */
-function checked(json, where) {
-    if (json?.format !== MANIFEST_FORMAT) throw new Error(`${where} is not a ${MANIFEST_FORMAT} manifest`);
-    return json;
+    return manifestOf(checkedManifest(await res.json(), source));
 }
 
 /** Every part, empty where the manifest leaves it out. */

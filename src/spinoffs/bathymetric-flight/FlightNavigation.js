@@ -36,8 +36,8 @@ export class FlightNavigation {
     /**
      * @param {THREE.PerspectiveCamera} camera
      * @param {Object} [opts]
-     * @param {number} [opts.startLat]       - initial latitude (default 42.45)
-     * @param {number} [opts.startLon]       - initial longitude (default 6.35)
+     * @param {number} [opts.startLat]       - initial latitude (default 0; the page's manifest gives it)
+     * @param {number} [opts.startLon]       - initial longitude (default 0)
      * @param {number} [opts.startHeading]   - radians from north (default 0)
      * @param {number} [opts.startViewScale] - longitude degrees visible (default 30)
      * @param {number} [opts.cameraY]        - fixed scene Y (default 2)
@@ -56,8 +56,8 @@ export class FlightNavigation {
         this.camera = camera;
 
         // Geographic state
-        this.geoLat    = opts.startLat       ?? 42.45;
-        this.geoLon    = opts.startLon       ?? 6.35;
+        this.geoLat    = opts.startLat       ?? 0;
+        this.geoLon    = opts.startLon       ?? 0;
         this.heading   = opts.startHeading   ?? 0;
         this.viewScale = opts.startViewScale ?? 30;
 

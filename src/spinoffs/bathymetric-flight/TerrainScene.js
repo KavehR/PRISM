@@ -1,5 +1,11 @@
 /**
- * TerrainScene.js — Streaming GEBCO 2024 bathymetric terrain.
+ * TerrainScene.js — Streaming terrain of a tiled DEM.
+ *
+ * The DEM is the one the page's manifest names (FlightManifest.js); its
+ * tile pyramid is read from the `pyramid` block of its metadata
+ * (demPyramid.js: tile folder, zoom range, formats, alignment), as the
+ * app's DEM layer reads it.  An optional imagery drape (a WMS entry of the
+ * manifest) can replace the DEM's own colour ramp.
  *
  * Creates a DEMTileRenderer and streams tiles as the geographic center
  * moves.  The mesh is reparented into a _yawPivot group at the world
@@ -29,6 +35,7 @@ import * as THREE from 'three';
 import { DEMTileRenderer } from '../../rendering/renderers/DEMTileRenderer.js';
 import { WMSOverlayRenderer } from '../../rendering/renderers/WMSOverlayRenderer.js';
 import { dataUrl } from '../../utils/appUrls.js';
+import { demPyramid } from '../../utils/demPyramid.js';
 import { DemSync } from './DemSync.js';
 
 // ── Constants ────────────────────────────────────────────────────────
@@ -43,7 +50,7 @@ const SCENE_EXTENT = 16.0;
 // Vertical: 1 mesh Y unit = 100 km
 const METRES_PER_SCENE_UNIT = 100000;
 
-// DEM configuration
+// DEM configuration: the only tile size PRISM draws (demPyramid refuses others)
 const TILE_SIZE     = 256;
 
 // ── Mosaic resolution ────────────────────────────────────────────────
@@ -74,7 +81,7 @@ const TILE_SIZE     = 256;
 // ~1.1 GB single-resource ceiling.  The select disables it with the reason.
 const MOSAIC_OPTIONS = [2048, 4096, 8192, 16384, 32768];
 const DEFAULT_MOSAIC = 8192;
-const INITIAL_ZOOM  = 6;
+const INITIAL_ZOOM  = 6;   // within the pyramid's own zoom range
 const DEFAULT_SEGMENTS = 1023;   // 1024x1024 vertices, single mesh
 const RESOLUTION_OPTIONS = [256, 512, 1024, 1536, 2048, 4096]; // backing vertices per side
 
@@ -133,16 +140,21 @@ function diskQuadCount(segs, cosLat) {
     _diskQuadCache.set(key, count);
     return count;
 }
-const METADATA_URL  = dataUrl('data/GEBCO_2024_metadata.json');
-const TILE_FOLDER   = dataUrl('data/GEBCO_2024_tile_lz4');
 
 // Vertical
 const DEFAULT_VERT_EXAG = 4;
+const MAX_EXAG = 500;
+
+/** An exaggeration factor as applied: clamped 0–MAX_EXAG, 0.1 precision. */
+function exagFactor(v) {
+    return Math.round(Math.max(0, Math.min(MAX_EXAG, v)) * 10) / 10;
+}
 
 // Conservative global elevation envelope used only for frustum fitting
 // (metres).  Earth's real extremes are ~-10935 m and ~+8849 m; rounded
 // outward so the derived bound can never under-estimate the displaced
-// relief and slice terrain at the far plane.  Displacement is
+// relief and slice terrain at the far plane.  Other DEMs' values (VGG,
+// within ±1012 E) are drawn as metres and stay inside it.  Displacement is
 // elevation_m * exaggeration / METRES_PER_SCENE_UNIT (baseRescaleY), and
 // the mesh's vertical scale is exactly 1.0, so this converts directly to
 // scene units.
@@ -152,7 +164,8 @@ const ELEV_ENVELOPE_M = 11000;
 // Visible terrain is clipped to a fixed circle in scene space.
 // The backing grid (mesh scale + position) preserves geographic mapping
 // and lattice compensation; the clip determines the visible boundary.
-// Policy: 48 * cos(42.9°), chosen once from the ordinary startup reference.
+// Policy: 48 * cos(42.9°), chosen once from the original startup latitude —
+// a presentation constant, not the start pose of the page's manifest.
 const FIXED_SUPPORT_RADIUS = 48 * Math.cos(42.9 * Math.PI / 180); // ≈ 35.162
 
 // ── Progressive horizontal support ───────────────────────────────────
@@ -182,7 +195,7 @@ const FIXED_SUPPORT_RADIUS = 48 * Math.cos(42.9 * Math.PI / 180); // ≈ 35.162
 const SUPPORT_ALPHA = 0.5;   // provisional visual tuning, not an optimum
 const SUPPORT_M_MIN = 1.0;   // never smaller than the established baseline
 const SUPPORT_M_MAX = 4.0;   // R_max ≈ 140.6 scene units
-const DEFAULT_SUPPORT_REF_VIEW_SCALE = 30;   // main.js START_SCALE
+const DEFAULT_SUPPORT_REF_VIEW_SCALE = 30;   // the flight's canonical startup scale
 
 // Lattice coverage margin: at exact zoom thresholds the source circle needs
 // room for snap residual + cell-boundary geometry.  Based on worst supported
@@ -193,14 +206,14 @@ const DEFAULT_SUPPORT_REF_VIEW_SCALE = 30;   // main.js START_SCALE
 // variant was tried and reverted — see docs/bathymetric-flight.md.
 const COVERAGE_MARGIN = 255 / (255 - 2 * Math.SQRT2); // ≈ 1.0112
 
-// NASA Blue Marble WMS (approved endpoint)
-const WMS_URL   = 'https://gibs.earthdata.nasa.gov/wms/epsg4326/best/wms.cgi';
-const WMS_LAYER = 'BlueMarble_ShadedRelief_Bathymetry';
+// Surface modes: the DEM's own colour ramp, the imagery drape (only when
+// the manifest names one), the debug wireframe.
+const SURFACE_MODES = ['ramp', 'imagery', 'wireframe'];
 
 // Debug wireframe ramp: N=7 equidistant stops at positions i/(N-1).
 // Stored as a 7-texel DataTexture; fragment shader remaps UV to texel
 // centers via debugRampStops uniform for exact stop/interpolation.
-// Domain mapped by existing normMin/normMax from GEBCO metadata.
+// Domain mapped by the DEM metadata's normMin/normMax (or mean ± k·stdDev).
 const DEBUG_RAMP_STOPS = [
     [0,   0,   0.4],   // 0/6  dark blue
     [0,   0,   1.0],   // 1/6  blue
@@ -220,9 +233,17 @@ export class TerrainScene {
      * @param {THREE.Scene} scene
      * @param {THREE.WebGLRenderer} renderer
      * @param {Object} [opts]
-     * @param {number} [opts.verticalExaggeration] - default 4
+     * @param {{name: string, metadataPath: string, tileFolder?: string|null}} [opts.dem] -
+     *        the DEM flown (FlightManifest); required by init()
+     * @param {{name: string, serverUrl: string, layerName: string, version: string,
+     *        formats: string[]}|null} [opts.imagery] - the imagery drape, or none
+     * @param {'ramp'|'imagery'|'wireframe'} [opts.surfaceMode='ramp'] - mode on boot
+     *        ('imagery' only with a drape)
+     * @param {number} [opts.verticalExaggeration] - both factors, default 4
+     * @param {{surface: number, depth: number}} [opts.exaggeration] - default factors
+     *        (instead of verticalExaggeration)
+     * @param {number} [opts.startLat] - latitude of the start pose (degrees)
      * @param {THREE.PerspectiveCamera} [opts.camera] - camera for frustum footprint computation
-     * @param {string|null} [opts.imagery] - 'nasa' selects NASA mode on boot; default uses GEBCO gradient
      * @param {number} [opts.fixedSupportRadius] - clip radius (scene units) that
      *        replaces the progressive support law; used by the spy view
      * @param {number} [opts.verticalGain=1] - multiplies metres → scene Y on
@@ -232,8 +253,10 @@ export class TerrainScene {
         this.scene    = scene;
         this.renderer = renderer;
         this.vertExag = opts.verticalExaggeration ?? DEFAULT_VERT_EXAG;
-        this._surfExag  = this.vertExag;
-        this._depthExag = this.vertExag;
+        this._surfExag  = exagFactor(opts.exaggeration?.surface ?? this.vertExag);
+        this._depthExag = exagFactor(opts.exaggeration?.depth ?? this.vertExag);
+        this._demSource = opts.dem ?? null;
+        this._imagery   = opts.imagery ?? null;
         this.dem      = null;
         this.wms      = null;
         this._ready   = false;
@@ -283,16 +306,21 @@ export class TerrainScene {
 
 
         // Last known latitude for footprint and geographic state
-        this._lastLat = 42.9;
+        this._lastLat = opts.startLat ?? 0;
 
         // DEM streaming from the flight's own geographic state
         this._demSync = new DemSync();
 
-        // Surface mode: 'gebco' | 'nasa' | 'wireframe'
-        this._surfaceMode = opts.imagery === 'nasa' ? 'nasa' : 'gebco';
+        // Surface mode: 'ramp' | 'imagery' | 'wireframe'
+        this._surfaceMode = TerrainScene._modeAvailable(opts.surfaceMode, this._imagery)
+            ? opts.surfaceMode
+            : 'ramp';
+
+        // The DEM's tile pyramid as its metadata describes it (set by init)
+        this.pyramid = null;
 
         // Ramp texture references (set after DEM init)
-        this._gebcoRamp = null;   // DEM's original gradientTexture
+        this._ownRamp = null;     // DEM's own gradientTexture (from its metadata)
         this._debugRamp = null;   // lazy-created 7-texel debug ramp
 
         // Callback for programmatic mode changes (HUD sync)
@@ -328,6 +356,8 @@ export class TerrainScene {
     // ── Initialisation ───────────────────────────────────────────────
 
     async init() {
+        const source = this._demSource;
+        if (!source?.metadataPath) throw new Error('No DEM to fly');
         const dem = new DEMTileRenderer(this.scene, {
             planeSize: this._planeSize,
             // Pin the renderer's auto sizing to the same value, so
@@ -342,7 +372,8 @@ export class TerrainScene {
             releaseSnapshotOnAtlas: true,
             tileSize: TILE_SIZE,
             initialZoom: INITIAL_ZOOM,
-            folder: TILE_FOLDER,
+            // Older entries name their tile folder; the pyramid block wins (below)
+            folder: source.tileFolder ? dataUrl(source.tileFolder) : '',
             coordinateScale: 1.0,
             planarSegments: DEFAULT_SEGMENTS,
         });
@@ -359,7 +390,8 @@ export class TerrainScene {
         const gl = this.renderer.getContext();
         dem.setGLContext(gl, this.renderer);
 
-        await dem.loadMetadata(METADATA_URL);
+        const metadataUrl = dataUrl(source.metadataPath);
+        await dem.loadMetadata(metadataUrl);
 
         if (this._disposed) {
             dem.setVisible(false);
@@ -367,6 +399,26 @@ export class TerrainScene {
             this.dem = null;
             return;
         }
+
+        // What the pyramid says of itself (its metadata's `pyramid` block),
+        // read as the app's DEM layer reads it (DemLayer._load).
+        const p = demPyramid(dem.metadata, metadataUrl);
+        const refused = p.unsupported.length ? p.unsupported.join('; ')
+            : (!p.tileFolder && !dem.options.folder ? 'no tile folder' : null);
+        if (refused) {
+            dem.setVisible(false);
+            dem.dispose();
+            this.dem = null;
+            throw new Error(`${source.name || source.metadataPath} cannot be flown: ${refused}`);
+        }
+        this.pyramid = p;
+        if (p.tileFolder) dem.options.folder = p.tileFolder;
+        dem.formats = p.formats;
+        dem.minZoom = p.zoom.min;
+        dem.maxZoom = p.zoom.max;
+        dem.zoom = Math.max(p.zoom.min, Math.min(p.zoom.max, INITIAL_ZOOM));
+        // Source pixels the tiles are shifted by (pixel-area registration)
+        dem.alignmentOffset = { x: p.alignment?.x ?? 0, y: p.alignment?.y ?? 0 };
 
         // Vertical scale: 1 scene Y unit = 100 km
         const baseRescaleY = this._verticalGain / METRES_PER_SCENE_UNIT;
@@ -404,7 +456,7 @@ export class TerrainScene {
             this.onTilesRendered?.();
             // Refresh WMS overlay with bounds derived from the committed DEM
             // state (not the cached _lastGeoBounds which may be one frame stale).
-            if (this.wms && this._surfaceMode === 'nasa') {
+            if (this.wms && this._surfaceMode === 'imagery') {
                 const bounds = this._demCommittedBounds();
                 if (bounds) {
                     this.wms.refreshFromDEM(bounds, !!dem._isSettled);
@@ -426,24 +478,26 @@ export class TerrainScene {
         // live viewScale before the first frame is rendered.
         dem.setCircularClipping(true, 0, 0, this._supportRadius);
 
-        // Save GEBCO gradient ramp from the DEM's owned property (not from
-        // a material uniform, which may be overridden by mode changes).
-        this._gebcoRamp = dem.gradientTexture ?? null;
+        // Save the DEM's own colour ramp (from its metadata) from the DEM's
+        // owned property (not from a material uniform, which may be
+        // overridden by mode changes).
+        this._ownRamp = dem.gradientTexture ?? null;
 
         // Apply the surface mode that was stored before DEM existed.
-        // Default is gebco — DEM init already leaves it in that state.
-        if (this._surfaceMode !== 'gebco') {
+        // Default is the ramp — DEM init already leaves it in that state.
+        if (this._surfaceMode !== 'ramp') {
             this._applySurfaceMode();
         }
     }
 
     _initWMS(dem) {
+        const im = this._imagery;
         const wms = new WMSOverlayRenderer(this.scene, {
-            serverUrl: WMS_URL,
-            layerName: WMS_LAYER,
-            version: '1.1.1',
+            serverUrl: im.serverUrl,
+            layerName: im.layerName,
+            version: im.version,
             bbox: { west: -180, east: 180, south: -90, north: 90 },
-            formats: ['image/jpeg', 'image/png'],
+            formats: im.formats,
             tileMode: true,
             yPosition: 0,
         });
@@ -460,7 +514,7 @@ export class TerrainScene {
         wms.wrapLatitude = true;
 
         wms.onTileComposite = (canvasTex, compositeBounds) => {
-            if (!this.dem || this._surfaceMode !== 'nasa') return;
+            if (!this.dem || this._surfaceMode !== 'imagery') return;
             // setOverlayTexture resets overlayPanOffset to (0,0) and records
             // _overlayCompositeGeoCenter from compositeBounds.
             this.dem.setOverlayTexture(canvasTex, 1.0, compositeBounds);
@@ -1175,7 +1229,7 @@ export class TerrainScene {
         if (!RESOLUTION_OPTIONS.includes(n)) return false;
         // Mode-aware: the draw cap is only reachable by the wireframe
         // companion, so 2048 is refused for Wireframe but allowed for
-        // GEBCO and NASA.
+        // the ramp and the imagery drape.
         if (TerrainScene.resolutionUnsupportedReason(n, this._surfaceMode)) return false;
 
         const dem  = this.dem;
@@ -1364,7 +1418,7 @@ export class TerrainScene {
      * The wireframe companion is LineSegments — 3 edges x 2 endpoints per
      * triangle, undeduplicated — so it is exactly twice the solid count.
      * @param {number} n - vertices per side
-     * @param {string} [surfaceMode] - 'gebco' | 'nasa' | 'wireframe'
+     * @param {string} [surfaceMode] - 'ramp' | 'imagery' | 'wireframe'
      * @returns {number}
      */
     static drawIndexCount(n, surfaceMode) {
@@ -1436,10 +1490,10 @@ export class TerrainScene {
      * available at every N.
      *
      * @param {number} n - vertices per side
-     * @param {string} [surfaceMode='gebco'] - mode the draw would use
+     * @param {string} [surfaceMode='ramp'] - mode the draw would use
      * @returns {string|null}
      */
-    static resolutionUnsupportedReason(n, surfaceMode = 'gebco') {
+    static resolutionUnsupportedReason(n, surfaceMode = 'ramp') {
         switch (TerrainScene._exceededCeiling(n, surfaceMode)) {
             case 'draw':
                 return `${n} wireframe exceeds Firefox ` +
@@ -1459,7 +1513,7 @@ export class TerrainScene {
      * consistent so an unsupported pairing can never be entered from
      * either direction.
      *
-     * @param {string} surfaceMode - 'gebco' | 'nasa' | 'wireframe'
+     * @param {string} surfaceMode - 'ramp' | 'imagery' | 'wireframe'
      * @param {number} n - current vertices per side
      * @returns {string|null}
      */
@@ -1469,9 +1523,26 @@ export class TerrainScene {
         return max ? `needs ${max}×${max} or lower` : 'exceeds draw limits';
     }
 
+    /**
+     * Whether a surface mode exists for this terrain: 'imagery' needs a drape.
+     * @private
+     */
+    static _modeAvailable(mode, imagery) {
+        return SURFACE_MODES.includes(mode) && (mode !== 'imagery' || !!imagery);
+    }
+
     // ── Surface mode ─────────────────────────────────────────────────
 
     get surfaceMode() { return this._surfaceMode; }
+
+    /** Surface modes this terrain offers ('imagery' only with a drape). */
+    get surfaceModes() { return SURFACE_MODES.filter((m) => TerrainScene._modeAvailable(m, this._imagery)); }
+
+    /** The DEM flown ({name, metadataPath, tileFolder}), as given by the manifest. */
+    get demSource() { return this._demSource; }
+
+    /** The imagery drape ({name, serverUrl, layerName, version, formats}), or null. */
+    get imagerySource() { return this._imagery; }
 
     /**
      * Build a 7-texel 1D DataTexture with exact stop colors.
@@ -1503,13 +1574,13 @@ export class TerrainScene {
     /**
      * Switch the authoritative surface mode.  Records selection immediately;
      * material changes are deferred until DEM metadata is fully loaded
-     * (indicated by _gebcoRamp being non-null).
+     * (indicated by _ownRamp being non-null).
      * Camera, heading, speed, nav, mesh geometry, DEM resolution are unchanged.
-     * @param {'gebco'|'nasa'|'wireframe'} mode
+     * @param {'ramp'|'imagery'|'wireframe'} mode - 'imagery' only with a drape
      */
     setSurfaceMode(mode) {
         if (this._disposed) return;
-        if (mode !== 'gebco' && mode !== 'nasa' && mode !== 'wireframe') return;
+        if (!TerrainScene._modeAvailable(mode, this._imagery)) return;
         if (mode === this._surfaceMode) return;
         // Other half of the pairing guard: switching to Wireframe at a
         // resolution whose wire draw exceeds the cap is refused, so the
@@ -1517,21 +1588,21 @@ export class TerrainScene {
         if (TerrainScene.surfaceModeUnsupportedReason(mode, this.resolution)) return;
         this._surfaceMode = mode;
         // Material changes require fully-initialised DEM (metadata loaded,
-        // gradient available).  _gebcoRamp is set at the end of init() after
+        // gradient available).  _ownRamp is set at the end of init() after
         // metadata; if null, init() will call _applySurfaceMode() itself.
-        if (this._gebcoRamp) this._applySurfaceMode();
+        if (this._ownRamp) this._applySurfaceMode();
         this.onSurfaceModeChange?.(mode);
     }
 
     /**
      * Apply _surfaceMode to materials, overlay, WMS.  Called from init()
      * (post-metadata) and from setSurfaceMode() (live switch).
-     * Requires _gebcoRamp and this.dem to be ready.
+     * Requires _ownRamp and this.dem to be ready.
      * @private
      */
     _applySurfaceMode() {
         const dem = this.dem;
-        if (!dem || !this._gebcoRamp) return;
+        if (!dem || !this._ownRamp) return;
         const geom = dem.planeMesh?.geometry;
         const mode = this._surfaceMode;
         const mats = [dem.planeMaterial,
@@ -1539,11 +1610,11 @@ export class TerrainScene {
                       dem._atlasMaterial].filter(Boolean);
 
         switch (mode) {
-            case 'gebco':
-                // Restore GEBCO gradient on DEM's own property (material-swap safe)
-                dem.gradientTexture = this._gebcoRamp;
+            case 'ramp':
+                // Restore the DEM's own ramp on its own property (material-swap safe)
+                dem.gradientTexture = this._ownRamp;
                 for (const m of mats) {
-                    if (m.uniforms.rampTexture) m.uniforms.rampTexture.value = this._gebcoRamp;
+                    if (m.uniforms.rampTexture) m.uniforms.rampTexture.value = this._ownRamp;
                     if (m.uniforms.debugRampStops) m.uniforms.debugRampStops.value = 0;
                     if (m.uniforms.overlayOpacity) m.uniforms.overlayOpacity.value = 0;
                     m.wireframe = false;
@@ -1553,17 +1624,17 @@ export class TerrainScene {
                 if (dem.planeMesh) dem.planeMesh.visible = true;
                 break;
 
-            case 'nasa': {
-                dem.gradientTexture = this._gebcoRamp;
+            case 'imagery': {
+                dem.gradientTexture = this._ownRamp;
                 for (const m of mats) {
-                    if (m.uniforms.rampTexture) m.uniforms.rampTexture.value = this._gebcoRamp;
+                    if (m.uniforms.rampTexture) m.uniforms.rampTexture.value = this._ownRamp;
                     if (m.uniforms.debugRampStops) m.uniforms.debugRampStops.value = 0;
                     m.wireframe = false;
                 }
-                // Lazy-init WMS on first NASA selection
+                // Lazy-init WMS on first imagery selection
                 if (!this.wms) this._initWMS(dem);
                 this.wms._datasetVisible = true;
-                // Clear any stale overlay from previous NASA session — its
+                // Clear any stale overlay from previous imagery session — its
                 // geographic registration may no longer match the current DEM
                 // position.  With null texture + overlayOpacity=1 the shader
                 // suppresses gradient to black (immediate black fallback).
@@ -1575,7 +1646,7 @@ export class TerrainScene {
                 // already committed its first tiles (valid mosaicOrigin).
                 // During init(), _tilesRendered is still false; the first
                 // valid refresh comes via onTilesRendered once the DEM
-                // commits, matching the old _imagery startup timing.
+                // commits, matching the original imagery startup timing.
                 if (this._tilesRendered) {
                     const bounds = this._demCommittedBounds();
                     if (bounds) this.wms.refreshFromDEM(bounds);
@@ -1632,8 +1703,8 @@ export class TerrainScene {
         if (this._disposed) return;
         if (typeof surface !== 'number' || !Number.isFinite(surface)) return;
         if (typeof depth   !== 'number' || !Number.isFinite(depth))   return;
-        surface = Math.round(Math.max(0, Math.min(500, surface)) * 10) / 10;
-        depth   = Math.round(Math.max(0, Math.min(500, depth))   * 10) / 10;
+        surface = exagFactor(surface);
+        depth   = exagFactor(depth);
         if (surface === this._surfExag && depth === this._depthExag) return;
         this._surfExag  = surface;
         this._depthExag = depth;
@@ -1695,7 +1766,7 @@ export class TerrainScene {
             this._disposeWireCompanion(false);
             // Restore DEM's owned gradientTexture before disposal so the
             // debug ramp texture is disposed exactly once by TerrainScene.
-            if (this._gebcoRamp) this.dem.gradientTexture = this._gebcoRamp;
+            if (this._ownRamp) this.dem.gradientTexture = this._ownRamp;
             this.dem.onTilesRendered = null;
             this.dem._renderVersion++;
             clearTimeout(this.dem._postRenderFillTimer);
@@ -1720,6 +1791,6 @@ export class TerrainScene {
             this._debugRamp.dispose();
             this._debugRamp = null;
         }
-        this._gebcoRamp = null;
+        this._ownRamp = null;
     }
 }

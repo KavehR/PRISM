@@ -800,7 +800,7 @@ test.describe('Bathymetric Flight', () => {
             `gradientStops (${rampCheck.stopCount}) must match metadata.stopColors (${rampCheck.metaStopCount})`
         ).toBe(true);
         expect(rampCheck.hasWms).toBe(false);
-        expect(rampCheck.surfaceMode).toBe('gebco');
+        expect(rampCheck.surfaceMode).toBe('ramp');
     });
 
     test('?imagery=nasa enables WMS overlay and makes GIBS requests', async ({ page }) => {
@@ -827,7 +827,7 @@ test.describe('Bathymetric Flight', () => {
             };
         });
         expect(wmsCheck.hasWms).toBe(true);
-        expect(wmsCheck.surfaceMode).toBe('nasa');
+        expect(wmsCheck.surfaceMode).toBe('imagery');
 
         // GIBS requests should have been made during init/rendering
         expect(gibsRequests.length, `Expected GIBS requests with ?imagery=nasa`).toBeGreaterThan(0);

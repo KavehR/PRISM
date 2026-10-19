@@ -1,14 +1,20 @@
 /**
  * main.js — Entry point for the bathymetric streaming flight.
  *
+ * What it flies comes from the page's manifest (#manifest, FlightManifest.js):
+ * the DEM, an optional imagery drape, the start pose, the default
+ * exaggerations, the name files and the help-panel credits.  The flight's
+ * tuning (speeds, camera, mesh and mosaic sizes, shading, Quest profile)
+ * stays here and in its modules.
+ *
  * Camera stays at fixed scene position (0, 2, 0).  Geographic state
  * (lat, lon, heading, viewScale) drives DEM tile streaming.
- * Default: local GEBCO elevation-colour gradient.
- * ?imagery=nasa: NASA Blue Marble WMS draped on terrain.
+ * Default: the DEM's own colour ramp.
+ * ?imagery=1 (or the older ?imagery=nasa): the manifest's imagery drape.
  * Single-owner RAF loop.
  *
  * Launch: <PRISM root>/programs/bathymetric-flight/
- *         <PRISM root>/programs/bathymetric-flight/?imagery=nasa
+ *         <PRISM root>/programs/bathymetric-flight/?imagery=1
  *
  * @license MIT
  */
@@ -23,6 +29,7 @@ import { FlightNavigation } from './FlightNavigation.js';
 import { DesktopInput } from './DesktopInput.js';
 import { DebugObserver } from './DebugObserver.js';
 import { FeatureLabels, LabelCollider } from './FeatureLabels.js';
+import { readFlightManifest } from './FlightManifest.js';
 import { dataUrl } from '../../utils/appUrls.js';
 import { SpyView } from './SpyView.js';
 import { XRFlight, DEFAULT_WORLD_SCALE } from './XRFlight.js';
@@ -64,6 +71,23 @@ const labelsToggleEl = document.getElementById('labels-toggle');
 const labelsCountEl  = document.getElementById('labels-count');
 const placesToggleEl = document.getElementById('places-toggle');
 const placesCountEl  = document.getElementById('places-count');
+
+// ── What this flight flies: the page's manifest ──────────────────────
+//
+// Without a DEM there is nothing to fly: the error is shown and the
+// module stops here.
+
+let content;
+try {
+    content = readFlightManifest('#manifest');
+} catch (err) {
+    console.error('Bathymetric flight manifest:', err);
+    if (statusEl) {
+        statusEl.textContent = `Init error: ${err.message}`;
+        statusEl.style.display = 'block';
+    }
+    throw err;
+}
 
 // ── APP state (SceneFactory contract) ────────────────────────────────
 const APP = {
@@ -120,12 +144,9 @@ perfMonitor.element.style.maxHeight = 'calc(100vh - 244px)';
 perfMonitor.element.style.overflowY = 'auto';
 perfMonitor.setWebGLContext(APP.renderer.getContext(), APP.renderer);
 
-// ── Geographic constants ─────────────────────────────────────────────
+// ── Start pose (the manifest's view.flight) ──────────────────────────
 
-const START_LAT     = 42.9;
-const START_LON     = 5.9;
-const START_HEADING = (3 * Math.PI) / 4;   // SE
-const START_SCALE   = 30;                    // degrees longitude
+const START = content.start;   // {lat, lon, heading (radians), scale (degrees longitude)}
 
 // ── Terrain ──────────────────────────────────────────────────────────
 
@@ -147,22 +168,28 @@ const mosaicSize = TerrainScene.mosaicOptions.includes(mosaicParam)
     ? mosaicParam
     : (questProfile ? QUEST_MOSAIC : TerrainScene.defaultMosaicSize);
 
+// ?imagery=<anything but 0> starts on the manifest's imagery drape (if any)
+const imageryParam = params.get('imagery');
+
+// The progressive support law keeps TerrainScene's fixed reference scale
+// (the flight's canonical startup scale): tuning, not the manifest's start.
 const terrain = new TerrainScene(APP.scene, APP.renderer, {
     camera: APP.camera,
-    imagery: params.get('imagery'),   // ?imagery=nasa enables WMS overlay
+    dem: content.dem,
+    imagery: content.imagery,
+    surfaceMode: imageryParam && imageryParam !== '0' ? 'imagery' : 'ramp',
+    exaggeration: content.exaggeration,
+    startLat: START.lat,
     mosaicSize,
-    // Fixed reference for the progressive horizontal support law — the
-    // canonical startup scale, never a scale captured at runtime.
-    supportRefViewScale: START_SCALE,
 });
 
 // ── Navigation (geographic streaming) ────────────────────────────────
 
 const nav = new FlightNavigation(APP.camera, {
-    startLat: START_LAT,
-    startLon: START_LON,
-    startHeading: START_HEADING,
-    startViewScale: START_SCALE,
+    startLat: START.lat,
+    startLon: START.lon,
+    startHeading: START.heading,
+    startViewScale: START.scale,
     cameraY: 2,
     maxSpeed: 1000,
     speedStep: 0.5,
@@ -338,19 +365,29 @@ let _shownSpeed = NaN;
 //
 // One collider per frame for both layers, so they never overlap.  The
 // undersea layer is updated first and wins contested screen space.
+// Their files are the ones the manifest lists; a kind it leaves out is
+// never loaded (an unloaded layer draws nothing) and its HUD and help
+// rows are hidden.
+
+const listedLabels = new Map(content.labels.map((l) => [l.kind, l]));
+const underseaFiles = listedLabels.get('undersea');
+const placesFiles = listedLabels.get('places');
 
 const labelCollider = new LabelCollider();
 const featureLabels = new FeatureLabels({
     kind: 'undersea',
-    dataUrl: dataUrl('data/UnderseaFeatures/features.json'),
-    detailsUrl: dataUrl('data/UnderseaFeatures/details.json'),
+    dataUrl: underseaFiles ? dataUrl(underseaFiles.path) : null,
+    detailsUrl: underseaFiles?.details ? dataUrl(underseaFiles.details) : undefined,
     collider: labelCollider,
 });
 const placeLabels = new FeatureLabels({
     kind: 'places',
-    dataUrl: dataUrl('data/PlaceLabels/places.json'),
+    dataUrl: placesFiles ? dataUrl(placesFiles.path) : null,
     collider: labelCollider,
 });
+for (const el of document.querySelectorAll('[data-labels]')) {
+    el.hidden = !listedLabels.has(el.dataset.labels);
+}
 // One info card at a time.
 featureLabels.onSelect = () => placeLabels.select(-1);
 placeLabels.onSelect = () => featureLabels.select(-1);
@@ -361,7 +398,7 @@ const spy = new SpyView({
     renderer: APP.renderer,
     flightTerrain: terrain,
     card: featureLabels.card,
-    refViewScale: START_SCALE,
+    refViewScale: terrain.supportRefViewScale,
 });
 let _cardDet = null;   // { fi, det } of the open undersea card, once loaded
 featureLabels.onCardDetails = (fi, det) => {
@@ -553,8 +590,26 @@ function refreshDrawCapAvailability() {
 
 // ── Surface mode select ──────────────────────────────────────────────
 
-// Set initial select value from URL param before boot
-if (surfaceEl) surfaceEl.value = terrain.surfaceMode;
+// Choices named by the manifest: the DEM's own ramp, the imagery drape
+// (left out when it names none).  Then the initial value (URL param),
+// before boot and before the first availability pass caches the names.
+if (surfaceEl) {
+    for (const opt of [...surfaceEl.options]) {
+        if (opt.value === 'ramp') opt.textContent = content.dem.name;
+        else if (opt.value === 'imagery') {
+            if (content.imagery) opt.textContent = content.imagery.name;
+            else opt.remove();
+        }
+    }
+    surfaceEl.value = terrain.surfaceMode;
+}
+
+// ── Help panel credits ───────────────────────────────────────────────
+
+const creditsEl = document.getElementById('help-credits');
+if (creditsEl) {
+    for (const line of content.credits) creditsEl.append(line, document.createElement('br'));
+}
 
 const _onSurfaceChange = surfaceEl
     ? () => {
@@ -754,6 +809,11 @@ terrain.onExaggerationChange = (surf, depth) => {
     if (bathySliderEl) bathySliderEl.value = depth;
     if (bathyNumberEl && document.activeElement !== bathyNumberEl) bathyNumberEl.value = depth;
 };
+// The manifest's default exaggerations, shown from the start
+{
+    const ex = terrain.getExaggeration();
+    terrain.onExaggerationChange(ex.surface, ex.depth);
+}
 
 // ── Help panel toggle ────────────────────────────────────────────────
 
@@ -999,8 +1059,8 @@ async function boot() {
             if (el) el.textContent = 'unavailable';
         });
         const labelsReady = Promise.all([
-            loadLabels(featureLabels, labelsCountEl),
-            loadLabels(placeLabels, placesCountEl),
+            underseaFiles && loadLabels(featureLabels, labelsCountEl),
+            placesFiles && loadLabels(placeLabels, placesCountEl),
         ]);
         await terrain.init();
         await labelsReady;
@@ -1075,4 +1135,4 @@ function dispose() {
 window.addEventListener('beforeunload', dispose);
 
 // Expose for Playwright tests
-window._flightApp = { APP, terrain, nav, input, perfMonitor, debugObserver, featureLabels, placeLabels, spy, get xr() { return xr; }, get xrLabels() { return xrLabels; }, get xrPanel() { return xrPanel; }, bridge, dispose };
+window._flightApp = { APP, content, terrain, nav, input, perfMonitor, debugObserver, featureLabels, placeLabels, spy, get xr() { return xr; }, get xrLabels() { return xrLabels; }, get xrPanel() { return xrPanel; }, bridge, dispose };

@@ -173,11 +173,14 @@ async function cpuMapAnchor(page) {
         const mod = (x, p) => ((x % p) + p) % p;
         const u = 0.5 - m.position.x / (m.scale.x * (d._geoPhysSize || ps));
         const v = 0.5 + m.position.z / (m.scale.y * (d._geoPhysSize || ps));
+        // Committed CPU origin in tile space (moX = ax - _renderedOffset.x);
+        // its geography is that less the pyramid's alignment (GEBCO -1/-1
+        // source px), as the renderer, DemSync and TerrainScene read it.
         const origin = {
             x: Math.round(-d._renderedOffset.x) + ax,
             y: Math.round(-d._renderedOffset.y) + ay,
         };
-        const actual = [origin.x + u * ps, origin.y + (1 - v) * ps];
+        const actual = [origin.x - ax + u * ps, origin.y - ay + (1 - v) * ps];
         const expected = [
             (n.geoLon - md.minX) / md.resX * k,
             (n.geoLat - md.maxY) / md.resY * k + pad,

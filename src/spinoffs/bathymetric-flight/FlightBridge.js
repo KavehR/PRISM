@@ -16,7 +16,7 @@
  *   0 protocol   1 seq        2 pilot time (ms)
  *   3 geoLat     4 geoLon     5 heading    6 viewScale   7 speed (km/s)
  *   8..10 head position (world)   11..14 head quaternion (world)
- *   15 surface exag  16 depth exag  17 surface mode (0 gebco, 1 nasa, 2 wire)
+ *   15 surface exag  16 depth exag  17 surface mode (0 DEM ramp, 1 imagery, 2 wire)
  *   18 VR world scale  19 paused (0/1)  20 in VR (0/1)
  *   21 selected layer (0 none, 1 undersea, 2 places)  22 feature index
  *   23 spy view full screen (0/1)
@@ -38,7 +38,7 @@ const SEND_INTERVAL_MS = 1000 / 125;   // cap ~120 Hz with frame-time slack
 const RECONNECT_MS = 1500;
 const SMOOTH_TAU_S = 0.06;
 const STALE_MS = 2000;           // no packet for this long → "waiting"
-const SURFACE_MODES = ['gebco', 'nasa', 'wireframe'];
+const SURFACE_MODES = ['ramp', 'imagery', 'wireframe'];
 
 const _pos = new THREE.Vector3();
 const _quat = new THREE.Quaternion();
@@ -179,7 +179,7 @@ export class FlightBridge {
         nav.geoLat = p[3]; nav.geoLon = p[4]; nav.heading = p[5];
         nav.viewScale = p[6]; nav.forwardSpeed = p[7];
         terrain.setExaggeration(p[15], p[16]);
-        const mode = SURFACE_MODES[p[17]] ?? 'gebco';
+        const mode = SURFACE_MODES[p[17]] ?? 'ramp';
         if (terrain.surfaceMode !== mode) terrain.setSurfaceMode(mode);
 
         const cam = this.camera;

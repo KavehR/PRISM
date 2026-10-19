@@ -22,9 +22,10 @@
         </div>
         <div id="hud-surface">
             <label for="surface-select">Surface</label>
+            <!-- Named from the manifest: its imagery drape, its DEM -->
             <select id="surface-select">
-                <option value="nasa">NASA Blue Marble</option>
-                <option value="gebco" selected>GEBCO</option>
+                <option value="imagery">Imagery</option>
+                <option value="ramp" selected>DEM</option>
                 <option value="wireframe">Wireframe (Debug)</option>
             </select>
         </div>
@@ -76,12 +77,12 @@
                    aria-label="VR world scale">
             <span id="xr-scale-value"></span>
         </div>
-        <div id="hud-labels">
+        <div id="hud-labels" data-labels="undersea">
             <input type="checkbox" id="labels-toggle" autocomplete="off" checked>
             <label for="labels-toggle">Feature names</label>
             <span id="labels-count" role="status"></span>
         </div>
-        <div id="hud-places">
+        <div id="hud-places" data-labels="places">
             <input type="checkbox" id="places-toggle" autocomplete="off" checked>
             <label for="places-toggle">Countries &amp; Cities</label>
             <span id="places-count" role="status"></span>
@@ -116,8 +117,8 @@
             <tr><td>Escape</td><td>Leave the full-screen spy view</td></tr>
             <tr><td>Home</td><td>Reset to start</td></tr>
             <tr><td>Debug mode <small>(HUD)</small></td><td>Free observer: orbit / pan / dolly</td></tr>
-            <tr><td>Feature names <small>(HUD)</small></td><td>Undersea feature labels; click a name for details</td></tr>
-            <tr><td>Countries &amp; Cities <small>(HUD)</small></td><td>Countries, capitals, cities &ge; Toulon (~358k); click for details</td></tr>
+            <tr data-labels="undersea"><td>Feature names <small>(HUD)</small></td><td>Undersea feature labels; click a name for details</td></tr>
+            <tr data-labels="places"><td>Countries &amp; Cities <small>(HUD)</small></td><td>Countries, capitals, cities &ge; Toulon (~358k); click for details</td></tr>
         </table>
         <p class="note">
             Speed is maintained when W/S are released.
@@ -136,16 +137,15 @@
             not to the full far distance, so it stays readable.
         </p>
         <p class="note">
-            Data: GEBCO 2024 — 15 arc-second global bathymetry.<br>
-            Imagery: NASA Blue Marble (GIBS WMS).<br>
-            Feature names: IHO-IOC GEBCO Gazetteer of Undersea Feature Names;
-            mud volcanoes: EMODnet Geology (CC BY 4.0).<br>
-            Countries &amp; cities: Natural Earth (public domain).<br>
+            <!-- Credits: the manifest's spinoff.about.credits, a line each -->
+            <span id="help-credits"></span>
+            <span data-labels="undersea">
             Label colours: <span style="color:#5fd6ff">canyons &amp; channels</span>,
             <span style="color:#ffd166">seamounts &amp; banks</span>,
             <span style="color:#ff9a5c">mud volcanoes &amp; seeps</span>,
             <span style="color:#b49cff">trenches &amp; basins</span>,
             <span style="color:#8fe39a">ridges &amp; escarpments</span>.<br>
+            </span>
             Terrain streams continuously as you move.
         </p>
     </div>
@@ -158,6 +158,61 @@
             "three/addons/": "../../libs/three.js-master/examples/jsm/",
             "xlsx": "../../node_modules/xlsx/xlsx.mjs",
             "fflate": "../../node_modules/fflate/esm/browser.js"
+        }
+    }
+    </script>
+
+    <!-- What this flight flies (src/spinoffs/bathymetric-flight/FlightManifest.js):
+         the DEM, an imagery drape, the start pose (heading in degrees from
+         north, scale in degrees of longitude), the default exaggerations,
+         the name files and the help-panel credits.  Paths are relative to
+         the app root.  Another DEM = another page with its own manifest. -->
+    <script type="application/json" id="manifest">
+    {
+        "format": "prism-manifest/v1",
+        "entries": [
+            {
+                "type": "dem",
+                "name": "GEBCO_2024",
+                "source": {
+                    "dataSource": { "type": "tiled", "metadataPath": "data/GEBCO_2024_metadata.json" },
+                    "dataMetadata": { "description": "GEBCO 2024 bathymetry and elevation data" }
+                }
+            },
+            {
+                "type": "wms",
+                "name": "NASA Blue Marble",
+                "source": {
+                    "dataSource": {
+                        "type": "wms",
+                        "path": "https://gibs.earthdata.nasa.gov/wms/epsg4326/best/wms.cgi",
+                        "format": "wms"
+                    },
+                    "wmsMetadata": {
+                        "serverUrl": "https://gibs.earthdata.nasa.gov/wms/epsg4326/best/wms.cgi",
+                        "layerName": "BlueMarble_ShadedRelief_Bathymetry",
+                        "version": "1.1.1",
+                        "formats": ["image/jpeg", "image/png"],
+                        "tileMode": true,
+                        "drapeOnTerrain": true
+                    }
+                }
+            }
+        ],
+        "view": {
+            "flight": { "lat": 42.9, "lon": 5.9, "heading": 135, "scale": 30 },
+            "elevationExaggerationSurface": 4,
+            "elevationExaggerationDepth": 4
+        },
+        "spinoff": {
+            "app": "flight",
+            "about": {
+                "credits": "Data: GEBCO 2024 — 15 arc-second global bathymetry.\nImagery: NASA Blue Marble (GIBS WMS).\nFeature names: IHO-IOC GEBCO Gazetteer of Undersea Feature Names; mud volcanoes: EMODnet Geology (CC BY 4.0).\nCountries & cities: Natural Earth (public domain)."
+            },
+            "labels": [
+                { "kind": "undersea", "path": "data/UnderseaFeatures/features.json", "details": "data/UnderseaFeatures/details.json" },
+                { "kind": "places", "path": "data/PlaceLabels/places.json" }
+            ]
         }
     }
     </script>
