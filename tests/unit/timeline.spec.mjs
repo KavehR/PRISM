@@ -237,7 +237,7 @@ test('with Data Analysis the timeline moves its playhead too; the station stings
             projectManager,
             layers: new Map(),
             dataAnalysisPanel: {
-                setMHWPlayhead: (p) => calls.push(['playhead', p]),
+                setPlayhead: (p) => calls.push(['playhead', p]),
                 resampleStings: (kind) => calls.push(['stings', kind]),
             },
         };

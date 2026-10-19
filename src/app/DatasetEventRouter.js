@@ -3,7 +3,7 @@
  *
  * Extracted from prism-app.html to reduce the god-module.  Handles:
  *   - ACTIVE_DATASET_CHANGED  → texture swap, controls rebuild, timeline sync
- *   - ACTIVE_GROUP_CHANGED    → merged controls, composite timeline, MHW
+ *   - ACTIVE_GROUP_CHANGED    → merged controls, composite timeline
  *   - VISIBILITY_CHANGED      → per-renderer show/hide dispatch
  *
  * All state accessed through the constructor-injected APP reference.
@@ -173,7 +173,6 @@ export class DatasetEventRouter {
             if (tr?.max > tr?.min) APP.timelinePanel.setTimeRange(tr, { snapToHour: true });
             APP.timelinePanel.setTitle(`Timeline: TS \u2013 ${dataset.name}`);
             APP.timelinePanel.show();
-            if (APP.dataAnalysisPanel) APP.dataAnalysisPanel.updateMHW();
             return;
         }
 
@@ -410,25 +409,6 @@ export class DatasetEventRouter {
 
         APP.navigationHelpers?.updateGoToBar();
         this.syncTimelineForGroup(groupKey, childIds);
-
-        // MHW analysis for multi-child TS groups
-        if (APP.dataAnalysisPanel) {
-            const firstChild = childDatasets[0];
-            if (childDatasets.length > 1 && firstChild?.dataSpec === DataSpec.TS_WATER_COLUMN) {
-                // Each station's layer holds its file and periods
-                const stationsData = childIds
-                    .map((id) => APP.layers?.get(id))
-                    .filter((layer) => layer?.periods?.length)
-                    .map((layer) => ({
-                        meta: layer.meta,
-                        periods: layer.periods,
-                        name: layer.meta?.stationName || '',
-                    }));
-                APP.dataAnalysisPanel.setMHWGroupMode(stationsData);
-            } else {
-                APP.dataAnalysisPanel.clearMHWGroupMode();
-            }
-        }
     }
 
     _onVisibilityChanged(datasetId, visible) {

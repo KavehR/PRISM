@@ -48,8 +48,8 @@ export function createTimeline(app, page) {
         const state = effect.timeline.state?.(app);
         if (state) app.projectManager.registerExtension(state.key, state);
     }
-    // The Data Analysis playhead (MHW graph, station stings) where the page has the panel
-    if (app.dataAnalysisPanel) animator.registerRenderer(mhwPlayhead(app));
+    // The Data Analysis playhead (its sections', station stings) where the page has the panel
+    if (app.dataAnalysisPanel) animator.registerRenderer(analysisPlayhead(app));
     page.dock.add(panel, 'bottom');
 
     /** A row under the header, the newest on top */
@@ -545,12 +545,12 @@ function tracksRow(app, mount) {
     return container;
 }
 
-/** The Data Analysis playhead follows the timeline; the station stings read the frames the layers show for its date. */
-function mhwPlayhead(app) {
+/** The Data Analysis playhead follows the timeline (its sections'); the station stings read the frames the layers show for its date. */
+function analysisPlayhead(app) {
     return {
-        id: 'mhw-playhead',
+        id: 'analysis-playhead',
         setProgress(p) {
-            app.dataAnalysisPanel.setMHWPlayhead(p);
+            app.dataAnalysisPanel.setPlayhead(p);
             queueMicrotask(() => app.dataAnalysisPanel.resampleStings('TS Water Column'));
         },
     };

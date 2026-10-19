@@ -1182,7 +1182,7 @@
          * What loading these bundles also does besides adding their datasets
          * (views and selections are the boot and example manifests'): UU-P07
          * names an untitled project and shows its grid in the status bar;
-         * the stations refresh the MHW graph.
+         * the stations redraw the Data Analysis sections.
          */
         const BUNDLE_EFFECTS = {
             uup07: {
@@ -1194,7 +1194,7 @@
             },
             tropicalSignals: {
                 after: () => {
-                    APP.dataAnalysisPanel?.updateMHW();
+                    APP.dataAnalysisPanel?.refreshSections();
                     APP._tsLoadComplete = true;
                 },
             },

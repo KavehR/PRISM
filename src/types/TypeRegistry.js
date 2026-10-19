@@ -4,7 +4,8 @@
  * Datasets store the type id. Files and spin-off pages written by older
  * versions hold the old type strings, which resolve through each type's
  * aliases. Core types register in src/types/; modules register their own,
- * and what else they add: importers, file formats, volume effects.
+ * and what else they add: importers, file formats, volume effects, analysis
+ * sections.
  */
 
 export class TypeRegistry {
@@ -14,6 +15,7 @@ export class TypeRegistry {
         this._importers = new Map(); // id → importer
         this._formats = new Map(); // dataSource.format → format knowledge
         this._volumeEffects = new Map(); // id → volume effect
+        this._analysisSections = new Map(); // id → analysis section
     }
 
     /**
@@ -134,6 +136,30 @@ export class TypeRegistry {
     /** @returns {Object[]} All volume effects, in registration order */
     volumeEffects() {
         return [...this._volumeEffects.values()];
+    }
+
+    /**
+     * An analysis section (a module's) of the Data Analysis panel, built once
+     * under its Sting Ray-Probe: `build(panel, body)` → the section, whose
+     * `folder` element the panel shows while `applies(panel)` holds for the
+     * selection. The panel passes on its redraws (`refresh(section)`: a
+     * selection, data loaded, the panel shown or docked), the timeline's
+     * progress (`playhead(section, progress)`) and its end (`dispose`).
+     * @param {{id: string, build: Function, applies: Function, refresh?: Function, playhead?: Function, dispose?: Function}} def
+     * @returns {Object} The section's registration
+     */
+    registerAnalysisSection(def) {
+        if (!def?.id || typeof def.build !== 'function' || typeof def.applies !== 'function') {
+            throw new Error('Analysis section needs an id, build() and applies()');
+        }
+        if (this._analysisSections.has(def.id)) throw new Error(`Analysis section already registered: ${def.id}`);
+        this._analysisSections.set(def.id, def);
+        return def;
+    }
+
+    /** @returns {Object[]} All analysis sections, in registration order */
+    analysisSections() {
+        return [...this._analysisSections.values()];
     }
 }
 

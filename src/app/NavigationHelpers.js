@@ -306,7 +306,6 @@ export class NavigationHelpers {
 
     clearGroupState() {
         this.clearGroupPlaceholder();
-        if (this.APP.dataAnalysisPanel) this.APP.dataAnalysisPanel.clearMHWGroupMode();
     }
 
     showGroupHeader(groupKey, childCount) {
