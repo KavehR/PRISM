@@ -257,17 +257,15 @@ test.describe('Remote Data Stream — WCS adapter', () => {
         await page.evaluate(() => APP.remoteDataPanel.hide());
     });
 
-    test('GeoTIFFDecoder module exposes decodeCoverage + NODATA_SENTINEL', async ({ prismPage: page }) => {
+    test('GeoTIFFDecoder module exposes decodeCoverage', async ({ prismPage: page }) => {
         const out = await page.evaluate(async () => {
             const mod = await import('./src/data/decoders/GeoTIFFDecoder.js');
             return {
                 hasDecode: typeof mod.decodeCoverage === 'function',
-                sentinel: mod.NODATA_SENTINEL,
                 defaultIsDecode: mod.default === mod.decodeCoverage,
             };
         });
         expect(out.hasDecode).toBe(true);
-        expect(out.sentinel).toBeLessThan(-1e38);
         expect(out.defaultIsDecode).toBe(true);
     });
 

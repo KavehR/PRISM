@@ -237,9 +237,10 @@ test('a saved stream reads its volume again; a portable save carries it', async 
     expect(requests).toBe(2);
     const streamed = await readStream(page);
     expect(streamed).toMatchObject({ frames: 2, dims: { x: 4, y: 3, z: 3 }, levels: DEPTHS });
-    // Rows from the north: frame 0 starts at lat 46 (row 2) and lon 2: (12 - 10) / 12
-    expect(streamed.first[0]).toBeCloseTo(2 / 12, 6);
-    expect(streamed.last[0]).toBeCloseTo(6 / 12, 6);
+    // Rows from the north: frame 0 starts at lat 46 (row 2) and lon 2: (12 - 10) / 12, as a texel
+    const texel = (t) => 0.001 + 0.999 * t;
+    expect(streamed.first[0]).toBeCloseTo(texel(2 / 12), 6);
+    expect(streamed.last[0]).toBeCloseTo(texel(6 / 12), 6);
 
     const light = await save(page, false);
     const stream = volumeEntries(light).entries['Test volume — Temperature'];

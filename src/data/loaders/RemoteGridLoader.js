@@ -2,13 +2,13 @@
  * RemoteGridLoader.js - A 2-D grid read from a gridded data service
  * (ERDDAP griddap, OPeNDAP/DAP2): one surface per time frame, returned as
  * a 2-D field grid (rows south → north, columns west → east, CF-unpacked,
- * missing cells no-data). The request is plain data: the dataset keeps it,
- * so a saved project can read the grid again.
+ * missing cells NaN). The request is plain data: the dataset keeps it, so
+ * a saved project can read the grid again.
  */
 import { ERDDAPStreamLoader, runWithConcurrency } from './ERDDAPStreamLoader.js';
 import { OPeNDAPStreamLoader } from './OPeNDAPStreamLoader.js';
+import { cfUnpack } from '../cf.js';
 
-const NO_DATA = -3.4e38;
 const CONCURRENCY = 3;
 
 /**
@@ -25,9 +25,9 @@ const CONCURRENCY = 3;
  * @param {boolean} [request.lonAscending=true]
  * @param {Record<string, string>} [request.axes] - The dataset's axis variable per kind
  * @param {{timeEpochMs: number, timeUnitMs: number}} [request.timeAxis] - DAP time anchor
- * @param {{scale?: number, offset?: number, fill?: number|null}} [request.cf] - Packed values (DAP)
+ * @param {Object} [request.cf] - Packed values (DAP2; cf.cfUnpack)
  * @param {{signal?: AbortSignal, onFrame?: (done: number, total: number) => void}} [opts]
- * @returns {Promise<{meta: Object, data: Float32Array}>} meta: {grid, bounds, noDataValue, time?}
+ * @returns {Promise<{meta: Object, data: Float32Array}>} meta: {grid, bounds, time?}
  */
 export async function fetchRemoteGrid(request, { signal, onFrame } = {}) {
     const Loader = request.loader === 'opendap' ? OPeNDAPStreamLoader : ERDDAPStreamLoader;
@@ -65,21 +65,23 @@ export async function fetchRemoteGrid(request, { signal, onFrame } = {}) {
 /**
  * Surfaces of one grid (same lats/lons) as a 2-D field grid: frames one after
  * another; frame times when there are several.
+ * @param {Object[]} frames
+ * @param {number[]} times
+ * @param {Object} [cf] - Packed values (cf.cfUnpack)
  */
-export function surfaceGrid(frames, times, { scale = 1, offset = 0, fill = null } = {}) {
+export function surfaceGrid(frames, times, cf) {
     const { lats, lons, nLat, nLon } = frames[0];
     const flipLat = lats[0] > lats[nLat - 1];
     const flipLon = lons[0] > lons[nLon - 1];
     const frameSize = nLat * nLon;
     const data = new Float32Array(frameSize * frames.length);
     frames.forEach((f, k) => {
+        if (cf) cfUnpack(f.values, cf);
         for (let r = 0; r < nLat; r++) {
             const row = flipLat ? nLat - 1 - r : r;
             for (let c = 0; c < nLon; c++) {
-                const raw = f.values[r * nLon + c];
                 const col = flipLon ? nLon - 1 - c : c;
-                data[k * frameSize + row * nLon + col] =
-                    Number.isFinite(raw) && raw !== fill ? raw * scale + offset : NO_DATA;
+                data[k * frameSize + row * nLon + col] = f.values[r * nLon + c];
             }
         }
     });
@@ -90,7 +92,6 @@ export function surfaceGrid(frames, times, { scale = 1, offset = 0, fill = null 
         meta: {
             grid: { nLon, nLat },
             bounds: { west, east, south, north },
-            noDataValue: NO_DATA,
             ...(timed && { time: { steps: frames.length, times } }),
         },
         data,

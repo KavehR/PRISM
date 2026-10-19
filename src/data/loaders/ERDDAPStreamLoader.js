@@ -89,6 +89,11 @@ function _encodeGriddapBrackets(url) {
     return url.replace(/\[/g, '%5B').replace(/\]/g, '%5D');
 }
 
+/** A griddap JSON cell: ERDDAP writes missing values as null (Number(null) would be 0) */
+function _cell(value) {
+    return value === null ? NaN : Number(value);
+}
+
 // ─────────────────────────────────────────────────────────────────────────
 // Fixture replay (S8.1 — offline debug harness)
 //
@@ -968,7 +973,7 @@ export class ERDDAPStreamLoader {
         log.info('Fetching 2D surface:', url);
         const res = await this._fetchWithRetry(url, ctrl.signal);
         const json = await res.json();
-        return this._parseSlice(json, args.variable, NaN);
+        return this._parseSlice(json, args.variable);
     }
 
     // ───────────────────────────────────────────────────────────────────
@@ -982,11 +987,9 @@ export class ERDDAPStreamLoader {
      * probe seeds the slider with real, data-derived bounds instead of leaving
      * the user at a manual-entry dead-end.
      *
-     * Does NOT zero-fill NaN the way `_parseVolume` / `_parseSlice` do — the
-     * probe needs to honestly distinguish finite ocean values from land/fill
-     * cells so a land-heavy probe region returns `samples < minSamples`
-     * (triggering the caller's heuristic fallback) rather than an extent
-     * polluted with a spurious 0.
+     * Only finite values count: a land-heavy probe region returns
+     * `samples < minSamples` (triggering the caller's heuristic fallback)
+     * rather than an extent polluted by land/fill cells.
      *
      * Surface vs volume: pass depthMin/depthMax to probe a single volume
      * slice (typically the surface — depth index 0); omit them to probe a
@@ -1214,7 +1217,7 @@ export class ERDDAPStreamLoader {
      *
      * @private
      */
-    _parseSlice(json, variable, missing = 0) {
+    _parseSlice(json, variable) {
         const table = json?.table;
         if (!table || !Array.isArray(table.rows) || !Array.isArray(table.columnNames)) {
             throw new Error('Invalid griddap JSON: missing table.rows or table.columnNames');
@@ -1246,12 +1249,10 @@ export class ERDDAPStreamLoader {
         for (const row of table.rows) {
             const lat = Number(row[idxLat]);
             const lon = Number(row[idxLon]);
-            // ERDDAP writes NaN cells as null (Number(null) would be 0)
-            const v = row[idxVar] === null ? NaN : Number(row[idxVar]);
+            const v = _cell(row[idxVar]);
             const i = latSet.get(lat);
             const j = lonSet.get(lon);
-            // NaN/fill values become `missing` — 0 for the DVR shader, which treats 0 as transparent
-            values[i * nLon + j] = Number.isFinite(v) ? v : missing;
+            values[i * nLon + j] = v;
         }
 
         return { values, lats, lons, nLat, nLon };
@@ -1315,12 +1316,11 @@ export class ERDDAPStreamLoader {
             const d = Number(row[idxDepth]);
             const la = Number(row[idxLat]);
             const lo = Number(row[idxLon]);
-            const v = Number(row[idxVar]);
+            const v = _cell(row[idxVar]);
             const zi = depthMap.get(d);
             const yi = latMap.get(la);
             const xi = lonMap.get(lo);
-            // NaN/fill values become 0 — the DVR shader treats 0 as transparent
-            values[zi * sliceSize + yi * nLon + xi] = Number.isFinite(v) ? v : 0;
+            values[zi * sliceSize + yi * nLon + xi] = v;
         }
 
         return { values, depths, lats, lons, nDepth, nLat, nLon };
@@ -1332,14 +1332,7 @@ export class ERDDAPStreamLoader {
      * the first latitude the server emitted (native storage order); callers
      * handle ascending-vs-descending flips as needed for rendering.
      *
-     * NaN/fill cells become the IHO S-100 sentinel `-9999` so downstream
-     * code can distinguish land/masked cells (truly no-data) from real
-     * zero-flow water cells — both previously collapsed to `0`, which
-     * forced the velocity samplers to rely on a `spd < 0.01 m/s`
-     * threshold that also caught legitimate slow deep currents. With
-     * the sentinel preserved, the downstream `spd <= noData + 1` gate
-     * filters only real no-data cells; slow currents render as they
-     * should.
+     * Missing cells (land, masked) are NaN, apart from real zero flow.
      *
      * Expected columnNames: `[time, (depth,) latitude, longitude, water_u,
      * water_v]` — depth is optional for 2D-native datasets.
@@ -1379,12 +1372,12 @@ export class ERDDAPStreamLoader {
         for (const row of table.rows) {
             const la = Number(row[idxLat]);
             const lo = Number(row[idxLon]);
-            const uv = Number(row[idxU]);
-            const vv = Number(row[idxV]);
+            const uv = _cell(row[idxU]);
+            const vv = _cell(row[idxV]);
             const yi = latMap.get(la);
             const xi = lonMap.get(lo);
-            uArr[yi * nLon + xi] = Number.isFinite(uv) ? uv : -9999;
-            vArr[yi * nLon + xi] = Number.isFinite(vv) ? vv : -9999;
+            uArr[yi * nLon + xi] = uv;
+            vArr[yi * nLon + xi] = vv;
         }
 
         return { u: uArr, v: vArr, lats, lons, nLat, nLon };
@@ -1395,9 +1388,7 @@ export class ERDDAPStreamLoader {
      * `[z * nLat * nLon + y * nLon + x]` layout (same ordering as
      * `_parseVolume`). Expected columnNames:
      * `[time, depth, latitude, longitude, water_u, water_v]`.
-     * NaN/fill cells become the IHO sentinel `-9999` so the downstream
-     * velocity sampler can keep slow deep currents (e.g. 0.001 m/s thermo-
-     * haline) visible while still rejecting land/masked cells.
+     * Missing cells (land, masked) are NaN.
      * @private
      */
     _parseCurrentsVolume(json, variables) {
@@ -1441,14 +1432,14 @@ export class ERDDAPStreamLoader {
             const d = Number(row[idxDepth]);
             const la = Number(row[idxLat]);
             const lo = Number(row[idxLon]);
-            const uv = Number(row[idxU]);
-            const vv = Number(row[idxV]);
+            const uv = _cell(row[idxU]);
+            const vv = _cell(row[idxV]);
             const zi = depthMap.get(d);
             const yi = latMap.get(la);
             const xi = lonMap.get(lo);
             const k = zi * sliceSize + yi * nLon + xi;
-            uArr[k] = Number.isFinite(uv) ? uv : -9999;
-            vArr[k] = Number.isFinite(vv) ? vv : -9999;
+            uArr[k] = uv;
+            vArr[k] = vv;
         }
 
         return { u: uArr, v: vArr, lats, lons, depths, nLat, nLon, nDepth };

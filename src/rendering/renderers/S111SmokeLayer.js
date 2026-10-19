@@ -286,7 +286,7 @@ export class S111SmokeLayer {
         const sample = (row, col) => {
             const idx = offset + row * this._nLon + col;
             const spd = speed[idx];
-            if (spd <= this._noData + 1 || spd < 1e-4) return null;
+            if (!(spd > this._noData + 1) || spd < 1e-4) return null;
             const rad = direction[idx] * _DEG;
             return { u: spd * Math.sin(rad), v: spd * Math.cos(rad) };
         };

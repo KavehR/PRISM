@@ -2,8 +2,8 @@
  * MEDSEALoader.js — Lazy-loading manager for CMEMS MEDSEA binary tiles.
  *
  * Loads the metadata JSON produced by tools/medsea_convert.py, fetches
- * year .bin files ON DEMAND (not all 1.4 GB upfront), normalises frames
- * to [0,1], and caches them in a sparse array.
+ * year .bin files ON DEMAND (not all 1.4 GB upfront), turns frames into
+ * volume texels (volumeTexels.js), and caches them in a sparse array.
  *
  * The timeline adapter calls `getFrame(idx)` which returns immediately
  * if cached or triggers a background fetch for the year file.
@@ -13,6 +13,7 @@
 
 import { createLogger } from '../../utils/Logger.js';
 import { NETWORK } from '../../utils/EngineConfig.js';
+import { texelOf } from '../../utils/volumeTexels.js';
 
 const log = createLogger('MEDSEALoader');
 
@@ -237,20 +238,14 @@ export class MEDSEAFrameCache {
         }
     }
 
-    /** @private */
+    /** A frame as volume texels (volumeTexels.js): its fill is no data. @private */
     _normalise(raw) {
         const n = raw.length;
         const norm = new Float32Array(n);
         const fill = this._fill;
-        const vMin = this._vMin;
-        const vRange = this._vRange;
-        // Map valid data to [EPSILON, 1.0], fill to 0.0.
-        // The gap lets the shader's rangeMin threshold (0.01) cleanly
-        // separate no-data from the coldest valid temperature.
-        const EPS = 0.02;
         for (let i = 0; i < n; i++) {
             const v = raw[i];
-            norm[i] = v <= fill + 1 ? 0.0 : EPS + (1.0 - EPS) * (vRange > 0 ? (v - vMin) / vRange : 0.5);
+            norm[i] = texelOf(v <= fill + 1 ? NaN : v, this._vMin, this._vRange);
         }
         // Flip Y axis: xarray outputs south→north, renderer expects north→south
         const nx = this._nx, ny = this._ny, nz = this._nz;

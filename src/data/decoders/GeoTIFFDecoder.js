@@ -14,14 +14,13 @@
  *     data: Float32Array,                                — row-major, nLat rows × nLon cols
  *     nLon, nLat,
  *     bbox: { west, south, east, north },
- *     nodataValue: number,                               — GDAL_NODATA or a sentinel
+ *     nodataValue: number|null,                          — the GDAL_NODATA the file declares
  *     resolution: [number, number],                      — [dx, dy] in native CRS units
  *   }
  *
- * Non-Float32 rasters (Int16, Uint8, …) are normalised to Float32. NoData
- * pixels are mapped to a far-negative sentinel (−3.4e38) when the TIFF
- * doesn't declare GDAL_NODATA, so the fragment shader's
- * `elev < noDataValue + 1.0` test still discards them cleanly.
+ * Non-Float32 rasters (Int16, Uint8, …) are normalised to Float32. Pixels
+ * holding the declared GDAL_NODATA become NaN: the field layer gives no-data
+ * its own value when it uploads the grid.
  *
  * @license MIT
  */
@@ -32,7 +31,6 @@ import { codeUrl } from '../../utils/appUrls.js';
 const log = createLogger('GeoTIFFDecoder');
 
 const UMD_URL = codeUrl('libs/geotiff/geotiff.min.js');
-const NODATA_SENTINEL = -3.4e38;
 
 let _umdLoadPromise = null;
 
@@ -76,21 +74,20 @@ function _ensureGeoTIFF() {
 }
 
 /**
- * Convert an arbitrary typed-array raster into a Float32Array, mapping
- * NoData entries to the shader-friendly sentinel.
+ * Convert an arbitrary typed-array raster into a Float32Array, the declared
+ * NoData entries NaN (a declared NaN already is). Exported for unit testing.
  * @private
  */
-function _normalizeToFloat32(raster, declaredNoData) {
+export function _normalizeToFloat32(raster, declaredNoData) {
     const n = raster.length;
-    if (raster instanceof Float32Array && declaredNoData == null) return raster;
+    if (raster instanceof Float32Array && !Number.isFinite(declaredNoData)) return raster;
 
     const out = new Float32Array(n);
-    // When declaredNoData is not finite, we cannot cleanly mask NoData; copy
-    // as-is. The shader will rely on its elevMin clamp to hide outliers.
-    if (declaredNoData != null && Number.isFinite(declaredNoData)) {
+    if (Number.isFinite(declaredNoData)) {
+        const asStored = Math.fround(declaredNoData);
         for (let i = 0; i < n; i++) {
             const v = raster[i];
-            out[i] = v === declaredNoData ? NODATA_SENTINEL : v;
+            out[i] = v === declaredNoData || v === asStored ? NaN : v;
         }
     } else {
         for (let i = 0; i < n; i++) out[i] = raster[i];
@@ -176,8 +173,8 @@ function _extractGdalNoData(image) {
  * @param {{west, south, east, north}} [opts.fallbackBbox] — used when the
  *   TIFF lacks georeferencing (caller passes the SUBSET bbox that was
  *   requested from GetCoverage).
- * @returns {Promise<{ data: Float32Array, nLon: number, nLat: number, bbox: {west, south, east, north}, nodataValue: number, resolution: [number, number], northUp: boolean }>}
- *   `data` rows are in file order: north first when `northUp`.
+ * @returns {Promise<{ data: Float32Array, nLon: number, nLat: number, bbox: {west, south, east, north}, nodataValue: number|null, resolution: [number, number], northUp: boolean }>}
+ *   `data` rows are in file order: north first when `northUp`; no data NaN.
  */
 export async function decodeCoverage(arrayBuffer, opts = {}) {
     if (!(arrayBuffer instanceof ArrayBuffer)) {
@@ -224,7 +221,7 @@ export async function decodeCoverage(arrayBuffer, opts = {}) {
     }
 
     const resolution = _extractResolution(image, bbox, nLon, nLat);
-    const nodataValue = Number.isFinite(declaredNoData) ? NODATA_SENTINEL : NODATA_SENTINEL;
+    const nodataValue = Number.isFinite(declaredNoData) ? declaredNoData : null;
 
     log.info(
         `GeoTIFF decoded: ${nLon}×${nLat}, bbox=[${bbox.west.toFixed(3)}, ${bbox.south.toFixed(
@@ -258,7 +255,5 @@ function _isNorthUp(image) {
         return true;
     }
 }
-
-export { NODATA_SENTINEL };
 
 export default decodeCoverage;

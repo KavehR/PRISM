@@ -46,7 +46,7 @@
 
 import { createLogger } from '../../utils/Logger.js';
 import { NETWORK, MAX_RESPONSE_BYTES } from '../../utils/EngineConfig.js';
-import { resolveAxis } from '../cf.js';
+import { cfUnpack, resolveAxis } from '../cf.js';
 import { parseDDS, flattenDDS, splitCoordsAndData } from '../parsers/dap/DDSParser.js';
 import { parseDAS } from '../parsers/dap/DASParser.js';
 
@@ -475,13 +475,14 @@ export class OPeNDAPStreamLoader {
     }
 
     /**
-     * Coarse min/max probe — same semantics as ERDDAPStreamLoader.probeMinMax.
+     * Coarse min/max probe — same semantics as ERDDAPStreamLoader.probeMinMax,
+     * over the values unpacked by `cf` (cf.cfUnpack: packed DAP2 variables).
      */
     async probeMinMax({
         serverUrl, datasetId, variable, timeISO,
         depthMin, depthMax, depthStride = 1,
         latMin, latMax, lonMin, lonMax, latStride, lonStride,
-        minSamples = 50,
+        minSamples = 50, cf,
     }) {
         const timeIdx = await this._resolveTimeIndex(datasetId, timeISO);
         const latCoord = await this.fetchCoordinate(serverUrl, datasetId, 'lat');
@@ -514,6 +515,7 @@ export class OPeNDAPStreamLoader {
         const text = await this._fetchTextWithRetry(url, ctrl.signal);
         const parsed = _parseDataAscii(text, variable, await this._axesOf(datasetId));
         if (!parsed.values || parsed.values.length === 0) return null;
+        if (cf) cfUnpack(parsed.values, cf);
         let min = Infinity;
         let max = -Infinity;
         let samples = 0;

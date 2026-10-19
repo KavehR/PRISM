@@ -23,6 +23,9 @@ import { currentTiles, datasetBBox, datasetOpacity, parseTime, shownDate, stepAt
 
 const log = createLogger('FieldLayer');
 
+/** No-data value of a grid that names none (its missing cells NaN): below any real value */
+const NO_DATA = -3.4e38;
+
 /**
  * @param {Object} dataset
  * @param {Object} host - LayerList host; `timeline` {register, unregister, progress}
@@ -396,7 +399,7 @@ async function readCoverage(dataset, signal) {
     wm.bbox = { ...decoded.bbox };
     wm.nodataValue = decoded.nodataValue;
     wm.decodedAt = Date.now();
-    const meta = { grid: { nLon, nLat }, bounds: decoded.bbox, noDataValue: decoded.nodataValue };
+    const meta = { grid: { nLon, nLat }, bounds: decoded.bbox };
     return gridOf(meta, data, wm.coverageId);
 }
 
@@ -443,7 +446,7 @@ function gridOf(meta, data, name) {
         bounds: { west: meta.bounds.west, east: meta.bounds.east, south: meta.bounds.south, north: meta.bounds.north },
         nLon,
         nLat,
-        noData: Number.isFinite(meta.noDataValue) ? meta.noDataValue : -9999,
+        noData: Number.isFinite(meta.noDataValue) ? meta.noDataValue : NO_DATA,
         data,
         frameSize,
         steps,

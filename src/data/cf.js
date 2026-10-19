@@ -163,6 +163,30 @@ export function altitudeMetres(value, vertical) {
 }
 
 // ─────────────────────────────────────────────────────────────────────────
+// Packed values — _FillValue, missing_value, valid range, scale and offset
+// ─────────────────────────────────────────────────────────────────────────
+
+/**
+ * A variable's packing undone, in place: cells equal to its _FillValue or
+ * missing_value (compared as stored, float32 too) or outside its valid range
+ * (packed units) become NaN; the others scale × value + offset.
+ * @param {Float32Array|number[]} values
+ * @param {{scale?: number, offset?: number, fill?: number|null, missing?: number[]|null,
+ *   valid?: (number|null)[]|null}} [cf] - Absent bounds of `valid` are open
+ * @returns {Float32Array|number[]} values
+ */
+export function cfUnpack(values, { scale = 1, offset = 0, fill = null, missing = null, valid = null } = {}) {
+    const absent = [fill, ...(missing || [])].filter(Number.isFinite).flatMap((v) => [v, Math.fround(v)]);
+    const lo = Number.isFinite(valid?.[0]) ? valid[0] : -Infinity;
+    const hi = Number.isFinite(valid?.[1]) ? valid[1] : Infinity;
+    for (let i = 0; i < values.length; i++) {
+        const v = values[i];
+        values[i] = v < lo || v > hi || absent.includes(v) ? NaN : v * scale + offset;
+    }
+    return values;
+}
+
+// ─────────────────────────────────────────────────────────────────────────
 // Time units — "<unit> since <epoch>"
 // ─────────────────────────────────────────────────────────────────────────
 

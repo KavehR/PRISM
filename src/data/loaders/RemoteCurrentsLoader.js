@@ -8,6 +8,7 @@
  */
 import { ERDDAPStreamLoader, runWithConcurrency } from './ERDDAPStreamLoader.js';
 import { OPeNDAPStreamLoader } from './OPeNDAPStreamLoader.js';
+import { cfUnpack } from '../cf.js';
 
 const NO_DATA = -9999; // a vector-field grid's no-data speed
 const CONCURRENCY = 3;
@@ -28,7 +29,7 @@ const CONCURRENCY = 3;
  * @param {number|null} [request.surfaceDepth] - Depth level of a surface stream (null: no depth axis)
  * @param {{values: number[], indices: number[], ascending: boolean}} [request.column] - Depth levels of a 3-D stream
  * @param {{timeEpochMs: number, timeUnitMs: number}} [request.timeAxis] - DAP time anchor
- * @param {{scale?: number, offset?: number, fill?: number|null}} [request.cf] - Packed values
+ * @param {Object} [request.cf] - Packed values (cf.cfUnpack)
  * @param {{signal?: AbortSignal, onFrame?: (done: number, total: number) => void,
  *   concurrency?: number, loaderOptions?: Object}} [opts] - loaderOptions: e.g. auth headers (never saved)
  * @returns {Promise<{meta: Object, speed: Float32Array, direction: Float32Array,
@@ -94,15 +95,14 @@ export async function fetchRemoteCurrents(request, { signal, onFrame, concurrenc
 /**
  * Frames of paired u, v (server order, `{u, v, lats, lons, nLat, nLon,
  * timeMs}`, plus `depths`, `nDepth` for a column) as a vector-field grid:
- * speed |(u, v)|, direction atan2(u, v) in compass degrees, fill or NaN cells
- * no-data, rows south first and columns west first whatever order the
- * latitudes and longitudes came in. A column keeps its surface slice for the
- * arrows and the whole column for particles and smoke.
- * @param {Object[]} frames - Time order
- * @param {{cf?: {scale?: number, offset?: number, fill?: number|null}}} [opts]
+ * speed |(u, v)|, direction atan2(u, v) in compass degrees, missing cells
+ * (NaN, or packed fill: cf) no-data, rows south first and columns west first
+ * whatever order the latitudes and longitudes came in. A column keeps its
+ * surface slice for the arrows and the whole column for particles and smoke.
+ * @param {Object[]} frames - Time order (their u, v unpacked in place)
+ * @param {{cf?: Object}} [opts] - Packed values (cf.cfUnpack)
  */
 export function currentsFromFrames(frames, { cf } = {}) {
-    const { scale = 1, offset = 0, fill = null } = cf || {};
     const f0 = frames[0];
     const { nLat, nLon, lats, lons } = f0;
     const northFirst = nLat > 1 && lats[0] > lats[nLat - 1];
@@ -119,25 +119,20 @@ export function currentsFromFrames(frames, { cf } = {}) {
 
     for (let f = 0; f < steps; f++) {
         const { u, v } = frames[f];
+        if (cf) {
+            cfUnpack(u, cf);
+            cfUnpack(v, cf);
+        }
         for (let z = 0; z < nDepth; z++) {
             for (let r = 0; r < nLat; r++) {
                 const srcRow = northFirst ? nLat - 1 - r : r;
                 for (let c = 0; c < nLon; c++) {
                     const src = z * slice + srcRow * nLon + (eastFirst ? nLon - 1 - c : c);
-                    const rawU = u[src];
-                    const rawV = v[src];
+                    const uu = u[src];
+                    const vv = v[src];
                     let spd = NO_DATA;
                     let dir = 0;
-                    const missing =
-                        rawU === fill ||
-                        rawV === fill ||
-                        rawU === NO_DATA ||
-                        rawV === NO_DATA ||
-                        !Number.isFinite(rawU) ||
-                        !Number.isFinite(rawV);
-                    if (!missing) {
-                        const uu = rawU * scale + offset;
-                        const vv = rawV * scale + offset;
+                    if (Number.isFinite(uu) && Number.isFinite(vv)) {
                         spd = Math.hypot(uu, vv);
                         dir = (Math.atan2(uu, vv) * 180) / Math.PI;
                         if (dir < 0) dir += 360;

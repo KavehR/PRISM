@@ -689,9 +689,11 @@ export class S111Renderer {
                 for (let i = 0; i < count; i++) {
                     const spd = sourceSpeed[offset + i];
                     const dir = sourceDirection[offset + i];
-                    dirHistory[0][i] = spd <= noData + 1 || spd < 1e-4 ? 0 : (90 - dir) * (Math.PI / 180);
+                    dirHistory[0][i] = !(spd > noData + 1) || spd < 1e-4 ? 0 : (90 - dir) * (Math.PI / 180);
                     spdHistory[0][i] =
-                        spd <= noData + 1 || spd < 1e-4 ? 0 : Math.min(spd / (self._gradientNormMax || maxSpeed), 1.0);
+                        !(spd > noData + 1) || spd < 1e-4
+                            ? 0
+                            : Math.min(spd / (self._gradientNormMax || maxSpeed), 1.0);
                 }
                 // On first load, fill all history with current directions (straight trail)
                 if (prevStep === -1) {
@@ -730,7 +732,7 @@ export class S111Renderer {
                         //       magnitude above the 1e-4 floor.
                         const seabedM = seabedByCell ? seabedByCell[row * nLon + col] : Infinity;
                         const belowSeabed = isFinite(seabedM) && zDepth > seabedM;
-                        if (belowSeabed || spd <= noData + 1 || spd < 1e-4) {
+                        if (belowSeabed || !(spd > noData + 1) || spd < 1e-4) {
                             for (let k = 0; k < vPerArrow * 3; k++) {
                                 positions[pi + k] = 0;
                                 colors[pi + k] = 0;
@@ -983,7 +985,7 @@ export class S111Renderer {
                 const offset = currentStep * frameSize;
                 const spd = sourceSpeed[offset + cellIdx];
                 const dir = sourceDirection[offset + cellIdx];
-                if (spd <= noData + 1 || spd < 1e-4) return null;
+                if (!(spd > noData + 1) || spd < 1e-4) return null;
                 // Compute time for current step
                 const t0 = meta.time.first
                     ? new Date(

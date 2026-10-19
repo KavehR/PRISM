@@ -198,7 +198,7 @@ export class S111ParticleLayer {
             // Sub-threshold floor at 0.1 mm/s (1e-4) filters the exact
             // zeros NCOM emits for below-seabed cells without clipping
             // real slow thermohaline flow (≥ 1 mm/s).
-            if (spd <= this._noData + 1 || spd < 1e-4) return null;
+            if (!(spd > this._noData + 1) || spd < 1e-4) return null;
             // (speed, compass-dir) → (u, v). atan2(u, v) = direction
             // (clockwise from north), so the inverse is u = spd*sin(dir),
             // v = spd*cos(dir). Matches RemoteDataPanel's forward conversion.

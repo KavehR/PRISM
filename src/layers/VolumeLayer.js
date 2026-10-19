@@ -26,6 +26,7 @@ import {
     parseGradientCss,
 } from '../utils/gradientRamp.js';
 import { createLogger } from '../utils/Logger.js';
+import { texelOf } from '../utils/volumeTexels.js';
 import { datasetBBox, datasetOpacity, shownDate, stepAt } from './common.js';
 
 const log = createLogger('VolumeLayer');
@@ -902,7 +903,7 @@ function isWorld(dataset) {
 }
 
 /**
- * Values scaled to 0..1 by their range (left as they are when nearly constant).
+ * Values as volume texels over their own range (volumeTexels.js: NaN = no data).
  * @returns {{values: Float32Array, min: number, max: number}}
  */
 export function normalisedValues(values) {
@@ -913,9 +914,7 @@ export function normalisedValues(values) {
         if (values[i] > max) max = values[i];
     }
     const out = new Float32Array(values.length);
-    const range = max - min;
-    if (range > 0.001) for (let i = 0; i < values.length; i++) out[i] = (values[i] - min) / range;
-    else out.set(values);
+    for (let i = 0; i < values.length; i++) out[i] = texelOf(values[i], min, max - min);
     return { values: out, min, max };
 }
 

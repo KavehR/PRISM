@@ -19,6 +19,7 @@ import { fetchRemoteGrid } from '../../data/loaders/RemoteGridLoader.js';
 import { fetchRemoteCurrents } from '../../data/loaders/RemoteCurrentsLoader.js';
 import { fetchRemoteVolume } from '../../data/loaders/RemoteVolumeLoader.js';
 import { altitudeMetres, timeToIso, verticalAxis } from '../../data/cf.js';
+import { TEXEL_MIN } from '../../utils/volumeTexels.js';
 import { parseTime } from '../../layers/common.js';
 import { Dataset, DataSpec } from '../../project/Dataset.js';
 import { PrismDialog } from '../components/PrismDialog.js';
@@ -1135,6 +1136,8 @@ export class RemoteDataPanel {
             lonStride,
             latAscending,
             lonAscending,
+            // DAP2 serves packed values; ERDDAP unpacks them server-side
+            ...(this._adapter.protocol.loader === 'opendap' && { cf: this._cfUnpack(param.id) }),
         });
 
         if (!result) return null;
@@ -2768,6 +2771,8 @@ export class RemoteDataPanel {
                 ...(axes && { axes }),
                 positive: this._verticalAxis()?.down === false ? 'up' : 'down',
                 ...(timeAxis && { timeAxis }),
+                // DAP2 serves packed values; ERDDAP unpacks them server-side
+                ...(this._adapter.protocol.loader === 'opendap' && { cf: this._cfUnpack(param.id) }),
             };
 
             // One GET per frame, 2-4 at a time; the loader's ~1.1 s throttle
@@ -3126,18 +3131,26 @@ export class RemoteDataPanel {
         return this._cfUnpack(this._currentsPair?.u?.id);
     }
 
-    /** CF scale_factor / add_offset / _FillValue of a variable (identity when absent). @private */
+    /**
+     * A variable's CF packing from the DAS, as cf.cfUnpack reads it:
+     * scale_factor, add_offset, _FillValue, missing_value and valid range
+     * (identity when absent).
+     * @private
+     */
     _cfUnpack(name) {
         const dasVars = this._canonicalInfo?.variables;
         const attrs = (name && dasVars?.[name]) || {};
-        const scale = Number.isFinite(attrs.scale_factor) ? attrs.scale_factor : 1;
-        const offset = Number.isFinite(attrs.add_offset) ? attrs.add_offset : 0;
-        const fill = Number.isFinite(attrs._FillValue)
-            ? attrs._FillValue
-            : Number.isFinite(attrs.missing_value)
-              ? attrs.missing_value
-              : null;
-        return { scale, offset, fill };
+        const number = (v) => (Number.isFinite(v) ? v : null);
+        const missing = [].concat(attrs.missing_value ?? []).filter(Number.isFinite);
+        const range = [].concat(attrs.valid_range ?? []).filter(Number.isFinite);
+        const valid = range.length === 2 ? range : [number(attrs.valid_min), number(attrs.valid_max)];
+        return {
+            scale: number(attrs.scale_factor) ?? 1,
+            offset: number(attrs.add_offset) ?? 0,
+            fill: number(attrs._FillValue),
+            ...(missing.length && { missing }),
+            ...(valid.some(Number.isFinite) && { valid }),
+        };
     }
 
     /**
@@ -3411,7 +3424,8 @@ export class RemoteDataPanel {
                 visible: true,
                 projection: (typeof window !== 'undefined' && window.APP?.currentProjection) || 'planar',
                 renderMode: 'iso',
-                thresholdMin: 0.0,
+                // Every real value; no data (texel 0) stays transparent
+                thresholdMin: TEXEL_MIN,
                 thresholdMax: 1.0,
                 opacity: 0.8,
                 lighting: 1.0,

@@ -186,12 +186,15 @@ ${values.join(', ')}
         const r = await page.evaluate(async (src) => {
             const { scaleVolume } = await import(`${src}/loaders/RemoteVolumeLoader.js`);
             const { currentsFromFrames } = await import(`${src}/loaders/RemoteCurrentsLoader.js`);
+            const { TEXEL_MIN } = await import(`${src}/../utils/volumeTexels.js`);
             // 2 levels × 2 rows × 2 columns, value = 100 z + 10 row + column, server order
             const values = Float32Array.from([0, 1, 10, 11, 100, 101, 110, 111]);
             const grid = { nLon: 2, nLat: 2, nDepth: 2 };
-            // Back to the source values (scaled 0..1 over 0..1000, Float32)
+            // Back to the source values (texels over 0..1000, Float32)
             const volume = (info, positive) =>
-                Array.from(scaleVolume(values, { ...grid, ...info }, 0, 1000, positive), (t) => Math.round(t * 1000));
+                Array.from(scaleVolume(values, { ...grid, ...info }, 0, 1000, positive), (t) =>
+                    Math.round(((t - TEXEL_MIN) / (1 - TEXEL_MIN)) * 1000)
+                );
             const frame = {
                 u: Float32Array.from([1, 0]),
                 v: Float32Array.from([0, 0]),

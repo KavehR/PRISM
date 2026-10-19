@@ -1,13 +1,16 @@
 /**
  * RemoteVolumeLoader.js - A 3-D volume read from a gridded data service
- * (ERDDAP griddap, OPeNDAP/DAP2): one volume per time frame, values scaled
- * 0..1 over the request's value range, rows north first, columns west first
- * and levels top first (the volume texture's order), whatever order the
- * service stores them in. The request is plain data: the dataset keeps it,
- * so a saved project can read the volume again.
+ * (ERDDAP griddap, OPeNDAP/DAP2): one volume per time frame, unpacked (CF),
+ * as texels over the request's value range (missing cells transparent, see
+ * volumeTexels.js), rows north first, columns west first and levels top
+ * first (the volume texture's order), whatever order the service stores them
+ * in. The request is plain data: the dataset keeps it, so a saved project
+ * can read the volume again.
  */
 import { ERDDAPStreamLoader, runWithConcurrency } from './ERDDAPStreamLoader.js';
 import { OPeNDAPStreamLoader } from './OPeNDAPStreamLoader.js';
+import { cfUnpack } from '../cf.js';
+import { texelOf } from '../../utils/volumeTexels.js';
 
 const CONCURRENCY = 3;
 
@@ -26,6 +29,7 @@ const CONCURRENCY = 3;
  * @param {{lat: number, lon: number}} request.strides
  * @param {{lat: boolean, lon: boolean, depth: boolean}} request.ascending - Server storage order
  * @param {{min: number, max: number}} request.range - Values scaled to 0..1
+ * @param {Object} [request.cf] - Packed values (DAP2; cf.cfUnpack)
  * @param {Record<string, string>} [request.axes] - The dataset's axis variable per kind
  * @param {'up'|'down'} [request.positive='down'] - Which way the depth axis's values grow
  * @param {{timeEpochMs: number, timeUnitMs: number}} [request.timeAxis] - DAP time anchor
@@ -69,6 +73,7 @@ export async function fetchRemoteVolume(request, { signal, loaderOptions, concur
             lonAscending: request.ascending.lon,
             depthAscending: request.ascending.depth,
             onVolumeReady: (values, info) => {
+                if (request.cf) cfUnpack(values, request.cf);
                 frame = { data: scaleVolume(values, info, min, span, request.positive), info, timeMs: Date.parse(timeISO) };
             },
             onProgress: (d, total, message) => onProgress?.(f, d, total, message),
@@ -99,9 +104,9 @@ function bottomFirst(depths, positive) {
 }
 
 /**
- * Volume values scaled to 0..1 over [lo, lo + span], clamped: rows north
- * first, columns west first, levels top first, flipped from the order of the
- * latitudes, longitudes and depths the service returned.
+ * Volume values as texels over [lo, lo + span] (volumeTexels.js: NaN = no
+ * data): rows north first, columns west first, levels top first, flipped
+ * from the order of the latitudes, longitudes and depths the service returned.
  * @param {Float32Array} values - Server order, `[z * nLat * nLon + y * nLon + x]`
  * @param {{nLon: number, nLat: number, nDepth: number, lats?: number[], lons?: number[], depths?: number[]}} info
  * @param {number} lo
@@ -119,10 +124,7 @@ export function scaleVolume(values, { nLon, nLat, nDepth, lats, lons, depths }, 
         for (let row = 0; row < nLat; row++) {
             const src = srcZ * slice + (southFirst ? nLat - 1 - row : row) * nLon;
             const dst = z * slice + row * nLon;
-            for (let col = 0; col < nLon; col++) {
-                const t = (values[src + (eastFirst ? nLon - 1 - col : col)] - lo) / span;
-                out[dst + col] = t < 0 ? 0 : t > 1 ? 1 : t;
-            }
+            for (let col = 0; col < nLon; col++) out[dst + col] = texelOf(values[src + (eastFirst ? nLon - 1 - col : col)], lo, span);
         }
     }
     return out;

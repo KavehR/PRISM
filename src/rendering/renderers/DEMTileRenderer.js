@@ -747,12 +747,14 @@ export class DEMTileRenderer extends BaseRenderer {
 
                 const cacheKey = `${folder}/${z}/${tileX}/${tileY}`;
 
-                // Failed tiles: parent fallback in withParents mode,
-                // skip entirely in fast path (shader returns mean).
+                // Failed tiles: parent fallback in withParents mode, a hole
+                // without a parent (no data there); skip entirely in fast
+                // path (shader returns mean).
                 if (failed.has(cacheKey)) {
                     if (withParents) {
                         needed++;
                         this._findParentInAtlas(tileX, tileY, fi, plm, pzd, z);
+                        if (plm[fi] < 0) lm[fi] = this._noDataLayer();
                     }
                     continue;
                 }
@@ -5213,6 +5215,19 @@ export class DEMTileRenderer extends BaseRenderer {
             }
         }
         return null;
+    }
+
+    /**
+     * Atlas layer of a tile of NaN — no data, drawn as a hole — uploaded once
+     * per pyramid; -1 while GL is not ready (the shader's flat mean then).
+     * @private
+     */
+    _noDataLayer() {
+        const key = `${this.options.folder || 'dem'}/no-data`;
+        const layer = this._tileAtlas.getLayer(key);
+        if (layer >= 0) return layer;
+        this._noDataTile ??= new Float32Array(this.tileSize * this.tileSize).fill(NaN);
+        return this._tileAtlas.upload(key, this._noDataTile);
     }
 
     /**
