@@ -314,6 +314,23 @@ export function pickWmsAsset(assets) {
     return null;
 }
 
+/**
+ * The WMTS asset of an Item (Copernicus Marine: key 'wmts', role 'visual',
+ * its href a GetCapabilities), or null.
+ *
+ * @param {Array} assets
+ * @returns {{href: string} | null}
+ */
+export function pickWmtsAsset(assets) {
+    const a = assets.find(
+        (a) =>
+            (a.key || '').toLowerCase().includes('wmts') ||
+            (a.roles || []).some((r) => r.toLowerCase() === 'wmts') ||
+            /[?&]service=wmts(&|$)/i.test(a.href || '')
+    );
+    return a ? { href: a.href } : null;
+}
+
 function _deriveLayerName(asset) {
     // CMEMS assets frequently carry the layer name in title / description;
     // fall back to key when absent.

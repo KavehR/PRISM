@@ -5095,14 +5095,15 @@ export class RemoteDataPanel {
 
     /**
      * Import a Copernicus Marine (CMEMS) STAC Item as a WMS_OVERLAY
-     * Dataset. Prompts for the sign-in the adapter declares when its
-     * credentials are not cached; routes them through `CredentialManager`
-     * so they ride in the `Authorization` header, never in a URL query
-     * string. Sibling of `_importWmsDataset` — deliberately skips the
-     * numeric stream path.
+     * Dataset: the picked variable's WMTS layer (public tiles, no sign-in),
+     * else the Item's WMS layer. For WMS it prompts for the sign-in the
+     * adapter declares when its credentials are not cached; routes them
+     * through `CredentialManager` so they ride in the `Authorization`
+     * header, never in a URL query string. Sibling of `_importWmsDataset` —
+     * deliberately skips the numeric stream path.
      *
-     * v1 scope = WMS delegation. ARCO / Subset / OPeNDAP access methods
-     * are surfaced in the param descriptor for later sessions.
+     * ARCO / Subset / OPeNDAP access methods are surfaced in the param
+     * descriptor for later sessions.
      * @private
      */
     async _importCmemsDataset() {
@@ -5113,8 +5114,13 @@ export class RemoteDataPanel {
         }
         const item = param.cmemsItem;
         const methods = param.cmemsAccessMethods || [];
-        const wmsPick = this._adapter?.pickWmsAsset?.() || null;
-        if (!wmsPick) {
+        const wmts =
+            (await this._adapter?.wmtsLayer?.(param.id).catch((err) => {
+                log.warn(`CMEMS: no WMTS layer for ${param.id} (${err.message})`);
+                return null;
+            })) || null;
+        const wmsPick = wmts ? null : this._adapter?.pickWmsAsset?.() || null;
+        if (!wmts && !wmsPick) {
             const available = methods.length ? methods.join(', ') : 'none advertised';
             await PrismDialog.show({
                 title: 'CMEMS: No WMS Service',
@@ -5127,27 +5133,30 @@ export class RemoteDataPanel {
             return;
         }
 
-        // Prompt for credentials when none cached. CredentialManager
+        // WMS: prompt for credentials when none cached. CredentialManager
         // dedupes concurrent prompts so rapid imports don't stack.
         const { datasetType, savedName, version, signIn } = this._adapter.protocol;
-        if (!(await this._signIn(signIn))) {
+        if (wmsPick && !(await this._signIn(signIn))) {
             this._setStatus('Import cancelled — credentials required', 'warn');
             return;
         }
 
-        const bbox = item.bbox || { west: -180, east: 180, south: -90, north: 90 };
+        const bbox = wmts?.bbox || item.bbox || { west: -180, east: 180, south: -90, north: 90 };
+        const href = wmts ? wmts.endpoint : wmsPick.href;
+        const layerName = wmts ? wmts.layer : wmsPick.layerName;
 
         const dataset = new Dataset({
-            name: item.title || item.id || param.name,
+            name: wmts
+                ? `${this._selectedDataset?.title || item.title || item.id}: ${wmts.title}`
+                : item.title || item.id || param.name,
             dataSpec: datasetType,
             dataSource: {
                 type: savedName,
-                path: wmsPick.href,
-                format: 'wms',
-                serverUrl: wmsPick.href,
-                layerName: wmsPick.layerName,
-                version,
-                authContext: { serviceId: signIn.service, label: signIn.label },
+                path: href,
+                format: wmts ? 'wmts' : 'wms',
+                serverUrl: href,
+                layerName,
+                ...(wmsPick && { version, authContext: { serviceId: signIn.service, label: signIn.label } }),
                 stacItemUrl: param.cmemsServerUrl || '',
             },
             dataMetadata: {
@@ -5161,15 +5170,16 @@ export class RemoteDataPanel {
                 ...STREAMS_GROUP,
             },
             wmsMetadata: {
-                serverUrl: wmsPick.href,
-                layerName: wmsPick.layerName,
+                serverUrl: href,
+                layerName,
                 version,
                 styles: [],
                 dimensions: {},
-                formats: [],
+                formats: wmts ? [wmts.format] : [],
                 activeStyle: '',
                 activeTime: '',
                 activeElevation: '',
+                ...(wmts && { wmts: { matrixSet: wmts.matrixSet, matrices: wmts.matrices } }),
             },
             visualization: {
                 visible: true,
@@ -5178,7 +5188,7 @@ export class RemoteDataPanel {
             },
         });
 
-        log.info(`Importing CMEMS overlay: ${dataset.name} (layer=${wmsPick.layerName})`);
+        log.info(`Importing CMEMS overlay: ${dataset.name} (layer=${layerName}${wmts ? ', WMTS' : ''})`);
 
         eventBus.emit(RemoteDataEvents.DATASET_IMPORTED, { dataset, schema: null });
         if (this.onImport) this.onImport(dataset, null);

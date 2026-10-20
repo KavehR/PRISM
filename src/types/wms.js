@@ -22,6 +22,7 @@ typeRegistry.register({
         'formats',
         'tileMode',
         'drapeOnTerrain',
+        'wmts',
     ]),
     // Data Resolution also sets the WMS tile zoom.
     globalControls: ['Data Resolution'],

@@ -40,6 +40,8 @@ class WmsLayer {
             yPosition: 0,
             // CMEMS overlays: GetMap authenticates through credentialManager.
             authContext: dataset.dataSource?.authContext || null,
+            // A WMTS layer (Copernicus Marine): images drawn from its tiles
+            wmts: wm.wmts || null,
         });
         // Images arrive after the input that asked for them: the idle loop must draw them
         this.renderer.onDrawn = () => host.requestRender?.(2);

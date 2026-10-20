@@ -1,13 +1,13 @@
 /**
- * CMEMSAdapter.js — Copernicus Marine Service (STAC + WMS) adapter.
+ * CMEMSAdapter.js — Copernicus Marine Service (STAC + WMTS/WMS) adapter.
  *
  * CMEMS exposes its catalog as a STAC 1.0 tree: a root Catalog whose
  * children are product Collections, each of which either points to
  * dataset Collections (another level) or directly to Item documents.
  * Items advertise multiple access methods: WMS/WMTS, ARCO (Zarr),
- * Subset API, legacy OPeNDAP. v1 of this adapter surfaces WMS — the
- * existing WMSOverlayRenderer handles rendering once the auth hook
- * (see WMSOverlayRenderer.js) is wired.
+ * Subset API, legacy OPeNDAP. This adapter surfaces an item's WMTS layer
+ * (Copernicus Marine's tiles, public), else its WMS: WMSOverlayRenderer
+ * draws either.
  *
  * Shape mirrors THREDDSAdapter:
  *   1. fetchServers()      → this install's STAC roots (data/servers.json)
@@ -23,12 +23,12 @@
  *                            `cmemsAccessMethods` + `cmemsServerUrl`.
  *   4. getExtents(metadata) → bbox + temporal from the cached Item.
  *
- * Its kind is 'stac-item', not 'grid': the panel imports the item's WMS
- * layer through the WMS overlay pipeline and never streams it.
+ * Its kind is 'stac-item', not 'grid': the panel imports the item's WMTS or
+ * WMS layer through the WMS overlay pipeline and never streams it.
  *
  * Authentication (Basic auth against Copernicus Marine credentials, the
  * sign-in it declares) lives at the renderer's fetch layer, not here — the
- * STAC catalog itself is public.
+ * STAC catalog and the WMTS tiles are public.
  *
  * @license MIT
  */
@@ -38,7 +38,9 @@ import {
     parseCatalog,
     classifyAccessMethods,
     pickWmsAsset,
+    pickWmtsAsset,
 } from '../parsers/cmems/StacCatalogParser.js';
+import { parseWmtsLayer } from '../parsers/wmts/WmtsCapabilitiesParser.js';
 import { createLogger } from '../../utils/Logger.js';
 
 const log = createLogger('CMEMSAdapter');
@@ -261,6 +263,23 @@ export class CMEMSAdapter extends ProtocolAdapter {
         return pickWmsAsset(this._lastItem.assets);
     }
 
+    /**
+     * The variable's layer in the last Item's WMTS (parseWmtsLayer's shape),
+     * or null when the Item has no WMTS asset or its WMTS no such layer on the
+     * overlay's tile grid.
+     * @param {string} variable
+     */
+    async wmtsLayer(variable) {
+        const asset = this._lastItem && pickWmtsAsset(this._lastItem.assets);
+        if (!asset) return null;
+        const ctrl = this._newController();
+        try {
+            return parseWmtsLayer(await this._fetchText(asset.href, ctrl.signal), variable);
+        } finally {
+            this._abortControllers.delete(ctrl);
+        }
+    }
+
     // ─────────────────────────────────────────────────────────────────
     // internals
     // ─────────────────────────────────────────────────────────────────
@@ -285,6 +304,12 @@ export class CMEMSAdapter extends ProtocolAdapter {
             throw err;
         }
         return res.json();
+    }
+
+    async _fetchText(url, signal) {
+        const res = await fetch(url, { signal, headers: { Accept: 'application/xml, text/xml, */*' } });
+        if (!res.ok) throw new Error(`CMEMS WMTS: ${url} → HTTP ${res.status}: ${res.statusText}`);
+        return res.text();
     }
 }
 

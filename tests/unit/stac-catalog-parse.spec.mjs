@@ -179,6 +179,34 @@ test.describe('StacCatalogParser', () => {
         expect(out).toBeNull();
     });
 
+    test('pickWmtsAsset finds Copernicus Marine’s WMTS asset, not a WMS one on its host', async ({
+        prismPage: page,
+    }) => {
+        const copernicus = {
+            type: 'Feature',
+            id: 'cmems_mod_med_phy-tem_anfc_4.2km_P1D-m',
+            assets: {
+                native: { href: 'https://s3.example.test/native/tem', type: 'application/x-netcdf', roles: ['data'] },
+                wmts: {
+                    href: 'https://wmts.marine.copernicus.eu/teroWmts/MEDSEA/tem?service=WMTS&request=GetCapabilities',
+                    type: 'application/xml',
+                    roles: ['visual'],
+                },
+            },
+        };
+        const out = await page.evaluate(
+            async ({ items, url }) => {
+                const mod = await import('./src/data/parsers/cmems/StacCatalogParser.js');
+                return items.map((item) => mod.pickWmtsAsset(mod.parseCatalog(item, url).assets));
+            },
+            { items: [copernicus, ITEM], url: 'https://stac.example.org/x/item.json' }
+        );
+        expect(out).toEqual([
+            { href: 'https://wmts.marine.copernicus.eu/teroWmts/MEDSEA/tem?service=WMTS&request=GetCapabilities' },
+            null,
+        ]);
+    });
+
     test('falls through to synthetic variable when no cube:variables present', async ({ prismPage: page }) => {
         const minimalItem = {
             type: 'Item',

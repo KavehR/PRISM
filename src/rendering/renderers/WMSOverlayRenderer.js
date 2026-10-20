@@ -224,6 +224,9 @@ export class WMSOverlayRenderer {
      *     Image element cannot carry auth headers, so this flips the load
      *     path to fetch()+Blob URL. No-auth datasets keep the legacy
      *     Image path (preserves CORS posture for anonymous public layers).
+     * @param {{matrixSet: string, matrices: string[]} | null} [options.wmts] — a WMTS
+     *     layer (serverUrl its GetTile address): each image is drawn from its
+     *     tiles on this renderer's tile grid, tile zoom z = matrix z − 1
      */
     constructor(scene, options = {}) {
         this.scene = scene;
@@ -241,6 +244,7 @@ export class WMSOverlayRenderer {
         this.yPosition = Number.isFinite(options.yPosition) ? options.yPosition : DEFAULT_Y_SLOT;
         this.projection = options.projection === 'spherical' ? 'spherical' : 'planar';
         this.authContext = options.authContext && options.authContext.serviceId ? options.authContext : null;
+        this.wmts = options.wmts?.matrices?.length ? options.wmts : null;
         // Callback for drape-on-terrain mode: called with the CanvasTexture
         // after each tile composite so the DEM shader can use it as an overlay.
         this.onTileComposite = null;
@@ -257,8 +261,9 @@ export class WMSOverlayRenderer {
 
         // Tile mode: when enabled, splits the viewport into a geographic
         // tile grid, caches individual tiles, and only fetches missing ones
-        // on pan/zoom. Much faster for repeated panning.
-        this.tileMode = !!options.tileMode;
+        // on pan/zoom. Much faster for repeated panning. A WMTS layer draws
+        // whole images (each from its tiles).
+        this.tileMode = !!options.tileMode && !this.wmts;
         this._tileCache = new Map(); // key → Image
         this._tileCanvas = null; // offscreen composite canvas
         this._tileCtx = null;
@@ -629,8 +634,8 @@ export class WMSOverlayRenderer {
         width = Math.max(MIN_PIXELS, Math.min(MAX_PIXELS, width));
         height = Math.max(MIN_PIXELS, Math.min(MAX_PIXELS, height));
 
-        const url = this._buildGetMapUrl(fetchBBox, width, height);
-        if (!url) return;
+        const url = this.wmts ? null : this._buildGetMapUrl(fetchBBox, width, height);
+        if (!url && !this.wmts) return;
 
         // Cancel any in-flight image load.
         if (this._abortController) {
@@ -642,7 +647,9 @@ export class WMSOverlayRenderer {
         this._abortController = ctrl;
 
         try {
-            const img = await this._loadImage(url, ctrl.signal);
+            const img = this.wmts
+                ? await this._loadWmtsImage(fetchBBox, width, height, ctrl.signal)
+                : await this._loadImage(url, ctrl.signal);
             if (ctrl.signal.aborted) return;
             this._applyImageTexture(img);
         } catch (err) {
@@ -685,6 +692,62 @@ export class WMSOverlayRenderer {
         if (this.activeTime) params.set('TIME', this.activeTime);
         if (this.activeElevation) params.set('ELEVATION', this.activeElevation);
         return u.toString();
+    }
+
+    /** WMTS GetTile of one tile of the grid: tile zoom z is matrix z − 1 */
+    _buildGetTileUrl(tile) {
+        const u = new URL(this.serverUrl);
+        const params = u.searchParams;
+        params.set('SERVICE', 'WMTS');
+        params.set('VERSION', '1.0.0');
+        params.set('REQUEST', 'GetTile');
+        params.set('LAYER', this.layerName);
+        params.set('STYLE', this.activeStyle || '');
+        params.set('TILEMATRIXSET', this.wmts.matrixSet);
+        params.set('TILEMATRIX', this.wmts.matrices[tile.z - 1]);
+        params.set('TILEROW', String(tile.y));
+        params.set('TILECOL', String(tile.x));
+        params.set('FORMAT', this.format);
+        if (this.activeTime) params.set('TIME', this.activeTime);
+        if (this.activeElevation) params.set('ELEVATION', this.activeElevation);
+        return u.toString();
+    }
+
+    /**
+     * The box as one image, drawn from WMTS tiles about as fine as its pixels
+     * (the GetMap a WMTS lacks). A tile that fails stays blank; none drawn throws.
+     */
+    async _loadWmtsImage(bbox, width, height, signal) {
+        const lonSpan = bbox.east - bbox.west;
+        const latSpan = bbox.north - bbox.south;
+        const fine = Math.ceil(Math.log2((360 * width) / (lonSpan * TILE_SIZE_PX)));
+        const z = Math.max(1, Math.min(this.wmts.matrices.length, fine));
+        const canvas = document.createElement('canvas');
+        canvas.width = width;
+        canvas.height = height;
+        const ctx = canvas.getContext('2d');
+        const sx = width / lonSpan;
+        const sy = height / latSpan;
+        const drawn = await Promise.all(
+            this._tilesForBounds(z, bbox.west, bbox.east, bbox.south, bbox.north).map(async (t) => {
+                const img = await this._loadImage(this._buildGetTileUrl(t), signal).catch((err) => {
+                    if (err?.name === 'AbortError') throw err;
+                    return null;
+                });
+                if (!img) return false;
+                const { west, east, south, north } = t.bbox;
+                ctx.drawImage(
+                    img,
+                    (west - bbox.west) * sx,
+                    (bbox.north - north) * sy,
+                    (east - west) * sx,
+                    (north - south) * sy
+                );
+                return true;
+            })
+        );
+        if (!drawn.includes(true)) throw new Error(`WMTS: no tile of ${this.layerName} loaded`);
+        return canvas;
     }
 
     _loadImage(url, signal) {

@@ -77,6 +77,44 @@ const ITEM_NO_WMS = {
     links: [{ rel: 'self', href: 'arco-only.stac.json' }],
 };
 
+// Copernicus Marine's shape today: native data, Zarr and a WMTS, no WMS
+const ITEM_WMTS = {
+    type: 'Feature',
+    id: 'thetao-wmts',
+    properties: {
+        'cube:variables': { thetao: { description: 'Sea water potential temperature', unit: 'degrees_C' } },
+    },
+    assets: {
+        native: { href: 'https://s3.example.test/native/thetao-wmts', type: 'application/x-netcdf', roles: ['data'] },
+        wmts: {
+            href: 'https://wmts.example.test/teroWmts/PRODUCT/thetao-wmts?service=WMTS&request=GetCapabilities',
+            type: 'application/xml',
+            roles: ['visual'],
+        },
+    },
+    links: [{ rel: 'self', href: 'thetao.stac.json' }],
+};
+
+// Its WMTS: thetao on EPSG:4326 (matrix n = 2^(n+1) × 2^n tiles), GetTile at the service root
+const WMTS_CAPS = `<Capabilities xmlns="http://www.opengis.net/wmts/1.0" xmlns:ows="http://www.opengis.net/ows/1.1" xmlns:xlink="http://www.w3.org/1999/xlink" version="1.0.0">
+  <ows:OperationsMetadata><ows:Operation name="GetTile"><ows:DCP><ows:HTTP><ows:Get xlink:href="https://wmts.example.test/teroWmts"/></ows:HTTP></ows:DCP></ows:Operation></ows:OperationsMetadata>
+  <Contents>
+    <Layer><ows:Identifier>PRODUCT/thetao-wmts/thetao</ows:Identifier><ows:Title>Sea temperature (thetao)</ows:Title>
+      <ows:WGS84BoundingBox><ows:LowerCorner>-6 30</ows:LowerCorner><ows:UpperCorner>36 46</ows:UpperCorner></ows:WGS84BoundingBox>
+      <Format>image/png</Format><TileMatrixSetLink><TileMatrixSet>EPSG:4326</TileMatrixSet></TileMatrixSetLink></Layer>
+    <TileMatrixSet><ows:Identifier>EPSG:4326</ows:Identifier><ows:SupportedCRS>urn:ogc:def:crs:EPSG::4326</ows:SupportedCRS>
+      ${[0, 1, 2, 3, 4]
+          .map(
+              (n) =>
+                  `<TileMatrix><ows:Identifier>${n}</ows:Identifier><TopLeftCorner>90 -180</TopLeftCorner><TileWidth>256</TileWidth><TileHeight>256</TileHeight><MatrixWidth>${2 ** (n + 1)}</MatrixWidth><MatrixHeight>${2 ** n}</MatrixHeight></TileMatrix>`
+          )
+          .join('')}
+    </TileMatrixSet>
+  </Contents>
+</Capabilities>`;
+
+const PNG_1PX = 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8DwHwAFBQIAX8jx0gAAAABJRU5ErkJggg==';
+
 async function clearCredentials(page) {
     await page.evaluate(() => {
         for (const key of Object.keys(window.sessionStorage || {})) {
@@ -349,6 +387,92 @@ test.describe('Remote Data Stream — CMEMS adapter', () => {
         expect(outcome.bounds.lon[0]).toBeCloseTo(-180);
         expect(outcome.bounds.lon[1]).toBeCloseTo(180);
         await page.evaluate(() => APP.remoteDataPanel.hide());
+    });
+
+    test('an item with a WMTS imports its public tiles: no sign-in, kept by a saved project', async ({
+        prismPage: page,
+    }) => {
+        const tiles = [];
+        await page.route('https://wmts.example.test/**', (route) => {
+            tiles.push(route.request().url());
+            route.fulfill({
+                contentType: 'image/png',
+                headers: { 'Access-Control-Allow-Origin': '*' },
+                body: Buffer.from(PNG_1PX, 'base64'),
+            });
+        });
+        const outcome = await page.evaluate(
+            async ({ rootCat, childCat, item, caps }) => {
+                const panel = APP.remoteDataPanel;
+                panel.show();
+
+                const dialogs = [];
+                const cred = await import('./src/ui/components/CredentialDialog.js');
+                cred.CredentialDialog.show = async () => dialogs.push('sign-in') && null;
+                const prism = await import('./src/ui/components/PrismDialog.js');
+                const prismShow = prism.PrismDialog.show;
+                prism.PrismDialog.show = async (opts) => dialogs.push(opts?.title) && null;
+
+                panel._protocolSection.select.value = 'cmems';
+                await panel._onProtocolChanged();
+                const adapter = panel._adapter;
+                adapter._fetchJson = async (url) => {
+                    if (/thetao\.stac\.json$/.test(url)) return item;
+                    if (url.includes('global/')) return childCat;
+                    if (url.endsWith('/catalog.stac.json')) return rootCat;
+                    throw new Error('unexpected: ' + url);
+                };
+                adapter._fetchText = async () => caps;
+
+                panel._selectedServer = 'https://stac.example.org/metadata/catalog.stac.json';
+                await panel._fetchDatasets(panel._selectedServer);
+                const folder = panel._datasets.find((d) => d.isFolder && /Global/.test(d.title));
+                panel._datasetSection.select.value = folder.id;
+                await panel._onDatasetChanged();
+                const leaf = panel._datasets.find((d) => !d.isFolder && /Temperature/i.test(d.title));
+                panel._datasetSection.select.value = leaf.id;
+                await panel._onDatasetChanged();
+                panel._paramSection.select.value = 'thetao';
+                panel._onParameterChanged();
+                await panel._importCmemsDataset();
+                prism.PrismDialog.show = prismShow;
+                panel.hide();
+
+                const ds = [...APP.projectManager.datasets.values()].find((d) => d.dataSource?.format === 'wmts');
+                if (!ds) return { dialogs };
+                const { saveEntry, entryDataset } = await import('./src/project/DatasetEntries.js');
+                return {
+                    dialogs,
+                    name: ds.name,
+                    source: { ...ds.dataSource },
+                    wmts: ds.wmsMetadata.wmts,
+                    bounds: ds.dataMetadata.bounds,
+                    restored: entryDataset(JSON.parse(JSON.stringify(saveEntry(ds)))).wmsMetadata.wmts,
+                };
+            },
+            { rootCat: ROOT_CATALOG, childCat: CHILD_CATALOG, item: ITEM_WMTS, caps: WMTS_CAPS }
+        );
+        expect(outcome.dialogs).toEqual([]);
+        expect(outcome.name).toBe('Sea Water Temperature: Sea temperature (thetao)');
+        expect(outcome.source).toEqual({
+            type: 'cmems',
+            path: 'https://wmts.example.test/teroWmts',
+            format: 'wmts',
+            serverUrl: 'https://wmts.example.test/teroWmts',
+            layerName: 'PRODUCT/thetao-wmts/thetao',
+            stacItemUrl: 'https://stac.example.org/metadata/global/items/thetao.stac.json',
+        });
+        expect(outcome.wmts).toEqual({ matrixSet: 'EPSG:4326', matrices: ['0', '1', '2', '3', '4'] });
+        expect(outcome.restored).toEqual(outcome.wmts);
+        expect(outcome.bounds).toEqual({ lon: [-6, 36], lat: [30, 46], depth: [0, 0] });
+        // The overlay asks the WMTS for tiles of its grid
+        await expect.poll(() => tiles.length).toBeGreaterThan(0);
+        const q = new URL(tiles[0]).searchParams;
+        expect([q.get('REQUEST'), q.get('LAYER'), q.get('TILEMATRIXSET')]).toEqual([
+            'GetTile',
+            'PRODUCT/thetao-wmts/thetao',
+            'EPSG:4326',
+        ]);
     });
 
     test('importing without cached credentials fires the credential dialog', async ({ prismPage: page }) => {
