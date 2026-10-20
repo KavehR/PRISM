@@ -19,28 +19,34 @@ export class ERDDAPLoader {
     }
 
     /**
-     * Fetch the dataset catalog from an ERDDAP server.
+     * Fetch the grid datasets of an ERDDAP server (those a stream reads,
+     * through griddap), all of them: its allDatasets table, else, on a
+     * server without one, every row of its dataset list (info/index.json
+     * answers 1,000 rows unless asked for more).
      * @param {string} serverUrl - Base ERDDAP URL (e.g. https://coastwatch.pfeg.noaa.gov/erddap)
      * @returns {Promise<Array<{id: string, title: string, institution: string}>>}
      */
     async fetchCatalog(serverUrl) {
         this.abort(); // Cancel any pending request
         this._abortController = new AbortController();
-
-        const url = `${serverUrl.replace(/\/$/, '')}/info/index.json`;
-        log.info(`Fetching catalog from: ${url}`);
+        const signal = this._abortController.signal;
+        const base = serverUrl.replace(/\/$/, '');
 
         try {
-            const response = await fetch(url, {
-                signal: this._abortController.signal
-            });
-
-            if (!response.ok) {
-                throw new Error(`ERDDAP server returned ${response.status}: ${response.statusText}`);
+            let json;
+            try {
+                json = await this._fetchCatalogTable(
+                    `${base}/tabledap/allDatasets.json?datasetID,title,institution&dataStructure=%22grid%22`,
+                    signal
+                );
+            } catch (err) {
+                // Only a server refusing the table (4xx) has its list read: no answer, or a server
+                // or proxy error (502 when the proxy cannot reach it), would fail the list too
+                if (!(err.httpStatus >= 400 && err.httpStatus < 500)) throw err;
+                log.info(`No allDatasets table (${err.message}): reading the dataset list`);
+                json = await this._fetchCatalogTable(`${base}/info/index.json?page=1&itemsPerPage=1000000000`, signal);
             }
-
-            const json = await response.json();
-            return this._parseCatalog(json);
+            return json ? this._parseCatalog(json) : [];
         } catch (err) {
             if (err.name === 'AbortError') {
                 log.info('Catalog fetch aborted');
@@ -86,6 +92,23 @@ export class ERDDAPLoader {
     }
 
     /**
+     * The JSON an ERDDAP request answers; null for a query that matches
+     * nothing (ERDDAP answers it 404 "Your query produced no matching
+     * results"). Other error answers throw, with their httpStatus.
+     * @private
+     */
+    async _fetchCatalogTable(url, signal) {
+        log.info(`Fetching catalog from: ${url}`);
+        const response = await fetch(url, { signal });
+        if (response.ok) return response.json();
+        const body = await response.text().catch(() => '');
+        if (response.status === 404 && /no matching results/i.test(body)) return null;
+        const err = new Error(`ERDDAP server returned ${response.status}: ${response.statusText}`);
+        err.httpStatus = response.status;
+        throw err;
+    }
+
+    /**
      * Abort any pending fetch operation.
      */
     abort() {
@@ -96,8 +119,10 @@ export class ERDDAPLoader {
     }
 
     /**
-     * Parse ERDDAP catalog JSON into a dataset list.
-     * ERDDAP index.json has: { table: { columnNames: [...], rows: [[...], ...] } }
+     * Parse ERDDAP catalog JSON into a dataset list: the allDatasets table
+     * (datasetID, title, institution) or info/index.json (Dataset ID, Title,
+     * Institution, griddap...).
+     * Both have: { table: { columnNames: [...], rows: [[...], ...] } }
      * @private
      */
     _parseCatalog(json) {
@@ -108,9 +133,11 @@ export class ERDDAPLoader {
         }
 
         const cols = table.columnNames;
-        const idxId = cols.indexOf('Dataset ID');
-        const idxTitle = cols.indexOf('Title');
-        const idxInst = cols.indexOf('Institution');
+        const column = (...names) => names.map((name) => cols.indexOf(name)).find((i) => i >= 0) ?? -1;
+        const idxId = column('datasetID', 'Dataset ID');
+        const idxTitle = column('title', 'Title');
+        const idxInst = column('institution', 'Institution');
+        const idxGrid = cols.indexOf('griddap');
 
         if (idxId === -1) {
             log.warn('No "Dataset ID" column in catalog');
@@ -121,6 +148,8 @@ export class ERDDAPLoader {
         for (const row of table.rows) {
             const id = row[idxId];
             if (!id || id === 'allDatasets') continue;
+            // info/index.json lists tables too: a grid has its griddap link
+            if (idxGrid >= 0 && !row[idxGrid]) continue;
             datasets.push({
                 id,
                 title: idxTitle >= 0 ? (row[idxTitle] || id) : id,

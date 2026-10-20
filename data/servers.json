@@ -15,7 +15,6 @@
     "erddap": [
       { "id": "erddap-ncei", "name": "NOAA NCEI", "url": "https://www.ncei.noaa.gov/erddap" },
       { "id": "erddap-coastwatch", "name": "NOAA CoastWatch", "url": "api/cors-proxy.php/coastwatch.pfeg.noaa.gov/erddap" },
-      { "id": "erddap-ioos", "name": "NOAA IOOS", "url": "https://erddap.sensors.ioos.us/erddap" },
       { "id": "erddap-emodnet-physics", "name": "EMODNET Physics", "url": "https://erddap.emodnet-physics.eu/erddap" }
     ],
     "opendap": [
