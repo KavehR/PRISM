@@ -160,6 +160,15 @@ test('the NOAA PSL presets go through the proxy: PSL sends no CORS header', () =
     for (const s of psl) expect(s.url).toMatch(/^api\/cors-proxy\.php\/psl\.noaa\.gov\//);
 });
 
+test("no server or proxy host of Copernicus Marine's retired cmems-du.eu: its domains were taken over", () => {
+    const file = JSON.parse(fs.readFileSync(path.join(ROOT, 'data/servers.json'), 'utf8'));
+    expect(file.proxyHosts.filter((host) => host.endsWith('cmems-du.eu'))).toEqual([]);
+    const urls = Object.values(file.servers)
+        .flat()
+        .map((s) => s.url);
+    expect(urls.filter((url) => url.includes('cmems-du.eu'))).toEqual([]);
+});
+
 test('the proxy reaches only the hosts data/servers.json names, none without a readable file', async ({ request }) => {
     // A copy of the proxy with its own data folder, removed after
     const dir = fs.mkdtempSync(path.join(ROOT, 'tests', '__proxy-'));

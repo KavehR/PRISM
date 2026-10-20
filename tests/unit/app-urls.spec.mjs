@@ -134,10 +134,10 @@ test('proxied OPeNDAP presets go through this install', async ({ prismPage: page
         const servers = await new OPeNDAPAdapter().fetchServers();
         return {
             hycom: servers.find((s) => s.id === 'opendap-hycom-uv3z').url,
-            cmems: servers.find((s) => s.id === 'opendap-cmems-medsea-phy').url,
+            psl: servers.find((s) => s.id === 'opendap-psl-ersst').url,
             root: new URL('./', location.href).href,
         };
     });
     expect(r.hycom).toBe(`${r.root}api/cors-proxy.php/tds.hycom.org/thredds/dodsC/GLBy0.08/expt_93.0/uv3z`);
-    expect(r.cmems).toBe(`${r.root}api/cors-proxy.php/my.cmems-du.eu/thredds/dodsC/cmems_mod_med_phy_my_4.28km_P1D-m`);
+    expect(r.psl).toBe(`${r.root}api/cors-proxy.php/psl.noaa.gov/thredds/dodsC/Datasets/noaa.ersst.v5/sst.mnmean.nc`);
 });

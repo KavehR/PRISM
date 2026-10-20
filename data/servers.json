@@ -7,8 +7,6 @@
     "oceanwatch.pfeg.noaa.gov",
     "polarwatch.noaa.gov",
     "psl.noaa.gov",
-    "my.cmems-du.eu",
-    "nrt.cmems-du.eu",
     "earthquake.usgs.gov",
     "rest.kegg.jp",
     "string-db.org"
@@ -51,13 +49,6 @@
         "name": "HYCOM GLBy0.08 — global currents (u/v, 40 depths)",
         "url": "api/cors-proxy.php/tds.hycom.org/thredds/dodsC/GLBy0.08/expt_93.0/uv3z",
         "status": "ok"
-      },
-      {
-        "id": "opendap-cmems-medsea-phy",
-        "name": "CMEMS — MEDSEA multiyear physics (temp/sal/currents)",
-        "url": "api/cors-proxy.php/my.cmems-du.eu/thredds/dodsC/cmems_mod_med_phy_my_4.28km_P1D-m",
-        "status": "auth",
-        "signIn": { "service": "cmems", "label": "Copernicus Marine" }
       },
       {
         "id": "opendap-gesdisc-auth",
