@@ -16,8 +16,7 @@
       { "id": "erddap-ncei", "name": "NOAA NCEI", "url": "https://www.ncei.noaa.gov/erddap" },
       { "id": "erddap-coastwatch", "name": "NOAA CoastWatch", "url": "api/cors-proxy.php/coastwatch.pfeg.noaa.gov/erddap" },
       { "id": "erddap-ioos", "name": "NOAA IOOS", "url": "https://erddap.sensors.ioos.us/erddap" },
-      { "id": "erddap-emodnet-physics", "name": "EMODNET Physics", "url": "https://erddap.emodnet-physics.eu/erddap" },
-      { "id": "erddap-copernicus", "name": "Copernicus Marine", "url": "https://erddap.marine.copernicus.eu/erddap" }
+      { "id": "erddap-emodnet-physics", "name": "EMODNET Physics", "url": "https://erddap.emodnet-physics.eu/erddap" }
     ],
     "opendap": [
       {
@@ -61,7 +60,6 @@
       { "id": "wms-gebco", "name": "GEBCO Bathymetry", "url": "https://wms.gebco.net/mapserv", "status": "ok" },
       { "id": "wms-emodnet-bathymetry", "name": "EMODnet Bathymetry", "url": "https://ows.emodnet-bathymetry.eu/wms", "status": "ok" },
       { "id": "wms-geoserver-demo", "name": "GeoServer Demo (Hocevar)", "url": "https://ahocevar.com/geoserver/wms", "status": "ok" },
-      { "id": "wms-copernicus-marine", "name": "Copernicus Marine", "url": "https://wms.marine.copernicus.eu/ows/wms", "status": "unknown" },
       {
         "id": "wms-nowcoast-rtma",
         "name": "NOAA nowCOAST — RTMA",

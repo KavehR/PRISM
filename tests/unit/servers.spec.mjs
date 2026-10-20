@@ -166,13 +166,14 @@ test('NOAA CoastWatch ERDDAP goes through the proxy: it sends no CORS header', (
     expect(coastwatch.url).toBe('api/cors-proxy.php/coastwatch.pfeg.noaa.gov/erddap');
 });
 
-test("no server or proxy host of Copernicus Marine's retired cmems-du.eu: its domains were taken over", () => {
+test('no server or proxy host Copernicus Marine retired: cmems-du.eu was taken over, its ERDDAP and WMS have no address', () => {
     const file = JSON.parse(fs.readFileSync(path.join(ROOT, 'data/servers.json'), 'utf8'));
-    expect(file.proxyHosts.filter((host) => host.endsWith('cmems-du.eu'))).toEqual([]);
+    const retired = /cmems-du\.eu|(erddap|wms)\.marine\.copernicus\.eu/;
+    expect(file.proxyHosts.filter((host) => retired.test(host))).toEqual([]);
     const urls = Object.values(file.servers)
         .flat()
         .map((s) => s.url);
-    expect(urls.filter((url) => url.includes('cmems-du.eu'))).toEqual([]);
+    expect(urls.filter((url) => retired.test(url))).toEqual([]);
 });
 
 test('the proxy reaches only the hosts data/servers.json names, none without a readable file', async ({ request }) => {
