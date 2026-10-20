@@ -93,6 +93,13 @@ function _ascending(values) {
     return !(values?.length > 1 && values[0] > values[values.length - 1]);
 }
 
+const HTML_ESCAPES = { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' };
+
+/** A value written into HTML as text: markup in a saved query is shown, never run. */
+function _escapeHtml(value) {
+    return String(value).replace(/[&<>"]/g, (c) => HTML_ESCAPES[c]);
+}
+
 /**
  * Return {u, v} parameter descriptors when the given parameter list contains
  * a pairable set (e.g. water_u + water_v). Returns null otherwise. The
@@ -3660,16 +3667,16 @@ export class RemoteDataPanel {
 
         // Build human-readable summary
         const parts = [];
-        if (q.baseUrl) parts.push(`<b>Base URL:</b> <code>${q.baseUrl}</code>`);
-        if (q.type) parts.push(`<b>Type:</b> ${q.type}`);
-        if (q.mergeStrategy) parts.push(`<b>Merge:</b> ${q.mergeStrategy}`);
+        if (q.baseUrl) parts.push(`<b>Base URL:</b> <code>${_escapeHtml(q.baseUrl)}</code>`);
+        if (q.type) parts.push(`<b>Type:</b> ${_escapeHtml(q.type)}`);
+        if (q.mergeStrategy) parts.push(`<b>Merge:</b> ${_escapeHtml(q.mergeStrategy)}`);
         if (q.requests?.length) {
             parts.push('<b>Requests:</b>');
             for (const req of q.requests) {
-                parts.push(`&nbsp;&nbsp;\u2022 ${req.label || 'Request'}`);
+                parts.push(`&nbsp;&nbsp;\u2022 ${_escapeHtml(req.label || 'Request')}`);
                 if (req.params) {
                     for (const [k, v] of Object.entries(req.params)) {
-                        parts.push(`&nbsp;&nbsp;&nbsp;&nbsp;<code>${k}</code>: ${v}`);
+                        parts.push(`&nbsp;&nbsp;&nbsp;&nbsp;<code>${_escapeHtml(k)}</code>: ${_escapeHtml(v)}`);
                     }
                 }
             }
@@ -4487,7 +4494,7 @@ export class RemoteDataPanel {
         if (terrain) {
             const choice = await PrismDialog.show({
                 title: 'Import WMS Layer',
-                message: `<b>${layer.title || param.id}</b><br><br>` + 'How should this layer be rendered?',
+                message: `How should "${layer.title || param.id}" be rendered?`,
                 buttons: [
                     { label: `Drape on terrain (${terrain.dataset.name})`, value: 'drape' },
                     { label: 'Independent overlay grid', value: 'independent' },
