@@ -235,4 +235,35 @@ test.describe('Remote Data Stream — Currents (u, v)', () => {
         // Depth bracket pinned to both endpoints at 0 (surface).
         expect(url).toContain('(0):1:(0)');
     });
+
+    test('currents start at the top level; another parameter gets the whole column back', async ({
+        prismPage: page,
+    }) => {
+        const depths = await page.evaluate(async () => {
+            const { OPeNDAPAdapter } = await import('./src/data/adapters/OPeNDAPAdapter.js');
+            const panel = APP.remoteDataPanel;
+            // A HYCOM-like dataset: 0..5000 m, the whole column offered first
+            Object.assign(panel, {
+                _adapter: new OPeNDAPAdapter(),
+                _selectedServer: 'https://dap.test/uv3z',
+                _selectedDataset: { id: 'https://dap.test/uv3z', title: 'uv3z' },
+                _parameters: [
+                    { id: 'water_u', name: 'water_u', units: 'm/s', range: [-3, 3] },
+                    { id: 'water_v', name: 'water_v', units: 'm/s', range: [-3, 3] },
+                    { id: 'water_temp', name: 'water_temp', units: 'degC', range: [-2, 34] },
+                ],
+                _extents: { lat: { min: -80, max: 90 }, lon: { min: -180, max: 180 }, depth: { min: 0, max: 5000 } },
+                _extentValues: { lat: { min: 36, max: 40 }, lon: { min: 15, max: 20 }, depth: { min: 0, max: 5000 } },
+                _canonicalInfo: null,
+            });
+            panel._populateParameterDropdown();
+            const pick = (id) => {
+                panel._paramSection.select.value = id;
+                panel._onParameterChanged();
+                return { ...panel._extentValues.depth };
+            };
+            return { currents: pick('__currents_uv__'), temperature: pick('water_temp') };
+        });
+        expect(depths).toEqual({ currents: { min: 0, max: 0 }, temperature: { min: 0, max: 5000 } });
+    });
 });

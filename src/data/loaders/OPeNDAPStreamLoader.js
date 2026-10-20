@@ -16,9 +16,9 @@
  * value-form with parens (ERDDAP's `(val):stride:(val)` convention) is NOT
  * universal across DAP2 servers (Hyrax rejects it by default). The caller
  * still passes physical bounds (latMin, timeISO, …); we resolve those to
- * indices via fetchCoordinate + memoised `_coordCache`. The axis variables
- * are the caller's (options.axes) or read once from the dataset's own DDS
- * + DAS by the CF resolver (cf.js).
+ * indices via fetchCoordinate (each coordinate read once, shared by every
+ * loader). The axis variables are the caller's (options.axes) or read once
+ * from the dataset's own DDS + DAS by the CF resolver (cf.js).
  *
  * Parsing: ASCII response format, e.g.
  *     Dataset: .../air.mon.mean.nc
@@ -64,6 +64,16 @@ const DEFAULT_BACKOFF_BASE_MS = NETWORK.opendap.backoffBaseMs;
 /** Axis kinds a caller may name instead of a variable */
 const AXIS_KINDS = ['lat', 'lon', 'depth', 'time'];
 
+/**
+ * Coordinate reads shared by every loader (a stream makes several: the
+ * panel's, the probe's, the frames'): `${datasetUrl}|${variable}` → Promise
+ * of its values. A read that fails is dropped, so the next one asks again.
+ */
+const COORDINATE_READS = new Map();
+
+/** Statuses tried once more: a server error, a gateway's (the proxy's) error or timeout */
+const RETRY_ONCE = new Set([500, 502, 504]);
+
 export class OPeNDAPStreamLoader {
     /**
      * @param {Object} [options]
@@ -84,7 +94,6 @@ export class OPeNDAPStreamLoader {
         /** Extra headers (e.g. Authorization) merged into every fetch. */
         this.authHeaders = options.authHeaders || null;
         this._abortController = null;
-        this._coordCache = new Map(); // `${datasetUrl}|${variable}` → Array
         this._readAxes = new Map(); // datasetUrl → Promise of its axes
     }
 
@@ -128,11 +137,18 @@ export class OPeNDAPStreamLoader {
         const name = AXIS_KINDS.includes(dimName) ? (await this._axesOf(base))[dimName] : dimName;
         if (!name) throw new Error(`No ${dimName} axis in ${base}`);
         const key = `${base}|${name}`;
-        if (this._coordCache.has(key)) return this._coordCache.get(key);
-        const values = _parseCoordAscii(await this._fetchText(`${base}.ascii?${encodeURIComponent(name)}`), name);
-        if (!values.length) throw new Error(`No values for coordinate "${name}" on ${base}`);
-        this._coordCache.set(key, values);
-        return values;
+        let reading = COORDINATE_READS.get(key);
+        if (!reading) {
+            // No loader's cancel stops a shared read; each caller stops waiting on its own
+            reading = this._fetchTextWithRetry(`${base}.ascii?${encodeURIComponent(name)}`).then((text) => {
+                const values = _parseCoordAscii(text, name);
+                if (!values.length) throw new Error(`No values for coordinate "${name}" on ${base}`);
+                return values;
+            });
+            COORDINATE_READS.set(key, reading);
+            reading.catch(() => COORDINATE_READS.delete(key));
+        }
+        return _untilAborted(reading, this._abortController?.signal);
     }
 
     /**
@@ -588,6 +604,7 @@ export class OPeNDAPStreamLoader {
 
     async _fetchTextWithRetry(url, signal) {
         let attempt = 0;
+        let retriedError = false;
         while (true) {
             if (signal?.aborted) throw new DOMException('Aborted', 'AbortError');
             try {
@@ -604,6 +621,12 @@ export class OPeNDAPStreamLoader {
                     const wait = this.backoffBaseMs * Math.pow(2, attempt - 1);
                     log.warn(`HTTP ${res.status}; backing off ${wait}ms (${attempt}/${this.maxRetries})`);
                     await _sleep(wait, signal);
+                    continue;
+                }
+                if (RETRY_ONCE.has(res.status) && !retriedError) {
+                    retriedError = true;
+                    log.warn(`HTTP ${res.status}; trying once more in ${this.backoffBaseMs}ms`);
+                    await _sleep(this.backoffBaseMs, signal);
                     continue;
                 }
                 if (!res.ok) {
@@ -644,6 +667,17 @@ function _sleep(ms, signal) {
             if (signal.aborted) return onAbort();
             signal.addEventListener('abort', onAbort, { once: true });
         }
+    });
+}
+
+/** A shared promise as one caller waits for it: rejected when that caller's signal aborts. */
+function _untilAborted(promise, signal) {
+    if (!signal) return promise;
+    if (signal.aborted) return Promise.reject(new DOMException('Aborted', 'AbortError'));
+    return new Promise((resolve, reject) => {
+        const onAbort = () => reject(new DOMException('Aborted', 'AbortError'));
+        signal.addEventListener('abort', onAbort, { once: true });
+        promise.then(resolve, reject).finally(() => signal.removeEventListener('abort', onAbort));
     });
 }
 

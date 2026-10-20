@@ -879,6 +879,7 @@ export class RemoteDataPanel {
             id === CURRENTS_UV_PSEUDO_ID
                 ? this._buildCurrentsPseudoParam()
                 : this._parameters.find((p) => p.id === id) || null;
+        this._seedCurrentsDepth(id === CURRENTS_UV_PSEUDO_ID);
         this._importBtn.style.display = 'block';
 
         // Kick the auto-probe when actual_range is missing AND we haven't
@@ -907,6 +908,27 @@ export class RemoteDataPanel {
         if (needsProbe) {
             void this._runProbeForParameter(param);
         }
+    }
+
+    /**
+     * Currents start at the top level: a whole column is many requests of
+     * many levels (HYCOM's 40 take ~30 s each); widening the depth window
+     * streams the column. Another parameter gets the whole column back,
+     * unless the window was moved since. A re-accessed stream keeps its own.
+     * @param {boolean} currents - The currents pair is picked
+     * @private
+     */
+    _seedCurrentsDepth(currents) {
+        const ext = this._extents?.depth;
+        const win = this._extentValues?.depth;
+        if (!ext || !win || this._reaccessDataset) return;
+        const top = this._verticalAxis()?.down === false ? ext.max : ext.min;
+        const whole = win.min === ext.min && win.max === ext.max;
+        const atTop = win.min === top && win.max === top;
+        if (currents && whole) win.min = win.max = top;
+        else if (!currents && atTop && ext.min !== ext.max) [win.min, win.max] = [ext.min, ext.max];
+        else return;
+        this._extentRefreshers?.depth?.();
     }
 
     /**
