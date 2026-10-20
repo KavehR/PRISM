@@ -78,9 +78,10 @@ class FieldLayer {
         this._applyColours();
 
         if (isTimed(dataset)) this.setProgress = (progress) => this._showTime(progress);
-        /** Resolves true once the grids are drawn, false when they could not load. */
+        /** Resolves true once the grids are drawn, false when they could not load (why: `error`). */
         this.ready = this._load().catch((err) => {
-            if (!this._disposed) log.warn(`Grids of ${dataset.name} did not load: ${err?.message || err}`);
+            this.error = err?.message || String(err);
+            if (!this._disposed) log.warn(`Grids of ${dataset.name} did not load: ${this.error}`);
             return false;
         });
     }
@@ -354,8 +355,10 @@ function rampAdapter(onChange) {
 }
 
 /**
- * GetCoverage URL. WCS 2.x subsets with `SUBSET=axis(min,max)` (Long/Lat);
- * CRS84 output keeps lon-first order, matching our bbox convention.
+ * GetCoverage URL. WCS 2.x subsets with `SUBSET=axis(min,max)`, by the
+ * coverage's own axis names (Long/Lat when not described). A coverage in
+ * latitude/longitude comes as it is (some servers refuse CRS84 as output);
+ * another asks CRS84, whose lon-first order matches our bbox convention.
  */
 function getCoverageUrl(wm, bbox) {
     const u = new URL(wm.serverUrl);
@@ -366,10 +369,10 @@ function getCoverageUrl(wm, bbox) {
     params.set('REQUEST', 'GetCoverage');
     if (v.startsWith('2')) {
         params.set('COVERAGEID', wm.coverageId);
-        params.set('SUBSET', `Long(${bbox.west},${bbox.east})`);
-        params.append('SUBSET', `Lat(${bbox.south},${bbox.north})`);
+        params.set('SUBSET', `${wm.axes?.lon || 'Long'}(${bbox.west},${bbox.east})`);
+        params.append('SUBSET', `${wm.axes?.lat || 'Lat'}(${bbox.south},${bbox.north})`);
         params.set('FORMAT', 'image/tiff');
-        params.set('OUTPUTCRS', 'http://www.opengis.net/def/crs/OGC/1.3/CRS84');
+        if (!wm.latLon) params.set('OUTPUTCRS', 'http://www.opengis.net/def/crs/OGC/1.3/CRS84');
     } else {
         params.set('IDENTIFIER', wm.coverageId);
         params.set(

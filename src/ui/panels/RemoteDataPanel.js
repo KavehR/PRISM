@@ -20,6 +20,7 @@ import { fetchRemoteCurrents } from '../../data/loaders/RemoteCurrentsLoader.js'
 import { fetchRemoteVolume } from '../../data/loaders/RemoteVolumeLoader.js';
 import { altitudeMetres, sceneLongitudes, timeToIso, verticalAxis } from '../../data/cf.js';
 import { TEXEL_MIN } from '../../utils/volumeTexels.js';
+import { MAX_RESPONSE_BYTES } from '../../utils/EngineConfig.js';
 import { parseTime } from '../../layers/common.js';
 import { Dataset, DataSpec } from '../../project/Dataset.js';
 import { PrismDialog } from '../components/PrismDialog.js';
@@ -871,6 +872,7 @@ export class RemoteDataPanel {
             this._importBtn.style.display = 'block';
             this._importBtn.disabled = false;
             this._refreshActionLabel();
+            this._updateVoxelEstimate();
             return;
         }
         // Phase C1: the "Currents (u, v)" pseudo-option has no matching entry
@@ -2007,7 +2009,8 @@ export class RemoteDataPanel {
         strideInput.title = 'Integer 1–16. Voxel density; 1 = full resolution.';
         strideWrap.appendChild(strideLabel);
         strideWrap.appendChild(strideInput);
-        controls.appendChild(strideWrap);
+        // A coverage comes at its own resolution: no stride
+        if (this._streamsNumbers()) controls.appendChild(strideWrap);
 
         row.appendChild(controls);
         parent.appendChild(row);
@@ -2653,6 +2656,13 @@ export class RemoteDataPanel {
      * strides + dataset native resolution. Updates the voxel-count display.
      */
     _updateVoxelEstimate() {
+        const coverage = this._adapter?.protocol.kind === 'coverage' ? this._coverageCells() : null;
+        if (coverage) {
+            const mb = ((coverage.nLat * coverage.nLon * 4) / 1e6).toFixed(1);
+            this._voxelEstEl.textContent = `Coverage: ${coverage.nLon} × ${coverage.nLat} cells (${mb} MB)`;
+            this._voxelEstEl.style.display = 'block';
+            return;
+        }
         if (!this._isStreamable()) {
             this._voxelEstEl.style.display = 'none';
             return;
@@ -2706,6 +2716,37 @@ export class RemoteDataPanel {
         }
 
         return { nLat, nLon, nDepth, latLo, latHi, lonLo, lonHi, dpLo, dpHi };
+    }
+
+    /**
+     * The box a coverage import asks: the window of its sliders within the
+     * coverage, its whole box when the window lies outside it.
+     * @returns {{west: number, east: number, south: number, north: number}}
+     * @private
+     */
+    _coverageBox() {
+        const whole = this._selectedParameter?.wcsCoverage?.bbox || { west: -180, east: 180, south: -90, north: 90 };
+        const ev = this._extentValues || {};
+        if (!ev.lat || !ev.lon) return { ...whole };
+        const south = Math.max(Math.min(ev.lat.min, ev.lat.max), whole.south);
+        const north = Math.min(Math.max(ev.lat.min, ev.lat.max), whole.north);
+        const west = Math.max(Math.min(ev.lon.min, ev.lon.max), whole.west);
+        const east = Math.min(Math.max(ev.lon.min, ev.lon.max), whole.east);
+        return north > south && east > west ? { west, east, south, north } : { ...whole };
+    }
+
+    /**
+     * The cells a coverage import reads over its box, by the coverage's own
+     * cell size (DescribeCoverage); null while unknown.
+     * @returns {{nLat: number, nLon: number}|null}
+     * @private
+     */
+    _coverageCells() {
+        const spacing = this._selectedParameter?.wcsGrid?.spacing;
+        if (!(spacing?.lat > 0) || !(spacing?.lon > 0)) return null;
+        const box = this._coverageBox();
+        const count = (span, step) => Math.max(1, Math.round(span / step));
+        return { nLat: count(box.north - box.south, spacing.lat), nLon: count(box.east - box.west, spacing.lon) };
     }
 
     /** Read the dataset's depth levels once (a stream reads them anyway), then show the estimate. @private */
@@ -4862,23 +4903,39 @@ export class RemoteDataPanel {
     }
 
     /**
-     * Import a WCS coverage as a 2-D field Dataset. The GetCoverage fetch +
-     * GeoTIFF decode happen in the dataset's layer (src/layers/FieldLayer.js),
-     * created by prism-app.html's DATASET_IMPORTED handler; this method only
-     * constructs the Dataset shell + emits the event. Relief starts as
-     * heights in metres (elevation coverages).
+     * Import a WCS coverage as a 2-D field Dataset over the window of its
+     * sliders (_coverageBox), refused above the single-request budget like
+     * a stream (its cells counted by the coverage's own cell size). The GetCoverage fetch
+     * + GeoTIFF decode happen in the dataset's layer (src/layers/FieldLayer.js),
+     * created by prism-app.html's DATASET_IMPORTED handler; this method
+     * constructs the Dataset shell, emits the event and reports how the
+     * layer's read went: a coverage not read leaves no empty dataset. Relief
+     * starts as heights in metres (elevation coverages).
      * Sibling of `_importWmsDataset` / `_importWfsDataset` — bypasses the
      * numeric stream path.
      * @private
      */
-    _importWcsDataset() {
+    async _importWcsDataset() {
         const param = this._selectedParameter;
         if (!param?.wcsCoverage) {
             this._setStatus('WCS coverage metadata missing — cannot import', 'error');
             return;
         }
         const cov = param.wcsCoverage;
-        const bbox = cov.bbox || { west: -180, east: 180, south: -90, north: 90 };
+        const bbox = this._coverageBox();
+        const cells = this._coverageCells();
+        if (cells && cells.nLat * cells.nLon * 4 > MAX_RESPONSE_BYTES) {
+            const mb = ((cells.nLat * cells.nLon * 4) / (1024 * 1024)).toFixed(1);
+            const budgetMb = (MAX_RESPONSE_BYTES / (1024 * 1024)).toFixed(0);
+            PrismDialog.showWarning(
+                'Coverage Too Large',
+                `~${mb} MB at the coverage's own resolution exceeds the ${budgetMb} MB single-request budget. ` +
+                    'Narrow the geographic extent and try again.'
+            );
+            this._setStatus('Import refused — coverage too large', 'error');
+            return;
+        }
+        const grid = param.wcsGrid;
         const { datasetType, savedName, version } = this._adapter.protocol;
 
         const dataset = new Dataset({
@@ -4908,6 +4965,8 @@ export class RemoteDataPanel {
                 version: param.wcsVersion || version,
                 formats: param.wcsFormats || [],
                 bbox: { ...bbox },
+                // In latitude/longitude: asked as it is, by its own axis names
+                ...(grid?.latLon && { latLon: true, axes: { ...grid.axes } }),
             },
             fieldMetadata: { relief: 'height' },
             visualization: {
@@ -4923,6 +4982,14 @@ export class RemoteDataPanel {
         if (this.onImport) this.onImport(dataset, null);
 
         this._setStatus(`Importing coverage: ${dataset.name}...`, 'info');
+        const layer = typeof window !== 'undefined' ? window.APP?.layers?.get(dataset.id) : null;
+        if (!layer?.ready) return;
+        if (await layer.ready) {
+            this._setStatus(`Imported: ${dataset.name}`, 'success');
+            return;
+        }
+        this._setStatus(`Import failed: ${layer.error || 'the coverage could not be read'}`, 'error');
+        window.APP.projectManager?.removeDataset(dataset.id);
     }
 
     /**

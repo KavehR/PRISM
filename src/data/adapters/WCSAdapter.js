@@ -22,6 +22,7 @@
 
 import { ProtocolAdapter } from './ProtocolAdapter.js';
 import { parseCapabilities } from '../parsers/wcs/WcsCapabilitiesParser.js';
+import { parseCoverageGrid } from '../parsers/wcs/WcsDescribeParser.js';
 import { createLogger } from '../../utils/Logger.js';
 
 const log = createLogger('WCSAdapter');
@@ -57,6 +58,7 @@ export class WCSAdapter extends ProtocolAdapter {
         this._capsCache = new Map(); // serverUrl → parsed GetCapabilities
         this._coverageIndex = new Map(); // serverUrl → Map(coverageId → coverage)
         this._lastCapabilities = null;
+        this._lastCoverage = null; // the coverage whose parameters were read last
     }
 
     get name() {
@@ -114,6 +116,12 @@ export class WCSAdapter extends ProtocolAdapter {
             throw new Error(`WCS: coverage "${coverageId}" not found in capabilities for ${serverUrl}`);
         }
         const caps = this._capsCache.get(serverUrl);
+        this._lastCoverage = cov;
+        // Its own grid (axes, cell size): the window's size check; unknown when not described
+        const grid = await this._describe(serverUrl, coverageId, caps?.version || '2.0.1').catch((err) => {
+            log.warn(`WCS: ${coverageId} not described (${err.message}): no size check`);
+            return null;
+        });
         return [
             {
                 id: coverageId,
@@ -127,8 +135,25 @@ export class WCSAdapter extends ProtocolAdapter {
                 wcsVersion: caps?.version || '2.0.1',
                 wcsFormats: caps?.formats || [],
                 wcsServerUrl: serverUrl,
+                wcsGrid: grid,
             },
         ];
+    }
+
+    /** A coverage's grid from its DescribeCoverage (WCS 2.x): WcsDescribeParser's shape, or null. */
+    async _describe(serverUrl, coverageId, version) {
+        if (!version.startsWith('2')) return null;
+        const u = new URL(serverUrl);
+        u.searchParams.set('SERVICE', 'WCS');
+        u.searchParams.set('VERSION', version);
+        u.searchParams.set('REQUEST', 'DescribeCoverage');
+        u.searchParams.set('COVERAGEID', coverageId);
+        const ctrl = this._newController();
+        try {
+            return parseCoverageGrid(await this._fetchText(u.toString(), ctrl.signal));
+        } finally {
+            this._abortControllers.delete(ctrl);
+        }
     }
 
     /** No canonical .das / .dds for WCS — return a minimal empty shape. */
@@ -141,11 +166,12 @@ export class WCSAdapter extends ProtocolAdapter {
     }
 
     /**
-     * Extents from the selected coverage's WGS84 bounding box. Depth is
-     * out of scope for v1 (3D coverages deferred to v2).
+     * Extents from the selected coverage's WGS84 bounding box (the last one
+     * whose parameters were read, unless given): the window's sliders. Depth
+     * is out of scope for v1 (3D coverages deferred to v2).
      */
     getExtents(metadata) {
-        const cov = metadata?.wcsCoverage || null;
+        const cov = metadata?.wcsCoverage || this._lastCoverage || null;
         if (!cov?.bbox) return {};
         return {
             lat: { min: cov.bbox.south, max: cov.bbox.north },

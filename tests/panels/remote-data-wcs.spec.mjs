@@ -40,6 +40,48 @@ const BASIC_CAPS_XML = `<?xml version="1.0" encoding="UTF-8"?>
     </wcs:Contents>
 </Capabilities>`;
 
+/** A DescribeCoverage of nurc__Arc_Sample in latitude/longitude, cells of `step` degrees */
+const describeXml = (step) => `<?xml version="1.0" encoding="UTF-8"?>
+<wcs:CoverageDescriptions xmlns:wcs="http://www.opengis.net/wcs/2.0" xmlns:gml="http://www.opengis.net/gml/3.2">
+    <wcs:CoverageDescription gml:id="nurc__Arc_Sample">
+        <gml:boundedBy>
+            <gml:Envelope srsName="http://www.opengis.net/def/crs/EPSG/0/4326" axisLabels="Lat Lon" srsDimension="2">
+                <gml:lowerCorner>-90 -180</gml:lowerCorner>
+                <gml:upperCorner>90 180</gml:upperCorner>
+            </gml:Envelope>
+        </gml:boundedBy>
+        <gml:domainSet>
+            <gml:RectifiedGrid dimension="2" gml:id="grid">
+                <gml:axisLabels>Lat Lon</gml:axisLabels>
+                <gml:offsetVector srsName="http://www.opengis.net/def/crs/EPSG/0/4326">-${step} 0</gml:offsetVector>
+                <gml:offsetVector srsName="http://www.opengis.net/def/crs/EPSG/0/4326">0 ${step}</gml:offsetVector>
+            </gml:RectifiedGrid>
+        </gml:domainSet>
+    </wcs:CoverageDescription>
+</wcs:CoverageDescriptions>`;
+
+/** The panel's cascade at the coverage, its parameter picked, a window set; the server stubbed. */
+async function pickCoverage(page, step, window) {
+    await page.evaluate(
+        async ({ capsXml, describe, window }) => {
+            const panel = APP.remoteDataPanel;
+            panel.show();
+            panel._protocolSection.select.value = 'wcs';
+            await panel._onProtocolChanged();
+            panel._adapter._fetchText = async (url) => (url.includes('DescribeCoverage') ? describe : capsXml);
+            panel._selectedServer = 'https://example.org/geoserver/wcs';
+            await panel._fetchDatasets(panel._selectedServer);
+            panel._datasetSection.select.value = 'nurc__Arc_Sample';
+            await panel._onDatasetChanged();
+            panel._paramSection.select.value = 'nurc__Arc_Sample';
+            panel._onParameterChanged();
+            Object.assign(panel._extentValues, window);
+            panel._updateVoxelEstimate();
+        },
+        { capsXml: BASIC_CAPS_XML, describe: describeXml(step), window }
+    );
+}
+
 test.describe('Remote Data Stream — WCS adapter', () => {
     test('PROTOCOL_REGISTRY exposes WCS with a non-null factory', async ({ prismPage: page }) => {
         await page.evaluate(() => APP.remoteDataPanel.show());
@@ -169,6 +211,9 @@ test.describe('Remote Data Stream — WCS adapter', () => {
 
                 panel._paramSection.select.value = 'nurc__Arc_Sample';
                 panel._onParameterChanged();
+                // The window of its sliders (first set from the view)
+                panel._extentValues.lat = { min: -10, max: 10 };
+                panel._extentValues.lon = { min: 20, max: 40 };
 
                 // WCS coverages are 2-D fields reading their coverage
                 const coverages = () =>
@@ -210,14 +255,77 @@ test.describe('Remote Data Stream — WCS adapter', () => {
         expect(outcome.postCount).toBe(outcome.preCount + 1);
         expect(outcome.name).toBe('Arc Sample');
         expect(outcome.coverageId).toBe('nurc__Arc_Sample');
-        expect(outcome.bounds.lon[0]).toBeCloseTo(-180);
-        expect(outcome.bounds.lon[1]).toBeCloseTo(180);
-        expect(outcome.bounds.lat[0]).toBeCloseTo(-90);
-        expect(outcome.bounds.lat[1]).toBeCloseTo(90);
+        expect(outcome.bounds.lon).toEqual([20, 40]);
+        expect(outcome.bounds.lat).toEqual([-10, 10]);
         expect(outcome.rendererExists).toBe(true);
         expect(outcome.relief).toBe('height'); // heights in metres from sea level (F09, K07)
 
         await page.evaluate(() => APP.remoteDataPanel.hide());
+    });
+
+    test('a coverage is asked over its window as it is, by its own axis names; one not read is reported and removed', async ({
+        prismPage: page,
+    }) => {
+        await pickCoverage(page, 0.05, { lat: { min: -10, max: 10 }, lon: { min: 20, max: 40 } });
+        const r = await page.evaluate(async () => {
+            const panel = APP.remoteDataPanel;
+            const asked = [];
+            const origFetch = window.fetch;
+            window.fetch = async (input, init) => {
+                const url = decodeURIComponent(String(input));
+                if (!url.includes('GetCoverage')) return origFetch(input, init);
+                asked.push(url);
+                return new Response('busy', { status: 500 });
+            };
+            const before = APP.projectManager.getAllDatasets().length;
+            try {
+                await panel._importWcsDataset();
+            } finally {
+                window.fetch = origFetch;
+            }
+            return {
+                estimate: panel._voxelEstEl.textContent,
+                asked,
+                status: panel._statusEl.textContent,
+                left: APP.projectManager.getAllDatasets().length - before,
+            };
+        });
+        expect(r.estimate).toBe('Coverage: 400 × 400 cells (0.6 MB)');
+        expect(r.asked).toHaveLength(1);
+        expect(r.asked[0]).toContain('SUBSET=Lon(20,40)');
+        expect(r.asked[0]).toContain('SUBSET=Lat(-10,10)');
+        expect(r.asked[0]).not.toContain('OUTPUTCRS');
+        expect(r.status).toBe('Import failed: GetCoverage HTTP 500: busy');
+        expect(r.left).toBe(0);
+    });
+
+    test('a coverage over the single-request budget is refused, saying why', async ({ prismPage: page }) => {
+        // A 10° × 10° window of 1/1200° cells: 12000 × 12000
+        await pickCoverage(page, 1 / 1200, { lat: { min: 40, max: 50 }, lon: { min: 0, max: 10 } });
+        const r = await page.evaluate(async () => {
+            const panel = APP.remoteDataPanel;
+            let asked = 0;
+            const origFetch = window.fetch;
+            window.fetch = async (input, init) => {
+                if (String(input).includes('GetCoverage')) asked++;
+                return origFetch(input, init);
+            };
+            const before = APP.projectManager.getAllDatasets().length;
+            try {
+                await panel._importWcsDataset();
+            } finally {
+                window.fetch = origFetch;
+            }
+            return {
+                asked,
+                status: panel._statusEl.textContent,
+                added: APP.projectManager.getAllDatasets().length - before,
+            };
+        });
+        expect(r).toEqual({ asked: 0, status: 'Import refused — coverage too large', added: 0 });
+        const dialog = page.locator('.prism-dialog-overlay');
+        await expect(dialog.locator('.prism-dialog-title')).toHaveText('Coverage Too Large');
+        await expect(dialog.locator('.prism-dialog-message')).toContainText('single-request budget');
     });
 
     test('WCS import does NOT probe value range or build value-range row', async ({ prismPage: page }) => {
