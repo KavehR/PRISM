@@ -45,7 +45,10 @@ export function createHost(app) {
         // More frames while a layer animates on its own (particle flow)
         requestRender: (frames) => app.requestRender?.(frames),
         // A layer's values changed (new tiles, another window): their readers follow
-        dataChanged: (datasetId) => app.rawDataPanel?.dataChanged?.(datasetId),
+        dataChanged: (datasetId) => {
+            app.rawDataPanel?.dataChanged?.(datasetId);
+            app.gradientManager?.dataChanged?.(datasetId);
+        },
         // The item under the pointer: its Raw Data row lights up
         hovered: (item) => app.rawDataPanel?.hovered?.(item),
         status: (text, level) => app.remoteDataPanel?._setStatus?.(text, level),

@@ -137,6 +137,8 @@ class FieldLayer {
             for (const t of this.tiles) this._setStep(t, 0);
             this._applyShown();
         }
+        // Readers of its values (Raw Data, the gradient editor's labels) read them
+        this.host.dataChanged?.(ds.id);
         return true;
     }
 

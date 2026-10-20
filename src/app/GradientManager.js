@@ -291,6 +291,20 @@ export class GradientManager {
         });
     }
 
+    /**
+     * A layer's values changed (its grids loaded, new tiles): when the editor
+     * shows the selected layer's ramp, its labels read the range again — a
+     * layer selected while its grids load would keep the 0..1 it had then.
+     * @param {string} datasetId
+     */
+    dataChanged(datasetId) {
+        const pm = this.APP.projectManager;
+        const children = pm?.activeGroupChildren ?? [];
+        const id = pm?.activeDatasetId ?? (children.length === 1 ? children[0] : null);
+        if (id !== datasetId || this.APP.activeGradientMode !== 'dem' || !this.APP.activeDEMRenderer) return;
+        this.updateElevationLabels(this.APP.activeDEMRenderer);
+    }
+
     updateElevationLabels(demRenderer) {
         document.querySelectorAll('.temp-label').forEach((el) => el.remove());
         if (!demRenderer || !this.grapick) return;

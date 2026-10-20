@@ -66,3 +66,32 @@ test('the ramp labels follow the selected volume’s own thresholds', async ({ p
         back: 'Volume a (12.5 degC to 17.5 degC)',
     });
 });
+
+test('a 2-D field selected while its grids load gets its own range in the labels', async ({ page }) => {
+    await page.goto(`${APP_BASE}/prism-app.html?autoload=minimal`, { waitUntil: 'domcontentloaded' });
+    await page.waitForFunction(() => typeof APP !== 'undefined' && APP.datasetEventRouter != null, null, {
+        timeout: 60000,
+    });
+    const title = await page.evaluate(async () => {
+        const { Dataset, DataSpec } = await import('./src/project/Dataset.js');
+        const meta = { grid: { nLon: 3, nLat: 2 }, bounds: { west: 10, east: 13, south: 36, north: 38 } };
+        const ds = new Dataset({
+            name: 'Field a',
+            dataSpec: DataSpec.OVERLAY_2D,
+            dataSource: { type: 'remote', format: 'grid' },
+            dataMetadata: { unit: 'degC', bounds: { lon: [10, 13], lat: [36, 38] } },
+            fieldMetadata: { relief: 'flat' },
+            localData: { tiles: [{ meta, data: Float32Array.from([10, 12, 14, 16, 18, 20]) }] },
+        });
+        const layer = APP.layers.create(ds);
+        projectManager.addDataset(ds);
+        // Selected before its grids are read, as a finished surface stream is
+        projectManager.setActiveDataset(ds.id);
+        await layer.ready;
+        await new Promise((r) => setTimeout(r, 100));
+        return (
+            document.getElementById('gradient-editor-title-text') || document.getElementById('gradient-editor-title')
+        ).textContent;
+    });
+    expect(title).toBe('Field a Color Gradient (10.0 degC to 20.0 degC)');
+});
