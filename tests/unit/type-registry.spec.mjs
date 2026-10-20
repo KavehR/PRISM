@@ -267,6 +267,21 @@ test('control schemas come from the registrations', async ({ page }) => {
             thresholdUnit: byId(deepVolume, 'threshold_min').options.unit,
             wms: ids(wms).slice(3),
             wmsElevation: byId(wms, 'wms_elevation').options.choices[0].label,
+            // A server's long depths read rounded; the value sent stays exact
+            wmsDepths: byId(
+                schema({
+                    dataSpec: 'wms',
+                    wmsMetadata: {
+                        dimensions: {
+                            elevation: {
+                                values: ['-1.0182366371154785', '-100.5', '-5754.0439453125', '0'],
+                                units: 'm',
+                            },
+                        },
+                    },
+                }),
+                'wms_elevation'
+            ).options.choices,
             // A project saved with the server's short date: the Time menu still holds the drawn one
             wmsSavedTime: byId(
                 schema({
@@ -290,6 +305,12 @@ test('control schemas come from the registrations', async ({ page }) => {
     expect(r.thresholdUnit).toBe('degC');
     expect(r.wms).toEqual(['shading_model', 'diffuse_intensity', 'ambient', 'wms_style', 'wms_time', 'wms_elevation']);
     expect(r.wmsElevation).toBe('10 m');
+    expect(r.wmsDepths).toEqual([
+        { value: '-1.0182366371154785', label: '-1.018 m' },
+        { value: '-100.5', label: '-100.5 m' },
+        { value: '-5754.0439453125', label: '-5754 m' },
+        { value: '0', label: '0 m' },
+    ]);
     expect(r.wmsSavedTime).toEqual(['2026-10-19T00:00:00.000Z', '2026-10-20']);
     expect(r.quantified).toEqual(['placement']);
     expect(r.wfsFeatures).toEqual([...EXAG, 'placement', 'opacity', 'wfs_color', 'wfs_point_size']);

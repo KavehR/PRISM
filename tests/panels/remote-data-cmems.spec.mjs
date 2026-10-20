@@ -95,13 +95,20 @@ const ITEM_WMTS = {
     links: [{ rel: 'self', href: 'thetao.stac.json' }],
 };
 
-// Its WMTS: thetao on EPSG:4326 (matrix n = 2^(n+1) × 2^n tiles), GetTile at the service root
+// Its WMTS: thetao on EPSG:4326 (matrix n = 2^(n+1) × 2^n tiles), GetTile at the service root;
+// its styles, days and depths as Copernicus Marine lists them
 const WMTS_CAPS = `<Capabilities xmlns="http://www.opengis.net/wmts/1.0" xmlns:ows="http://www.opengis.net/ows/1.1" xmlns:xlink="http://www.w3.org/1999/xlink" version="1.0.0">
   <ows:OperationsMetadata><ows:Operation name="GetTile"><ows:DCP><ows:HTTP><ows:Get xlink:href="https://wmts.example.test/teroWmts"/></ows:HTTP></ows:DCP></ows:Operation></ows:OperationsMetadata>
   <Contents>
     <Layer><ows:Identifier>PRODUCT/thetao-wmts/thetao</ows:Identifier><ows:Title>Sea temperature (thetao)</ows:Title>
       <ows:WGS84BoundingBox><ows:LowerCorner>-6 30</ows:LowerCorner><ows:UpperCorner>36 46</ows:UpperCorner></ows:WGS84BoundingBox>
-      <Format>image/png</Format><TileMatrixSetLink><TileMatrixSet>EPSG:4326</TileMatrixSet></TileMatrixSetLink></Layer>
+      <Style isDefault="true"><ows:Identifier>cmap:thermal</ows:Identifier><ows:Title>Linear scale</ows:Title></Style>
+      <Style><ows:Identifier>cmap:thermal,logScale</ows:Identifier><ows:Title>Log scale</ows:Title></Style>
+      <Format>image/png</Format><TileMatrixSetLink><TileMatrixSet>EPSG:4326</TileMatrixSet></TileMatrixSetLink>
+      <Dimension><ows:Identifier>time</ows:Identifier><ows:UOM>ISO8601</ows:UOM><Default>2026-10-21T00:00:00.000Z</Default>
+        <Value>2026-10-18T00:00:00.000000000Z/2026-10-22T00:00:00Z/P1D</Value></Dimension>
+      <Dimension><ows:Identifier>elevation</ows:Identifier><UnitSymbol>m</UnitSymbol><Default>-1.0182366371154785</Default>
+        <Value>-5754.0439453125</Value><Value>-100.5</Value><Value>-1.0182366371154785</Value></Dimension></Layer>
     <TileMatrixSet><ows:Identifier>EPSG:4326</ows:Identifier><ows:SupportedCRS>urn:ogc:def:crs:EPSG::4326</ows:SupportedCRS>
       ${[0, 1, 2, 3, 4]
           .map(
@@ -389,7 +396,7 @@ test.describe('Remote Data Stream — CMEMS adapter', () => {
         await page.evaluate(() => APP.remoteDataPanel.hide());
     });
 
-    test('an item with a WMTS imports its public tiles: no sign-in, kept by a saved project', async ({
+    test('an item with a WMTS imports its public tiles and their styles, days and depths: no sign-in, kept by a saved project', async ({
         prismPage: page,
     }) => {
         const tiles = [];
@@ -441,13 +448,27 @@ test.describe('Remote Data Stream — CMEMS adapter', () => {
                 const ds = [...APP.projectManager.datasets.values()].find((d) => d.dataSource?.format === 'wmts');
                 if (!ds) return { dialogs };
                 const { saveEntry, entryDataset } = await import('./src/project/DatasetEntries.js');
+                const wm = ds.wmsMetadata;
+                const restored = entryDataset(JSON.parse(JSON.stringify(saveEntry(ds)))).wmsMetadata;
+                // Its Rendering menus: each one's default and what it lists
+                const menus = Object.fromEntries(
+                    ds
+                        .getControlSchema()
+                        .filter((c) => c.id.startsWith('wms_'))
+                        .map((c) => [c.id, [c.default, ...c.options.choices.map((x) => x.label)]])
+                );
                 return {
                     dialogs,
                     name: ds.name,
                     source: { ...ds.dataSource },
-                    wmts: ds.wmsMetadata.wmts,
+                    wmts: wm.wmts,
                     bounds: ds.dataMetadata.bounds,
-                    restored: entryDataset(JSON.parse(JSON.stringify(saveEntry(ds)))).wmsMetadata.wmts,
+                    restored: restored.wmts,
+                    menus,
+                    drawn: [wm.activeStyle, wm.activeTime, wm.activeElevation],
+                    menusKept:
+                        JSON.stringify([restored.styles, restored.dimensions]) ===
+                        JSON.stringify([wm.styles, wm.dimensions]),
                     drawOrder: APP.layers.get(ds.id).root.renderOrder,
                 };
             },
@@ -466,16 +487,43 @@ test.describe('Remote Data Stream — CMEMS adapter', () => {
         expect(outcome.wmts).toEqual({ matrixSet: 'EPSG:4326', matrices: ['0', '1', '2', '3', '4'] });
         expect(outcome.restored).toEqual(outcome.wmts);
         expect(outcome.bounds).toEqual({ lon: [-6, 36], lat: [30, 46], depth: [0, 0] });
+        // Rendering › Style / Time / Elevation: the server's defaults drawn, depths from the top down
+        expect(outcome.menus).toEqual({
+            wms_style: ['cmap:thermal', 'Linear scale', 'Log scale'],
+            wms_time: [
+                '2026-10-21T00:00:00Z',
+                '2026-10-18T00:00:00Z',
+                '2026-10-19T00:00:00Z',
+                '2026-10-20T00:00:00Z',
+                '2026-10-21T00:00:00Z',
+                '2026-10-22T00:00:00Z',
+            ],
+            wms_elevation: ['-1.0182366371154785', '-1.018 m', '-100.5 m', '-5754 m'],
+        });
+        expect(outcome.drawn).toEqual(['cmap:thermal', '2026-10-21T00:00:00Z', '-1.0182366371154785']);
+        expect(outcome.menusKept).toBe(true);
         // Drawn over GEBCO (terrain 1, depth clear 2) before any Outliner drag
         expect(outcome.drawOrder).toBe(100);
-        // The overlay asks the WMTS for tiles of its grid
+        // The overlay asks the WMTS for tiles of its grid, of the drawn style, day and depth
         await expect.poll(() => tiles.length).toBeGreaterThan(0);
         const q = new URL(tiles[0]).searchParams;
-        expect([q.get('REQUEST'), q.get('LAYER'), q.get('TILEMATRIXSET')]).toEqual([
+        expect(['REQUEST', 'LAYER', 'TILEMATRIXSET', 'STYLE', 'TIME', 'ELEVATION'].map((k) => q.get(k))).toEqual([
             'GetTile',
             'PRODUCT/thetao-wmts/thetao',
             'EPSG:4326',
+            'cmap:thermal',
+            '2026-10-21T00:00:00Z',
+            '-1.0182366371154785',
         ]);
+        // A depth picked in its menu is the one the tiles ask for
+        await page.evaluate(async () => {
+            const { createWmsBridge } = await import('./src/ui/bridges/ControlBridges.js');
+            const ds = [...APP.projectManager.datasets.values()].find((d) => d.dataSource?.format === 'wmts');
+            createWmsBridge(APP, ds.id).applyValue('wms_elevation', '-100.5');
+        });
+        await expect
+            .poll(() => tiles.some((url) => new URL(url).searchParams.get('ELEVATION') === '-100.5'))
+            .toBe(true);
     });
 
     test('importing without cached credentials fires the credential dialog', async ({ prismPage: page }) => {

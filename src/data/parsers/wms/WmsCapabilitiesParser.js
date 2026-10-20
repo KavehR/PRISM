@@ -157,6 +157,9 @@ function _listedTime(def, values) {
     return def;
 }
 
+// The WMTS parser lists its time dimensions the same way
+export { _parseTimeDimensionValues as timeValues, _listedTime as listedTime };
+
 function _parseBoundingBox(el, version) {
     // Both versions expose minx/miny/maxx/maxy attributes. Axis order of
     // those attributes depends on the declared CRS/SRS *and* WMS version.

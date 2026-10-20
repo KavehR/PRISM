@@ -5095,8 +5095,9 @@ export class RemoteDataPanel {
 
     /**
      * Import a Copernicus Marine (CMEMS) STAC Item as a WMS_OVERLAY
-     * Dataset: the picked variable's WMTS layer (public tiles, no sign-in),
-     * else the Item's WMS layer. For WMS it prompts for the sign-in the
+     * Dataset: the picked variable's WMTS layer (public tiles, no sign-in;
+     * its styles, times and depths fill the Rendering menus, the defaults
+     * drawn), else the Item's WMS layer. For WMS it prompts for the sign-in the
      * adapter declares when its credentials are not cached; routes them
      * through `CredentialManager` so they ride in the `Authorization`
      * header, never in a URL query string. Sibling of `_importWmsDataset` —
@@ -5173,12 +5174,12 @@ export class RemoteDataPanel {
                 serverUrl: href,
                 layerName,
                 version,
-                styles: [],
-                dimensions: {},
+                styles: wmts?.styles || [],
+                dimensions: wmts?.dimensions || {},
                 formats: wmts ? [wmts.format] : [],
-                activeStyle: '',
-                activeTime: '',
-                activeElevation: '',
+                activeStyle: wmts?.styles?.[0]?.name || '',
+                activeTime: wmts?.dimensions?.time?.default || '',
+                activeElevation: wmts?.dimensions?.elevation?.default || '',
                 ...(wmts && { wmts: { matrixSet: wmts.matrixSet, matrices: wmts.matrices } }),
             },
             visualization: {

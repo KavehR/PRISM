@@ -29,6 +29,13 @@ typeRegistry.register({
     outliner: { icon: { char: '□', color: '#ce93d8' } },
 });
 
+/** An elevation as its menu shows it: 4 significant digits, whole from 1000 (the value sent stays exact) */
+function elevationLabel(v) {
+    const n = Number(v);
+    if (v === '' || !Number.isFinite(n)) return v;
+    return String(Math.abs(n) >= 1000 ? Math.round(n) : Number(n.toPrecision(4)));
+}
+
 function wmsControls(ds) {
     const wm = ds.wmsMetadata || {};
     const styleChoices = (wm.styles || []).map((s) => ({
@@ -118,7 +125,9 @@ function wmsControls(ds) {
             options: {
                 choices: elevVals.map((v) => ({
                     value: v,
-                    label: wm.dimensions?.elevation?.units ? `${v} ${wm.dimensions.elevation.units}` : v,
+                    label: wm.dimensions?.elevation?.units
+                        ? `${elevationLabel(v)} ${wm.dimensions.elevation.units}`
+                        : elevationLabel(v),
                 })),
             },
             lockable: false,
