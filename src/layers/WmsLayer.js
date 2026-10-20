@@ -23,6 +23,8 @@ class WmsLayer {
         this.shown = true;
         this.root = new THREE.Group(); // carries the render order
         this.root.name = `wms-layer:${dataset.id}`;
+        // Drawn after the terrain (1) and its depth clear (2) until the Outliner orders it
+        this.root.renderOrder = 100;
         host.scene.add(this.root);
         this.scene = host.scene;
         this.renderer = new WMSOverlayRenderer(this.root, {

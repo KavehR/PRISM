@@ -448,6 +448,7 @@ test.describe('Remote Data Stream — CMEMS adapter', () => {
                     wmts: ds.wmsMetadata.wmts,
                     bounds: ds.dataMetadata.bounds,
                     restored: entryDataset(JSON.parse(JSON.stringify(saveEntry(ds)))).wmsMetadata.wmts,
+                    drawOrder: APP.layers.get(ds.id).root.renderOrder,
                 };
             },
             { rootCat: ROOT_CATALOG, childCat: CHILD_CATALOG, item: ITEM_WMTS, caps: WMTS_CAPS }
@@ -465,6 +466,8 @@ test.describe('Remote Data Stream — CMEMS adapter', () => {
         expect(outcome.wmts).toEqual({ matrixSet: 'EPSG:4326', matrices: ['0', '1', '2', '3', '4'] });
         expect(outcome.restored).toEqual(outcome.wmts);
         expect(outcome.bounds).toEqual({ lon: [-6, 36], lat: [30, 46], depth: [0, 0] });
+        // Drawn over GEBCO (terrain 1, depth clear 2) before any Outliner drag
+        expect(outcome.drawOrder).toBe(100);
         // The overlay asks the WMTS for tiles of its grid
         await expect.poll(() => tiles.length).toBeGreaterThan(0);
         const q = new URL(tiles[0]).searchParams;
