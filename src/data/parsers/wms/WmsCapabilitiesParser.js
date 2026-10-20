@@ -94,21 +94,23 @@ function _parseTimeDimensionValues(raw) {
                 out.push(parts[0]);
                 continue;
             }
+            // Times written as the range writes them: days stay days, instants lose the
+            // milliseconds a server can refuse (GIBS: 'YYYY-MM-DD' or 'YYYY-MM-DDThh:mm:ssZ')
+            const days = !parts[0].includes('T');
+            const form = (ms) => {
+                const iso = new Date(ms).toISOString();
+                return days ? iso.slice(0, 10) : iso.replace('.000Z', 'Z');
+            };
             const stepMs = parts[2] ? _isoPeriodToMs(parts[2]) : (end.getTime() - start.getTime());
             if (!Number.isFinite(stepMs) || stepMs <= 0) {
-                out.push(start.toISOString(), end.toISOString());
+                out.push(form(start.getTime()), form(end.getTime()));
                 continue;
             }
+            // A long range keeps its newest steps: a server's default is usually its latest
             const CAP = 366;
-            let t = start.getTime();
-            let steps = 0;
-            while (t <= end.getTime() + 1 && steps < CAP) {
-                out.push(new Date(t).toISOString());
-                t += stepMs;
-                steps++;
-            }
-            if (steps >= CAP) {
-                out.push(end.toISOString());
+            const n = Math.floor((end.getTime() + 1 - start.getTime()) / stepMs) + 1;
+            for (let i = Math.max(0, n - CAP); i < n; i++) {
+                out.push(form(start.getTime() + i * stepMs));
             }
         }
     }
@@ -139,7 +141,20 @@ function _parseDimension(el) {
     const defaultVal = el.getAttribute('default') || '';
     const raw = (el.textContent || '').trim();
     const values = name === 'time' ? _parseTimeDimensionValues(raw) : raw ? raw.split(',').map((s) => s.trim()).filter(Boolean) : [];
-    return { name, units, default: defaultVal, raw, values };
+    // The default time as listed ('2026-10-20' → '2026-10-20T00:00:00.000Z'): the Time menu shows the drawn one
+    const def = name === 'time' ? _listedTime(defaultVal, values) : defaultVal;
+    return { name, units, default: def, raw, values };
+}
+
+/** A time default in the list's own form; added in date order when the list lacks it. */
+function _listedTime(def, values) {
+    if (!def || values.includes(def)) return def;
+    const t = Date.parse(def);
+    const same = Number.isFinite(t) ? values.find((v) => Date.parse(v) === t) : undefined;
+    if (same) return same;
+    const later = Number.isFinite(t) ? values.findIndex((v) => Date.parse(v) > t) : -1;
+    values.splice(later < 0 ? values.length : later, 0, def);
+    return def;
 }
 
 function _parseBoundingBox(el, version) {

@@ -251,6 +251,62 @@ test.describe('WmsCapabilitiesParser — WMS GetCapabilities XML parsing', () =>
         expect(vals[0]).toMatch(/^2020-01-01/);
     });
 
+    test('time dimension: a long range keeps its newest days; the default names its listed value', async ({ page }) => {
+        const xml = `<?xml version="1.0"?>
+<WMS_Capabilities version="1.3.0">
+    <Capability>
+        <Layer>
+            <Name>daily</Name>
+            <Title>Daily</Title>
+            <Dimension name="time" default="2026-10-20">2000-02-24/2026-10-20/P1D</Dimension>
+        </Layer>
+    </Capability>
+</WMS_Capabilities>`;
+        const result = await parse(page, xml);
+        const time = result.layers[0].dimensions.time;
+        // GIBS-like: 26 years of days; the menu holds the last 366 in the range's own
+        // form (GIBS refuses '…T00:00:00.000Z'), the drawn day among them
+        expect(time.values).toHaveLength(366);
+        expect(time.values[0]).toBe('2025-10-20');
+        expect(time.values.at(-1)).toBe('2026-10-20');
+        expect(time.default).toBe('2026-10-20');
+    });
+
+    test('time dimension: a range of instants lists them to the second', async ({ page }) => {
+        const xml = `<?xml version="1.0"?>
+<WMS_Capabilities version="1.3.0">
+    <Capability>
+        <Layer>
+            <Name>hourly</Name>
+            <Title>Hourly</Title>
+            <Dimension name="time" default="2020-01-01T02:00:00.000Z">2020-01-01T00:00:00Z/2020-01-01T02:00:00Z/PT1H</Dimension>
+        </Layer>
+    </Capability>
+</WMS_Capabilities>`;
+        const result = await parse(page, xml);
+        const time = result.layers[0].dimensions.time;
+        expect(time.values).toEqual(['2020-01-01T00:00:00Z', '2020-01-01T01:00:00Z', '2020-01-01T02:00:00Z']);
+        // The same instant as listed
+        expect(time.default).toBe('2020-01-01T02:00:00Z');
+    });
+
+    test('time dimension: a default missing from the list is added in date order', async ({ page }) => {
+        const xml = `<?xml version="1.0"?>
+<WMS_Capabilities version="1.3.0">
+    <Capability>
+        <Layer>
+            <Name>gap</Name>
+            <Title>Gap</Title>
+            <Dimension name="time" default="2020-01-02">2020-01-01,2020-01-03</Dimension>
+        </Layer>
+    </Capability>
+</WMS_Capabilities>`;
+        const result = await parse(page, xml);
+        const time = result.layers[0].dimensions.time;
+        expect(time.values).toEqual(['2020-01-01', '2020-01-02', '2020-01-03']);
+        expect(time.default).toBe('2020-01-02');
+    });
+
     test('elevation dimension: values parsed + units surfaced', async ({ page }) => {
         const xml = `<?xml version="1.0"?>
 <WMS_Capabilities version="1.3.0">

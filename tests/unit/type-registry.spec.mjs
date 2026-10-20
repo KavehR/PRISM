@@ -267,6 +267,17 @@ test('control schemas come from the registrations', async ({ page }) => {
             thresholdUnit: byId(deepVolume, 'threshold_min').options.unit,
             wms: ids(wms).slice(3),
             wmsElevation: byId(wms, 'wms_elevation').options.choices[0].label,
+            // A project saved with the server's short date: the Time menu still holds the drawn one
+            wmsSavedTime: byId(
+                schema({
+                    dataSpec: 'wms',
+                    wmsMetadata: {
+                        activeTime: '2026-10-20',
+                        dimensions: { time: { values: ['2026-10-19T00:00:00.000Z'] } },
+                    },
+                }),
+                'wms_time'
+            ).options.choices.map((c) => c.value),
             quantified: ids(schema({ dataSpec: 'vector-features', dataMetadata: { colorQuantified: true } })),
             wfsFeatures: ids(schema({ dataSpec: 'wfs', wfsMetadata: { serverUrl: 'https://s', typeName: 't' } })),
             opacity: ['volume', 'wcs', 'sos'].map((t) => byId(schema({ dataSpec: t }), 'opacity').default),
@@ -279,6 +290,7 @@ test('control schemas come from the registrations', async ({ page }) => {
     expect(r.thresholdUnit).toBe('degC');
     expect(r.wms).toEqual(['shading_model', 'diffuse_intensity', 'ambient', 'wms_style', 'wms_time', 'wms_elevation']);
     expect(r.wmsElevation).toBe('10 m');
+    expect(r.wmsSavedTime).toEqual(['2026-10-19T00:00:00.000Z', '2026-10-20']);
     expect(r.quantified).toEqual(['placement']);
     expect(r.wfsFeatures).toEqual([...EXAG, 'placement', 'opacity', 'wfs_color', 'wfs_point_size']);
     expect(r.opacity).toEqual([0.8, 1, 0.92]);

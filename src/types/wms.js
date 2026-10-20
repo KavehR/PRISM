@@ -35,7 +35,10 @@ function wmsControls(ds) {
         value: s.name,
         label: s.title || s.name,
     }));
-    const timeVals = wm.dimensions?.time?.values || [];
+    // The drawn time is one of the choices (projects saved before the parser listed it)
+    const listed = wm.dimensions?.time?.values || [];
+    const timeVals =
+        wm.activeTime && listed.length && !listed.includes(wm.activeTime) ? [...listed, wm.activeTime] : listed;
     const elevVals = wm.dimensions?.elevation?.values || [];
     const isDraped = !!wm.drapeOnTerrain;
     const schema = [...elevationEntries(), opacityControl(1.0)];
