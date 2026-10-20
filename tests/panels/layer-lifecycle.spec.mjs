@@ -145,6 +145,16 @@ test('Outliner order reaches the layers (top drawn last)', async ({ page }) => {
     ]);
 });
 
+test('a 2-D field starts drawn over the terrain, before any Outliner order', async ({ page }) => {
+    const wcs = await importDataset(page, OGC_DATASETS.wcs.b);
+    const order = await page.evaluate(async (wcs) => {
+        await APP.layers.get(wcs).ready;
+        return APP.layers.get(wcs).root.renderOrder;
+    }, wcs);
+    // After the terrain (1) and its depth clear (2), as a WMS overlay
+    expect(order).toBe(100);
+});
+
 test('Go to layer frames a layer from its bounds, on the plane and on the globe', async ({ page }) => {
     const id = await importDataset(page, OGC_DATASETS.wfs.a); // lon 2..12, lat 40..46
     const planar = await page.evaluate((id) => {
