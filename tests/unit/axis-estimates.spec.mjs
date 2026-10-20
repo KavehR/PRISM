@@ -116,4 +116,65 @@ test.describe('axis estimates', () => {
         expect(r.sentBefore).toBe(0);
         expect(r.sentAfter).toBe(1);
     });
+
+    test('a 2-D surface request is checked too: ERDDAP by its spacing, OPeNDAP by its coordinates', async ({
+        page,
+    }) => {
+        const r = await page.evaluate(async (src) => {
+            const { ERDDAPStreamLoader } = await import(`${src}/loaders/ERDDAPStreamLoader.js`);
+            const { OPeNDAPStreamLoader } = await import(`${src}/loaders/OPeNDAPStreamLoader.js`);
+            // A 10° × 10° box of a 1/1200° grid: 12001 × 12001 cells at stride 1
+            const axis = (from) => Array.from({ length: 12001 }, (_, i) => from + i / 1200);
+            const sent = [];
+            const origFetch = window.fetch;
+            window.fetch = async (input) => {
+                const url = decodeURIComponent(String(input));
+                const coord = url.match(/\.ascii\?(lat|lon)$/)?.[1];
+                if (coord)
+                    return new Response(`${coord}[${coord} = 12001]\n${axis(coord === 'lat' ? 30 : 0).join(', ')}\n`);
+                sent.push(url);
+                const columnNames = ['time', 'latitude', 'longitude', 'sst'];
+                return new Response(JSON.stringify({ table: { columnNames, rows: [] } }));
+            };
+            const box = (stride) => ({
+                serverUrl: 'https://grid.test/x',
+                datasetId: `https://grid.test/x${stride}`,
+                variable: 'sst',
+                timeISO: null,
+                latMin: 30,
+                latMax: 40,
+                lonMin: 0,
+                lonMax: 10,
+                latStride: stride,
+                lonStride: stride,
+                latSpacing: 1 / 1200,
+                lonSpacing: 1 / 1200,
+            });
+            const attempt = async (loader, args) => {
+                try {
+                    await loader.fetchSurface(args);
+                    return null;
+                } catch (err) {
+                    return err.budgetBytes ? { message: err.message, estimatedBytes: err.estimatedBytes } : null;
+                }
+            };
+            try {
+                const erddap = new ERDDAPStreamLoader({ requestDelayMs: 0 });
+                const dap = new OPeNDAPStreamLoader({ requestDelayMs: 0, axes: { lat: 'lat', lon: 'lon' } });
+                const refused = [await attempt(erddap, box(1)), await attempt(dap, box(1))];
+                const sentBefore = sent.length;
+                const passed = [await attempt(erddap, box(100)), await attempt(dap, box(100))];
+                return { refused, sentBefore, passed, sentAfter: sent.length };
+            } finally {
+                window.fetch = origFetch;
+            }
+        }, SRC);
+        for (const refused of r.refused) {
+            expect(refused.message).toMatch(/^Surface subset too large/);
+            expect(refused.estimatedBytes).toBe(12001 * 12001 * 4);
+        }
+        expect(r.sentBefore).toBe(0);
+        expect(r.passed).toEqual([null, null]);
+        expect(r.sentAfter).toBe(2);
+    });
 });

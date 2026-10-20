@@ -947,6 +947,7 @@ export class ERDDAPStreamLoader {
      * @returns {Promise<{values: Float32Array, nLat: number, nLon: number, lats: number[], lons: number[]}>}
      */
     async fetchSurface(args) {
+        this._checkSize(args, 4, 'Surface subset', 'Narrow the geographic extent, or increase the stride, and try again.');
         const ctrl = this._ensureController();
         const url = this.buildSurfaceUrl(args);
         log.info('Fetching 2D surface:', url);

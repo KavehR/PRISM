@@ -76,7 +76,7 @@ test.describe('Remote Data Stream — WCS adapter', () => {
             const adapter = new mod.WCSAdapter();
             return await adapter.fetchServers();
         });
-        expect(servers.length).toBeGreaterThanOrEqual(3);
+        expect(servers.length).toBeGreaterThanOrEqual(2);
         for (const s of servers) {
             expect(s.url).toMatch(/^https?:\/\//);
             expect(s.status).toBeDefined();

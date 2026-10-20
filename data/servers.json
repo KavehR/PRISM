@@ -14,7 +14,7 @@
   "servers": {
     "erddap": [
       { "id": "erddap-ncei", "name": "NOAA NCEI", "url": "https://www.ncei.noaa.gov/erddap" },
-      { "id": "erddap-coastwatch", "name": "NOAA CoastWatch", "url": "https://coastwatch.pfeg.noaa.gov/erddap" },
+      { "id": "erddap-coastwatch", "name": "NOAA CoastWatch", "url": "api/cors-proxy.php/coastwatch.pfeg.noaa.gov/erddap" },
       { "id": "erddap-ioos", "name": "NOAA IOOS", "url": "https://erddap.sensors.ioos.us/erddap" },
       { "id": "erddap-emodnet-physics", "name": "EMODNET Physics", "url": "https://erddap.emodnet-physics.eu/erddap" },
       { "id": "erddap-copernicus", "name": "Copernicus Marine", "url": "https://erddap.marine.copernicus.eu/erddap" }
@@ -33,16 +33,10 @@
         "status": "ok"
       },
       {
-        "id": "opendap-unidata-demo",
-        "name": "Unidata — Hyrax test (COADS climatology)",
-        "url": "https://test.opendap.org/opendap/data/nc/coads_climatology.nc",
-        "status": "unknown"
-      },
-      {
         "id": "opendap-ncei-woa18",
         "name": "NCEI — WOA18 temperature decav 1°",
-        "url": "https://www.ncei.noaa.gov/thredds/dodsC/ncei/woa/temperature/decav/1.00/woa18_decav_t00_01.nc",
-        "status": "unknown"
+        "url": "https://www.ncei.noaa.gov/thredds-ocean/dodsC/ncei/woa/temperature/decav/1.00/woa18_decav_t00_01.nc",
+        "status": "ok"
       },
       {
         "id": "opendap-hycom-uv3z",
@@ -59,9 +53,7 @@
       }
     ],
     "thredds": [
-      { "id": "thredds-unidata", "name": "Unidata — Community THREDDS", "url": "https://thredds.ucar.edu/thredds/catalog.xml", "status": "unknown" },
       { "id": "thredds-ncei", "name": "NCEI — NOAA National Centers", "url": "https://www.ncei.noaa.gov/thredds/catalog.xml", "status": "unknown" },
-      { "id": "thredds-psl", "name": "NOAA PSL — Physical Sciences", "url": "https://psl.noaa.gov/thredds/catalog.xml", "status": "unknown" },
       { "id": "thredds-marine-ie", "name": "Marine Institute Ireland", "url": "https://thredds.marine.ie/thredds/catalog.xml", "status": "unknown" }
     ],
     "wms": [
@@ -90,9 +82,7 @@
       { "id": "wfs-seadatanet-cdi", "name": "SeaDataNet CDI", "url": "https://cdi.seadatanet.org/wfs", "status": "unknown" }
     ],
     "wcs": [
-      { "id": "wcs-geoserver-demo", "name": "GeoServer Demo (Hocevar)", "url": "https://ahocevar.com/geoserver/wcs", "status": "ok" },
       { "id": "wcs-emodnet-bathymetry", "name": "EMODnet Bathymetry", "url": "https://ows.emodnet-bathymetry.eu/wcs", "status": "unknown" },
-      { "id": "wcs-mundialis-srtm", "name": "Mundialis SRTM (public demo)", "url": "https://ows.mundialis.de/services/service", "status": "unknown" },
       { "id": "wcs-rasdaman-demo", "name": "Rasdaman EarthServer", "url": "https://ows.rasdaman.org/rasdaman/ows", "status": "unknown" }
     ],
     "sos": [

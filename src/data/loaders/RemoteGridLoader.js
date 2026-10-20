@@ -21,6 +21,7 @@ const CONCURRENCY = 3;
  * @param {{min: number, max: number}} request.lat
  * @param {{min: number, max: number}} request.lon
  * @param {{lat: number, lon: number}} request.strides
+ * @param {{lat: number|null, lon: number|null}} [request.spacing] - Degrees per axis value (size check)
  * @param {boolean} [request.latAscending=true] - Server storage order
  * @param {boolean} [request.lonAscending=true]
  * @param {Record<string, string>} [request.axes] - The dataset's axis variable per kind
@@ -49,6 +50,8 @@ export async function fetchRemoteGrid(request, { signal, onFrame } = {}) {
             lonMax: request.lon.max,
             latStride: request.strides.lat,
             lonStride: request.strides.lon,
+            latSpacing: request.spacing?.lat,
+            lonSpacing: request.spacing?.lon,
             latAscending: request.latAscending !== false,
             lonAscending: request.lonAscending !== false,
         });

@@ -2979,6 +2979,7 @@ export class RemoteDataPanel {
                 lat: { min: lat.min, max: lat.max },
                 lon: { min: lon.min, max: lon.max },
                 strides: { lat: this._strides.lat, lon: this._strides.lon },
+                spacing: { lat: this._axisSpacing('lat'), lon: this._axisSpacing('lon') },
                 latAscending: await this._axisAscending('lat', coords),
                 lonAscending: await this._axisAscending('lon', coords),
                 ...(axes && { axes }),

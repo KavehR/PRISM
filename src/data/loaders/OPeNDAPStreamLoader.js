@@ -276,20 +276,7 @@ export class OPeNDAPStreamLoader {
 
         // Rough size gate (4 B/cell binary estimate).
         const nDepthExpected = Math.floor((Math.abs(dIdxEnd - dIdxStart)) / Math.max(1, depthStride)) + 1;
-        const nLatExpected = Math.floor(Math.abs(latRange.end - latRange.start) / Math.max(1, latStride)) + 1;
-        const nLonExpected = Math.floor(Math.abs(lonRange.end - lonRange.start) / Math.max(1, lonStride)) + 1;
-        const estBytes = nDepthExpected * nLatExpected * nLonExpected * 4;
-        if (estBytes > MAX_RESPONSE_BYTES) {
-            const mb = (estBytes / (1024 * 1024)).toFixed(1);
-            const budgetMb = (MAX_RESPONSE_BYTES / (1024 * 1024)).toFixed(0);
-            throw _enrichError(
-                new Error(
-                    `Volume subset too large: ~${mb} MB exceeds the ${budgetMb} MB single-request budget. ` +
-                        `Narrow the geographic extent, or increase the stride, and try again.`,
-                ),
-                { estimatedBytes: estBytes, budgetBytes: MAX_RESPONSE_BYTES },
-            );
-        }
+        _checkSize(nDepthExpected * _cellCount(latRange, latStride, lonRange, lonStride), 'Volume subset');
 
         const url = this.buildVolumeUrl({
             serverUrl,
@@ -342,6 +329,7 @@ export class OPeNDAPStreamLoader {
         const lonCoord = await this.fetchCoordinate(serverUrl, datasetId, 'lon');
         const latRange = _indexRangeForPhysical(latCoord, latMin, latMax);
         const lonRange = _indexRangeForPhysical(lonCoord, lonMin, lonMax);
+        _checkSize(_cellCount(latRange, latStride, lonRange, lonStride), 'Surface subset');
         const url = this.buildSurfaceUrl({
             serverUrl, datasetId, variable, timeIdx,
             latIdxStart: latRange.start, latIdxEnd: latRange.end, latStride,
@@ -657,6 +645,27 @@ function _sleep(ms, signal) {
             signal.addEventListener('abort', onAbort, { once: true });
         }
     });
+}
+
+/** Cells of a lat × lon index window at its strides. */
+function _cellCount(latRange, latStride, lonRange, lonStride) {
+    const n = (range, stride) => Math.floor(Math.abs(range.end - range.start) / Math.max(1, stride || 1)) + 1;
+    return n(latRange, latStride) * n(lonRange, lonStride);
+}
+
+/** Refuse a request whose values (4 B each) pass the single-request budget. */
+function _checkSize(values, what) {
+    const estBytes = values * 4;
+    if (estBytes <= MAX_RESPONSE_BYTES) return;
+    const mb = (estBytes / (1024 * 1024)).toFixed(1);
+    const budgetMb = (MAX_RESPONSE_BYTES / (1024 * 1024)).toFixed(0);
+    throw _enrichError(
+        new Error(
+            `${what} too large: ~${mb} MB exceeds the ${budgetMb} MB single-request budget. ` +
+                `Narrow the geographic extent, or increase the stride, and try again.`,
+        ),
+        { estimatedBytes: estBytes, budgetBytes: MAX_RESPONSE_BYTES },
+    );
 }
 
 function _enrichError(err, { url, httpStatus, responseBody, estimatedBytes, budgetBytes } = {}) {

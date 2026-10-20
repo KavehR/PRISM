@@ -160,6 +160,12 @@ test('the NOAA PSL presets go through the proxy: PSL sends no CORS header', () =
     for (const s of psl) expect(s.url).toMatch(/^api\/cors-proxy\.php\/psl\.noaa\.gov\//);
 });
 
+test('NOAA CoastWatch ERDDAP goes through the proxy: it sends no CORS header', () => {
+    const file = JSON.parse(fs.readFileSync(path.join(ROOT, 'data/servers.json'), 'utf8'));
+    const coastwatch = file.servers.erddap.find((s) => s.id === 'erddap-coastwatch');
+    expect(coastwatch.url).toBe('api/cors-proxy.php/coastwatch.pfeg.noaa.gov/erddap');
+});
+
 test("no server or proxy host of Copernicus Marine's retired cmems-du.eu: its domains were taken over", () => {
     const file = JSON.parse(fs.readFileSync(path.join(ROOT, 'data/servers.json'), 'utf8'));
     expect(file.proxyHosts.filter((host) => host.endsWith('cmems-du.eu'))).toEqual([]);

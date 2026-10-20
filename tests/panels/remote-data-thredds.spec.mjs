@@ -69,7 +69,7 @@ test.describe('Remote Data Stream — THREDDS adapter', () => {
             const adapter = new mod.THREDDSAdapter();
             return await adapter.fetchServers();
         });
-        expect(servers.length).toBeGreaterThanOrEqual(4);
+        expect(servers.length).toBeGreaterThanOrEqual(2);
         for (const s of servers) {
             expect(s.url).toMatch(/^https?:\/\//);
             expect(s.url).toMatch(/catalog\.xml$/);
