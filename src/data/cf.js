@@ -163,6 +163,22 @@ export function altitudeMetres(value, vertical) {
 }
 
 // ─────────────────────────────────────────────────────────────────────────
+// Longitudes — an axis may run 0–360; the scene's run −180..180
+// ─────────────────────────────────────────────────────────────────────────
+
+/**
+ * A longitude span as the scene places it: one lying east of 180 (an axis
+ * running 0–360) moves 360° west, 262..280 → −98..−80; any other comes back
+ * as is. A span across 180 cannot be placed in one piece (streams refuse it).
+ * @param {number} west
+ * @param {number} east
+ * @returns {[number, number]}
+ */
+export function sceneLongitudes(west, east) {
+    return Math.min(west, east) >= 180 ? [west - 360, east - 360] : [west, east];
+}
+
+// ─────────────────────────────────────────────────────────────────────────
 // Packed values — _FillValue, missing_value, valid range, scale and offset
 // ─────────────────────────────────────────────────────────────────────────
 

@@ -7,7 +7,7 @@
  */
 import { ERDDAPStreamLoader, runWithConcurrency } from './ERDDAPStreamLoader.js';
 import { OPeNDAPStreamLoader } from './OPeNDAPStreamLoader.js';
-import { cfUnpack } from '../cf.js';
+import { cfUnpack, sceneLongitudes } from '../cf.js';
 
 const CONCURRENCY = 3;
 
@@ -89,7 +89,9 @@ export function surfaceGrid(frames, times, cf) {
         }
     });
     const [south, north] = cellEdges(lats);
-    const [west, east] = cellEdges(lons);
+    // An axis running 0–360: a window east of 180 sits west of Greenwich
+    const shift = sceneLongitudes(lons[0], lons[nLon - 1])[0] - lons[0];
+    const [west, east] = cellEdges(lons).map((x) => x + shift);
     const timed = frames.length > 1 && times.every(Number.isFinite);
     return {
         meta: {

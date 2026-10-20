@@ -18,7 +18,7 @@ import { OPeNDAPStreamLoader } from '../../data/loaders/OPeNDAPStreamLoader.js';
 import { fetchRemoteGrid } from '../../data/loaders/RemoteGridLoader.js';
 import { fetchRemoteCurrents } from '../../data/loaders/RemoteCurrentsLoader.js';
 import { fetchRemoteVolume } from '../../data/loaders/RemoteVolumeLoader.js';
-import { altitudeMetres, timeToIso, verticalAxis } from '../../data/cf.js';
+import { altitudeMetres, sceneLongitudes, timeToIso, verticalAxis } from '../../data/cf.js';
 import { TEXEL_MIN } from '../../utils/volumeTexels.js';
 import { parseTime } from '../../layers/common.js';
 import { Dataset, DataSpec } from '../../project/Dataset.js';
@@ -1284,6 +1284,26 @@ export class RemoteDataPanel {
     }
 
     /**
+     * Refuse a stream whose window, on a dataset whose longitudes run 0–360,
+     * spans 180° (the date line): the scene's longitudes run −180..180, so it
+     * cannot be placed in one piece.
+     * @returns {boolean} true when refused (status and dialog shown)
+     * @private
+     */
+    _refuseAcrossDateLine() {
+        const lon = this._extentValues?.lon || this._extents?.lon;
+        if (!lon || !(this._extents?.lon?.max > 180)) return false;
+        if (!(Math.min(lon.min, lon.max) < 180 && Math.max(lon.min, lon.max) > 180)) return false;
+        PrismDialog.showWarning(
+            'Window Across 180°',
+            "This dataset's longitudes run 0–360°: a window across 180° (the date line) cannot be placed " +
+                'in one piece yet. Stream each side of it separately.'
+        );
+        this._setStatus('Stream refused — window across 180°', 'error');
+        return true;
+    }
+
+    /**
      * Ask for a service's credentials unless they are stored.
      * @param {{service: string, label: string}} signIn
      * @returns {Promise<boolean>} true when they are stored
@@ -1764,7 +1784,7 @@ export class RemoteDataPanel {
             : this._clipRoi(this._viewportRoi?.lat, ext.lat);
         const roiLon = seed?.extents?.lon
             ? [seed.extents.lon.min, seed.extents.lon.max]
-            : this._clipRoi(this._viewportRoi?.lon, ext.lon);
+            : this._clipLonRoi(this._viewportRoi?.lon, ext.lon);
         const roiDepth = seed?.extents?.depth ? [seed.extents.depth.min, seed.extents.depth.max] : null;
 
         if (seed?.strides) {
@@ -1844,6 +1864,24 @@ export class RemoteDataPanel {
         const hi = Math.min(ext.max, Math.max(roi[0], roi[1]));
         if (hi <= lo) return null; // no overlap — let user pick from full extent
         return [lo, hi];
+    }
+
+    /**
+     * The view's longitudes clipped to the dataset's. A dataset whose
+     * longitudes run 0–360 reads a view west of Greenwich 360° on (−98..−80
+     * → 262..280); a view across Greenwich keeps the side it shows more of
+     * (one request cannot cross the dataset's own edge there), a view of the
+     * whole world the whole axis.
+     * @private
+     */
+    _clipLonRoi(roi, ext) {
+        if (!roi || !ext || !(ext.max > 180)) return this._clipRoi(roi, ext);
+        const west = Math.min(roi[0], roi[1]);
+        const east = Math.max(roi[0], roi[1]);
+        if (east - west >= 359) return [ext.min, ext.max];
+        if (west >= 0) return this._clipRoi([west, east], ext);
+        if (east <= 0) return this._clipRoi([west + 360, east + 360], ext);
+        return east >= -west ? this._clipRoi([0, east], ext) : this._clipRoi([west + 360, 360], ext);
     }
 
     /**
@@ -2110,8 +2148,7 @@ export class RemoteDataPanel {
         const ext = this._extents;
         for (const key of ['lat', 'lon']) {
             if (!ext[key] || !this._extentValues[key]) continue;
-            const src = key === 'lat' ? roi.lat : roi.lon;
-            const clipped = this._clipRoi(src, ext[key]);
+            const clipped = key === 'lat' ? this._clipRoi(roi.lat, ext.lat) : this._clipLonRoi(roi.lon, ext.lon);
             if (clipped) {
                 this._extentValues[key].min = clipped[0];
                 this._extentValues[key].max = clipped[1];
@@ -2754,7 +2791,7 @@ export class RemoteDataPanel {
             this._setStatus('Stream aborted — time range in gap', 'error');
             return;
         }
-        if (this._refuseLevelsNotInMetres()) return;
+        if (this._refuseLevelsNotInMetres() || this._refuseAcrossDateLine()) return;
 
         // Bounds that quantize the streamed Float32 voxels into [0,1].
         // The Import gate already ensured both are finite.
@@ -2952,6 +2989,7 @@ export class RemoteDataPanel {
             this._setStatus('Stream aborted — time range in gap', 'error');
             return null;
         }
+        if (this._refuseAcrossDateLine()) return null;
         this._streaming = true;
         this._showStreamingUI(true);
         const controller = new AbortController();
@@ -3074,6 +3112,7 @@ export class RemoteDataPanel {
             this._setStatus('Stream aborted — time range in gap', 'error');
             return null;
         }
+        if (this._refuseAcrossDateLine()) return null;
 
         this._streaming = true;
         this._showStreamingUI(true);
@@ -3465,7 +3504,8 @@ export class RemoteDataPanel {
             dataMetadata: {
                 dimensions: { x: volume.nLon, y: volume.nLat, z: volume.nDepth },
                 bounds: {
-                    lon: [lonMin, lonMax],
+                    // An axis running 0–360: a window east of 180 sits west of Greenwich
+                    lon: sceneLongitudes(lonMin, lonMax),
                     lat: [latMin, latMax],
                     // Signed altitude in METRES, [topAltM, bottomAltM].
                     // For NCOM's 0..5 km depth: [0, -5000]. S8 convention.
@@ -4232,8 +4272,11 @@ export class RemoteDataPanel {
             dataset.clipping.geo.north = Math.max(ext.lat.min, ext.lat.max);
         }
         if (ext.lon && Number.isFinite(ext.lon.min) && Number.isFinite(ext.lon.max)) {
-            dataset.clipping.geo.west = Math.min(ext.lon.min, ext.lon.max);
-            dataset.clipping.geo.east = Math.max(ext.lon.min, ext.lon.max);
+            // Where the scene places them (an axis running 0–360: east of 180 west of Greenwich)
+            [dataset.clipping.geo.west, dataset.clipping.geo.east] = sceneLongitudes(
+                Math.min(ext.lon.min, ext.lon.max),
+                Math.max(ext.lon.min, ext.lon.max)
+            );
         }
 
         // Depth — proportional mapping onto the dataset's km bucket.

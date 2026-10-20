@@ -8,7 +8,7 @@
  */
 import { ERDDAPStreamLoader, runWithConcurrency } from './ERDDAPStreamLoader.js';
 import { OPeNDAPStreamLoader } from './OPeNDAPStreamLoader.js';
-import { cfUnpack } from '../cf.js';
+import { cfUnpack, sceneLongitudes } from '../cf.js';
 
 const NO_DATA = -9999; // a vector-field grid's no-data speed
 const CONCURRENCY = 3;
@@ -159,6 +159,8 @@ export function currentsFromFrames(frames, { cf } = {}) {
     const lastMs = frames[steps - 1].timeMs;
     // Basic ISO 8601, as IHO files write it: 20250601T000000Z
     const compact = (ms) => new Date(ms).toISOString().replace(/[-:]/g, '').replace(/\.\d+Z$/, 'Z');
+    // An axis running 0–360: a window east of 180 sits west of Greenwich
+    const [west, east] = sceneLongitudes(Math.min(lons[0], lons[nLon - 1]), Math.max(lons[0], lons[nLon - 1]));
     const meta = {
         grid: { nLon, nLat, nDepth },
         time: {
@@ -169,8 +171,8 @@ export function currentsFromFrames(frames, { cf } = {}) {
         },
         // Cell centres, as the arrows place them
         bounds: {
-            west: Math.min(lons[0], lons[nLon - 1]),
-            east: Math.max(lons[0], lons[nLon - 1]),
+            west,
+            east,
             south: Math.min(lats[0], lats[nLat - 1]),
             north: Math.max(lats[0], lats[nLat - 1]),
         },
