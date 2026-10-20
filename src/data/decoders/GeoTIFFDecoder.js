@@ -243,17 +243,22 @@ export async function decodeCoverage(arrayBuffer, opts = {}) {
 }
 
 /**
- * Whether the first raster row is the northern edge: a negative y resolution
- * (geotiff.js), or no georeferencing (TIFF rows run top to bottom).
+ * Whether the first raster row is the northern edge: the image's origin (where
+ * row 0 starts) lies on the north side of its box. The sign of geotiff.js's y
+ * resolution depends on the tags placing the image (positive for a north-up
+ * ModelTransformation, EMODnet's), so it can't tell. No georeferencing: TIFF
+ * rows run top to bottom.
  * @private
  */
 function _isNorthUp(image) {
     try {
-        const dy = image.getResolution()?.[1];
-        return !(Number.isFinite(dy) && dy > 0);
+        const oy = image.getOrigin()[1];
+        const [, south, , north] = image.getBoundingBox();
+        if (Number.isFinite(oy) && north > south) return north - oy <= oy - south;
     } catch {
-        return true;
+        /* not georeferenced */
     }
+    return true;
 }
 
 export default decodeCoverage;
