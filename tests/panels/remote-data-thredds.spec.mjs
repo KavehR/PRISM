@@ -33,6 +33,20 @@ const CLIMATE_CATALOG_XML = `<?xml version="1.0" encoding="UTF-8"?>
     </dataset>
 </catalog>`;
 
+// Answered from catalog/catalog.xml (NCEI, Marine.ie): links read from there;
+// two models list the same folder names
+const MODELS_CATALOG_XML = `<?xml version="1.0" encoding="UTF-8"?>
+<catalog xmlns="http://www.unidata.ucar.edu/namespaces/thredds/InvCatalog/v1.0"
+         xmlns:xlink="http://www.w3.org/1999/xlink">
+    <dataset name="MODEL_A">
+        <catalogRef xlink:title="FORECAST" xlink:href="a_forecast.xml"/>
+    </dataset>
+    <dataset name="MODEL_B">
+        <catalogRef xlink:title="FORECAST" xlink:href="b_forecast.xml"/>
+    </dataset>
+    <catalogRef xlink:title="Climate Models" xlink:href="climate/catalog.xml"/>
+</catalog>`;
+
 test.describe('Remote Data Stream — THREDDS adapter', () => {
     test('PROTOCOL_REGISTRY exposes THREDDS with a non-null factory', async ({ prismPage: page }) => {
         await page.evaluate(() => APP.remoteDataPanel.show());
@@ -137,6 +151,36 @@ test.describe('Remote Data Stream — THREDDS adapter', () => {
             { rootXml: ROOT_CATALOG_XML, childXml: CLIMATE_CATALOG_XML }
         );
         expect(stackAtRoot).toEqual(['https://example.org/thredds/catalog.xml']);
+    });
+
+    test('folder links read against the address that answered; a folder in a dataset shows its name', async ({
+        prismPage: page,
+    }) => {
+        const folders = await page.evaluate(async (xml) => {
+            const { THREDDSAdapter } = await import('./src/data/adapters/THREDDSAdapter.js');
+            const origFetch = window.fetch;
+            // catalog.xml answers from catalog/catalog.xml, as after a redirect
+            window.fetch = async (url) =>
+                url === 'https://example.org/thredds/catalog.xml'
+                    ? {
+                          ok: true,
+                          status: 200,
+                          url: 'https://example.org/thredds/catalog/catalog.xml',
+                          text: async () => xml,
+                      }
+                    : origFetch(url);
+            try {
+                const entries = await new THREDDSAdapter().fetchDatasets('https://example.org/thredds/catalog.xml');
+                return entries.filter((e) => e.isFolder).map(({ id, title }) => ({ id, title }));
+            } finally {
+                window.fetch = origFetch;
+            }
+        }, MODELS_CATALOG_XML);
+        expect(folders).toEqual([
+            { id: 'https://example.org/thredds/catalog/a_forecast.xml', title: '📁 MODEL_A / FORECAST' },
+            { id: 'https://example.org/thredds/catalog/b_forecast.xml', title: '📁 MODEL_B / FORECAST' },
+            { id: 'https://example.org/thredds/catalog/climate/catalog.xml', title: '📁 Climate Models' },
+        ]);
     });
 
     test('resetNavigation clears the nav stack (server-level reset)', async ({ prismPage: page }) => {

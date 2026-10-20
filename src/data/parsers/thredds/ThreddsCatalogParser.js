@@ -12,7 +12,8 @@
  *              hierarchies are walked recursively; every leaf surfaces at
  *              the top level. Each entry carries one `access` accessor per
  *              concrete service (typically odap + http + wms + ncss).
- *   refs      Array of { name, href } sub-catalog links (absolute hrefs).
+ *   refs      Array of { name, href, group? } sub-catalog links (absolute
+ *              hrefs); group names the dataset a link sits in, when any.
  *
  * Inheritance via <metadata inherited="true"> is NOT supported. Modern
  * catalogs either specify <serviceName> at each leaf or rely on a Compound
@@ -122,14 +123,15 @@ function _parseCatalogRef(el, baseUrl) {
  * Recursive walk — leaves (urlPath present) collected in `leaves`, catalog
  * refs in `refs`. Nested <dataset> hierarchies recurse; children surface at
  * the same flat top level (catalog-refs remain the primary hierarchy
- * mechanism in THREDDS best practice).
+ * mechanism in THREDDS best practice). `group` is the name of the nearest
+ * named <dataset> around the node.
  */
-function _walkNode(el, baseUrl, services, leaves, refs) {
+function _walkNode(el, baseUrl, services, leaves, refs, group = null) {
     const tag = _localName(el);
 
     if (tag === 'catalogRef') {
         const r = _parseCatalogRef(el, baseUrl);
-        if (r) refs.push(r);
+        if (r) refs.push(group ? { ...r, group } : r);
         return;
     }
 
@@ -153,7 +155,7 @@ function _walkNode(el, baseUrl, services, leaves, refs) {
     }
 
     for (const kid of Array.from(el.children)) {
-        _walkNode(kid, baseUrl, services, leaves, refs);
+        _walkNode(kid, baseUrl, services, leaves, refs, el.getAttribute('name') || group);
     }
 }
 

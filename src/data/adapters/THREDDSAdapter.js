@@ -76,8 +76,10 @@ export class THREDDSAdapter extends ProtocolAdapter {
         const ctrl = this._newController();
         let parsed;
         try {
-            const xmlText = await this._fetchText(catalogUrl, ctrl.signal);
-            parsed = parseCatalog(xmlText, catalogUrl);
+            // Links read against the address that answered: servers redirect their catalog.xml
+            let answered = catalogUrl;
+            const xmlText = await this._fetchText(catalogUrl, ctrl.signal, (url) => (answered = url));
+            parsed = parseCatalog(xmlText, answered);
         } finally {
             this._abortControllers.delete(ctrl);
         }
@@ -96,7 +98,8 @@ export class THREDDSAdapter extends ProtocolAdapter {
         for (const r of parsed.refs) {
             out.push({
                 id: r.href,
-                title: '📁 ' + r.name,
+                // A folder inside a dataset shows its name (models list the same FORECAST, ANALYSIS…)
+                title: '📁 ' + (r.group ? `${r.group} / ${r.name}` : r.name),
                 isFolder: true,
             });
         }
@@ -171,7 +174,8 @@ export class THREDDSAdapter extends ProtocolAdapter {
         return ctrl;
     }
 
-    async _fetchText(url, signal) {
+    /** @param {(url: string) => void} [onAnswer] - Told the address that answered (after redirects) */
+    async _fetchText(url, signal, onAnswer) {
         const res = await fetch(url, { signal, headers: { Accept: 'application/xml, text/xml, */*' } });
         if (!res.ok) {
             const body = await res.text().catch(() => '');
@@ -181,6 +185,7 @@ export class THREDDSAdapter extends ProtocolAdapter {
             err.responseBody = body.slice(0, 4096);
             throw err;
         }
+        if (res.url) onAnswer?.(res.url);
         return res.text();
     }
 }
