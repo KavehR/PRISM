@@ -374,6 +374,8 @@ export function linkProject(app, { timeline, labelsChanged, mantle }) {
         orderedIds.forEach((id, i) => {
             app.layers.get(id)?.setRenderOrder((total - i) * 100); // top=N*100, bottom=100
         });
+        // A drag sends no pointer moves: an idle view draws the new order now, not at the next one
+        app.requestRender?.();
         log.info('Render order updated from Outliner drag:', orderedIds.length, 'datasets');
     });
 
