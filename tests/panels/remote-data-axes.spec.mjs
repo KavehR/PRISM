@@ -2,7 +2,10 @@
  * H17a: a streamed volume is placed by its vertical axis's own direction
  * and units (cf.verticalAxis) — an altitude axis grows up — and a vertical
  * axis that is no depth in metres (pressure levels) is refused, saying why.
- * H17c: the texture estimate counts the axes' own values.
+ * H17c: the texture estimate counts the axes' own values: those each
+ * protocol reads (the value nearest each edge, a tie to the higher value on
+ * ERDDAP, to the first stored with the OPeNDAP loader, then every
+ * stride-th), in MB of 1024² as the single-request budget.
  * P10-02: a parameter picked while the axes are read is checked again once
  * they land; an axis read without a range is named.
  */
@@ -108,6 +111,54 @@ test('the texture estimate counts the axes’ own values: grid spacing, depth le
     });
     expect(r.known).toEqual([121, 121, 4]);
     expect(r.unknown).toBeNull();
+});
+
+test('the estimate counts the values each protocol reads, in MB of 1024²', async ({ prismPage: page }) => {
+    const r = await page.evaluate(() => {
+        const panel = APP.remoteDataPanel;
+        // OISST's quarter-degree cell centres (lon 0.125 … 359.875), latitude stored either way
+        const dims = (loader, latAscending, window, strides) => {
+            Object.assign(panel, {
+                _adapter: { protocol: { loader } },
+                _selectedDataset: { id: 'OISST', title: 'OISST' },
+                _selectedParameter: { id: 'sst', units: 'degC', range: [-2, 35] },
+                _canonicalInfo: {
+                    axes: {
+                        lat: { name: 'lat', actual_range: [-89.875, 89.875], size: 720, ascending: latAscending },
+                        lon: { name: 'lon', actual_range: [0.125, 359.875], size: 1440, ascending: true },
+                    },
+                },
+                _extents: { lat: { min: -89.875, max: 89.875 }, lon: { min: 0.125, max: 359.875 } },
+                _extentValues: window,
+                _strides: { ...strides, depth: 1 },
+            });
+            const d = panel._estimateTextureDims();
+            return [d.nLon, d.nLat];
+        };
+        const med = { lat: { min: 30, max: 46 }, lon: { min: 0, max: 36 } };
+        const north = { lat: { min: 30, max: 46.1 }, lon: { min: 0, max: 36 } };
+        const r = {
+            // Lon 36 lies halfway: ERDDAP reads up to 36.125, the OPeNDAP loader to 35.875 (stored first)
+            erddap: dims('erddap', true, med, { lat: 4, lon: 4 }),
+            opendap: dims('opendap', true, med, { lat: 4, lon: 4 }),
+            // Latitude 30 lies halfway: the first stored is 29.875 going north, 30.125 going south
+            opendapNorth: dims('opendap', true, north, { lat: 1, lon: 4 }),
+            opendapSouth: dims('opendap', false, north, { lat: 1, lon: 4 }),
+        };
+        const world = { lat: { min: -89.875, max: 89.875 }, lon: { min: 0.125, max: 359.875 } };
+        dims('erddap', true, world, { lat: 1, lon: 1 });
+        panel._updateVoxelEstimate();
+        return { ...r, world: panel._voxelEstEl.textContent };
+    });
+    expect(r).toEqual({
+        // As NCEI's ERDDAP and THREDDS read OISST's Mediterranean window (RDS pass, 2026-10-20)
+        erddap: [37, 17],
+        opendap: [36, 17],
+        opendapNorth: [36, 66],
+        opendapSouth: [36, 65],
+        // 4,147,200 bytes
+        world: 'Texture: 1440 × 720 = 1.04M voxels (4.0 MB)',
+    });
 });
 
 test('a parameter picked before the axes land is checked again with them; an axis without a range is named', async ({

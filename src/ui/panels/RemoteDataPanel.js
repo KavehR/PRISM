@@ -1270,10 +1270,26 @@ export class RemoteDataPanel {
         return axis?.size > 1 && Array.isArray(range) ? Math.abs(range[1] - range[0]) / (axis.size - 1) : null;
     }
 
-    /** How many values of an axis a request over [lo, hi] at `stride` reads; null when unknown. @private */
+    /**
+     * How many values of an axis a request over [lo, hi] at `stride` reads,
+     * as each protocol picks them: the value nearest each edge, then every
+     * stride-th. A tie goes to the higher value on ERDDAP, to the first
+     * stored with the OPeNDAP loader. Null when unknown.
+     * @private
+     */
     _axisCount(kind, lo, hi, stride) {
+        const axis = this._canonicalInfo?.axes?.[kind];
         const spacing = this._axisSpacing(kind);
-        return spacing > 0 ? Math.floor(Math.abs(hi - lo) / spacing / Math.max(1, stride || 1) + 1e-6) + 1 : null;
+        if (!(spacing > 0)) return null;
+        const first = Math.min(...axis.actual_range);
+        // Counted from the smallest value: a tie rounds up, down only on an OPeNDAP axis stored ascending
+        const down = this._adapter?.protocol.loader === 'opendap' && axis.ascending !== false;
+        const index = (v) => {
+            const x = (v - first) / spacing;
+            const i = down ? Math.ceil(x - 0.5 - 1e-9) : Math.floor(x + 0.5 + 1e-9);
+            return Math.min(Math.max(i, 0), axis.size - 1);
+        };
+        return Math.floor(Math.abs(index(hi) - index(lo)) / Math.max(1, stride || 1)) + 1;
     }
 
     /** An axis's number of values: its size, else the length of its values fetched through `loader`. @private */
@@ -2676,7 +2692,7 @@ export class RemoteDataPanel {
     _updateVoxelEstimate() {
         const coverage = this._adapter?.protocol.kind === 'coverage' ? this._coverageCells() : null;
         if (coverage) {
-            const mb = ((coverage.nLat * coverage.nLon * 4) / 1e6).toFixed(1);
+            const mb = ((coverage.nLat * coverage.nLon * 4) / (1024 * 1024)).toFixed(1);
             this._voxelEstEl.textContent = `Coverage: ${coverage.nLon} × ${coverage.nLat} cells (${mb} MB)`;
             this._voxelEstEl.style.display = 'block';
             return;
@@ -2695,8 +2711,10 @@ export class RemoteDataPanel {
         const total = dims.nLon * dims.nLat * Math.max(1, dims.nDepth);
         const fmt = (n) => (n >= 1e6 ? (n / 1e6).toFixed(2) + 'M' : n >= 1e3 ? (n / 1e3).toFixed(1) + 'K' : String(n));
 
-        const bytes = total * 4; // Float32
-        const size = bytes >= 1e6 ? (bytes / 1e6).toFixed(1) + ' MB' : (bytes / 1024).toFixed(0) + ' KB';
+        // Float32; MB of 1024², as the single-request budget (MAX_RESPONSE_BYTES)
+        const bytes = total * 4;
+        const mib = 1024 * 1024;
+        const size = bytes >= mib ? (bytes / mib).toFixed(1) + ' MB' : (bytes / 1024).toFixed(0) + ' KB';
 
         const depthStr = dims.nDepth > 1 ? ` × ${dims.nDepth}` : '';
         this._voxelEstEl.textContent = `Texture: ${dims.nLon} × ${dims.nLat}${depthStr} = ${fmt(total)} voxels (${size})`;
