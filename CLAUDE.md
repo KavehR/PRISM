@@ -58,22 +58,23 @@ npm run test:report       # Open HTML test report
 **Prerequisites**: XAMPP Apache must be running (serves app at `http://localhost/prism/`). Chromium browser installed via `npx playwright install chromium`.
 
 **Test Process Discipline (Windows 11):**
-- **DEFAULT: multi-worker** — `npm test` runs parallel chrome-headless-shell workers. Since commit `7c982d852`, a mid-session watchdog (`PostToolUse` hook on `Bash`) reaps orphan chrome-headless-shell + orphan Playwright worker nodes after every tool call, without ever touching MCP / Claude harness processes. `--workers=1` is NO LONGER the default — only add it as an emergency fallback if a specific run actually misbehaves.
-- **STILL BANNED:** never launch **multiple `npm test` invocations concurrently** — the ban is on parallel *commands*, not parallel workers within one command. The watchdog only reaps orphans; in-flight concurrent commands still pin CPU/RAM and can destabilize the system.
+- **DEFAULT: multi-worker** — `npm test` runs parallel chrome-headless-shell workers. `--workers=1` is NO LONGER the default — only add it as an emergency fallback if a specific run actually misbehaves. Orphans of a killed run are cleaned at the next session start (hooks below).
+- **STILL BANNED:** never launch **multiple `npm test` invocations concurrently** — the ban is on parallel *commands*, not parallel workers within one command. In-flight concurrent commands pin CPU/RAM and can destabilize the system.
 - Always wait for one test run to complete before starting another. Use `run_in_background: true` + Monitor for long runs; don't issue multiple foreground invocations.
 - If the system becomes sluggish mid-run: let it finish if possible; else `powershell -Command "Get-Process -Name 'chrome-headless-shell','node' -ErrorAction SilentlyContinue | Stop-Process -Force"` (note: also kills MCP servers, which relaunch automatically).
 - The 2 persistent Node.js processes that relaunch after kill are MCP servers managed by the Claude Code harness — they are expected and harmless.
 
 ### Playwright MCP Cleanup
 ```bash
-powershell -ExecutionPolicy Bypass -File tools/cleanup-playwright.ps1            # safe mid-session: temp dirs + orphan browsers
+powershell -ExecutionPolicy Bypass -File tools/cleanup-playwright.ps1            # safe during a run: orphan test browsers/workers + unused temp folders
+powershell -ExecutionPolicy Bypass -File tools/cleanup-playwright.ps1 -TempOnly  # unused temp folders only
 powershell -ExecutionPolicy Bypass -File tools/cleanup-playwright.ps1 -Kill      # between sessions — also kills MCP servers
-powershell -ExecutionPolicy Bypass -File tools/cleanup-playwright.ps1 -Watchdog  # reap orphans + idle + threshold sweep (same as the PostToolUse hook)
 ```
-Hooks in `.claude/settings.local.json`:
-- **SessionStart** cleans ALL stale Playwright temp dirs and kills orphan browser processes.
-- **SessionEnd** cleans temp dirs >5 min old.
-- **PostToolUse (Bash)** runs `-Watchdog -Quiet` after every Bash call. Threshold-gated (default 8 chrome-headless-shell), ~50 ms fast-exit when idle. Audit log at `%TEMP%\prism-watchdog.log` (rotated at 200 KB). Preservation regex covers both `@playwright/mcp` and `@playwright\mcp` so harness nodes are never touched.
+Hooks in `.claude/settings.json`:
+- **SessionStart** (startup) runs the default mode: stops test browsers and workers whose launching process is gone — never a live run, an MCP server or itself — and deletes the `%TEMP%\playwright*` folders only while no test browser or test run is alive.
+- **SessionEnd** runs `-TempOnly`: the same folder rule; stops nothing.
+- Audit log `%TEMP%\prism-cleanup.log` (rotated at 200 KB). Preservation regex covers both `@playwright/mcp` and `@playwright\mcp` so harness nodes are never touched.
+- Hook `matcher` matches tool names (`Bash`), not commands; a command rule goes in the hook's `if` (`"if": "Bash(npm test*)"`). A `"shell": "powershell"` hook runs as `pwsh -Command <text>`, so its text is in its own process's command line.
 
 Prefer `npm test` over MCP browser tools for structural checks — only use MCP browsers for visual/rendering verification.
 

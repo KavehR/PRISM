@@ -1,44 +1,35 @@
-# PRISM — Playwright / MCP Cleanup + Watchdog
+# PRISM — Playwright / MCP Cleanup
 #
-# Three modes:
-#   (default)   Full cleanup: temp dirs + orphan browsers. Safe mid-session.
-#   -TempOnly   Only clean temp dirs, don't touch processes.
-#   -Kill       Also kill MCP server node.exe (use between sessions only).
-#   -Watchdog   Soft mid-session sweep: reaps ORPHAN / IDLE chrome-headless-shell
-#               and orphan Playwright worker nodes. NEVER kills MCP/Claude nodes.
-#               Threshold-gated (opt-in throttle). Safe to call after every test.
-#   -DryRun     Log candidates; take no action (works with any mode).
+# Modes:
+#   (default)   Stops orphan test browsers and test workers (the process that
+#               started them is gone), then deletes the %TEMP%\playwright*
+#               folders if no test browser or test run is alive. Safe while a
+#               run goes on: it never touches a live run, an MCP server or
+#               itself. The SessionStart hook runs it.
+#   -TempOnly   Only the folders, by the same rule. The SessionEnd hook runs it.
+#   -Kill       First also stops the MCP servers (between sessions only).
+#   -DryRun     Log what would be stopped or deleted; do nothing.
 #
 # Usage:
 #   powershell -ExecutionPolicy Bypass -File tools/cleanup-playwright.ps1
 #   powershell -ExecutionPolicy Bypass -File tools/cleanup-playwright.ps1 -TempOnly
 #   powershell -ExecutionPolicy Bypass -File tools/cleanup-playwright.ps1 -Kill
-#   powershell -ExecutionPolicy Bypass -File tools/cleanup-playwright.ps1 -Watchdog -Quiet
-#   powershell -ExecutionPolicy Bypass -File tools/cleanup-playwright.ps1 -Watchdog -DryRun
+#   powershell -ExecutionPolicy Bypass -File tools/cleanup-playwright.ps1 -DryRun
 #
-# Safety model (Watchdog mode):
-#   Preservation regex (NEVER killed, even with -Kill):
-#     @modelcontextprotocol/ | @playwright/mcp | playwright-mcp |
-#     firefox-mcp-server | claude-cli | cli-lucy | anthropic
-#   Kill candidates (whitelist):
-#     chrome-headless-shell.exe (main leak culprit)
-#     node.exe with 'playwright' in cmdline AND NOT in preservation regex
-#   Kill condition (OR):
-#     (1) Parent PID no longer alive — classic orphan
-#     (2) StartTime < now - 5 min AND cumulative CPU < 1.0 sec — long-idle
-#     (3) chrome-headless-shell count > Threshold — opt-in throttle
+# Playwright processes: every chrome-headless-shell.exe; chrome.exe or
+# msedge.exe started with --remote-debugging-pipe, firefox.exe with
+# -juggler-pipe (how Playwright starts them; a browser opened by hand has
+# neither); node.exe naming playwright, except the MCP servers (preservation
+# regex below). An orphan's parent is gone, or the parent's id now belongs to
+# a younger process. A stopped browser's helper processes exit with it.
 #
-# Audit log: $env:TEMP\prism-watchdog.log (rotated at 200 KB).
+# Audit log: $env:TEMP\prism-cleanup.log (rotated at 200 KB).
 
 param(
-    [switch]$TempOnly,        # Only clean temp dirs, don't touch processes
-    [switch]$Kill,            # Also kill MCP server node.exe (between sessions)
-    [switch]$Watchdog,        # Mid-session sweep (orphan / idle / threshold-gated)
-    [switch]$DryRun,          # Log what would be killed; take no action
-    [switch]$Quiet,           # Suppress console output
-    [int]$Threshold = 8,      # Watchdog: max chrome-headless-shell before sweep fires
-    [int]$IdleMinutes = 5,    # Watchdog: age beyond which a low-CPU proc is "idle"
-    [double]$IdleCpuSec = 1.0 # Watchdog: cumulative CPU threshold for "idle"
+    [switch]$TempOnly,  # Only the folders, by the same rule
+    [switch]$Kill,      # First also stop the MCP servers (between sessions)
+    [switch]$DryRun,    # Log what would be stopped or deleted; do nothing
+    [switch]$Quiet      # Suppress console output
 )
 
 # ── Preservation patterns ────────────────────────────────────────────────
@@ -48,7 +39,7 @@ param(
 $PRESERVE_PATTERN = '@modelcontextprotocol[/\\]|@playwright[/\\]mcp|playwright-mcp|firefox-mcp-server|claude-cli|cli-lucy|anthropic'
 
 # ── Logging ──────────────────────────────────────────────────────────────
-$logFile = Join-Path $env:TEMP 'prism-watchdog.log'
+$logFile = Join-Path $env:TEMP 'prism-cleanup.log'
 # Rotate log if > 200 KB
 if ((Test-Path $logFile) -and ((Get-Item $logFile).Length -gt 204800)) {
     Move-Item $logFile "$logFile.old" -Force -ErrorAction SilentlyContinue
@@ -69,164 +60,119 @@ function Test-IsPreserved($cmdLine) {
     return $cmdLine -match $PRESERVE_PATTERN
 }
 
-function Test-ParentAlive($parentPid) {
-    if (-not $parentPid -or $parentPid -le 4) { return $false } # 0/4 = System/Idle
-    $null -ne (Get-Process -Id $parentPid -ErrorAction SilentlyContinue)
+function Get-Processes {
+    # One process list per step: listing every process costs ~1.5 s here.
+    @(Get-CimInstance Win32_Process -ErrorAction SilentlyContinue)
+}
+
+function Select-PlaywrightProcesses($procs) {
+    @($procs | Where-Object {
+        $cmd = [string]$_.CommandLine
+        switch ($_.Name) {
+            'chrome-headless-shell.exe' { $true }
+            'node.exe' { ($cmd -match 'playwright') -and -not (Test-IsPreserved $cmd) }
+            'firefox.exe' { $cmd -match '-juggler-pipe' }
+            'chrome.exe' { $cmd -match '--remote-debugging-pipe' }
+            'msedge.exe' { $cmd -match '--remote-debugging-pipe' }
+            default { $false }
+        }
+    })
+}
+
+function Select-Orphans($candidates, $procs) {
+    # A parent id that now belongs to a younger process: the parent is gone.
+    $born = @{}
+    foreach ($p in $procs) { $born[[int]$p.ProcessId] = $p.CreationDate }
+    @($candidates | Where-Object {
+        $parentBorn = $born[[int]$_.ParentProcessId]
+        (-not $parentBorn) -or ($parentBorn -gt $_.CreationDate)
+    })
 }
 
 function Stop-Candidate($proc, $reason) {
-    $pid = $proc.ProcessId
+    $id = $proc.ProcessId  # not $pid: that is PowerShell's read-only $PID, this script's own id
+    if ($id -eq $PID) { return $false }
     $name = $proc.Name
     $cmdSnippet = if ($proc.CommandLine) { $proc.CommandLine.Substring(0, [Math]::Min(140, $proc.CommandLine.Length)) } else { '<no cmdline>' }
     if ($DryRun) {
-        Write-Audit "DRYRUN would kill $name PID=$pid reason=$reason cmd=$cmdSnippet"
-        Write-Status "  (dry-run) would kill $name PID=$pid — $reason"
+        Write-Audit "DRYRUN would kill $name PID=$id reason=$reason cmd=$cmdSnippet"
+        Write-Status "  (dry-run) would kill $name PID=$id - $reason"
         return $false
     }
     try {
-        Stop-Process -Id $pid -Force -ErrorAction Stop
-        Write-Audit "KILLED $name PID=$pid reason=$reason cmd=$cmdSnippet"
-        Write-Status "  killed $name PID=$pid — $reason"
+        Stop-Process -Id $id -Force -ErrorAction Stop
+        Write-Audit "KILLED $name PID=$id reason=$reason cmd=$cmdSnippet"
+        Write-Status "  killed $name PID=$id - $reason"
         return $true
     } catch {
-        Write-Audit "FAILED kill $name PID=$pid reason=$reason error=$($_.Exception.Message)"
+        Write-Audit "FAILED kill $name PID=$id reason=$reason error=$($_.Exception.Message)"
         return $false
     }
 }
 
-# ════════════════════════════════════════════════════════════════════════
-# WATCHDOG MODE — short, threshold-gated mid-session sweep
-# ════════════════════════════════════════════════════════════════════════
+# Listed before the processes: a run that starts later makes new folders.
+$dirs = @(Get-ChildItem $env:TEMP -Filter 'playwright*' -Directory -ErrorAction SilentlyContinue)
 
-if ($Watchdog) {
-    $startedSweep = $false
-    $killed = 0
-
-    # All CHS processes
-    $chsAll = @(Get-CimInstance Win32_Process -Filter "Name='chrome-headless-shell.exe'" -ErrorAction SilentlyContinue)
-
-    # Join with Get-Process for StartTime / CPU which Win32_Process doesn't expose cheaply
-    $procById = @{}
-    foreach ($p in Get-Process -Name 'chrome-headless-shell' -ErrorAction SilentlyContinue) {
-        $procById[$p.Id] = $p
+# -TempOnly answers without the full process list when it can: under test
+# load that list can stall for tens of seconds, past the hook's timeout.
+if ($TempOnly -and -not $Kill) {
+    if ($dirs.Count -eq 0) {
+        Write-Status "No Playwright temp folders to clean"
+        exit 0
     }
-
-    $chsCandidates = @()
-    foreach ($c in $chsAll) {
-        $p = $procById[[int]$c.ProcessId]
-        $orphan = -not (Test-ParentAlive $c.ParentProcessId)
-        $startTime = if ($p) { $p.StartTime } else { $null }
-        $cpu = if ($p) { $p.CPU } else { $null }
-        $idle = $false
-        if ($startTime -and ($startTime -lt (Get-Date).AddMinutes(-$IdleMinutes)) -and ($cpu -ne $null) -and ($cpu -lt $IdleCpuSec)) {
-            $idle = $true
-        }
-        $chsCandidates += [PSCustomObject]@{
-            Cim = $c
-            Orphan = $orphan
-            Idle = $idle
-            StartTime = $startTime
-            Cpu = $cpu
-        }
+    if (Get-Process -Name 'chrome-headless-shell' -ErrorAction SilentlyContinue) {
+        Write-Status "Kept $($dirs.Count) Playwright temp folders: a test browser is running"
+        exit 0
     }
-
-    $chsCount = $chsCandidates.Count
-    $overThreshold = $chsCount -gt $Threshold
-
-    # Kill CHS: orphans + idle always; if over threshold, also kill the oldest low-CPU ones
-    foreach ($c in $chsCandidates) {
-        if ($c.Orphan) {
-            if (Stop-Candidate $c.Cim "chs-orphan (parentPid=$($c.Cim.ParentProcessId) dead)") { $killed++ }
-            $startedSweep = $true
-        } elseif ($c.Idle) {
-            if (Stop-Candidate $c.Cim "chs-idle (age>$IdleMinutes min, cpu<$IdleCpuSec s)") { $killed++ }
-            $startedSweep = $true
-        }
-    }
-
-    if ($overThreshold) {
-        # Sort by CPU asc (idlest first), then by StartTime asc (oldest first), kill until at threshold
-        $survivors = $chsCandidates | Where-Object {
-            $proc = Get-Process -Id $_.Cim.ProcessId -ErrorAction SilentlyContinue
-            $null -ne $proc
-        }
-        $toKill = $survivors | Sort-Object @{ Expression = { $_.Cpu -as [double] }; Ascending = $true }, @{ Expression = { $_.StartTime }; Ascending = $true } | Select-Object -First ($survivors.Count - $Threshold)
-        foreach ($c in $toKill) {
-            if (Stop-Candidate $c.Cim "chs-threshold (count=$chsCount > $Threshold)") { $killed++ }
-        }
-        $startedSweep = $true
-    }
-
-    # Orphan Playwright worker nodes (cmdline has 'playwright', NOT preserved, parent dead)
-    $nodeProcs = @(Get-CimInstance Win32_Process -Filter "Name='node.exe'" -ErrorAction SilentlyContinue)
-    foreach ($n in $nodeProcs) {
-        if (-not $n.CommandLine) { continue }
-        if (Test-IsPreserved $n.CommandLine) { continue }
-        # Only consider if cmdline mentions playwright (test worker, not other node)
-        if ($n.CommandLine -notmatch 'playwright') { continue }
-        if (-not (Test-ParentAlive $n.ParentProcessId)) {
-            if (Stop-Candidate $n "node-orphan-playwright (parentPid=$($n.ParentProcessId) dead)") { $killed++ }
-            $startedSweep = $true
-        }
-    }
-
-    if ($startedSweep -or -not $Quiet) {
-        if ($killed -gt 0) {
-            Write-Status "Watchdog: reaped $killed process(es). chrome-headless-shell count was $chsCount."
-            Write-Audit "Watchdog sweep: reaped=$killed chsCount=$chsCount threshold=$Threshold dryRun=$DryRun"
-        } elseif (-not $Quiet) {
-            Write-Status "Watchdog: nothing to reap ($chsCount chrome-headless-shell, threshold=$Threshold)."
-        }
-    }
-
-    exit 0
 }
 
-# ════════════════════════════════════════════════════════════════════════
-# DEFAULT / -TempOnly / -Kill MODES (unchanged from prior script)
-# ════════════════════════════════════════════════════════════════════════
+$procs = Get-Processes
 
-# ── 1. Clean Playwright temp directories ─────────────────────────────────
-$dirs = Get-ChildItem $env:TEMP -Filter 'playwright*' -Directory -ErrorAction SilentlyContinue
-if ($dirs) {
-    $count = $dirs.Count
-    $dirs | Remove-Item -Recurse -Force -ErrorAction SilentlyContinue
-    Write-Status "Cleaned $count Playwright temp directories"
-} else {
-    Write-Status "No Playwright temp directories to clean"
-}
-
-if ($TempOnly) { exit 0 }
-
-# ── 2. Kill orphan Playwright-launched browsers ──────────────────────────
-# These have user-data-dir pointing to a playwright_chromiumdev_profile-* temp folder
-$browsers = Get-CimInstance Win32_Process -ErrorAction SilentlyContinue |
-    Where-Object { $_.CommandLine -match 'playwright_chromiumdev_profile|playwright-artifacts' }
-
-if ($browsers) {
-    $killedCount = 0
-    foreach ($proc in $browsers) {
-        if (Stop-Candidate $proc 'orphan-playwright-browser') { $killedCount++ }
-    }
-    Write-Status "Killed $killedCount orphan Playwright browser processes"
-} else {
-    Write-Status "No orphan Playwright browsers found"
-}
-
-# ── 3. Kill MCP server processes (only with -Kill flag, between sessions) ─
+# ── 1. MCP server processes (only with -Kill, between sessions) ──────────
+# First, so that their browsers count as orphans in step 2.
 if ($Kill) {
-    $mcpProcs = Get-CimInstance Win32_Process -ErrorAction SilentlyContinue |
-        Where-Object { $_.CommandLine -match 'playwright.mcp|playwright\\mcp|npx.*@playwright/mcp' }
+    $mcpProcs = @($procs | Where-Object { $_.CommandLine -match 'playwright.mcp|playwright\\mcp|npx.*@playwright/mcp' })
 
-    if ($mcpProcs) {
+    if ($mcpProcs.Count -gt 0) {
         $killedCount = 0
         foreach ($proc in $mcpProcs) {
             if (Stop-Candidate $proc 'mcp-server-explicit-kill') { $killedCount++ }
         }
         Write-Status "Killed $killedCount MCP server processes"
+        if ($killedCount -gt 0) { Start-Sleep -Milliseconds 800; $procs = Get-Processes }
     } else {
         Write-Status "No MCP server processes found"
     }
 }
 
+# ── 2. Orphan test browsers and test workers ─────────────────────────────
+if (-not $TempOnly) {
+    $orphans = Select-Orphans (Select-PlaywrightProcesses $procs) $procs
+    $killedCount = 0
+    foreach ($proc in $orphans) {
+        if (Stop-Candidate $proc "orphan (parentPid=$($proc.ParentProcessId) gone)") { $killedCount++ }
+    }
+    Write-Status "Killed $killedCount orphan Playwright processes"
+    # Their helper processes exit with them before step 3 counts what is alive.
+    if ($killedCount -gt 0) { Start-Sleep -Milliseconds 800; $procs = Get-Processes }
+}
+
+# ── 3. Playwright temp folders, only while no Playwright process is alive ─
+if ($dirs.Count -eq 0) {
+    Write-Status "No Playwright temp folders to clean"
+} else {
+    $alive = (Select-PlaywrightProcesses $procs).Count
+    if ($alive -gt 0) {
+        Write-Status "Kept $($dirs.Count) Playwright temp folders: $alive Playwright processes are running"
+    } elseif ($DryRun) {
+        Write-Audit "DRYRUN would delete $($dirs.Count) Playwright temp folders"
+        Write-Status "  (dry-run) would delete $($dirs.Count) Playwright temp folders"
+    } else {
+        $dirs | Remove-Item -Recurse -Force -ErrorAction SilentlyContinue
+        Write-Audit "Deleted $($dirs.Count) Playwright temp folders"
+        Write-Status "Deleted $($dirs.Count) Playwright temp folders"
+    }
+}
+
 Write-Status "Cleanup complete."
+exit 0

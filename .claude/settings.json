@@ -21,10 +21,10 @@
         "hooks": [
           {
             "type": "command",
-            "command": "Get-ChildItem $env:TEMP -Filter 'playwright*' -Directory -ErrorAction SilentlyContinue | Remove-Item -Recurse -Force -ErrorAction SilentlyContinue; Get-CimInstance Win32_Process -ErrorAction SilentlyContinue | Where-Object { $_.CommandLine -match 'playwright_chromiumdev_profile|playwright-artifacts' } | ForEach-Object { Stop-Process -Id $_.ProcessId -Force -ErrorAction SilentlyContinue }",
+            "command": "& \"$env:CLAUDE_PROJECT_DIR\\tools\\cleanup-playwright.ps1\" -Quiet",
             "shell": "powershell",
             "timeout": 10,
-            "statusMessage": "Cleaning stale Playwright processes and temp dirs..."
+            "statusMessage": "Cleaning orphan Playwright processes and unused temp folders..."
           }
         ]
       }
@@ -35,23 +35,10 @@
         "hooks": [
           {
             "type": "command",
-            "command": "Get-ChildItem $env:TEMP -Filter 'playwright*' -Directory -ErrorAction SilentlyContinue | Where-Object { $_.CreationTime -lt (Get-Date).AddMinutes(-5) } | Remove-Item -Recurse -Force -ErrorAction SilentlyContinue",
+            "command": "& \"$env:CLAUDE_PROJECT_DIR\\tools\\cleanup-playwright.ps1\" -TempOnly -Quiet",
             "shell": "powershell",
             "timeout": 8,
-            "statusMessage": "Cleaning Playwright temp dirs..."
-          }
-        ]
-      }
-    ],
-    "PostToolUse": [
-      {
-        "matcher": "Bash(npm test:*)|Bash(npx playwright:*)|Bash(npx -y @playwright/mcp:*)|Bash(taskkill:*)|Bash(pkill:*)",
-        "hooks": [
-          {
-            "type": "command",
-            "command": "powershell -ExecutionPolicy Bypass -File ./tools/cleanup-playwright.ps1 -Watchdog -Quiet; if ($LASTEXITCODE -ne 0 -and -not (Test-Path './tools/cleanup-playwright.ps1')) { Write-Error 'cleanup-playwright.ps1 missing' }",
-            "shell": "powershell",
-            "timeout": 5
+            "statusMessage": "Cleaning unused Playwright temp folders..."
           }
         ]
       }

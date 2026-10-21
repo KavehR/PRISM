@@ -120,11 +120,10 @@ Parser and adapter logic tests. Run in a standalone harness (`tests/unit/harness
 
 | Hook | Trigger | Action |
 |------|---------|--------|
-| **SessionStart** | Session begins | Delete all `playwright*` temp dirs; kill orphan browser processes matching `playwright_chromiumdev_profile` or `playwright-artifacts` |
-| **SessionEnd** | Session ends | Delete Playwright temp dirs >5 minutes old |
-| **PostToolUse** | Bash calls matching `npm test:*`, `npx playwright:*`, `taskkill:*`, `pkill:*` | Run `tools/cleanup-playwright.ps1 -Watchdog -Quiet` — reaps orphan chrome-headless-shell (parent dead) + idle processes (>5min, <1s CPU). Threshold-gated at 8 processes. Never kills MCP/Claude harness nodes. |
+| **SessionStart** | Session starts (`startup`) | `tools/cleanup-playwright.ps1 -Quiet`: stops test browsers and workers whose launching process is gone (never a live run, an MCP server or itself); deletes the `playwright*` temp folders only while no test browser or test run is alive |
+| **SessionEnd** | Session ends | `tools/cleanup-playwright.ps1 -TempOnly -Quiet`: the same folder rule; stops nothing |
 
-The PostToolUse hook matcher uses `Bash(npm test:*)` syntax which matches the command prefix. The cleanup script has a preservation regex that excludes `@modelcontextprotocol`, `@playwright/mcp`, `claude-cli`, and `anthropic` from process termination.
+Hook matchers match tool names, not commands (a command rule goes in a hook's `if` field). The cleanup script has a preservation regex that excludes `@modelcontextprotocol`, `@playwright/mcp`, `claude-cli`, and `anthropic` from process termination.
 
 ---
 
@@ -133,7 +132,7 @@ The PostToolUse hook matcher uses `Bash(npm test:*)` syntax which matches the co
 - **Chrome (Chromium)**: Automated tests via Playwright, headless. This is the only automated browser.
 - **Firefox**: Visual verification only, opt-in via MCP browser tools (`.claude/firefox.mcp.json`). No automated Firefox tests exist or are planned.
 - **Safari/Edge**: Not tested.
-- **Multi-worker concurrency**: Parallel workers within one `npm test` command are allowed. Parallel `npm test` commands are banned. The watchdog reaps orphans between runs.
+- **Multi-worker concurrency**: Parallel workers within one `npm test` command are allowed. Parallel `npm test` commands are banned. The session-start hook cleans orphans left by a killed run.
 
 ---
 
