@@ -77,6 +77,18 @@ const ITEM_NO_WMS = {
     links: [{ rel: 'self', href: 'arco-only.stac.json' }],
 };
 
+// A version listed before it is published (Copernicus Marine's …_202611 items today): no area, 1970, a NetCDF file
+const ITEM_UNPUBLISHED = {
+    type: 'Feature',
+    id: 'temp-unpublished',
+    bbox: [0, 0, 0, 0],
+    properties: { title: 'Temperature, daily', datetime: '1970-01-01T00:00:00.000000Z' },
+    assets: {
+        native: { href: 'https://s3.example.test/native/temp', type: 'application/x-netcdf', roles: ['data'] },
+    },
+    links: [{ rel: 'self', href: 'thetao.stac.json' }],
+};
+
 // Copernicus Marine's shape today: native data, Zarr and a WMTS, no WMS
 const ITEM_WMTS = {
     type: 'Feature',
@@ -391,8 +403,11 @@ test.describe('Remote Data Stream — CMEMS adapter', () => {
         expect(outcome.dataSpec).toBe('wms');
         expect(outcome.authContext).toEqual({ serviceId: 'cmems', label: 'Copernicus Marine' });
         expect(outcome.layerName).toBe('sea_water_potential_temperature/instant');
+        // The Item's own title and area
+        expect(outcome.name).toBe('Sea Water Potential Temperature');
         expect(outcome.bounds.lon[0]).toBeCloseTo(-180);
         expect(outcome.bounds.lon[1]).toBeCloseTo(180);
+        expect(outcome.bounds.lat).toEqual([-80, 90]);
         await page.evaluate(() => APP.remoteDataPanel.hide());
     });
 
@@ -580,81 +595,136 @@ test.describe('Remote Data Stream — CMEMS adapter', () => {
         await page.evaluate(() => APP.remoteDataPanel.hide());
     });
 
-    test('import blocks with a friendly dialog when the Item has no WMS asset', async ({ prismPage: page }) => {
+    test('an item without map tiles says why: a version not published yet, or files only', async ({
+        prismPage: page,
+    }) => {
         const outcome = await page.evaluate(
-            async ({ rootCat, childCat, item }) => {
+            async ({ rootCat, childCat, items }) => {
                 const panel = APP.remoteDataPanel;
                 panel.show();
 
                 const { credentialManager } = await import('./src/utils/CredentialManager.js');
                 credentialManager.setCredentials('cmems', { username: 'alice', secret: 'pw' });
 
-                // Stub PrismDialog.show so we can detect the fallback dialog
-                // without actually rendering it.
+                // Stub PrismDialog.show to read the dialog without rendering it
                 const dlg = await import('./src/ui/components/PrismDialog.js');
-                let fallbackCount = 0;
+                const dialogs = [];
                 const origShow = dlg.PrismDialog.show;
                 dlg.PrismDialog.show = async (opts) => {
-                    if (opts?.title?.includes('No WMS')) {
-                        fallbackCount++;
-                        return null;
-                    }
-                    return origShow.call(dlg.PrismDialog, opts);
+                    if (!opts?.title?.startsWith('Copernicus Marine:')) return origShow.call(dlg.PrismDialog, opts);
+                    dialogs.push({ title: opts.title, message: opts.message });
+                    return null;
                 };
+                const imported = () =>
+                    [...APP.projectManager.datasets.values()].filter((d) => d.dataSource?.type === 'cmems').length;
 
+                const importItem = async (item) => {
+                    panel._protocolSection.select.value = 'cmems';
+                    await panel._onProtocolChanged();
+                    panel._adapter.resetNavigation();
+                    panel._adapter._fetchJson = async (url) => {
+                        // Item check first — the resolved item URL contains `global/` too
+                        if (/thetao\.stac\.json$/.test(url)) return item;
+                        if (url.includes('global/')) return childCat;
+                        if (url.endsWith('/catalog.stac.json')) return rootCat;
+                        throw new Error('unexpected: ' + url);
+                    };
+                    panel._selectedServer = 'https://stac.example.org/metadata/catalog.stac.json';
+                    await panel._fetchDatasets(panel._selectedServer);
+                    const folder = panel._datasets.find((d) => d.isFolder && /Global/.test(d.title));
+                    panel._datasetSection.select.value = folder.id;
+                    await panel._onDatasetChanged();
+                    const leaf = panel._datasets.find((d) => !d.isFolder && /Temperature/i.test(d.title));
+                    panel._datasetSection.select.value = leaf.id;
+                    await panel._onDatasetChanged();
+                    panel._paramSection.select.value = panel._parameters[0]?.id;
+                    panel._onParameterChanged();
+                    const before = imported();
+                    panel._onActionClicked();
+                    await new Promise((r) => setTimeout(r, 30));
+                    return { status: panel._statusEl.textContent, added: imported() - before };
+                };
+                try {
+                    const filesOnly = await importItem(items[0]);
+                    const unpublished = await importItem(items[1]);
+                    return { dialogs, filesOnly, unpublished };
+                } finally {
+                    dlg.PrismDialog.show = origShow;
+                }
+            },
+            { rootCat: ROOT_CATALOG, childCat: CHILD_CATALOG, items: [ITEM_NO_WMS, ITEM_UNPUBLISHED] }
+        );
+        expect(outcome.dialogs).toEqual([
+            {
+                title: 'Copernicus Marine: No Map Tiles',
+                message:
+                    'This dataset offers its data only as files (Zarr), no map tiles (WMTS) or WMS layer. ' +
+                    'PRISM draws Copernicus data from its map tiles; reading the files is not available yet.',
+            },
+            {
+                title: 'Copernicus Marine: Not Published Yet',
+                message:
+                    'This version is not published yet: its catalogue entry has no area, no dates and no map ' +
+                    'tiles. Pick another version.',
+            },
+        ]);
+        expect(outcome.filesOnly).toEqual({ status: 'Import cancelled — no map tiles here', added: 0 });
+        expect(outcome.unpublished).toEqual({ status: 'Import cancelled — version not published yet', added: 0 });
+        await page.evaluate(() => APP.remoteDataPanel.hide());
+    });
+
+    test('a name listed once per version shows its version; an item brings no sliders or day pickers', async ({
+        prismPage: page,
+    }) => {
+        const outcome = await page.evaluate(
+            async ({ rootCat, item }) => {
+                const panel = APP.remoteDataPanel;
+                panel.show();
                 panel._protocolSection.select.value = 'cmems';
                 await panel._onProtocolChanged();
-                const adapter = panel._adapter;
-                adapter._fetchJson = async (url) => {
-                    // Item check first — the resolved item URL contains
-                    // `global/` too, and would otherwise match the folder
-                    // rule.
-                    if (/thetao\.stac\.json$|arco-only\.stac\.json$/.test(url)) return item;
-                    if (url.includes('global/')) return childCat;
+                panel._adapter.resetNavigation();
+                // A product as Copernicus Marine lists it today: two versions of each dataset, statics once
+                const product = {
+                    type: 'Collection',
+                    id: 'medsea-phy',
+                    title: 'Mediterranean Sea Physics',
+                    links: [
+                        { rel: 'self', href: 'product.stac.json' },
+                        { rel: 'item', href: 'med-tem_P1D-m_202511/dataset.stac.json', title: 'Temperature, daily' },
+                        { rel: 'item', href: 'med-temp_P1D-m_202611/dataset.stac.json', title: 'Temperature, daily' },
+                        { rel: 'item', href: 'med-static_202511/dataset.stac.json', title: 'Statics (bathymetry)' },
+                    ],
+                };
+                panel._adapter._fetchJson = async (url) => {
+                    if (url.endsWith('/dataset.stac.json')) return item;
+                    if (url.endsWith('/product.stac.json')) return product;
                     if (url.endsWith('/catalog.stac.json')) return rootCat;
                     throw new Error('unexpected: ' + url);
                 };
-
                 panel._selectedServer = 'https://stac.example.org/metadata/catalog.stac.json';
                 await panel._fetchDatasets(panel._selectedServer);
                 const folder = panel._datasets.find((d) => d.isFolder && /Global/.test(d.title));
                 panel._datasetSection.select.value = folder.id;
                 await panel._onDatasetChanged();
-                const leaf = panel._datasets.find((d) => !d.isFolder && /Temperature/i.test(d.title));
-                panel._datasetSection.select.value = leaf.id;
+                const leaves = panel._datasets.filter((d) => !d.isFolder);
+                // The item has an area and a title: the import's own, no window to pick
+                panel._datasetSection.select.value = leaves[0].id;
                 await panel._onDatasetChanged();
-                panel._paramSection.select.value = panel._parameters[0]?.id;
-                panel._onParameterChanged();
-
-                const { DataSpec } = await import('./src/project/Dataset.js');
-                const preCount = [...APP.projectManager.datasets.values()].filter(
-                    (d) => d.dataSource?.type === 'cmems'
-                ).length;
-
-                panel._onActionClicked();
-                await new Promise((r) => setTimeout(r, 30));
-
-                const postCount = [...APP.projectManager.datasets.values()].filter(
-                    (d) => d.dataSource?.type === 'cmems'
-                ).length;
-                return { fallbackCount, preCount, postCount };
+                return {
+                    names: leaves.map((d) => d.title),
+                    extents: panel._extents,
+                    sliders: panel._extentsContainer.style.display,
+                    days: panel._timeContainer.style.display,
+                };
             },
-            // Reuse CHILD_CATALOG but swap the item to ITEM_NO_WMS via URL detection.
-            {
-                rootCat: ROOT_CATALOG,
-                childCat: {
-                    ...CHILD_CATALOG,
-                    links: [
-                        { rel: 'self', href: 'product.stac.json' },
-                        { rel: 'parent', href: '../catalog.stac.json' },
-                        { rel: 'item', href: 'items/thetao.stac.json', title: 'Sea Water Temperature' },
-                    ],
-                },
-                item: ITEM_NO_WMS,
-            }
+            { rootCat: ROOT_CATALOG, item: ITEM }
         );
-        expect(outcome.fallbackCount).toBe(1);
-        expect(outcome.postCount).toBe(outcome.preCount);
+        expect(outcome).toEqual({
+            names: ['Temperature, daily (202511)', 'Temperature, daily (202611)', 'Statics (bathymetry)'],
+            extents: {},
+            sliders: 'none',
+            days: 'none',
+        });
         await page.evaluate(() => APP.remoteDataPanel.hide());
     });
 

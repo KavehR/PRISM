@@ -5150,7 +5150,6 @@ export class RemoteDataPanel {
             return;
         }
         const item = param.cmemsItem;
-        const methods = param.cmemsAccessMethods || [];
         const wmts =
             (await this._adapter?.wmtsLayer?.(param.id).catch((err) => {
                 log.warn(`CMEMS: no WMTS layer for ${param.id} (${err.message})`);
@@ -5158,15 +5157,25 @@ export class RemoteDataPanel {
             })) || null;
         const wmsPick = wmts ? null : this._adapter?.pickWmsAsset?.() || null;
         if (!wmts && !wmsPick) {
-            const available = methods.length ? methods.join(', ') : 'none advertised';
+            // A version listed before it is published: no area, no dates (or 1970's), no map tiles
+            const unpublished = !item.bbox && !(Date.parse(item.temporal?.max) > 0);
+            const kind = (a) =>
+                /netcdf/i.test(a.type) ? 'NetCDF' : /zarr/i.test(`${a.type} ${a.href}`) ? 'Zarr' : null;
+            const files = [...new Set(item.assets.map(kind).filter(Boolean))];
             await PrismDialog.show({
-                title: 'CMEMS: No WMS Service',
-                message:
-                    `This dataset doesn't advertise a WMS layer. ` +
-                    `Other access methods (${available}) will be wired in a future session.`,
+                title: unpublished ? 'Copernicus Marine: Not Published Yet' : 'Copernicus Marine: No Map Tiles',
+                message: unpublished
+                    ? 'This version is not published yet: its catalogue entry has no area, no dates and no map ' +
+                      'tiles. Pick another version.'
+                    : `This dataset offers its data only as files${files.length ? ` (${files.join(', ')})` : ''}, ` +
+                      'no map tiles (WMTS) or WMS layer. PRISM draws Copernicus data from its map tiles; reading ' +
+                      'the files is not available yet.',
                 buttons: [{ label: 'OK', value: null, primary: true }],
             });
-            this._setStatus('Import cancelled — no WMS asset on this dataset', 'warn');
+            this._setStatus(
+                unpublished ? 'Import cancelled — version not published yet' : 'Import cancelled — no map tiles here',
+                'warn'
+            );
             return;
         }
 

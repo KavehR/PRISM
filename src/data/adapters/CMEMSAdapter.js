@@ -21,7 +21,8 @@
  *                            "data" entry) enriched with
  *                            `cmemsItem` + `cmemsAssets` +
  *                            `cmemsAccessMethods` + `cmemsServerUrl`.
- *   4. getExtents(metadata) → bbox + temporal from the cached Item.
+ *   4. getExtents()        → none: the import draws the WMTS layer's own
+ *                            area and days.
  *
  * Its kind is 'stac-item', not 'grid': the panel imports the item's WMTS or
  * WMS layer through the WMS overlay pipeline and never streams it.
@@ -125,13 +126,19 @@ export class CMEMSAdapter extends ProtocolAdapter {
         }
 
         // Linked Items → leaves. The leaf `id` = absolute Item URL; the
-        // panel passes it through as `datasetId` to fetchParameters.
-        for (const it of parsed.items) {
-            out.push({
-                id: it.href,
-                title: it.title || it.href.split('/').pop() || it.href,
-                isFolder: false,
-            });
+        // panel passes it through as `datasetId` to fetchParameters. A name
+        // listed once per version gets the version from its dataset id:
+        // 'Temperature, daily (202511)'.
+        const leaves = parsed.items.map((it) => ({
+            id: it.href,
+            title: it.title || it.href.split('/').pop() || it.href,
+            isFolder: false,
+        }));
+        const named = new Map();
+        for (const leaf of leaves) named.set(leaf.title, (named.get(leaf.title) || 0) + 1);
+        for (const leaf of leaves) {
+            const version = named.get(leaf.title) > 1 && /_(\d{6})\/[^/]*$/.exec(leaf.id)?.[1];
+            out.push(version ? { ...leaf, title: `${leaf.title} (${version})` } : leaf);
         }
 
         // Some CMEMS Collections ARE the dataset (no separate Item links).
@@ -214,25 +221,12 @@ export class CMEMSAdapter extends ProtocolAdapter {
     }
 
     /**
-     * Extents from the cached Item's spatial bbox + temporal interval.
-     * Depth is out of scope v1 — ARCO/Zarr is the path for 3D and that's
-     * a separate session.
+     * No extents: the import draws the WMTS layer's own area and days (its
+     * Rendering menus), so the panel shows no sliders or day pickers that
+     * would not apply. The Item's own area stays the import's fallback.
      */
-    getExtents(metadata) {
-        const item = metadata?.cmemsItem || this._lastItem;
-        if (!item) return {};
-        const out = {};
-        if (item.bbox) {
-            out.lat = { min: item.bbox.south, max: item.bbox.north };
-            out.lon = { min: item.bbox.west, max: item.bbox.east };
-        }
-        if (item.temporal?.min || item.temporal?.max) {
-            out.time = {
-                min: item.temporal.min || '',
-                max: item.temporal.max || '',
-            };
-        }
-        return out;
+    getExtents() {
+        return {};
     }
 
     getLastDatasetInfo() {

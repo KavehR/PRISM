@@ -135,6 +135,65 @@ test.describe('StacCatalogParser', () => {
         expect(assetKeys).toEqual(['arco-geo-series', 'subset', 'wms']);
     });
 
+    test('an Item (a GeoJSON Feature) gives its own title, area and dates; an all-zero box is none', async ({
+        prismPage: page,
+    }) => {
+        const native = { href: 'https://s3.example.test/native/tem', type: 'application/x-netcdf', roles: ['data'] };
+        // Copernicus Marine's items: a published version, and one listed before it is published
+        const published = {
+            type: 'Feature',
+            id: 'cmems_mod_med_phy-tem_anfc_4.2km_P1D-m_202511',
+            bbox: [-17.29166603088379, 30.1875, 36.29166793823242, 45.97916793823242],
+            properties: {
+                title: 'Sea Temperature (3D) - Daily Mean',
+                datetime: null,
+                start_datetime: '2023-11-01T00:00:00Z',
+                end_datetime: '2026-10-30T00:00:00Z',
+            },
+            assets: { native },
+        };
+        const unpublished = {
+            type: 'Feature',
+            id: 'cmems_mod_med_phy-temp_anfc_4.2km_P1D-m_202611',
+            bbox: [0, 0, 0, 0],
+            properties: { title: 'Temperature, daily', datetime: '1970-01-01T00:00:00.000000Z' },
+            assets: { native },
+        };
+        // A box with heights: [west, south, min, east, north, max]
+        const heights = {
+            type: 'Feature',
+            id: 'h',
+            bbox: [-6, 30, -5000, 36, 46, 0],
+            properties: {},
+            assets: { native },
+        };
+        const out = await page.evaluate(
+            async ({ items, url }) => {
+                const mod = await import('./src/data/parsers/cmems/StacCatalogParser.js');
+                return items.map((item) => {
+                    const { type, title, bbox, temporal } = mod.parseCatalog(item, url);
+                    return { type, title, bbox, temporal };
+                });
+            },
+            { items: [published, unpublished, heights], url: 'https://stac.example.org/x/dataset.stac.json' }
+        );
+        expect(out).toEqual([
+            {
+                type: 'Item',
+                title: 'Sea Temperature (3D) - Daily Mean',
+                bbox: { west: -17.29166603088379, south: 30.1875, east: 36.29166793823242, north: 45.97916793823242 },
+                temporal: { min: '2023-11-01T00:00:00Z', max: '2026-10-30T00:00:00Z' },
+            },
+            {
+                type: 'Item',
+                title: 'Temperature, daily',
+                bbox: null,
+                temporal: { min: '1970-01-01T00:00:00.000000Z', max: '1970-01-01T00:00:00.000000Z' },
+            },
+            { type: 'Item', title: '', bbox: { west: -6, south: 30, east: 36, north: 46 }, temporal: null },
+        ]);
+    });
+
     test('classifyAccessMethods derives wms + arco + subset from the asset list', async ({ prismPage: page }) => {
         const methods = await page.evaluate(
             async ({ item, url }) => {

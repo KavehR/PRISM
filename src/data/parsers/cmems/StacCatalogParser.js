@@ -14,9 +14,12 @@
  *                   `extent.temporal.interval[0]`. May expose items
  *                   via links[rel=item] or `properties.cube:variables`
  *                   directly.
- *   - Item        — a single dataset (GeoTIFF / NetCDF / Zarr). Exposes
- *                   `assets{}` keyed by role (wms, arco-geo-series, etc.)
- *                   + optional `cube:variables` for variable listing.
+ *   - Item        — a single dataset (GeoTIFF / NetCDF / Zarr), a GeoJSON
+ *                   Feature: its title in `properties.title`, its area in
+ *                   `bbox`, its dates in `properties` (start/end_datetime,
+ *                   else datetime). Exposes `assets{}` keyed by role (wms,
+ *                   arco-geo-series, etc.) + optional `cube:variables` for
+ *                   variable listing.
  *
  * Also tolerates `{type: 'FeatureCollection', features:[...]}` wrappers
  * some servers emit for item lists.
@@ -107,6 +110,31 @@ function _extractTemporal(extent) {
     const iv = extent?.temporal?.interval?.[0];
     if (!Array.isArray(iv) || iv.length < 2) return null;
     return { min: iv[0], max: iv[1] };
+}
+
+/**
+ * An Item's own area: its GeoJSON `bbox`, `[west, south, east, north]` or
+ * with heights `[west, south, min, east, north, max]`. An all-zero box (a
+ * version listed before it is published) counts as none.
+ * @private
+ */
+function _itemBbox(bbox) {
+    if (!Array.isArray(bbox) || (bbox.length !== 4 && bbox.length !== 6)) return null;
+    const [west, south, east, north] = bbox.length === 6 ? [bbox[0], bbox[1], bbox[3], bbox[4]] : bbox;
+    if (![west, south, east, north].every((v) => typeof v === 'number')) return null;
+    if (west === 0 && south === 0 && east === 0 && north === 0) return null;
+    return { west, south, east, north };
+}
+
+/**
+ * An Item's own dates: `start_datetime` / `end_datetime`, else its single
+ * `datetime`. Null when it has none.
+ * @private
+ */
+function _itemTemporal(properties) {
+    const min = properties?.start_datetime || properties?.datetime || null;
+    const max = properties?.end_datetime || properties?.datetime || null;
+    return min || max ? { min, max } : null;
 }
 
 /**
@@ -234,13 +262,13 @@ export function parseCatalog(json, url, depth = 0) {
 
     const assets = type === 'Item' || type === 'Collection' ? _normalizeAssets(json.assets, url) : [];
     const variables = _extractVariables(json);
-    const bbox = _extractBbox(json.extent);
-    const temporal = _extractTemporal(json.extent);
+    const bbox = _extractBbox(json.extent) || _itemBbox(json.bbox);
+    const temporal = _extractTemporal(json.extent) || _itemTemporal(json.properties);
 
     return {
         type,
         id: json.id || '',
-        title: json.title || '',
+        title: json.title || json.properties?.title || '',
         description: json.description || '',
         children: split.children,
         items: split.items,
