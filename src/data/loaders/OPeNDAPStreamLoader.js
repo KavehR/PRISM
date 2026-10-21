@@ -602,52 +602,77 @@ export class OPeNDAPStreamLoader {
         return res.text();
     }
 
-    async _fetchTextWithRetry(url, signal) {
-        let attempt = 0;
-        let retriedError = false;
-        while (true) {
-            if (signal?.aborted) throw new DOMException('Aborted', 'AbortError');
-            try {
-                const res = await fetch(url, { signal, headers: { Accept: 'text/plain', ...this.authHeaders } });
-                if (res.status === 429 || res.status === 503) {
-                    attempt++;
-                    if (attempt > this.maxRetries) {
-                        const body = await res.text().catch(() => '');
-                        throw _enrichError(
-                            new Error(`Server unavailable after ${attempt} retries (HTTP ${res.status})`),
-                            { url, httpStatus: res.status, responseBody: body.slice(0, 4096) },
-                        );
-                    }
-                    const wait = this.backoffBaseMs * Math.pow(2, attempt - 1);
-                    log.warn(`HTTP ${res.status}; backing off ${wait}ms (${attempt}/${this.maxRetries})`);
-                    await _sleep(wait, signal);
-                    continue;
-                }
-                if (RETRY_ONCE.has(res.status) && !retriedError) {
-                    retriedError = true;
-                    log.warn(`HTTP ${res.status}; trying once more in ${this.backoffBaseMs}ms`);
-                    await _sleep(this.backoffBaseMs, signal);
-                    continue;
-                }
-                if (!res.ok) {
+    _fetchTextWithRetry(url, signal) {
+        return fetchDapText(url, {
+            signal,
+            authHeaders: this.authHeaders,
+            maxRetries: this.maxRetries,
+            backoffBaseMs: this.backoffBaseMs,
+        });
+    }
+}
+
+/**
+ * A DAP2 text answer, tried again on a server's or a gateway's (the proxy's)
+ * error or timeout (500, 502, 504: once more), backed off while the server is
+ * busy (429, 503) and, unless `retryNoAnswer` is false, when no answer comes.
+ * @param {string} url
+ * @param {{signal?: AbortSignal, authHeaders?: Object, maxRetries?: number, backoffBaseMs?: number, retryNoAnswer?: boolean}} [options]
+ * @returns {Promise<string>}
+ */
+export async function fetchDapText(url, options = {}) {
+    const {
+        signal,
+        authHeaders,
+        maxRetries = DEFAULT_MAX_RETRIES,
+        backoffBaseMs = DEFAULT_BACKOFF_BASE_MS,
+        retryNoAnswer = true,
+    } = options;
+    let attempt = 0;
+    let retriedError = false;
+    while (true) {
+        if (signal?.aborted) throw new DOMException('Aborted', 'AbortError');
+        try {
+            const res = await fetch(url, { signal, headers: { Accept: 'text/plain', ...authHeaders } });
+            if (res.status === 429 || res.status === 503) {
+                attempt++;
+                if (attempt > maxRetries) {
                     const body = await res.text().catch(() => '');
                     throw _enrichError(
-                        new Error(`HTTP ${res.status}: ${res.statusText}`),
+                        new Error(`Server unavailable after ${attempt} retries (HTTP ${res.status})`),
                         { url, httpStatus: res.status, responseBody: body.slice(0, 4096) },
                     );
                 }
-                return res.text();
-            } catch (err) {
-                if (err.name === 'AbortError') throw err;
-                if (err.queryUrl) throw err; // already enriched
-                attempt++;
-                if (attempt > this.maxRetries) {
-                    throw _enrichError(new Error(`Network error: ${err.message}`), { url });
-                }
-                const wait = this.backoffBaseMs * Math.pow(2, attempt - 1);
-                log.warn(`Network error: ${err.message}; retrying in ${wait}ms (${attempt}/${this.maxRetries})`);
+                const wait = backoffBaseMs * Math.pow(2, attempt - 1);
+                log.warn(`HTTP ${res.status}; backing off ${wait}ms (${attempt}/${maxRetries})`);
                 await _sleep(wait, signal);
+                continue;
             }
+            if (RETRY_ONCE.has(res.status) && !retriedError) {
+                retriedError = true;
+                log.warn(`HTTP ${res.status}; trying once more in ${backoffBaseMs}ms`);
+                await _sleep(backoffBaseMs, signal);
+                continue;
+            }
+            if (!res.ok) {
+                const body = await res.text().catch(() => '');
+                throw _enrichError(
+                    new Error(`HTTP ${res.status}: ${res.statusText}`),
+                    { url, httpStatus: res.status, responseBody: body.slice(0, 4096) },
+                );
+            }
+            return res.text();
+        } catch (err) {
+            if (err.name === 'AbortError') throw err;
+            if (err.queryUrl) throw err; // already enriched
+            if (!retryNoAnswer) throw err;
+            attempt++;
+            if (attempt > maxRetries) {
+                throw _enrichError(new Error(`Network error: ${err.message}`), { url });
+            }
+            const wait = backoffBaseMs * Math.pow(2, attempt - 1);
+            log.warn(`Network error: ${err.message}; retrying in ${wait}ms (${attempt}/${maxRetries})`);
+            await _sleep(wait, signal);
         }
     }
 }

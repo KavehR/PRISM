@@ -1,10 +1,11 @@
 /**
  * Unit tests for OPeNDAPAdapter axis-range enrichment.
  *
- * The adapter calls .ascii?<axis>[N:1:N] endpoints to fill in actual_range
- * for axes whose DAS attribute lacked it (HYCOM, plain THREDDS). This file
- * tests the small ASCII-payload parser in isolation, plus the end-to-end
- * enrichment path with `fetch` mocked.
+ * An axis whose DAS lacks actual_range (HYCOM, plain THREDDS) is read whole,
+ * once, through the stream's shared coordinate reads: its ends are its range,
+ * a server or proxy error is tried once more, and the stream that follows
+ * reads it no more. The pick's .dds and .das: an error answer is tried once
+ * more, no answer fails at once. `fetch` is mocked.
  */
 import { test, expect } from '@playwright/test';
 import { APP_BASE } from '../helpers/app-base.mjs';
@@ -16,65 +17,9 @@ test.describe('OPeNDAPAdapter — axis enrichment', () => {
         await page.goto(`${APP_BASE}/tests/unit/harness.html`);
     });
 
-    test('_parseSingleAsciiValue extracts the first finite number after divider', async ({ page }) => {
-        const cases = [
-            // HYCOM-style payload (canonical case)
-            {
-                text: `Dataset {
-    Float64 lat[lat = 1];
-} GLBy0.08/expt_93.0/uv3z;
----------------------------------------------
-lat[1]
--80.0
-`,
-                expected: -80,
-            },
-            // Same but trailing index 4250
-            {
-                text: `Dataset {
-    Float64 lat[lat = 1];
-} dataset;
----------------------------------------------
-lat[1]
-90.0`,
-                expected: 90,
-            },
-            // Float with scientific notation (some servers emit this)
-            {
-                text: `Dataset { Float64 depth[depth = 1]; } x;
----
-depth[1]
-1.5e3`,
-                expected: 1500,
-            },
-            // Empty / malformed payload returns NaN (caller handles silently)
-            { text: '', expected: NaN },
-            { text: 'Error { code = 400; }', expected: NaN },
-        ];
-
-        const results = await page.evaluate(
-            async ({ url, cases }) => {
-                const m = await import(url);
-                return cases.map((c) => {
-                    const v = m._parseSingleAsciiValue(c.text);
-                    return { expected: c.expected, got: Number.isFinite(v) ? v : 'NaN' };
-                });
-            },
-            { url: MOD_URL, cases }
-        );
-
-        for (let i = 0; i < cases.length; i++) {
-            if (Number.isFinite(cases[i].expected)) {
-                expect(results[i].got).toBeCloseTo(cases[i].expected, 6);
-            } else {
-                expect(results[i].got).toBe('NaN');
-            }
-        }
-    });
-
     test('end-to-end: rangeless DAS gets enriched via stubbed fetch', async ({ page }) => {
         // Stub global fetch to serve a HYCOM-shaped DAS (no actual_range)
-        // followed by per-axis ASCII endpoint responses. Verify that
+        // followed by one whole-axis ASCII response per axis. Verify that
         // fetchCanonicalInfo returns axes with actual_range populated.
         const result = await page.evaluate(
             async ({ url }) => {
@@ -103,7 +48,7 @@ depth[1]
     }
 }`;
 
-                // Two endpoints per axis, with synthetic numeric responses.
+                // One whole-axis read per axis, with synthetic numeric responses.
                 const responses = {
                     '.das': dasText,
                     '.dds': `Dataset {
@@ -121,21 +66,19 @@ depth[1]
             Float64 lon[lon = 200];
     } sst;
 } test;`,
-                    'lat%5B0:1:0%5D': makeAscii('lat', -89.5),
-                    'lat%5B99:1:99%5D': makeAscii('lat', 89.5),
-                    'lon%5B0:1:0%5D': makeAscii('lon', 0.0),
-                    'lon%5B199:1:199%5D': makeAscii('lon', 359.5),
-                    'depth%5B0:1:0%5D': makeAscii('depth', 0),
-                    'depth%5B39:1:39%5D': makeAscii('depth', 5000),
-                    'time%5B0:1:0%5D': makeAscii('time', 100000),
-                    'time%5B999:1:999%5D': makeAscii('time', 200000),
+                    '.ascii?lat': makeAscii('lat', [-89.5, 0, 89.5]),
+                    '.ascii?lon': makeAscii('lon', [0.0, 180, 359.5]),
+                    '.ascii?depth': makeAscii('depth', [0, 10, 5000]),
+                    '.ascii?time': makeAscii('time', [100000, 150000, 200000]),
                 };
 
-                function makeAscii(name, val) {
-                    return `Dataset { Float64 ${name}[${name} = 1]; } x;
+                function makeAscii(name, values) {
+                    return `Dataset {
+    Float64 ${name}[${name} = ${values.length}];
+} x;
 ---------------------------------------------
-${name}[1]
-${val}
+${name}[${values.length}]
+${values.join(', ')}
 `;
                 }
 
@@ -144,17 +87,10 @@ ${val}
                 window.fetch = async (input) => {
                     const u = String(input);
                     callLog.push(u);
-                    // Strip query first so suffix checks are unambiguous.
-                    const [path, query = ''] = u.split('?');
-                    if (query) {
-                        for (const key of Object.keys(responses)) {
-                            if (key.includes('%5B') && query.includes(key)) {
-                                return new Response(responses[key], { status: 200 });
-                            }
-                        }
-                    }
-                    if (path.endsWith('.dds')) return new Response(responses['.dds'], { status: 200 });
-                    if (path.endsWith('.das')) return new Response(responses['.das'], { status: 200 });
+                    const read = Object.keys(responses).find((key) => key.startsWith('.ascii') && u.endsWith(key));
+                    if (read) return new Response(responses[read], { status: 200 });
+                    if (u.endsWith('.dds')) return new Response(responses['.dds'], { status: 200 });
+                    if (u.endsWith('.das')) return new Response(responses['.das'], { status: 200 });
                     return new Response(`Unmatched: ${u}`, { status: 404 });
                 };
 
@@ -165,8 +101,18 @@ ${val}
                     await adapter.fetchParameters(datasetUrl, datasetUrl);
                     // fetchCanonicalInfo triggers enrichment of rangeless axes.
                     const canonical = await adapter.fetchCanonicalInfo(datasetUrl, datasetUrl);
+                    const pickReads = callLog.filter((u) => u.includes('.ascii?'));
+                    // The stream that follows asks for the same axes
+                    const { OPeNDAPStreamLoader } = await import('../../src/data/loaders/OPeNDAPStreamLoader.js');
+                    const stream = new OPeNDAPStreamLoader({
+                        axes: { lat: 'lat', lon: 'lon', depth: 'depth', time: 'time' },
+                    });
+                    for (const kind of ['lat', 'lon', 'depth', 'time']) {
+                        await stream.fetchCoordinate('', datasetUrl, kind);
+                    }
                     return {
-                        callLog,
+                        pickReads,
+                        streamReads: callLog.filter((u) => u.includes('.ascii?')).length - pickReads.length,
                         axes: {
                             lat: canonical.axes.lat,
                             lon: canonical.axes.lon,
@@ -195,8 +141,53 @@ ${val}
         expect(result.extents.lon).toEqual({ min: 0, max: 359.5 });
         expect(result.extents.depth).toEqual({ min: 0, max: 5000 });
 
-        // Endpoint fetches issued (8 = 4 axes × 2 endpoints) plus DDS + DAS
-        expect(result.callLog.filter((u) => u.includes('.ascii?')).length).toBe(8);
+        // One whole read per axis at the pick, none more for the stream
+        expect(result.pickReads.sort()).toEqual(
+            ['depth', 'lat', 'lon', 'time'].map((name) => `https://test.example.org/dataset.ascii?${name}`)
+        );
+        expect(result.streamReads).toBe(0);
+    });
+
+    test('an axis read the server or the proxy fails (502) is tried once more', async ({ page }) => {
+        const result = await page.evaluate(
+            async ({ url }) => {
+                const { OPeNDAPAdapter } = await import(url);
+                const dasText = `Attributes {
+    time {
+        String units "hours since 2000-01-01 00:00:00";
+        String axis "T";
+    }
+}`;
+                const ddsText = `Dataset {
+    Float64 time[time = 3];
+} test;`;
+                const answers = [502, 200];
+                const timeReads = [];
+                const origFetch = window.fetch;
+                window.fetch = async (input) => {
+                    const u = String(input);
+                    if (u.endsWith('.das')) return new Response(dasText, { status: 200 });
+                    if (u.endsWith('.dds')) return new Response(ddsText, { status: 200 });
+                    if (!u.endsWith('.ascii?time')) return new Response('', { status: 404 });
+                    const status = answers.shift() ?? 200;
+                    timeReads.push(status);
+                    if (status !== 200) return new Response('Bad Gateway: Operation timed out', { status });
+                    return new Response('time[3]\n100000, 150000, 200000\n', { status: 200 });
+                };
+                try {
+                    const adapter = new OPeNDAPAdapter();
+                    const datasetUrl = 'https://test.example.org/slow';
+                    await adapter.fetchParameters(datasetUrl, datasetUrl);
+                    const canonical = await adapter.fetchCanonicalInfo(datasetUrl, datasetUrl);
+                    return { timeReads, range: canonical.axes.time.actual_range };
+                } finally {
+                    window.fetch = origFetch;
+                }
+            },
+            { url: MOD_URL }
+        );
+        expect(result.timeReads).toEqual([502, 200]);
+        expect(result.range).toEqual([100000, 200000]);
     });
 
     test('axes that already have actual_range skip the enrichment fetches', async ({ page }) => {
@@ -254,7 +245,7 @@ ${val}
             { url: MOD_URL }
         );
 
-        // Zero ASCII endpoint calls — DAS already had ranges.
+        // Zero ASCII axis reads — DAS already had ranges.
         expect(result.asciiCalls).toBe(0);
     });
 
@@ -275,16 +266,14 @@ ${val}
     Float32 longitude[longitude = 20];
     Float32 sst[latitude = 10][longitude = 20];
 } test;`;
-                const ascii = (name, val) => `Dataset { Float32 ${name}[${name} = 1]; } x;
+                const ascii = (name, values) => `Dataset { Float32 ${name}[${name} = ${values.length}]; } x;
 ---------------------------------------------
-${name}[1]
-${val}
+${name}[${values.length}]
+${values.join(', ')}
 `;
                 const responses = {
-                    'latitude%5B0:1:0%5D': ascii('latitude', 45),
-                    'latitude%5B9:1:9%5D': ascii('latitude', -45),
-                    'longitude%5B0:1:0%5D': ascii('longitude', -10),
-                    'longitude%5B19:1:19%5D': ascii('longitude', 28),
+                    '.ascii?latitude': ascii('latitude', [45, 0, -45]),
+                    '.ascii?longitude': ascii('longitude', [-10, 9, 28]),
                 };
                 const origFetch = window.fetch;
                 window.fetch = async (input) => {
@@ -311,5 +300,63 @@ ${val}
         expect(result.lat.actual_range).toEqual([-45, 45]);
         expect(result.lat.ascending).toBe(false);
         expect(result.extents).toEqual({ lat: { min: -45, max: 45 }, lon: { min: -10, max: 28 } });
+    });
+
+    test('the pick’s .das: an error answer (502) is tried once more; no answer fails at once', async ({ page }) => {
+        const result = await page.evaluate(
+            async ({ url }) => {
+                const { OPeNDAPAdapter } = await import(url);
+                const dasText = `Attributes {
+    time {
+        String units "hours since 2000-01-01 00:00:00";
+        Float64 actual_range 100000.0, 200000.0;
+    }
+}`;
+                const ddsText = `Dataset {
+    Float64 time[time = 3];
+} test;`;
+                const das = [502, 200];
+                const calls = [];
+                const origFetch = window.fetch;
+                window.fetch = async (input) => {
+                    const u = String(input);
+                    calls.push(u.replace(/^.*\//, ''));
+                    if (u.includes('unreachable')) throw new TypeError('Failed to fetch');
+                    if (u.endsWith('.dds')) return new Response(ddsText, { status: 200 });
+                    if (!u.endsWith('.das')) return new Response('', { status: 404 });
+                    const status = das.shift() ?? 200;
+                    if (status !== 200) return new Response('Bad Gateway', { status, statusText: 'Bad Gateway' });
+                    return new Response(dasText, { status });
+                };
+                try {
+                    const slow = 'https://test.example.org/slow';
+                    const adapter = new OPeNDAPAdapter();
+                    await adapter.fetchParameters('', slow);
+                    const timeUnitMs = adapter.getCachedCanonicalInfo('', slow)?.axes?.time?.timeUnitMs;
+                    const before = calls.length;
+                    const failed = await new OPeNDAPAdapter()
+                        .fetchParameters('', 'https://unreachable.example.org/x')
+                        .then(
+                            () => 'no error',
+                            (err) => err.message
+                        );
+                    return {
+                        dasReads: calls.slice(0, before).filter((c) => c.endsWith('.das')),
+                        timeUnitMs,
+                        failed,
+                        unreachableReads: calls.length - before,
+                    };
+                } finally {
+                    window.fetch = origFetch;
+                }
+            },
+            { url: MOD_URL }
+        );
+        // The .das answered 502, then 200: the time axis has its units
+        expect(result.dasReads).toEqual(['slow.das', 'slow.das']);
+        expect(result.timeUnitMs).toBe(3600 * 1000);
+        // No answer at all: one .dds and one .das, failed at once
+        expect(result.failed).toBe('Failed to fetch');
+        expect(result.unreachableReads).toBe(2);
     });
 });

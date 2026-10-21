@@ -18,6 +18,7 @@
 import { ProtocolAdapter } from './ProtocolAdapter.js';
 import { parseDDS, flattenDDS, splitCoordsAndData } from '../parsers/dap/DDSParser.js';
 import { parseDAS } from '../parsers/dap/DASParser.js';
+import { OPeNDAPStreamLoader, fetchDapText } from '../loaders/OPeNDAPStreamLoader.js';
 import { axisExtents } from '../cf.js';
 import { createLogger } from '../../utils/Logger.js';
 
@@ -177,10 +178,10 @@ export class OPeNDAPAdapter extends ProtocolAdapter {
      *
      * Performs lazy axis-range enrichment when the DAS classified an axis
      * but didn't carry an `actual_range` attribute (typical for HYCOM TDS
-     * and most plain THREDDS deployments). Endpoint values are fetched in
-     * parallel via `.ascii?<axis>[0]` + `.ascii?<axis>[size-1]` and spliced
-     * onto the cached DAS record so subsequent reads return the enriched
-     * data without further network traffic.
+     * and most plain THREDDS deployments): each such axis is read whole,
+     * once, through the stream's shared coordinate reads, and its ends are
+     * spliced onto the cached DAS record so subsequent reads return the
+     * enriched data without further network traffic.
      */
     async fetchCanonicalInfo(serverUrl, datasetId, signal) {
         const base = String(datasetId || '').replace(/\/$/, '');
@@ -243,25 +244,23 @@ export class OPeNDAPAdapter extends ProtocolAdapter {
         return ctrl;
     }
 
+    /** An error answer is tried again as a stream's reads are; no answer at all fails at once. */
     async _fetchText(url, signal) {
-        const res = await fetch(url, { signal, headers: { Accept: 'text/plain, */*', ...this.authHeaders } });
-        if (!res.ok) {
-            const body = await res.text().catch(() => '');
-            const err = new Error(`OPeNDAP: ${url} → HTTP ${res.status}: ${res.statusText}`);
-            err.queryUrl = url;
-            err.httpStatus = res.status;
-            err.responseBody = body.slice(0, 4096);
+        try {
+            return await fetchDapText(url, { signal, authHeaders: this.authHeaders, retryNoAnswer: false });
+        } catch (err) {
+            if (err.queryUrl) err.message = `OPeNDAP: ${url} → ${err.message}`;
             throw err;
         }
-        return res.text();
     }
 
     /**
      * Enrich any axis records in `canonical.axes` whose `actual_range`
      * came back null from DAS parsing. Mutates the cache entry in place
      * so re-entry sees the enriched ranges; no-op when every axis already
-     * has a range. Network failures degrade silently — the panel handles
-     * partial extents gracefully via the import-gate diagnostic.
+     * has a range. A read that still fails leaves that axis without a
+     * range — the panel handles partial extents gracefully via the
+     * import-gate diagnostic.
      *
      * @param {string} base — dataset URL (no trailing slash)
      * @param {ReturnType<parseDAS>} canonical
@@ -270,47 +269,30 @@ export class OPeNDAPAdapter extends ProtocolAdapter {
      */
     async _enrichRangelessAxes(base, canonical, signal) {
         if (!canonical?.axes) return;
-        const dimSizes = this._lastDatasetInfo?.dimensionSizes || {};
+        const rangeless = Object.values(canonical.axes).filter((entry) => entry && entry.actual_range == null);
+        if (!rangeless.length) return;
 
-        const tasks = [];
-        for (const axisKind of Object.keys(canonical.axes)) {
-            const entry = canonical.axes[axisKind];
-            if (!entry || entry.actual_range != null) continue;
-            const size = dimSizes[entry.name];
-            if (!Number.isFinite(size) || size < 1) {
-                log.warn(
-                    `Cannot enrich axis "${entry.name}" — dimension size unknown ` +
-                        `(no DDS dim entry); skip and rely on .info fallback if any`,
-                );
-                continue;
-            }
-            tasks.push(this._enrichSingleAxis(base, entry, size, signal));
+        // The stream's own reads: shared with the stream that follows, tried again as its reads are
+        const loader = new OPeNDAPStreamLoader({ authHeaders: this.authHeaders });
+        if (signal) {
+            loader._ensureController();
+            signal.addEventListener('abort', () => loader.abort(), { once: true });
         }
-
-        if (tasks.length > 0) {
-            await Promise.all(tasks);
-        }
+        await Promise.all(rangeless.map((entry) => this._enrichSingleAxis(loader, base, entry)));
     }
 
     /**
-     * Fetch first/last index of one rangeless axis and splice the result
-     * back onto the entry + the mirrored variable record consumed by
-     * getExtents(). Two requests per axis because some servers (HYCOM)
-     * reject multi-reference constraints in one DAP query; one-axis-at-a-
-     * time keeps the loader portable across servers.
+     * Read one rangeless axis whole and splice its ends back onto the
+     * entry + the mirrored variable record consumed by getExtents().
      * @private
      */
-    async _enrichSingleAxis(base, entry, size, signal) {
+    async _enrichSingleAxis(loader, base, entry) {
         try {
-            const [first, last] = await Promise.all([
-                this._fetchAxisValueAtIndex(base, entry.name, 0, signal),
-                this._fetchAxisValueAtIndex(base, entry.name, size - 1, signal),
-            ]);
+            const values = await loader.fetchCoordinate('', base, entry.name);
+            const first = Number(values[0]);
+            const last = Number(values.at(-1));
             if (!Number.isFinite(first) || !Number.isFinite(last)) {
-                log.warn(
-                    `Axis "${entry.name}" endpoint fetch returned non-finite values ` +
-                        `(first=${first}, last=${last})`,
-                );
+                log.warn(`Axis "${entry.name}" read returned non-finite ends (first=${first}, last=${last})`);
                 return;
             }
             entry.storageOrder = [first, last];
@@ -319,18 +301,12 @@ export class OPeNDAPAdapter extends ProtocolAdapter {
             this._mirrorAxisRangeToVariableInfo(entry.name, entry.actual_range);
             log.info(
                 `Enriched axis "${entry.name}": [${first} → ${last}] ` +
-                    `(size=${size}, ascending=${entry.ascending})`,
+                    `(${values.length} values, ascending=${entry.ascending})`,
             );
         } catch (err) {
             if (err?.name === 'AbortError') throw err;
-            log.warn(`Axis "${entry.name}" endpoint fetch failed: ${err.message}`);
+            log.warn(`Axis "${entry.name}" read failed: ${err.message}`);
         }
-    }
-
-    async _fetchAxisValueAtIndex(base, varName, index, signal) {
-        const url = `${base}.ascii?${encodeURIComponent(varName)}%5B${index}:1:${index}%5D`;
-        const text = await this._fetchText(url, signal);
-        return _parseSingleAsciiValue(text);
     }
 
     /**
@@ -345,43 +321,6 @@ export class OPeNDAPAdapter extends ProtocolAdapter {
         const v = this._lastDatasetInfo.variables.find((x) => x.name === varName);
         if (v) v.range = range.slice();
     }
-}
-
-/**
- * Extract the first finite numeric value from a DAP2 ASCII single-element
- * payload. The format looks like:
- *
- *   Dataset { Float64 lat[lat = 1]; } GLBy0.08/expt_93.0/uv3z;
- *   ---------------------------------------------
- *   lat[1]
- *   -80.0
- *
- * We skip header lines (Dataset descriptor, divider, "name[N]" labels)
- * and return the first parseable number we find. NaN signals "couldn't
- * parse" — caller handles silently.
- *
- * Exported for unit testing.
- * @private
- */
-export function _parseSingleAsciiValue(asciiText) {
-    if (typeof asciiText !== 'string') return NaN;
-    const lines = asciiText.split(/\r?\n/);
-    let inData = false;
-    for (const rawLine of lines) {
-        const line = rawLine.trim();
-        if (!line) continue;
-        if (line.startsWith('---')) {
-            inData = true;
-            continue;
-        }
-        if (!inData) continue;
-        // Skip "varname[N]" / "varname[N], dim, dim, dim" header lines.
-        if (/^[A-Za-z_][\w.]*\s*\[\d+/.test(line)) continue;
-        if (line === '};' || line === '}') continue;
-        const num = Number(line.split(',')[0].trim());
-        if (Number.isFinite(num)) return num;
-    }
-    return NaN;
 }
 
 export default OPeNDAPAdapter;
