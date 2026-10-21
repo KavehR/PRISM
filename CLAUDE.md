@@ -41,16 +41,16 @@ Do NOT run tests after edits to: `memory/**`, `docs/**`, any `.md` file, `.claud
 Never run two `npm test` invocations concurrently.
 
 ```bash
-npm test                  # Run all 601 tests in 62 files (every folder below except stress)
+npm test                  # Run all 1,019 tests in 197 files (every folder below except stress; ~1.1 h at 3 workers; counts 2026-10-21)
 npm run test:fast         # Fast lane: every file but the heavy ones (HEAVY in playwright.config.mjs)
 npm run test:heavy        # Heavy lane: the HEAVY files only (flight page, spin-off page, boots, layers, camera)
-npm run test:smoke        # 10 smoke tests (app loads, globals, example recipes)
-npm run test:controls     # 45 control tests (schema-driven UI per dataset type)
-npm run test:panels       # 109 panel tests (Remote Data protocols, docking, data analysis)
-npm run test:camera       # 102 camera tests (camera transitions, bathymetric flight)
-npm run test:projection   # 10 projection tests
-npm run test:import       # 29 import tests
-npx playwright test tests/unit   # 296 unit tests (no npm script)
+npm run test:smoke        # 33 smoke tests (app loads, globals, example recipes)
+npm run test:controls     # 59 control tests (schema-driven UI per dataset type)
+npm run test:panels       # 249 panel tests (Remote Data protocols, docking, data analysis)
+npm run test:camera       # 104 camera tests (camera transitions, bathymetric flight)
+npm run test:projection   # 11 projection tests
+npm run test:import       # 37 import tests
+npx playwright test tests/unit   # 526 unit tests (no npm script)
 npm run test:stress       # 6 stress tests (separate config, not part of npm test)
 npm run test:report       # Open HTML test report
 ```
