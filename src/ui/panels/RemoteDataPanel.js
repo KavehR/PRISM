@@ -89,6 +89,12 @@ function _isMetres(unit) {
     return /^(m|meters?|metres?)$/i.test(String(unit || '').trim());
 }
 
+/** A parameter's unit as the panel shows it: none for CF's dimensionless '1'. */
+function _shownUnit(units) {
+    const unit = String(units || '').trim();
+    return unit === '1' ? '' : unit;
+}
+
 /** Whether an axis's fetched values run ascending (its storage order). */
 function _ascending(values) {
     return !(values?.length > 1 && values[0] > values[values.length - 1]);
@@ -792,7 +798,8 @@ export class RemoteDataPanel {
         if (this._currentsPair) {
             const opt = document.createElement('option');
             opt.value = CURRENTS_UV_PSEUDO_ID;
-            const unitStr = this._currentsPair.u.units ? ` (${this._currentsPair.u.units})` : '';
+            const unit = _shownUnit(this._currentsPair.u.units);
+            const unitStr = unit ? ` (${unit})` : '';
             opt.textContent = `Currents (${this._currentsPair.u.id}, ${this._currentsPair.v.id})${unitStr}`;
             opt.title = 'Stream both components in one request; render as S-111 arrows';
             sel.appendChild(opt);
@@ -805,7 +812,8 @@ export class RemoteDataPanel {
         for (const p of this._parameters) {
             const opt = document.createElement('option');
             opt.value = p.id;
-            const unitStr = p.units ? ` (${p.units})` : '';
+            const unit = _shownUnit(p.units);
+            const unitStr = unit ? ` (${unit})` : '';
             opt.textContent = (p.longName || p.name) + unitStr;
             opt.title = `${p.name}${p.range ? ' [' + p.range.join(' .. ') + ']' : ''}`;
             sel.appendChild(opt);
@@ -973,10 +981,9 @@ export class RemoteDataPanel {
                 this._probeState = null;
                 this._buildValueRangeRow();
                 this._updateImportGate();
+                const unit = _shownUnit(param.units);
                 this._setStatus(
-                    `Probed extents: ${probed.min.toFixed(2)} .. ${probed.max.toFixed(2)}${
-                        param.units ? ' ' + param.units : ''
-                    }`,
+                    `Probed extents: ${probed.min.toFixed(2)} .. ${probed.max.toFixed(2)}${unit ? ' ' + unit : ''}`,
                     'info'
                 );
                 return;
@@ -1447,7 +1454,7 @@ export class RemoteDataPanel {
                 ? cached.range
                 : null;
         const range = explicitRange || probedRange;
-        const unit = param.units || '';
+        const unit = _shownUnit(param.units);
         // Initial selection — full actual_range when known, else null/null
         // and the caller must enter bounds manually.
         this._valueSubRange = range ? { min: range[0], max: range[1] } : { min: null, max: null };
@@ -1518,6 +1525,8 @@ export class RemoteDataPanel {
             const digits = abs >= 100 ? 2 : abs >= 10 ? 2 : 3;
             return parseFloat(n.toFixed(digits)).toString();
         };
+        // A number with its unit: '12.3 degC'
+        const withUnit = (n) => `${fmt(n)}${unit ? ' ' + unit : ''}`;
 
         if (range) {
             // Known actual_range — full slider UX.
@@ -1543,7 +1552,7 @@ export class RemoteDataPanel {
                 maxSlider.value = String(hi);
                 minInput.value = fmt(lo);
                 maxInput.value = fmt(hi);
-                valueSpan.textContent = `${fmt(lo)}${unit} \u2013 ${fmt(hi)}${unit}`;
+                valueSpan.textContent = `${withUnit(lo)} \u2013 ${withUnit(hi)}`;
                 this._onValueSubRangeChanged();
             };
 
@@ -1572,7 +1581,7 @@ export class RemoteDataPanel {
                     PrismDialog.showWarning(
                         'Invalid Value',
                         `"${raw}" is not a number. Reverting ${label.toLowerCase()} to ` +
-                            `${fmt(this._valueSubRange[which])}${unit}.`
+                            `${withUnit(this._valueSubRange[which])}.`
                     );
                     refresh();
                     return;
@@ -1580,8 +1589,8 @@ export class RemoteDataPanel {
                 if (v < range[0] || v > range[1]) {
                     PrismDialog.showWarning(
                         'Value Outside Parameter Range',
-                        `${label} = ${fmt(v)}${unit} is outside ${param.id}'s actual range ` +
-                            `[${fmt(range[0])}${unit}, ${fmt(range[1])}${unit}]. Reverting.`
+                        `${label} = ${withUnit(v)} is outside ${param.id}'s actual range ` +
+                            `[${withUnit(range[0])}, ${withUnit(range[1])}]. Reverting.`
                     );
                     refresh();
                     return;
@@ -1592,7 +1601,7 @@ export class RemoteDataPanel {
                     const rel = isMin ? 'less than max' : 'greater than min';
                     PrismDialog.showWarning(
                         'Handles Cannot Cross',
-                        `${label} (${fmt(v)}${unit}) must be ${rel} (${fmt(other)}${unit}). Reverting.`
+                        `${label} (${withUnit(v)}) must be ${rel} (${withUnit(other)}). Reverting.`
                     );
                     refresh();
                     return;
@@ -1635,9 +1644,8 @@ export class RemoteDataPanel {
                     Number.isFinite(this._valueSubRange.max) &&
                     this._valueSubRange.max > this._valueSubRange.min
                 ) {
-                    valueSpan.textContent = `${fmt(this._valueSubRange.min)}${unit} \u2013 ${fmt(
-                        this._valueSubRange.max
-                    )}${unit}`;
+                    const { min, max } = this._valueSubRange;
+                    valueSpan.textContent = `${withUnit(min)} \u2013 ${withUnit(max)}`;
                     valueSpan.style.color = '';
                 } else {
                     valueSpan.textContent = 'manual entry required';
@@ -1673,7 +1681,7 @@ export class RemoteDataPanel {
      * @private
      */
     _renderValueRangeProbingOverlay() {
-        const unit = this._selectedParameter?.units || '';
+        const unit = _shownUnit(this._selectedParameter?.units);
         const title = document.createElement('div');
         title.className = 'rds-value-range-title';
         title.textContent = `Value Range${unit ? ` (${unit})` : ''}`;
@@ -1865,7 +1873,7 @@ export class RemoteDataPanel {
                 'depth',
                 ext.depth.min,
                 ext.depth.max,
-                units && units !== 'm' ? ` ${units}` : 'm',
+                ` ${units || 'm'}`,
                 roiDepth ? { initMin: roiDepth[0], initMax: roiDepth[1] } : null
             );
         }

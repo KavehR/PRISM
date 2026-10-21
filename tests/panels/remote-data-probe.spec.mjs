@@ -3,7 +3,8 @@
  * 30×30 values over the whole grid, read once more about 90×90 when they
  * give no range (under 50 values: a land-only or coastal grid; NCEI's LAI
  * gave 41 of 900, then 371 of 8,100). A dense grid, or one too small to
- * read denser, is read once.
+ * read denser, is read once. The panel shows no unit for CF's
+ * dimensionless '1' (LAI's) and a space between a number and its unit.
  */
 import { test, expect } from '@playwright/test';
 import { APP_BASE } from '../helpers/app-base.mjs';
@@ -77,11 +78,11 @@ test('a sparse grid is read once more, denser; a dense or small grid once', asyn
     // NCEI's LAI grid: 3,600 × 7,200 values
     expect(await probe(page, 'SPARSE', [3600, 7200])).toEqual({
         range: [0, 5.771],
-        status: 'Probed extents: 0.00 .. 5.77 1',
+        status: 'Probed extents: 0.00 .. 5.77',
     });
     expect(await probe(page, 'DENSE', [3600, 7200])).toEqual({
         range: [0, 5.771],
-        status: 'Probed extents: 0.00 .. 5.77 1',
+        status: 'Probed extents: 0.00 .. 5.77',
     });
     // 40 × 50 values: every value is read the first time
     expect(await probe(page, 'SMALL', [40, 50])).toEqual({
@@ -94,4 +95,47 @@ test('a sparse grid is read once more, denser; a dense or small grid once', asyn
         ['DENSE', 120, 240],
         ['SMALL', 1, 1],
     ]);
+});
+
+test('no unit for the dimensionless 1, a space before any other', async ({ page }) => {
+    const shown = await page.evaluate(() => {
+        const panel = APP.remoteDataPanel;
+        const lai = { id: 'LAI', longName: 'Leaf Area Index', units: '1', range: [0, 5.771] };
+        const sst = { id: 'sst', longName: 'Sea surface temperature', units: 'degC', range: [-2, 34] };
+        panel._parameters = [lai, sst];
+        panel._populateParameterDropdown();
+        const menu = [...panel._paramSection.select.options].slice(1).map((o) => o.textContent);
+        const text = (sel) => panel._valueRangeContainer.querySelector(sel).textContent;
+        const row = (param) => {
+            panel._selectedParameter = param;
+            panel._buildValueRangeRow();
+            return [text('.rds-value-range-title'), text('.rds-extent-value')];
+        };
+        const rows = { lai: row(lai), sst: row(sst) };
+        // A typed bound outside the range: the warning
+        panel._selectedParameter = lai;
+        panel._buildValueRangeRow();
+        const max = panel._valueRangeContainer.querySelectorAll('.rds-extent-input')[1];
+        max.value = '7';
+        max.dispatchEvent(new Event('change'));
+        const warning = document.querySelector('.prism-dialog-overlay .prism-dialog-message')?.textContent ?? null;
+        document.querySelector('.prism-dialog-overlay .prism-dialog-btn')?.click();
+        // The depth extent in metres
+        Object.assign(panel, {
+            _canonicalInfo: { axes: { depth: { name: 'depth', units: 'm', actual_range: [0, 5000] } } },
+            _extents: { lat: { min: 30, max: 40 }, lon: { min: 0, max: 10 }, depth: { min: 0, max: 5000 } },
+        });
+        panel._buildExtentSliders();
+        const depth = [...panel._extentsContainer.querySelectorAll('.rds-extent-row')]
+            .find((r) => r.querySelector('.rds-extent-label')?.textContent === 'Depth')
+            ?.querySelector('.rds-extent-value').textContent;
+        return { menu, ...rows, warning, depth };
+    });
+    expect(shown).toEqual({
+        menu: ['Leaf Area Index', 'Sea surface temperature (degC)'],
+        lai: ['Value Range', '0 – 5.771'],
+        sst: ['Value Range (degC)', '-2 degC – 34 degC'],
+        warning: "Max = 7 is outside LAI's actual range [0, 5.771]. Reverting.",
+        depth: '0 m – 5000 m',
+    });
 });
