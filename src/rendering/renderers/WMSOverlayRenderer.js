@@ -978,9 +978,9 @@ export class WMSOverlayRenderer {
         return tiles;
     }
 
-    /** Cache key for a tile. @private */
+    /** Cache key for a tile: its place, style, time and depth. @private */
     _tileKey(z, x, y) {
-        return `${z}:${x}:${y}:${this.activeStyle}:${this.activeTime}`;
+        return `${z}:${x}:${y}:${this.activeStyle}:${this.activeTime}:${this.activeElevation}`;
     }
 
     /**
@@ -1688,7 +1688,7 @@ export class WMSOverlayRenderer {
      * @private
      */
     _findCachedDescendants(z, x, y, tileBbox) {
-        const suffix = `:${this.activeStyle}:${this.activeTime}`;
+        const suffix = `:${this.activeStyle}:${this.activeTime}:${this.activeElevation}`;
         const results = [];
         const touchKeys = [];
         for (const [key, img] of this._tileCache) {
@@ -1789,6 +1789,9 @@ export class WMSOverlayRenderer {
     setElevation(elevValue) {
         if (elevValue === this.activeElevation) return;
         this.activeElevation = elevValue || '';
+        this._abortTileFetches();
+        this._tileCache.clear();
+        this._failedTiles.clear();
         this.forceRefresh();
     }
 

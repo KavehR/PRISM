@@ -1645,3 +1645,40 @@ test('compositor seam-free: identical adjacent tiles produce no dark boundary pi
     expect(result.minVal).toBe(128);
     expect(result.maxVal).toBe(128);
 });
+
+// ── Depth pick ────────────────────────────────────────────────────
+
+test('a depth pick asks every tile again at the new depth, as a style or time pick does', async ({ page }) => {
+    await gotoHarness(page);
+    await createWMS(page);
+
+    const result = await page.evaluate(async () => {
+        const wms = window._testWMS;
+        const asked = [];
+        wms._loadImage = async (url) => {
+            asked.push(new URL(url).searchParams.get('ELEVATION'));
+            return window._makeTileImage('#3366ff');
+        };
+        // Every tile of the view in: nothing queued, nothing on its way
+        const loaded = async () => {
+            while (wms._fetchQueue.length || wms._tilePending.size) await new Promise((r) => setTimeout(r, 20));
+        };
+        wms.activeElevation = '-5';
+        wms.forceRefresh();
+        await loaded();
+        const first = asked.length;
+        wms.forceRefresh();
+        await loaded();
+        wms.setElevation('-100');
+        await loaded();
+        const depths = new Set([...wms._tileCache.keys()].map((key) => key.split(':').pop()));
+        return { first, asked, depths: [...depths] };
+    });
+
+    const n = result.first;
+    expect(n).toBeGreaterThan(0);
+    // Every tile at -5 once (the second redraw from the cache), then every tile again at -100
+    expect(result.asked).toEqual([...Array(n).fill('-5'), ...Array(n).fill('-100')]);
+    // Only the new depth is cached: a late tile of the old one cannot come back
+    expect(result.depths).toEqual(['-100']);
+});
