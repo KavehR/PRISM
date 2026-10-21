@@ -42,6 +42,8 @@ const DEFAULT_MAX_RETRIES = NETWORK.erddap.maxRetries;
 const DEFAULT_BACKOFF_BASE_MS = NETWORK.erddap.backoffBaseMs;
 /** Statuses tried once more: a server error, a gateway's (the proxy's) error or timeout */
 export const RETRY_ONCE = new Set([500, 502, 504]);
+/** ERDDAP's answer when the dataset's data source is down (after ~32 s at NCEI): a second try cannot help */
+const WAIT_THEN_TRY_AGAIN = /Wait a minute, then try again/;
 
 /**
  * Tiny concurrency primitive — runs up to `limit` tasks in parallel, preserving
@@ -94,6 +96,22 @@ function _encodeGriddapBrackets(url) {
 /** A griddap JSON cell: ERDDAP writes missing values as null (Number(null) would be 0) */
 function _cell(value) {
     return value === null ? NaN : Number(value);
+}
+
+/**
+ * ERDDAP's own words in an error answer (`Error { code=500; message="Internal Server Error: …"; }`): its
+ * message's first line, without the status's name and the browser's Reload hint; null for another answer
+ */
+function _erddapMessage(body) {
+    const line = /^\s*message="(.*?)(?:";)?\s*$/m.exec(body)?.[1];
+    if (line === undefined) return null;
+    const words = line
+        .replace(/\\(["\\])/g, '$1')
+        .replace(/^(?:[A-Z][a-z]+ ?)+: /, '') // 'Not Found: ', 'Internal Server Error: '
+        .replace('(In a browser, click the Reload button.)', '')
+        .replace(/\s+/g, ' ')
+        .trim();
+    return words || null;
 }
 
 // ─────────────────────────────────────────────────────────────────────────
@@ -1059,9 +1077,9 @@ export class ERDDAPStreamLoader {
 
     /**
      * Fetch with exponential backoff on 429 (Too Many Requests) and 503 (Service Unavailable),
-     * once more on a server's or a gateway's (the proxy's) error or timeout (500, 502, 504).
-     * Network errors also trigger backoff. Returns the Response on success; with `cache: false`
-     * the answer is neither read from nor kept in the response cache.
+     * once more on a server's or a gateway's (the proxy's) error or timeout (500, 502, 504) unless
+     * ERDDAP says to wait a minute. Network errors also trigger backoff. Returns the Response on
+     * success; with `cache: false` the answer is neither read from nor kept in the response cache.
      * @private
      */
     async _fetchWithRetry(url, signal, { cache = true } = {}) {
@@ -1119,16 +1137,19 @@ export class ERDDAPStreamLoader {
                     await this._sleep(wait, signal);
                     continue;
                 }
-                if (RETRY_ONCE.has(res.status) && !retriedError) {
-                    retriedError = true;
-                    log.warn(`HTTP ${res.status}; trying once more in ${this.backoffBaseMs}ms`);
-                    await this._sleep(this.backoffBaseMs, signal);
-                    continue;
-                }
                 if (!res.ok) {
-                    // Non-retriable HTTP error — capture body for debugging and stop.
                     const body = await res.text().catch(() => '<unreadable>');
-                    throw this._enrichError(new Error(`HTTP ${res.status}: ${res.statusText}`), {
+                    // Not when ERDDAP says to wait a minute: while it reloads the dataset a quick try answers 404
+                    if (RETRY_ONCE.has(res.status) && !retriedError && !WAIT_THEN_TRY_AGAIN.test(body)) {
+                        retriedError = true;
+                        log.warn(`HTTP ${res.status}; trying once more in ${this.backoffBaseMs}ms`);
+                        await this._sleep(this.backoffBaseMs, signal);
+                        continue;
+                    }
+                    // Non-retriable HTTP error — capture body for debugging and stop. The message is in
+                    // ERDDAP's own words when it gives them (an HTTP/2 answer has no status text)
+                    const reason = _erddapMessage(body) ?? res.statusText;
+                    throw this._enrichError(new Error(`HTTP ${res.status}: ${reason}`), {
                         url,
                         httpStatus: res.status,
                         responseBody: body,
