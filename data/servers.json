@@ -64,12 +64,6 @@
         "name": "NOAA nowCOAST — RTMA",
         "url": "https://nowcoast.noaa.gov/arcgis/services/nowcoast/analysis_meteohydro_sfc_rtma_time/MapServer/WMSServer",
         "status": "unknown"
-      },
-      {
-        "id": "wms-emodnet-physics",
-        "name": "EMODnet Physics (ERDDAP WMS)",
-        "url": "https://erddap.emodnet-physics.eu/erddap/wms/EP_ERD_INT_PSAL_V_AL_RE/request",
-        "status": "unknown"
       }
     ],
     "wfs": [
