@@ -1088,14 +1088,15 @@ export class RemoteDataPanel {
     /**
      * Issue the coarse-stride probe request itself. Picks 1 time slice (time-
      * axis midpoint), the surface depth level (index 0), and a ~30×30 sample
-     * lat/lon stride so the response stays in the low-KB range. Requires
-     * `_extents.lat` + `_extents.lon` — the caller (`_canProbeParameter`)
-     * pre-checks this, so the function trusts the state.
+     * lat/lon stride so the response stays in the low-KB range; a grid that
+     * gives no range from it (land-only, coastal) is read once more at ~90×90.
+     * Requires `_extents.lat` + `_extents.lon` — the caller
+     * (`_canProbeParameter`) pre-checks this, so the function trusts the state.
      *
-     * Returns null when the probe response is too sparse (<50 finite samples)
-     * or when the finite-value span collapses (max <= min). Network / HTTP
-     * errors propagate as rejections so the orchestrator can log + fall back
-     * to the heuristic cleanly.
+     * Returns null when neither read gives a range: too sparse (<50 finite
+     * samples) or a finite-value span that collapses (max <= min). Network /
+     * HTTP errors propagate as rejections so the orchestrator can log + fall
+     * back to the heuristic cleanly.
      *
      * @param {Object} param - Selected ERDDAP parameter descriptor.
      * @returns {Promise<{min: number, max: number} | null>}
@@ -1151,33 +1152,42 @@ export class RemoteDataPanel {
         }
 
         // Coarse lat/lon stride — about 30×30 samples over the dataset's
-        // extent, from its axes' number of values. Stays well under the
-        // 20 MB single-request budget.
-        const latStride = Math.max(1, Math.floor((await this._axisLength('lat', loader)) / 30));
-        const lonStride = Math.max(1, Math.floor((await this._axisLength('lon', loader)) / 30));
+        // extent, from its axes' number of values; a grid that gives no range
+        // so (under 50 values: land-only, coastal) is read once more, about
+        // 90×90. Both stay well under the 20 MB single-request budget.
+        const latLength = await this._axisLength('lat', loader);
+        const lonLength = await this._axisLength('lon', loader);
+        let lastStrides = '';
+        for (const samples of [30, 90]) {
+            const latStride = Math.max(1, Math.floor(latLength / samples));
+            const lonStride = Math.max(1, Math.floor(lonLength / samples));
+            const strides = `${latStride}:${lonStride}`;
+            // Stop: the grid is too small to read denser, or the probe was replaced or cancelled
+            if (strides === lastStrides || this._probeLoader !== loader) break;
+            lastStrides = strides;
 
-        const result = await loader.probeMinMax({
-            serverUrl: this._selectedServer,
-            datasetId: this._selectedDataset.id,
-            variable: param.id,
-            timeISO,
-            depthMin,
-            depthMax,
-            depthStride: 1,
-            latMin: this._extents.lat.min,
-            latMax: this._extents.lat.max,
-            lonMin: this._extents.lon.min,
-            lonMax: this._extents.lon.max,
-            latStride,
-            lonStride,
-            latAscending,
-            lonAscending,
-            // DAP2 serves packed values; ERDDAP unpacks them server-side
-            ...(this._adapter.protocol.loader === 'opendap' && { cf: this._cfUnpack(param.id) }),
-        });
-
-        if (!result) return null;
-        return { min: result.min, max: result.max };
+            const result = await loader.probeMinMax({
+                serverUrl: this._selectedServer,
+                datasetId: this._selectedDataset.id,
+                variable: param.id,
+                timeISO,
+                depthMin,
+                depthMax,
+                depthStride: 1,
+                latMin: this._extents.lat.min,
+                latMax: this._extents.lat.max,
+                lonMin: this._extents.lon.min,
+                lonMax: this._extents.lon.max,
+                latStride,
+                lonStride,
+                latAscending,
+                lonAscending,
+                // DAP2 serves packed values; ERDDAP unpacks them server-side
+                ...(this._adapter.protocol.loader === 'opendap' && { cf: this._cfUnpack(param.id) }),
+            });
+            if (result) return { min: result.min, max: result.max };
+        }
+        return null;
     }
 
     /** Detect whether the current selection can be streamed as gridded data. */

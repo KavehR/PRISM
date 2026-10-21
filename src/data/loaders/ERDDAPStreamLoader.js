@@ -972,8 +972,8 @@ export class ERDDAPStreamLoader {
      * the user at a manual-entry dead-end.
      *
      * Only finite values count: a land-heavy probe region returns
-     * `samples < minSamples` (triggering the caller's heuristic fallback)
-     * rather than an extent polluted by land/fill cells.
+     * `samples < minSamples` (the panel reads once more, denser, then falls
+     * back to its heuristic) rather than an extent polluted by land/fill cells.
      *
      * Surface vs volume: pass depthMin/depthMax to probe a single volume
      * slice (typically the surface — depth index 0); omit them to probe a
