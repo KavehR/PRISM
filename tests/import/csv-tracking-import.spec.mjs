@@ -45,9 +45,7 @@ test.describe('Smart Importer V1 — CSV tracking binding', () => {
             const file = new File([csvText], 'test-tracking.csv', { type: 'text/csv' });
             const fileMap = new Map([[file.name, file]]);
             // Drive the same code path as the file-picker change handler
-            APP.dataImportPanel._scanFiles(fileMap);
-            // _scanFiles kicks off async validation; wait for it to finish
-            await new Promise((r) => setTimeout(r, 300));
+            await APP.dataImportPanel._scanFiles(fileMap);
             const csv = APP.dataImportPanel.candidates.find((c) => c.format === 'csv-tracking');
             return csv
                 ? {
@@ -80,8 +78,7 @@ test.describe('Smart Importer V1 — CSV tracking binding', () => {
         const after = await page.evaluate(async (csvText) => {
             APP.dataImportPanel.show();
             const file = new File([csvText], 'imported-tracking.csv', { type: 'text/csv' });
-            APP.dataImportPanel._scanFiles(new Map([[file.name, file]]));
-            await new Promise((r) => setTimeout(r, 300));
+            await APP.dataImportPanel._scanFiles(new Map([[file.name, file]]));
             // Simulate the user clicking Import
             await APP.dataImportPanel._importSelected();
             // onImport is awaited inside _importSelected → results are applied
@@ -124,8 +121,7 @@ test.describe('Smart Importer V2 — XLSX tracking binding', () => {
             const file = new File([buf], 'single.xlsx', { type: 'application/vnd.ms-excel' });
 
             APP.dataImportPanel.show();
-            APP.dataImportPanel._scanFiles(new Map([[file.name, file]]));
-            await new Promise((r) => setTimeout(r, 800)); // allow SheetJS lazy import + sniff
+            await APP.dataImportPanel._scanFiles(new Map([[file.name, file]]));
 
             const xlsx = APP.dataImportPanel.candidates.find((c) => c.format === 'xlsx-tracking');
             return xlsx
@@ -175,8 +171,7 @@ test.describe('Smart Importer V2 — XLSX tracking binding', () => {
             const file = new File([buf], 'multi.xlsx', { type: 'application/vnd.ms-excel' });
 
             APP.dataImportPanel.show();
-            APP.dataImportPanel._scanFiles(new Map([[file.name, file]]));
-            await new Promise((r) => setTimeout(r, 800));
+            await APP.dataImportPanel._scanFiles(new Map([[file.name, file]]));
 
             const xlsxOnly = APP.dataImportPanel.candidates.filter((c) => /^xlsx/.test(c.format));
             return xlsxOnly.map((c) => ({
@@ -211,8 +206,7 @@ test.describe('Smart Importer V2 — XLSX tracking binding', () => {
             const file = new File([buf], 'xlsx-import.xlsx', { type: 'application/vnd.ms-excel' });
 
             APP.dataImportPanel.show();
-            APP.dataImportPanel._scanFiles(new Map([[file.name, file]]));
-            await new Promise((r) => setTimeout(r, 800));
+            await APP.dataImportPanel._scanFiles(new Map([[file.name, file]]));
             await APP.dataImportPanel._importSelected();
 
             const { ds, tracks } = window.__imported('xlsx-import');
@@ -247,8 +241,7 @@ test.describe('Smart Importer V2 — XLSX tracking binding', () => {
             const file = new File([csv], 'bind-me.csv', { type: 'text/csv' });
 
             APP.dataImportPanel.show();
-            APP.dataImportPanel._scanFiles(new Map([[file.name, file]]));
-            await new Promise((r) => setTimeout(r, 300));
+            await APP.dataImportPanel._scanFiles(new Map([[file.name, file]]));
 
             const cand = APP.dataImportPanel.candidates.find((c) => c.needsBinding);
             if (!cand) return { missingBindable: true };
@@ -289,8 +282,7 @@ test.describe('Smart Importer V2 — XLSX tracking binding', () => {
             const file = new File([csv], 'qf-filtered.csv', { type: 'text/csv' });
 
             APP.dataImportPanel.show();
-            APP.dataImportPanel._scanFiles(new Map([[file.name, file]]));
-            await new Promise((r) => setTimeout(r, 300));
+            await APP.dataImportPanel._scanFiles(new Map([[file.name, file]]));
             await APP.dataImportPanel._importSelected();
 
             const { tracks } = window.__imported('qf-filtered');

@@ -266,6 +266,7 @@ export class DataImportPanel {
      * List the datasets the files hold.
      * @param {Map<string, File>} fileMap
      * @param {number} [scan] - This scan's number: a later one supersedes it
+     * @returns {Promise<void>} Settles once the importers have read the files and the list is drawn
      */
     _scanFiles(fileMap, scan = ++this._scanSeq) {
         // Every registered importer scans the files (in importer order)
@@ -284,7 +285,7 @@ export class DataImportPanel {
         // Async: importers read the files to refine their candidates
         const candidates = this.candidates;
         if (candidates.length) this._listMessage(`Reading ${candidates.length} datasets…`);
-        this._validateCandidates(candidates)
+        const reading = this._validateCandidates(candidates)
             .then(() => {
                 if (scan === this._scanSeq) this._renderCandidates();
             })
@@ -293,6 +294,7 @@ export class DataImportPanel {
             });
 
         log.info(`Scanned ${fileMap.size} files, found ${this.candidates.length} candidates`);
+        return reading;
     }
 
     async _validateCandidates(candidates = this.candidates) {

@@ -10,7 +10,8 @@ import { APP_BASE } from '../helpers/app-base.mjs';
 import { installBundledIds } from '../helpers/bundled.mjs';
 import { DEM_DATASETS, routeDems } from '../helpers/dem-fixtures.mjs';
 
-test.setTimeout(180000);
+// 2.4 min alone; past 3 min with three heavy tests at once.
+test.setTimeout(420000);
 
 const POLL = { timeout: 60000 };
 

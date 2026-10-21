@@ -162,13 +162,16 @@ test('Examples: every bundle step names bundle files; vggDem idempotent', async 
 });
 
 test('Examples → HYCOM uv3z currents (?example=hycom-uv3z): cascade pre-filled', async ({ page }) => {
+    // 9 s alone; the cascade reads the live HYCOM server through the proxy,
+    // and under load the boot alone can take a minute.
+    test.setTimeout(180000);
     await page.goto(HYCOM_URL, { waitUntil: 'domcontentloaded' });
 
     // Recipe drives the panel post-init; wait for the parameter to be
     // selected, which is the last cascade-bound step before the static
     // extents/time writes.
     await page.waitForFunction(() => APP?.remoteDataPanel?._selectedParameter?.id === '__currents_uv__', {
-        timeout: 60000,
+        timeout: 150000,
     });
 
     const state = await page.evaluate(() => {

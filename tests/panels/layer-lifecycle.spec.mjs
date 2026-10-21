@@ -211,6 +211,8 @@ test('an SOS layer joins the timeline once observed and leaves it on removal', a
 });
 
 test('New Project disposes every layer', async ({ page }) => {
+    // 1.1 min alone; past 2 min with three heavy tests at once.
+    test.setTimeout(300000);
     const ids = [
         await importDataset(page, OGC_DATASETS.wms.b),
         await importDataset(page, OGC_DATASETS.wcs.a),

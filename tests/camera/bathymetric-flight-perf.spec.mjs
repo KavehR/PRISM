@@ -117,11 +117,13 @@ test.describe('Bathymetric Flight — Performance Monitor', () => {
         // Click canvas so keyboard events start there (not Canvas.focus())
         await clickCanvas(page);
 
-        // Hold R (zoom out) — nav._zoomInput should become +1
+        // Hold R (zoom out) — nav._zoomInput should become +1. The key waits
+        // for the page's busy main thread: with three flight pages at once a
+        // frame takes seconds.
         await page.keyboard.down('KeyR');
         await expect.poll(() => page.evaluate(
             () => window._flightApp.nav._zoomInput
-        ), { timeout: 2000 }).toBe(1);
+        ), { timeout: 15000 }).toBe(1);
 
         // Show perfMonitor, click its body to steal focus (mousedown → element.focus())
         await page.click('#perf-toggle');
@@ -139,7 +141,7 @@ test.describe('Bathymetric Flight — Performance Monitor', () => {
         await expect.poll(() => page.evaluate(() => ({
             pressed: window._flightApp.input._pressed.has('KeyR'),
             zoom: window._flightApp.nav._zoomInput,
-        })), { timeout: 2000 }).toEqual({ pressed: false, zoom: 0 });
+        })), { timeout: 15000 }).toEqual({ pressed: false, zoom: 0 });
     });
 
     test('forced unavailable GPU timer and heap show N/A values', async ({ page }) => {

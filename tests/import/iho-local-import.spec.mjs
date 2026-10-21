@@ -19,8 +19,7 @@ async function importPairs(page, pairs, tick = []) {
                 files.set(`${name}.json`, new File([JSON.stringify(meta)], `${name}.json`));
                 files.set(`${name}.bin`, new File([new Float32Array(values).buffer], `${name}.bin`));
             }
-            panel._scanFiles(files);
-            await new Promise((r) => setTimeout(r, 300));
+            await panel._scanFiles(files);
             for (const c of panel.candidates) if (tick.includes(c.name)) c.checked = true;
             await panel._importSelected();
         },

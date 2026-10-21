@@ -51,8 +51,7 @@ function importPairs(page, pairs) {
             files.set(`${name}.json`, new File([JSON.stringify(meta)], `${name}.json`));
             files.set(`${name}.bin`, new File([new Float32Array(values).buffer], `${name}.bin`));
         }
-        APP.dataImportPanel._scanFiles(files);
-        await new Promise((r) => setTimeout(r, 300));
+        await APP.dataImportPanel._scanFiles(files);
         for (const c of APP.dataImportPanel.candidates) c.checked = true;
         await APP.dataImportPanel._importSelected();
     }, pairs);

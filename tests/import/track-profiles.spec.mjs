@@ -100,8 +100,7 @@ test('Yelkouan reads by its profile; a new import reads neutrally', async ({ pri
 
         APP.dataImportPanel.show();
         const file = new File([csv], 'campaign.csv', { type: 'text/csv' });
-        APP.dataImportPanel._scanFiles(new Map([[file.name, file]]));
-        await new Promise((res) => setTimeout(res, 300));
+        await APP.dataImportPanel._scanFiles(new Map([[file.name, file]]));
         await APP.dataImportPanel._importSelected();
         const imported = projectManager.getAllDatasets().find((d) => d.name === 'campaign');
         await APP.layers.get(imported.id).ready;

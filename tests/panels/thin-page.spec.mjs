@@ -1065,6 +1065,8 @@ test("the new page clips as the author did: the view's box, a DEM's own box", as
 test('a spin-off of volumes: the new page draws UU-P07, the MEDSEA series and a stream as the app does', async ({
     page,
 }) => {
+    // 2.3 min alone; past 3 min with three heavy tests at once.
+    test.setTimeout(420000);
     let requests = 0;
     await page.route(`${ERDDAP}/griddap/**`, (route) => {
         requests++;
@@ -1828,7 +1830,8 @@ test('a spin-off of Tropical Signals stations: the new page draws them as the ap
 });
 
 test('a spin-off of vector features, WMS and SOS: the new page draws them as the app does', async ({ page }) => {
-    test.setTimeout(300000);
+    // 3.6 min alone; past 5 min with three heavy tests at once.
+    test.setTimeout(600000);
     const asked = { rest: 0, wfs: 0, wms: 0, sos: 0 };
     await page.route(`${REST}**`, (route) => {
         asked.rest++;

@@ -5,7 +5,11 @@
 import { test, expect } from '@playwright/test';
 import { APP_BASE } from '../helpers/app-base.mjs';
 
-test.setTimeout(120000);
+// 42–56 s alone; past 2 min with three heavy tests at once.
+test.setTimeout(300000);
+
+// The tooltip waits for a frame and the hover throttle, both slow under load.
+const TOOLTIP = { timeout: 30000 };
 
 const LINE = {
     name: 'Hovered lines',
@@ -58,10 +62,10 @@ test('the pointer over a vector line shows its tooltip', async ({ page }) => {
     const tooltip = page.locator('#prism-tooltip');
     await page.mouse.move(at.x - 40, at.y - 40);
     await page.mouse.move(at.x, at.y, { steps: 5 });
-    await expect(tooltip).toBeVisible({ timeout: 10000 });
+    await expect(tooltip).toBeVisible(TOOLTIP);
     await expect(tooltip).toContainText('Hovered lines');
     await page.mouse.move(at.x, at.y - 150, { steps: 5 });
-    await expect(tooltip).toBeHidden({ timeout: 10000 });
+    await expect(tooltip).toBeHidden(TOOLTIP);
 });
 
 // A Mascle style of a dark colour: drawn as a thick line (LineSegments2)
@@ -122,7 +126,7 @@ test('the pointer over a thick fault line shows its tooltip and lights its Legen
     const tooltip = page.locator('#prism-tooltip');
     await page.mouse.move(at.x - 40, at.y - 40);
     await page.mouse.move(at.x, at.y, { steps: 5 });
-    await expect(tooltip).toBeVisible({ timeout: 10000 });
+    await expect(tooltip).toBeVisible(TOOLTIP);
     await expect(tooltip).toContainText('Normal Faults (Active)');
     const lit = await page.evaluate(
         () => document.querySelector('[data-legend-key="TA_Failles_Normales"]')?.style.borderLeftColor

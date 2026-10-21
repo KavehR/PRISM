@@ -39,10 +39,7 @@ async function importAndSave(page) {
             new File([XLSX.write(wb, { type: 'array', bookType: 'xlsx' })], 'sheet.xlsx'),
         ];
         const panel = APP.dataImportPanel;
-        panel._scanFiles(new Map(files.map((f) => [f.name, f])));
-        for (let i = 0; i < 100 && panel.candidates.some((c) => /pending/.test(c.format)); i++) {
-            await new Promise((r) => setTimeout(r, 50));
-        }
+        await panel._scanFiles(new Map(files.map((f) => [f.name, f])));
         await panel._importSelected();
         const { createBridgeForDataset } = await import('./src/ui/bridges/ControlBridges.js');
         const byName = (n) => [...projectManager.datasets.values()].find((d) => d.name === n);
