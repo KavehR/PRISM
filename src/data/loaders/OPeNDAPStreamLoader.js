@@ -49,6 +49,7 @@ import { NETWORK, MAX_RESPONSE_BYTES } from '../../utils/EngineConfig.js';
 import { cfUnpack, resolveAxis } from '../cf.js';
 import { parseDDS, flattenDDS, splitCoordsAndData } from '../parsers/dap/DDSParser.js';
 import { parseDAS } from '../parsers/dap/DASParser.js';
+import { RETRY_ONCE } from './ERDDAPStreamLoader.js';
 
 const log = createLogger('OPeNDAPStreamLoader');
 
@@ -70,9 +71,6 @@ const AXIS_KINDS = ['lat', 'lon', 'depth', 'time'];
  * of its values. A read that fails is dropped, so the next one asks again.
  */
 const COORDINATE_READS = new Map();
-
-/** Statuses tried once more: a server error, a gateway's (the proxy's) error or timeout */
-const RETRY_ONCE = new Set([500, 502, 504]);
 
 export class OPeNDAPStreamLoader {
     /**

@@ -40,6 +40,8 @@ const DEFAULT_REQUEST_DELAY_MS = NETWORK.erddap.requestDelayMs;
 const DEFAULT_MAX_RETRIES = NETWORK.erddap.maxRetries;
 /** Base for exponential backoff: 2s, 4s, 8s, 16s, 32s. */
 const DEFAULT_BACKOFF_BASE_MS = NETWORK.erddap.backoffBaseMs;
+/** Statuses tried once more: a server error, a gateway's (the proxy's) error or timeout */
+export const RETRY_ONCE = new Set([500, 502, 504]);
 
 /**
  * Tiny concurrency primitive — runs up to `limit` tasks in parallel, preserving
@@ -231,30 +233,14 @@ export class ERDDAPStreamLoader {
         const url = `${base}/griddap/${datasetId}.json?${encodeURIComponent(name)}`;
         log.info(`Fetching coordinate: ${name}`);
 
-        // Fixture replay short-circuit — return the recorded JSON before
-        // touching the network. Only active when enableFixture(key) has been
-        // called (typically from prism-app's ?fixture=<key> URL param).
-        if (_fixtureKey) {
-            const fixtureJson = await _fixtureLookup(url);
-            if (fixtureJson) {
-                const rows = fixtureJson?.table?.rows || [];
-                return rows.map((r) => (typeof r[0] === 'string' ? r[0] : Number(r[0])));
-            }
-        }
-
+        // Tried again as the data requests are (a fixture replayed first), never
+        // kept in the response cache: a time axis grows
         let res;
         try {
-            res = await fetch(url, { signal: ctrl.signal });
+            res = await this._fetchWithRetry(url, ctrl.signal, { cache: false });
         } catch (err) {
-            if (err.name === 'AbortError') throw err;
-            throw this._enrichError(new Error(`Network error fetching ${dimName}: ${err.message}`), { url });
-        }
-        if (!res.ok) {
-            const body = await res.text().catch(() => '<unreadable>');
-            throw this._enrichError(
-                new Error(`fetchCoordinate(${dimName}) HTTP ${res.status}: ${res.statusText}`),
-                { url, httpStatus: res.status, responseBody: body, contentType: res.headers.get('content-type') }
-            );
+            if (err.name !== 'AbortError') err.message = `fetchCoordinate(${dimName}) ${err.message}`;
+            throw err;
         }
         const json = await res.json();
         const rows = json?.table?.rows || [];
@@ -1072,11 +1058,13 @@ export class ERDDAPStreamLoader {
     // ───────────────────────────────────────────────────────────────────
 
     /**
-     * Fetch with exponential backoff on 429 (Too Many Requests) and 503 (Service Unavailable).
-     * Network errors also trigger backoff. Returns the Response on success.
+     * Fetch with exponential backoff on 429 (Too Many Requests) and 503 (Service Unavailable),
+     * once more on a server's or a gateway's (the proxy's) error or timeout (500, 502, 504).
+     * Network errors also trigger backoff. Returns the Response on success; with `cache: false`
+     * the answer is neither read from nor kept in the response cache.
      * @private
      */
-    async _fetchWithRetry(url, signal) {
+    async _fetchWithRetry(url, signal, { cache = true } = {}) {
         // Fixture replay — return a fake Response wrapping the recorded JSON
         // before any retry logic runs. Skips throttle + backoff entirely.
         if (_fixtureKey) {
@@ -1087,7 +1075,7 @@ export class ERDDAPStreamLoader {
         // cache is a module-level singleton shared across all loader
         // instances, so parallel frame streams naturally benefit from one
         // another's writes (S9 commit 2).
-        const cached = await erddapResponseCache.get(url).catch(() => null);
+        const cached = cache ? await erddapResponseCache.get(url).catch(() => null) : null;
         if (cached) {
             log.info(`Cache hit (${(cached.byteLength / 1024).toFixed(0)} KB): ${url.slice(-120)}`);
             return new Response(cached, {
@@ -1110,6 +1098,7 @@ export class ERDDAPStreamLoader {
             },
         };
         let attempt = 0;
+        let retriedError = false;
         while (true) {
             if (signal.aborted) {
                 throw new DOMException('Aborted', 'AbortError');
@@ -1130,6 +1119,12 @@ export class ERDDAPStreamLoader {
                     await this._sleep(wait, signal);
                     continue;
                 }
+                if (RETRY_ONCE.has(res.status) && !retriedError) {
+                    retriedError = true;
+                    log.warn(`HTTP ${res.status}; trying once more in ${this.backoffBaseMs}ms`);
+                    await this._sleep(this.backoffBaseMs, signal);
+                    continue;
+                }
                 if (!res.ok) {
                     // Non-retriable HTTP error — capture body for debugging and stop.
                     const body = await res.text().catch(() => '<unreadable>');
@@ -1145,7 +1140,7 @@ export class ERDDAPStreamLoader {
                 // us write-through without needing .clone() (the caller will
                 // still call .json() on the synthetic Response).
                 const buf = await res.arrayBuffer();
-                erddapResponseCache.put(url, buf).catch(() => {});
+                if (cache) erddapResponseCache.put(url, buf).catch(() => {});
                 return new Response(buf, {
                     status: 200,
                     statusText: 'OK',
