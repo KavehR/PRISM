@@ -7,6 +7,8 @@
   "scripts": {
     "dev": "http-server -p 8080 -c-1",
     "test": "npx playwright test",
+    "test:fast": "npx playwright test --project=fast",
+    "test:heavy": "npx playwright test --project=heavy",
     "test:smoke": "npx playwright test tests/smoke/",
     "test:controls": "npx playwright test tests/controls/",
     "test:panels": "npx playwright test tests/panels/",

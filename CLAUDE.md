@@ -36,11 +36,14 @@ PRISM uses Playwright for automated UI/integration testing.
 
 ### When to run tests
 After edits to `src/**`, `prism-app.html`, or shader files (`**/*.glsl`, `**/*.vert`, `**/*.frag`), run the matching `npm run test:<category>` — controls for rendering/shaders, panels for UI, camera for camera code.
+After routine fixes: the fast lane (`npm run test:fast`) plus the heavy files of the area the change touches. The whole suite (`npm test`, both lanes) at milestones: the end of a pass or phase, before a release, or when Kaveh asks. The heavy files and their areas: `HEAVY` in `playwright.config.mjs`.
 Do NOT run tests after edits to: `memory/**`, `docs/**`, any `.md` file, `.claude/**`, config files, or comment-only changes.
 Never run two `npm test` invocations concurrently.
 
 ```bash
 npm test                  # Run all 601 tests in 62 files (every folder below except stress)
+npm run test:fast         # Fast lane: every file but the heavy ones (HEAVY in playwright.config.mjs)
+npm run test:heavy        # Heavy lane: the HEAVY files only (flight page, spin-off page, boots, layers, camera)
 npm run test:smoke        # 10 smoke tests (app loads, globals, example recipes)
 npm run test:controls     # 45 control tests (schema-driven UI per dataset type)
 npm run test:panels       # 109 panel tests (Remote Data protocols, docking, data analysis)

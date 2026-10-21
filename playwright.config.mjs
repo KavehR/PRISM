@@ -1,6 +1,45 @@
 import { defineConfig } from '@playwright/test';
+import { existsSync } from 'node:fs';
 
 const isCI = !!process.env.CI;
+
+// The heavy lane: the slowest files, about 58% of the suite's test time
+// (4 full runs, Oct 2026). `npm run test:fast` runs every other file,
+// `npm run test:heavy` these, `npm test` both. CLAUDE.md says when each runs.
+const HEAVY = [
+    // The flight page: src/spinoffs/bathymetric-flight and the DEM tiles,
+    // WMS overlay, viewport and scene code it shares
+    'camera/bathymetric-flight',
+    'camera/bathymetric-flight-any-dem',
+    'camera/bathymetric-flight-fixed-support',
+    'camera/bathymetric-flight-nasa',
+    'camera/bathymetric-flight-perf',
+    'camera/bathymetric-flight-potential',
+    'camera/bathymetric-flight-resolution',
+    'camera/bathymetric-flight-signed-speed',
+    'camera/bathymetric-flight-surface',
+    'camera/bathymetric-flight-wire-cache',
+    // The spin-off page and every layer type it draws
+    'panels/thin-page',
+    // Boots, examples, bundled data, project files
+    'smoke/end-states',
+    'panels/bundled-sources',
+    'panels/currents-save-restore',
+    'panels/terrain-pick',
+    'panels/terrain-role',
+    // Layers in the app: their host, hover, Tropical Signals
+    'panels/layer-lifecycle',
+    'panels/layer-hover',
+    'panels/volume-hover',
+    'panels/ts-layers',
+    // Camera moves, exaggeration
+    'camera/camera-transitions',
+    'controls/exaggeration-sync',
+].map((name) => `tests/${name}.spec.mjs`);
+// A renamed or removed file must not drop out of the heavy lane unnoticed.
+for (const file of HEAVY) {
+    if (!existsSync(new URL(file, import.meta.url))) throw new Error(`Heavy-lane test file not found: ${file}`);
+}
 
 export default defineConfig({
     testDir: './tests',
@@ -34,7 +73,13 @@ export default defineConfig({
 
     projects: [
         {
-            name: 'chromium',
+            name: 'fast',
+            testIgnore: ['**/stress/**', ...HEAVY],
+            use: { browserName: 'chromium' },
+        },
+        {
+            name: 'heavy',
+            testMatch: HEAVY,
             use: { browserName: 'chromium' },
         },
     ],
