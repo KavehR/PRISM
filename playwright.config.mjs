@@ -49,10 +49,10 @@ export default defineConfig({
     fullyParallel: true,
     forbidOnly: isCI,
     retries: isCI ? 1 : 0,
-    // Local default: 6 workers. 64 GB RAM / 24 logical cores on this box
-    // absorb 6 × chrome-headless-shell (≈100–500 MB each) with ~10 GB
-    // peak headroom. Parallel *commands* remain banned.
-    workers: isCI ? 2 : 6,
+    // Local default: 3 workers, as every run of Oct 2026: headless WebGL
+    // renders on the CPU (SwiftShader), and at 6 boots and heavy tests timed
+    // out under load. Parallel *commands* remain banned.
+    workers: isCI ? 2 : 3,
     timeout: 60000,
 
     reporter: [
