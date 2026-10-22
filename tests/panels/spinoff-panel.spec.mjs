@@ -14,6 +14,9 @@ import { routeOgc } from '../helpers/ogc-fixtures.mjs';
 import { RELEASE, routeRelease } from '../helpers/release.mjs';
 import { APP_BASE } from '../helpers/app-base.mjs';
 
+// The whole-project tests: 23 s alone, past 60 s under a loaded suite.
+test.setTimeout(180000);
+
 /** The fixture's whole project in, its last bundle too (Mascle's 36 layers) */
 const projectIn = (page) =>
     page.waitForFunction(

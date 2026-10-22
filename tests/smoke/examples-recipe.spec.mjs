@@ -9,6 +9,7 @@
  *   2. URL boot (`?example=hycom-uv3z`): the cascade pre-fill recipe runs
  *      automatically post-init. Checks panel state matches what the
  *      removed HycomUv3zExample.js module used to drive imperatively.
+ *      A link whose example cannot run says so in a dialog.
  */
 import { test, expect } from '@playwright/test';
 import { APP_BASE } from '../helpers/app-base.mjs';
@@ -200,4 +201,18 @@ test('Examples → HYCOM uv3z currents (?example=hycom-uv3z): cascade pre-filled
     expect(state.lonMax).toBe(36);
     expect(state.timeStart).toBe('2024-08-25');
     expect(state.timeEnd).toBe('2024-09-04');
+});
+
+test('a ?example= link that cannot run says why in a dialog', async ({ page }) => {
+    test.setTimeout(120000);
+    const errors = [];
+    page.on('pageerror', (err) => errors.push(err.message));
+    await page.goto(`${APP_BASE}/prism-app.html?example=__no-such-example__`, { waitUntil: 'domcontentloaded' });
+
+    const dialog = page.locator('.prism-dialog-content.error');
+    await expect(dialog).toBeVisible({ timeout: 90000 });
+    await expect(dialog.locator('.prism-dialog-title')).toHaveText('Example Failed');
+    await expect(dialog).toContainText('__no-such-example__');
+    await expect(dialog.locator('.prism-dialog-btn')).toHaveText(['OK']);
+    expect(errors).toEqual([]);
 });

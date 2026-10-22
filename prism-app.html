@@ -545,7 +545,8 @@
                                 PrismDialog.show({
                                     title: 'Example Failed',
                                     message: `Could not run example "${_exampleKey}".\n\n${err.message}`,
-                                    level: 'error',
+                                    variant: 'error',
+                                    buttons: [{ label: 'OK', value: null, primary: true }],
                                 });
                             }
                         }

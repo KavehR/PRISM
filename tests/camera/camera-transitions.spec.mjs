@@ -70,23 +70,6 @@ function assertAnimated(label, immediate, final_, before, field = 'position') {
 }
 
 /**
- * Assert a transition seen mid-way: shortly after the action (`early`) the
- * camera has not reached its final state yet; an instant jump already has.
- *
- * @param {string} label - description for error messages
- * @param {object} before - camera state before the action
- * @param {object} early - camera state shortly after the action
- * @param {object} final_ - camera state after the animation completes
- * @param {string} field - 'position' or 'target'
- */
-function assertSmooth(label, before, early, final_, field = 'position') {
-    const totalDelta = dist3(before[field], final_[field]);
-    if (totalDelta < 0.01) return; // no significant movement — skip
-    const remaining = dist3(early[field], final_[field]) / totalDelta;
-    expect(remaining, `${label}: ${field} already at its target — no animation`).toBeGreaterThan(0.05);
-}
-
-/**
  * Perform an action and capture camera state immediately (same JS tick) plus after completion.
  * Returns { immediate, final_ }
  */
@@ -312,7 +295,17 @@ test.describe('Camera Transitions — Smooth, Not Instant', () => {
             return;
         }
 
-        const before = await getCameraState(page);
+        // The moves Go to layer starts. Under load the 400 ms move can end
+        // within one frame, so the check is on the move, not on its frames.
+        await page.evaluate(() => {
+            const animate = APP.animateCameraTo;
+            window.__moves = [];
+            APP.animateCameraTo = (opts) => {
+                const p = opts.position;
+                window.__moves.push({ duration: opts.duration, position: p && { x: p.x, y: p.y, z: p.z } });
+                return animate(opts);
+            };
+        });
 
         await page.evaluate(() => {
             const bar = document.getElementById('goto-layer-bar');
@@ -320,13 +313,15 @@ test.describe('Camera Transitions — Smooth, Not Instant', () => {
             if (btn) btn.click();
         });
 
-        // Go-to handler uses setTimeout(200ms) — capture right after it fires
-        await page.waitForTimeout(250);
-        const early = await getCameraState(page);
-        await page.waitForTimeout(600);
-        const final_ = await getCameraState(page);
-
-        assertSmooth('Go-to-layer', before, early, final_, 'position');
+        // Go-to handler uses setTimeout(200ms) before it starts the move
+        await expect.poll(() => page.evaluate(() => window.__moves.length), { timeout: 15000 }).toBe(1);
+        const move = await page.evaluate(() => window.__moves[0]);
+        expect(move.duration, 'Go-to-layer: the camera move is animated').toBeGreaterThanOrEqual(300);
+        expect(move.position, 'Go-to-layer: the move has an end position').toBeTruthy();
+        // ... and the camera ends where the move does
+        await expect
+            .poll(async () => dist3((await getCameraState(page)).position, move.position), { timeout: 15000 })
+            .toBeLessThan(1e-3);
     });
 });
 

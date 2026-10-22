@@ -70,7 +70,8 @@ const DEFAULT_TIMEOUTS = {
     'panel.setProtocol': 5000,
     'panel.setServer': 3000,
     'panel.setCustomUrl': 20000,
-    'panel.setDataset': 30000,
+    // One stalled axis read: the proxy gives up at 60 s, the loader retries
+    'panel.setDataset': 120000,
     'panel.setParameter': 3000,
 };
 
