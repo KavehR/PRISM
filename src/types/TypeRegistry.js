@@ -59,7 +59,8 @@ export class TypeRegistry {
     /**
      * A file-import format (Import Data panel). scan(fileMap) returns the
      * candidates it recognises; sniff(candidate, ctx) may read the file to
-     * refine them; load(candidate, ctx) returns the result handed to the
+     * refine them (candidate.drop: the file is not this format after all,
+     * off the list); load(candidate, ctx) returns the result handed to the
      * host, or null when the candidate is not importable as it stands;
      * combine(results) may merge the results of one import (several files,
      * one dataset).

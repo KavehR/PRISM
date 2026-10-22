@@ -652,7 +652,16 @@ test('Import Data scans, sniffs and loads through the registered importers', asy
             results: results.map((x) => [x.format, x.candidate.name]),
         };
     });
-    expect(r.order).toEqual(['iho-intermediate', 'hdf5', 'netcdf', 'csv', 'shapefile', 'geopackage', 'xlsx']);
+    expect(r.order).toEqual([
+        'iho-intermediate',
+        'hdf5',
+        'netcdf',
+        'csv',
+        'shapefile',
+        'geopackage',
+        'xlsx',
+        'volume-file',
+    ]);
     expect(r.candidates).toEqual([
         ['iho-intermediate', 's104', 'S-104 Water Level', false, false],
         ['hdf5', 'hdf5', 'S-102 Bathymetry (HDF5)', false, true],
@@ -665,6 +674,74 @@ test('Import Data scans, sniffs and loads through the registered importers', asy
         ['csv-tracking', 'birds.csv'],
         ['shapefile', 'roads'],
     ]);
+});
+
+test("PRISM's own volume files import through Import Data; other .bin and .json files stay off the list", async ({
+    page,
+}) => {
+    const r = await page.evaluate(async () => {
+        await import('../../src/project/Dataset.js');
+        await import('../../src/modules/iho/index.js');
+        const { DataImportPanel } = await import('../../src/ui/panels/DataImportPanel.js');
+        // A PRISM .bin: its value count, then Float32 values (64 × 64 × 29: a known grid)
+        const n = 64 * 64 * 29;
+        const bin = new Uint8Array(4 + n * 4);
+        const view = new DataView(bin.buffer);
+        view.setUint32(0, n, true);
+        for (let i = 0; i < n; i++) view.setFloat32(4 + i * 4, i % 100, true);
+        const s104 = { format: 's104', grid: { nLon: 2, nLat: 3 }, time: { steps: 4 }, height: { min: -1, max: 2 } };
+        const f = (name, body) => new File([body], name);
+        const results = [];
+        const panel = new DataImportPanel(document.body, { onImport: (res) => results.push(...res) });
+        const scan = async (files) => {
+            await panel._scanFiles(new Map(files.map((file) => [file.name, file])));
+            return panel.candidates.map((c) => [c.importer, c.type, c.description, !!c.checked]);
+        };
+        const folder = await scan([
+            f('regional.bin', bin),
+            // Not a PRISM .bin (its first 4 bytes are no count of its values)
+            f('tile_0_0.bin', new Uint8Array(100)),
+            // IHO's pair
+            f('s104_x.json', JSON.stringify(s104)),
+            f('s104_x.bin', new Uint8Array(8)),
+            // A folder's .json: no volume
+            f('notes.json', '[1, 2, 3]'),
+        ]);
+        await panel._importSelected();
+        const imported = results.map(({ format, dataset: d }) => [
+            format,
+            d.name,
+            d.dataSpec,
+            d.dataSource,
+            d.dataMetadata.dimensions,
+            d.dataMetadata.bounds,
+            d.dataMetadata.valueRange,
+            d.localData.frames[0].data.length,
+        ]);
+        // Picked alone: a .json of values (27: a cube), or no volume at all
+        const cube = await scan([f('cube.json', JSON.stringify(Array.from({ length: 27 }, (_, i) => i)))]);
+        const config = await scan([f('config.json', '{"a": 1}')]);
+        return { folder, imported, cube, config };
+    });
+    expect(r.folder).toEqual([
+        ['iho-intermediate', 'S-104 Water Level', '2x3, 4 steps, height [-1.0, 2.0]m', false],
+        ['volume-file', 'Volume — PRISM file', '64 × 64 × 29, 464 KB', true],
+    ]);
+    expect(r.imported).toEqual([
+        [
+            'volume-file',
+            'regional',
+            'volume',
+            { type: 'file', path: 'regional.bin', format: 'binary' },
+            { x: 64, y: 64, z: 29 },
+            // The world unless the file says otherwise; the scene's depth frame
+            { lon: [-180, 180], lat: [-90, 90], depth: [-5000, -2815000] },
+            { min: 0, max: 99 },
+            64 * 64 * 29,
+        ],
+    ]);
+    expect(r.cube).toEqual([['volume-file', 'Volume — PRISM file', '3 × 3 × 3, 0 KB', true]]);
+    expect(r.config).toEqual([]);
 });
 
 test('Metacube nodes select through the module registration', async ({ page }) => {

@@ -222,16 +222,13 @@
         import './src/modules/tropical-signals/index.js';
         import './src/modules/seismology/index.js';
 
-        // PRISM Data
-        import { VolumetricDataLoader } from './src/data/loaders/VolumetricDataLoader.js';
-
         // PRISM Rendering
         import { LassoTool } from './src/ui/tools/LassoTool.js';
 
         // Yelkouan Tracking Features
         import { coastlineLayers } from './src/layers/CoastlineLayer.js';
         import { activeDemLayer, demLayerOf, demLayers } from './src/layers/DemLayer.js';
-        import { normalisedValues, volumeLayerOf } from './src/layers/VolumeLayer.js';
+        import { volumeLayerOf } from './src/layers/VolumeLayer.js';
 
         setLogLevel(LogLevel.WARN);
         const log = createLogger('PRISM-App');
@@ -350,8 +347,6 @@
         // ====================================================================
         // window.APP: state, constants, exaggeration, the volume quake dots follow
         const APP = createApp();
-        // File > Import Data reads .bin volumes with it
-        APP.dataLoader = new VolumetricDataLoader();
 
         /** The DEM the console helpers act on: the selected one, else the terrain (as the per-DEM rows). */
         const _activeDem = () => activeDemLayer(APP)?.renderer ?? null;
@@ -1316,8 +1311,7 @@
                     'file:save': () => handleSaveProject(),
                     'file:save-as': () => handleSaveProjectAs(),
                     'file:merge': () => handleMergeProject(),
-                    'file:import': () => openFileImport(),
-                    'file:load-folder': () => APP.dataImportPanel?.show(),
+                    'file:import': () => APP.dataImportPanel?.show(),
                     'file:remote-data': () => APP.remoteDataPanel?.toggle(),
                     'window:remote-data': () => APP.remoteDataPanel?.toggle(),
                     'create:spinoff': () => APP.spinoffPanel?.show(),
@@ -2077,96 +2071,6 @@
             });
 
             log.info('Project event listeners initialized');
-        }
-
-        // ====================================================================
-        // FILE IMPORT
-        // ====================================================================
-        function openFileImport() {
-            const input = document.createElement('input');
-            input.type = 'file';
-            input.accept = '.bin,.json';
-            input.onchange = async (e) => {
-                const file = e.target.files[0];
-                if (file) {
-                    await loadDataFile(file);
-                }
-            };
-            input.click();
-        }
-
-        async function loadDataFile(file) {
-            log.info('Loading file:', file.name);
-            document.getElementById('data-value').textContent = 'Loading...';
-
-            try {
-                const volume = await APP.dataLoader.loadFromFile(file);
-                const dims = volume.dimensions;
-                // The file's own extent; the loader fills what it leaves out
-                const b = volume.bounds;
-                // Depths are km down; altitudes metres up
-                const depthKm = b.depth;
-                const { values, min, max } = normalisedValues(volume.data);
-
-                // Create Dataset and add to ProjectManager
-                const datasetName = file.name.replace(/\.[^/.]+$/, ''); // Remove extension
-                const dataset = new Dataset({
-                    name: datasetName,
-                    dataSpec: DataSpec.VOLUMETRIC_3D,
-                    dataSource: {
-                        type: 'file',
-                        path: file.name,
-                        format: file.name.endsWith('.bin') ? 'binary' : 'nrrd'
-                    },
-                    dataMetadata: {
-                        dimensions: { x: dims.x, y: dims.y, z: dims.z },
-                        bounds: {
-                            lon: b.lon || [-180, 180],
-                            lat: b.lat || [-90, 90],
-                            depth: [-depthKm[0] * 1000, -depthKm[1] * 1000],
-                        },
-                        valueRange: max > min ? { min, max } : volume.valueRange || null,
-                        unit: volume.unit || '',
-                        description: `Loaded from ${file.name}`
-                    },
-                    visualization: {
-                        visible: true,
-                        projection: APP.currentProjection || 'planar',
-                        renderMode: 'iso',
-                        thresholdMin: 0.1,
-                        thresholdMax: 0.9,
-                        opacity: 0.8,
-                        lighting: 1.0,
-                        raySteps: 300
-                    },
-                    localData: { frames: [{ data: values }] },
-                });
-                if (!(await APP.layers.create(dataset).ready)) {
-                    APP.layers.remove(dataset.id);
-                    throw new Error('the volume could not be drawn');
-                }
-
-                // Show the world coastlines with it
-                bundledDataset(projectManager, 'coastlines')?.setVisible(true);
-
-                document.getElementById('data-value').textContent =
-                    `${file.name} (${dims.x}x${dims.y}x${dims.z})`;
-
-                // Add to project
-                projectManager.addDataset(dataset);
-
-                // Set project name based on first dataset if still untitled
-                if (projectManager.getProjectName() === 'Untitled Project') {
-                    projectManager.setProjectName(datasetName);
-                }
-
-                log.info('Dataset created and added to project:', dataset.name);
-
-            } catch (error) {
-                log.error('Failed to load file:', error);
-                document.getElementById('data-value').textContent = 'Error';
-                alert(`Failed to load file: ${error.message}`);
-            }
         }
 
         // ====================================================================

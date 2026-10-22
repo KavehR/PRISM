@@ -107,7 +107,6 @@ test('an unticked menu goes, Create > Spin-off never shows, no menu bar without 
         'file:save-as',
         'file:merge',
         'file:import',
-        'file:load-folder',
         'file:remote-data',
         'file:export',
         'file:close',

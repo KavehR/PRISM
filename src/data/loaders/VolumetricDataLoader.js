@@ -43,6 +43,27 @@ export const VolumetricDataEvents = {
     LOAD_ERROR: 'volumetric:loadError'
 };
 
+/** Grid sizes a volume of that many values may have, by name */
+const KNOWN_SIZES = [
+    { size: 720 * 360 * 29, dims: { x: 720, y: 360, z: 29 } }, // sat_world
+    { size: 256 * 256 * 256, dims: { x: 256, y: 256, z: 256 } }, // spherical 256
+    { size: 128 * 128 * 128, dims: { x: 128, y: 128, z: 128 } }, // spherical 128
+    { size: 64 * 64 * 29, dims: { x: 64, y: 64, z: 29 } }, // regional
+];
+
+/**
+ * A volume's grid from its value count alone: a known size, else a cube.
+ * @param {number} length
+ * @returns {{x: number, y: number, z: number}|null} null: no grid fits
+ */
+export function inferVolumeDimensions(length) {
+    const known = KNOWN_SIZES.find((k) => k.size === length);
+    if (known) return { ...known.dims };
+    const cubeRoot = Math.round(Math.pow(length, 1 / 3));
+    if (length > 0 && cubeRoot * cubeRoot * cubeRoot === length) return { x: cubeRoot, y: cubeRoot, z: cubeRoot };
+    return null;
+}
+
 // ============================================================================
 // VOLUMETRIC DATA LOADER
 // ============================================================================
@@ -312,27 +333,7 @@ export class VolumetricDataLoader {
      * @private
      */
     _inferDimensions(length) {
-        // Check known sizes
-        const knownSizes = [
-            { size: 720 * 360 * 29, dims: { x: 720, y: 360, z: 29 } },  // sat_world
-            { size: 256 * 256 * 256, dims: { x: 256, y: 256, z: 256 } }, // spherical 256
-            { size: 128 * 128 * 128, dims: { x: 128, y: 128, z: 128 } }, // spherical 128
-            { size: 64 * 64 * 29, dims: { x: 64, y: 64, z: 29 } },       // regional
-        ];
-
-        for (const known of knownSizes) {
-            if (length === known.size) {
-                return known.dims;
-            }
-        }
-
-        // Try to find cubic root
-        const cubeRoot = Math.round(Math.pow(length, 1/3));
-        if (cubeRoot * cubeRoot * cubeRoot === length) {
-            return { x: cubeRoot, y: cubeRoot, z: cubeRoot };
-        }
-
-        return null;
+        return inferVolumeDimensions(length);
     }
 
     /**

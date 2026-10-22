@@ -69,7 +69,6 @@ export const DEFAULT_MENUS = {
             { type: 'separator' },
             { id: 'merge-project', label: 'Merge Project...', action: 'file:merge' },
             { id: 'import', label: 'Import Data...', action: 'file:import', shortcut: 'Ctrl+I' },
-            { id: 'load-folder', label: 'Load Data Folder...', action: 'file:load-folder' },
             { id: 'remote-data', label: 'Remote Data Stream...', action: 'file:remote-data' },
             { id: 'export', label: 'Export...', action: 'file:export', shortcut: 'Ctrl+E' },
             { type: 'separator' },

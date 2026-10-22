@@ -193,10 +193,10 @@ export class DataImportPanel {
         });
         document.body.appendChild(this.fileInput);
 
-        // Single-file picker (Select File... button): CSV, XLSX, NetCDF
+        // Single-file picker (Select File... button): CSV, XLSX, NetCDF, PRISM volumes
         this.singleFileInput = document.createElement('input');
         this.singleFileInput.type = 'file';
-        this.singleFileInput.accept = '.csv,.xlsx,.xls,.nc,.nc3,.nc4,.netcdf,.cdf,.grd';
+        this.singleFileInput.accept = '.csv,.xlsx,.xls,.nc,.nc3,.nc4,.netcdf,.cdf,.grd,.bin,.json';
         this.singleFileInput.style.display = 'none';
         this.singleFileInput.addEventListener('change', (e) => {
             const files = Array.from(e.target.files);
@@ -240,7 +240,7 @@ export class DataImportPanel {
     }
 
     /**
-     * Pick a single file (CSV, XLSX, NetCDF) and route through the same scanner
+     * Pick a single file (CSV, XLSX, NetCDF, a PRISM volume) and route through the same scanner
      * pipeline as a folder. Used by the "Select File..." toolbar button.
      */
     _browseFile() {
@@ -308,6 +308,9 @@ export class DataImportPanel {
             await importer.sniff(c, ctx);
             for (let i = before; i < appendAfter.length; i++) appendAfter[i].importer = importer.id;
         }
+
+        // A file its importer found not to be its format leaves the list (candidate.drop)
+        for (let i = candidates.length - 1; i >= 0; i--) if (candidates[i].drop) candidates.splice(i, 1);
 
         if (appendAfter.length > 0) {
             candidates.push(...appendAfter);

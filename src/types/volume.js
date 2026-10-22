@@ -1,7 +1,7 @@
 import { typeRegistry } from './TypeRegistry.js';
 import { GROUP_FIELDS, PLANAR_SPHERICAL, elevationEntries, opacityControl, colorRampControl, pick } from './common.js';
 import { createVolumeBridge } from '../ui/bridges/ControlBridges.js';
-import { createVolumeLayer, isTimed, volumeLayerOf } from '../layers/VolumeLayer.js';
+import { createVolumeLayer, isTimed, normalisedValues, volumeLayerOf } from '../layers/VolumeLayer.js';
 import { formatDepthRange } from '../utils/altitude.js';
 import { volumeDepthKm } from '../utils/depthMapping.js';
 
@@ -311,3 +311,112 @@ function volumeControls(ds) {
     }
     return schema;
 }
+
+// ============================================================================
+// Import format: PRISM's own volume files
+// ============================================================================
+
+/** The value count a PRISM .bin holds (its first 4 bytes, then Float32 values); -1: no such file */
+async function binValueCount(file) {
+    if (file.size < 4) return -1;
+    const count = new DataView(await file.slice(0, 4).arrayBuffer()).getUint32(0, true);
+    return count * 4 + 4 === file.size ? count : -1;
+}
+
+/**
+ * PRISM's own volume files (VolumetricDataLoader): a .bin, its grid told by
+ * its size (sat_world.bin), and a .json picked alone (an array of values, or
+ * {data, dimensions, bounds…}). A .bin beside a .json of its name is IHO's;
+ * a folder's other .json files are no volumes.
+ */
+typeRegistry.registerImporter({
+    id: 'volume-file',
+    order: 7,
+    scan(fileMap) {
+        const candidates = [];
+        for (const [path, file] of fileMap) {
+            const bin = /\.bin$/i.test(path);
+            const json = fileMap.size === 1 && /\.json$/i.test(path);
+            if (!(bin || json) || (bin && fileMap.has(path.replace(/\.bin$/i, '.json')))) continue;
+            candidates.push({
+                id: 'volume:' + path,
+                name: file.name,
+                type: 'Volume — reading…',
+                description: `${(file.size / 1024).toFixed(0)} KB`,
+                icon: '▦',
+                files: { volume: file },
+                checked: false,
+                format: 'volume-pending',
+            });
+        }
+        return candidates;
+    },
+    // The grid: a .json's own dimensions, else from the value count; none: not a volume (off the list)
+    async sniff(c) {
+        const file = c.files.volume;
+        const { inferVolumeDimensions } = await import('../data/loaders/VolumetricDataLoader.js');
+        let count = -1;
+        let dims = null;
+        try {
+            if (/\.bin$/i.test(file.name)) {
+                count = await binValueCount(file);
+            } else {
+                const json = JSON.parse(await file.text());
+                const values = Array.isArray(json) ? json : json?.data;
+                if (Array.isArray(values)) count = values.length;
+                dims = json?.dimensions || null;
+            }
+        } catch {
+            count = -1;
+        }
+        dims = count > 0 ? dims || inferVolumeDimensions(count) : null;
+        if (!dims) {
+            c.drop = true;
+            return;
+        }
+        Object.assign(c, {
+            format: 'volume-file',
+            type: 'Volume — PRISM file',
+            description: `${dims.x} × ${dims.y} × ${dims.z}, ${c.description}`,
+            checked: true,
+        });
+    },
+    // A world volume unless the file says otherwise; values as texels over their own range
+    async load(c) {
+        if (c.format !== 'volume-file') return null;
+        const file = c.files.volume;
+        const { VolumetricDataLoader } = await import('../data/loaders/VolumetricDataLoader.js');
+        const volume = await new VolumetricDataLoader().loadFromFile(file);
+        const { x, y, z } = volume.dimensions;
+        // The file's own extent; the loader fills what it leaves out (depths km down)
+        const b = volume.bounds;
+        const { values, min, max } = normalisedValues(volume.data);
+        const dataset = {
+            name: file.name.replace(/\.[^/.]+$/, ''),
+            dataSpec: 'volume',
+            dataSource: { type: 'file', path: file.name, format: /\.bin$/i.test(file.name) ? 'binary' : 'json' },
+            dataMetadata: {
+                dimensions: { x, y, z },
+                bounds: {
+                    lon: b.lon || [-180, 180],
+                    lat: b.lat || [-90, 90],
+                    depth: [0 - b.depth[0] * 1000, 0 - b.depth[1] * 1000],
+                },
+                valueRange: max > min ? { min, max } : volume.valueRange || null,
+                unit: volume.unit || '',
+                description: `Loaded from ${file.name}`,
+            },
+            visualization: {
+                visible: true,
+                renderMode: 'iso',
+                thresholdMin: 0.1,
+                thresholdMax: 0.9,
+                opacity: 0.8,
+                lighting: 1.0,
+                raySteps: 300,
+            },
+            localData: { frames: [{ data: values }] },
+        };
+        return { candidate: c, format: 'volume-file', dataset };
+    },
+});
