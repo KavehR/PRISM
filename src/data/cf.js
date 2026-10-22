@@ -183,6 +183,28 @@ export function sceneLongitudes(west, east) {
 // ─────────────────────────────────────────────────────────────────────────
 
 /**
+ * A variable's packing from its attributes (cfUnpack's argument): scale_factor
+ * and add_offset, _FillValue, missing_value, the valid range (valid_range,
+ * else valid_min / valid_max).
+ * @param {Record<string, any>} [attrs]
+ * @returns {{scale: number, offset: number, fill: number|null, missing?: number[], valid?: (number|null)[]}}
+ */
+export function cfPacking(attrs) {
+    const a = attrs || {};
+    const number = (v) => (Number.isFinite(v) ? v : null);
+    const missing = [].concat(a.missing_value ?? []).filter(Number.isFinite);
+    const range = [].concat(a.valid_range ?? []).filter(Number.isFinite);
+    const valid = range.length === 2 ? range : [number(a.valid_min), number(a.valid_max)];
+    return {
+        scale: number(a.scale_factor) ?? 1,
+        offset: number(a.add_offset) ?? 0,
+        fill: number(a._FillValue),
+        ...(missing.length && { missing }),
+        ...(valid.some(Number.isFinite) && { valid }),
+    };
+}
+
+/**
  * A variable's packing undone, in place: cells equal to its _FillValue or
  * missing_value (compared as stored, float32 too) or outside its valid range
  * (packed units) become NaN; the others scale × value + offset.

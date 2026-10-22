@@ -20,6 +20,11 @@ a formula the tests recompute:
   bigrecord.nc       CDF-1: records over 64 KiB (time [5, 7] + 70000 bytes of
                      zeros, big[1, 69999] = 9): a time axis whose values lie
                      a record apart
+  axes_cases.nc      CDF-1, what an import places or refuses: glob (lat 2 ×
+                     lon 45..315, a global grid on 0–360) = y*10 + x; pacific
+                     (lon 170..190, across 180°); upper (pressure levels);
+                     table (no latitude/longitude); stamped (a time axis
+                     without units) = t*100 + y*10 + x
 
 Usage:
     python tools/netcdf_fixtures.py
@@ -146,6 +151,36 @@ def bigrecord(path):
         big[:] = values
 
 
+def axes_cases(path):
+    with Dataset(path, 'w', format='NETCDF3_CLASSIC') as nc:
+        for name, size in (('t', 2), ('plev', 3), ('lat', 2), ('lon', 4), ('lon_pac', 5), ('n', 2)):
+            nc.createDimension(name, size)
+        t = nc.createVariable('t', 'f4', ('t',))
+        t.axis = 'T'
+        plev = nc.createVariable('plev', 'f4', ('plev',))
+        plev.units = 'hPa'
+        plev.standard_name = 'air_pressure'
+        lat = nc.createVariable('lat', 'f4', ('lat',))
+        lat.units = 'degrees_north'
+        lon = nc.createVariable('lon', 'f4', ('lon',))
+        lon.units = 'degrees_east'
+        lon_pac = nc.createVariable('lon_pac', 'f4', ('lon_pac',))
+        lon_pac.units = 'degrees_east'
+        t[:] = [0, 1]
+        plev[:] = [1000, 850, 500]
+        lat[:] = [-45, 45]
+        lon[:] = [45, 135, 225, 315]
+        lon_pac[:] = [170, 175, 180, 185, 190]
+
+        y, x = np.meshgrid(np.arange(2), np.arange(4), indexing='ij')
+        nc.createVariable('glob', 'f4', ('lat', 'lon'))[:] = y * 10 + x
+        nc.createVariable('pacific', 'f4', ('lat', 'lon_pac'))[:] = np.zeros((2, 5))
+        nc.createVariable('upper', 'f4', ('plev', 'lat', 'lon'))[:] = np.zeros((3, 2, 4))
+        nc.createVariable('table', 'f4', ('plev', 'n'))[:] = np.zeros((3, 2))
+        tt, ty, tx = np.meshgrid(np.arange(2), np.arange(2), np.arange(4), indexing='ij')
+        nc.createVariable('stamped', 'f4', ('t', 'lat', 'lon'))[:] = tt * 100 + ty * 10 + tx
+
+
 def streaming(src, path):
     data = bytearray(open(src, 'rb').read())
     data[4:8] = b'\xff\xff\xff\xff'  # numrecs: STREAMING
@@ -162,6 +197,7 @@ def main():
     grid_cdf5(out('grid_cdf5.nc'))
     streaming(out('grid_classic.nc'), out('streaming.nc'))
     bigrecord(out('bigrecord.nc'))
+    axes_cases(out('axes_cases.nc'))
     for name in sorted(os.listdir(OUT)):
         print(f'{os.path.getsize(out(name)):8d} B  {name}')
 

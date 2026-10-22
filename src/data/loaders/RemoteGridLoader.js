@@ -104,7 +104,7 @@ export function surfaceGrid(frames, times, cf) {
 }
 
 /** Outer edges of cells centred on the axis values. */
-function cellEdges(axis) {
+export function cellEdges(axis) {
     const lo = Math.min(axis[0], axis[axis.length - 1]);
     const hi = Math.max(axis[0], axis[axis.length - 1]);
     const half = axis.length > 1 ? (hi - lo) / (axis.length - 1) / 2 : 0.05;

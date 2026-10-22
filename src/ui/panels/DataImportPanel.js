@@ -193,11 +193,10 @@ export class DataImportPanel {
         });
         document.body.appendChild(this.fileInput);
 
-        // Single-file picker (Select File... button) — accepts CSV + XLSX.
-        // XLSX lands as a disabled candidate with a V2 note.
+        // Single-file picker (Select File... button): CSV, XLSX, NetCDF
         this.singleFileInput = document.createElement('input');
         this.singleFileInput.type = 'file';
-        this.singleFileInput.accept = '.csv,.xlsx,.xls';
+        this.singleFileInput.accept = '.csv,.xlsx,.xls,.nc,.nc3,.nc4,.netcdf,.cdf,.grd';
         this.singleFileInput.style.display = 'none';
         this.singleFileInput.addEventListener('change', (e) => {
             const files = Array.from(e.target.files);
@@ -241,7 +240,7 @@ export class DataImportPanel {
     }
 
     /**
-     * Pick a single file (CSV / XLSX) and route through the same scanner
+     * Pick a single file (CSV, XLSX, NetCDF) and route through the same scanner
      * pipeline as a folder. Used by the "Select File..." toolbar button.
      */
     _browseFile() {

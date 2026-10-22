@@ -18,9 +18,9 @@ import { OPeNDAPStreamLoader } from '../../data/loaders/OPeNDAPStreamLoader.js';
 import { fetchRemoteGrid } from '../../data/loaders/RemoteGridLoader.js';
 import { fetchRemoteCurrents } from '../../data/loaders/RemoteCurrentsLoader.js';
 import { fetchRemoteVolume } from '../../data/loaders/RemoteVolumeLoader.js';
-import { altitudeMetres, sceneLongitudes, timeToIso, verticalAxis } from '../../data/cf.js';
+import { altitudeMetres, cfPacking, sceneLongitudes, timeToIso, verticalAxis } from '../../data/cf.js';
 import { TEXEL_MIN } from '../../utils/volumeTexels.js';
-import { MAX_RESPONSE_BYTES } from '../../utils/EngineConfig.js';
+import { MAX_RESPONSE_BYTES, MAX_TIME_FRAMES } from '../../utils/EngineConfig.js';
 import { parseTime } from '../../layers/common.js';
 import { Dataset, DataSpec } from '../../project/Dataset.js';
 import { PrismDialog } from '../components/PrismDialog.js';
@@ -3334,25 +3334,13 @@ export class RemoteDataPanel {
     }
 
     /**
-     * A variable's CF packing from the DAS, as cf.cfUnpack reads it:
-     * scale_factor, add_offset, _FillValue, missing_value and valid range
-     * (identity when absent).
+     * A variable's CF packing from the DAS, as cf.cfUnpack reads it
+     * (cf.cfPacking; identity when absent).
      * @private
      */
     _cfUnpack(name) {
         const dasVars = this._canonicalInfo?.variables;
-        const attrs = (name && dasVars?.[name]) || {};
-        const number = (v) => (Number.isFinite(v) ? v : null);
-        const missing = [].concat(attrs.missing_value ?? []).filter(Number.isFinite);
-        const range = [].concat(attrs.valid_range ?? []).filter(Number.isFinite);
-        const valid = range.length === 2 ? range : [number(attrs.valid_min), number(attrs.valid_max)];
-        return {
-            scale: number(attrs.scale_factor) ?? 1,
-            offset: number(attrs.add_offset) ?? 0,
-            fill: number(attrs._FillValue),
-            ...(missing.length && { missing }),
-            ...(valid.some(Number.isFinite) && { valid }),
-        };
+        return cfPacking((name && dasVars?.[name]) || {});
     }
 
     /**
@@ -3463,8 +3451,6 @@ export class RemoteDataPanel {
      * @returns {Promise<Array<{iso: string, ms: number}>>}
      */
     async _resolveTimeFrameList(loader, serverUrl, datasetId) {
-        const MAX_TIME_FRAMES = 32;
-
         const startVal = this._timeStart?.input.value;
         const endVal = this._timeEnd?.input.value;
 

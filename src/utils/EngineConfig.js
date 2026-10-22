@@ -36,6 +36,19 @@ export const NETWORK = Object.freeze({
  */
 export const MAX_RESPONSE_BYTES = 20 * 1024 * 1024;
 
+/**
+ * Time frames of one stream or local import, at most: more time steps are
+ * subsampled evenly (keeps the frames' memory and ingest cost manageable).
+ */
+export const MAX_TIME_FRAMES = 32;
+
+/**
+ * A frame of a local import (NetCDF) at most, as Float32 texels: the import
+ * reads every Nth value until a frame fits. Starts at the stream ceiling
+ * (Kaveh 2026-10-22); raised when it feels tight.
+ */
+export const IMPORT_FRAME_BYTES = MAX_RESPONSE_BYTES;
+
 /** Cache caps. */
 export const CACHE_CAPS = Object.freeze({
     erddapResponseBytes: 200 * 1024 * 1024, // IndexedDB response cache

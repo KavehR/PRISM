@@ -167,4 +167,22 @@ test.describe('cf.js', () => {
         });
         expect(r.timeWithoutUnits).toEqual({});
     });
+
+    test('packing from attributes: scale, offset, fill, missing values, valid range', async ({ page }) => {
+        const r = await page.evaluate(async (url) => {
+            const { cfPacking } = await import(url);
+            return {
+                none: cfPacking(),
+                packed: cfPacking({ scale_factor: 0.01, add_offset: 20, _FillValue: -32767, missing_value: [-1, -2] }),
+                validRange: cfPacking({ valid_range: [-500, 5000], missing_value: 7 }),
+                validMinMax: cfPacking({ valid_min: 0 }),
+                notNumbers: cfPacking({ scale_factor: 'x', _FillValue: [1, 2] }),
+            };
+        }, CF);
+        expect(r.none).toEqual({ scale: 1, offset: 0, fill: null });
+        expect(r.packed).toEqual({ scale: 0.01, offset: 20, fill: -32767, missing: [-1, -2] });
+        expect(r.validRange).toEqual({ scale: 1, offset: 0, fill: null, missing: [7], valid: [-500, 5000] });
+        expect(r.validMinMax).toEqual({ scale: 1, offset: 0, fill: null, valid: [0, null] });
+        expect(r.notNumbers).toEqual({ scale: 1, offset: 0, fill: null });
+    });
 });

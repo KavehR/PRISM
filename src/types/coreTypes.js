@@ -13,26 +13,36 @@ import './2d-field.js';
 import './wms.js';
 import './sos.js';
 
-/** NetCDF (.nc, .grd): listed but not importable yet. */
+/**
+ * NetCDF (.nc, .grd …): a stub per file; sniff() reads its header and lists
+ * one row per data variable (src/data/import/netcdfImport.js, loaded then).
+ */
 typeRegistry.registerImporter({
     id: 'netcdf',
     order: 2,
     scan(fileMap) {
         const candidates = [];
         for (const [path, file] of fileMap) {
-            if (!/\.(nc|grd)$/i.test(path)) continue;
+            if (!/\.(nc|nc3|nc4|netcdf|cdf|grd)$/i.test(path)) continue;
             candidates.push({
                 id: 'nc:' + path,
                 name: file.name,
-                type: 'NetCDF',
+                type: 'NetCDF — reading…',
                 description: `${(file.size / 1024).toFixed(0)} KB`,
                 icon: '\u{1F310}', // 🌐
                 files: { nc: file },
                 checked: false,
-                format: 'netcdf',
-                disabled: true,
+                format: 'netcdf-pending',
             });
         }
         return candidates;
+    },
+    async sniff(c, ctx) {
+        const { sniffNetcdf } = await import('../data/import/netcdfImport.js');
+        return sniffNetcdf(c, ctx);
+    },
+    async load(c) {
+        const { loadNetcdf } = await import('../data/import/netcdfImport.js');
+        return loadNetcdf(c);
     },
 });

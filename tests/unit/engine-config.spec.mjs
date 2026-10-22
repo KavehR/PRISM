@@ -16,6 +16,8 @@ test('engine budgets keep their values', () => {
         medseaRanges: { concurrency: 4 },
     });
     expect(cfg.MAX_RESPONSE_BYTES).toBe(20 * MiB);
+    expect(cfg.MAX_TIME_FRAMES).toBe(32);
+    expect(cfg.IMPORT_FRAME_BYTES).toBe(20 * MiB);
     expect(cfg.CACHE_CAPS).toEqual({ erddapResponseBytes: 200 * MiB, wmsTiles: 1024 });
     expect(cfg.MEMORY_CAPS).toEqual({
         demTexturePx: 4096,

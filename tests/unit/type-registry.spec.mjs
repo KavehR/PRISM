@@ -656,7 +656,7 @@ test('Import Data scans, sniffs and loads through the registered importers', asy
     expect(r.candidates).toEqual([
         ['iho-intermediate', 's104', 'S-104 Water Level', false, false],
         ['hdf5', 'hdf5', 'S-102 Bathymetry (HDF5)', false, true],
-        ['netcdf', 'netcdf', 'NetCDF', false, true],
+        ['netcdf', 'netcdf', 'NetCDF — not read', false, true],
         ['csv', 'csv-tracking', 'CSV — Tracking', true, false],
         ['shapefile', 'shapefile', 'Shapefile (no .prj)', true, false],
     ]);
