@@ -1,11 +1,13 @@
 /**
  * netcdf.js - A NetCDF file opened whatever its format, told by its first
  * bytes (not its name: a .grd may be a Surfer grid): NetCDF-3 through
- * NetCDF3Reader; NetCDF-4, an HDF5 file, is recognised but not read yet.
+ * NetCDF3Reader; NetCDF-4, an HDF5 file, through NetCDF4Reader (h5wasm in a
+ * background worker).
  *
  * @license MIT
  */
 import { NetCDF3Reader } from './NetCDF3Reader.js';
+import { NetCDF4Reader } from './NetCDF4Reader.js';
 
 const HDF5_SIGNATURE = [0x89, 0x48, 0x44, 0x46, 0x0d, 0x0a, 0x1a, 0x0a];
 // The HDF5 superblock starts the file or follows a user block of 512, 1024, 2048… bytes
@@ -24,13 +26,13 @@ export async function netcdfFormat(blob) {
 
 /**
  * A reader of the file: `format`, `dimensions`, `variables`, `attributes`,
- * `read(name, window, Out)` (NetCDF3Reader's interface).
+ * `variable(name)`, `read(name, window, Out)` (NetCDF3Reader's interface).
  * @param {Blob} blob
- * @returns {Promise<NetCDF3Reader>}
+ * @returns {Promise<NetCDF3Reader|NetCDF4Reader>}
  */
 export async function openNetCDF(blob) {
     const format = await netcdfFormat(blob);
     if (format === 'netcdf3') return NetCDF3Reader.open(blob);
-    if (format === 'hdf5') throw new Error('NetCDF-4 (HDF5) files are not read yet');
+    if (format === 'hdf5') return NetCDF4Reader.open(blob);
     throw new Error('Not a NetCDF file');
 }

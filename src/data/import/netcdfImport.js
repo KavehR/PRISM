@@ -24,6 +24,7 @@ import { TEXEL_MIN } from '../../utils/volumeTexels.js';
 const GROUP = Object.freeze({ group: 'Imported NetCDF', groupIcon: 'globe' });
 const ICON = '\u{1F310}'; // 🌐
 const TEXEL_BYTES = 4; // a frame's values as Float32 texels
+const NUMBERS = new Set(['byte', 'ubyte', 'short', 'ushort', 'int', 'uint', 'int64', 'uint64', 'float', 'double']);
 
 const text = (value) => (typeof value === 'string' ? value.trim() : '');
 const isCoordinate = (v) => v.dims.length === 1 && v.dims[0] === v.name;
@@ -95,6 +96,7 @@ function noGridReason(v) {
 async function describe(nc, v, budget) {
     const row = { variable: v.name, label: text(v.attributes.long_name) || v.name, unit: text(v.attributes.units) };
     const refuse = (reason) => ({ ...row, kind: null, reason });
+    if (v.unreadable) return refuse(v.unreadable);
 
     // Each dimension's axis, read from its coordinate variable (else its name)
     const axes = {};
@@ -188,9 +190,9 @@ async function describe(nc, v, budget) {
 }
 
 /**
- * The rows of a NetCDF file: one per data variable of two or more dimensions
- * (not a coordinate, a cell bounds or text). Rows that cannot be placed say
- * why (`reason`, kind null).
+ * The rows of a NetCDF file: one per data variable of numbers on two or more
+ * dimensions (not a coordinate or a cell bounds). Rows that cannot be read
+ * or placed say why (`reason`, kind null).
  * @param {Blob} file
  * @param {number} [budget=IMPORT_FRAME_BYTES] - Bytes of a frame, at most
  * @returns {Promise<{nc: Object, rows: Object[]}>} nc: the file's reader
@@ -200,7 +202,7 @@ export async function netcdfRows(file, budget = IMPORT_FRAME_BYTES) {
     const bounds = new Set(nc.variables.flatMap((v) => [v.attributes.bounds, v.attributes.climatology]));
     const rows = [];
     for (const v of nc.variables) {
-        if (v.dims.length < 2 || isCoordinate(v) || bounds.has(v.name) || v.type === 'char') continue;
+        if (v.dims.length < 2 || isCoordinate(v) || bounds.has(v.name) || !NUMBERS.has(v.type)) continue;
         rows.push(await describe(nc, v, budget));
     }
     return { nc, rows };

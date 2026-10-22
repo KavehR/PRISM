@@ -60,6 +60,34 @@ export function defaultFill(type) {
     return type === 'byte' || type === 'ubyte' || type === 'char' ? null : (DEFAULT_FILL[type] ?? null);
 }
 
+/**
+ * A window of a variable with its defaults filled in, per dimension: the
+ * first index, the number of values, the index step; by default the whole
+ * variable (count: the rest at that step).
+ * @param {{name: string, dims: string[], shape: number[]}} v
+ * @param {{start?: number[], count?: number[], step?: number[]}} [window]
+ * @returns {{start: number[], count: number[], step: number[]}}
+ * @throws {RangeError} When the window reaches outside the variable
+ */
+export function fullWindow(v, window = {}) {
+    const { shape } = v;
+    const start = window.start ?? shape.map(() => 0);
+    const step = window.step ?? shape.map(() => 1);
+    const count = window.count ?? shape.map((s, i) => Math.max(0, Math.ceil((s - start[i]) / step[i])));
+    for (let i = 0; i < shape.length; i++) {
+        const ok =
+            Number.isInteger(start[i]) &&
+            Number.isInteger(count[i]) &&
+            Number.isInteger(step[i]) &&
+            start[i] >= 0 &&
+            count[i] >= 0 &&
+            step[i] >= 1 &&
+            (count[i] === 0 || start[i] + (count[i] - 1) * step[i] < shape[i]);
+        if (!ok) throw new RangeError(`Window outside ${v.name} along ${v.dims[i]}`);
+    }
+    return { start, count, step };
+}
+
 const pad4 = (n) => (n + 3) & ~3;
 
 /** Thrown when the header runs past the bytes read so far */
@@ -291,20 +319,7 @@ export class NetCDF3Reader {
         const { shape, strides, begin } = v;
         const { size, get } = TYPES[v.code];
         const n = shape.length;
-        const start = window.start ?? shape.map(() => 0);
-        const step = window.step ?? shape.map(() => 1);
-        const count = window.count ?? shape.map((s, i) => Math.max(0, Math.ceil((s - start[i]) / step[i])));
-        for (let i = 0; i < n; i++) {
-            const ok =
-                Number.isInteger(start[i]) &&
-                Number.isInteger(count[i]) &&
-                Number.isInteger(step[i]) &&
-                start[i] >= 0 &&
-                count[i] >= 0 &&
-                step[i] >= 1 &&
-                (count[i] === 0 || start[i] + (count[i] - 1) * step[i] < shape[i]);
-            if (!ok) throw new RangeError(`Window outside ${name} along ${this.variable(name).dims[i]}`);
-        }
+        const { start, count, step } = fullWindow(this.variable(name), window);
         const out = new Out(count.reduce((a, b) => a * b, 1));
         if (!out.length) return out;
         if (n === 0) {
