@@ -30,6 +30,7 @@ export const RELEASE_FILES = Object.freeze([
     'libs/fancytree-master/dist',
     'libs/sql.js',
     'libs/geotiff',
+    'libs/h5wasm',
     'libs/uuidv7-main/dist',
     'libs/node_modules/lz4-wasm/dist',
     'node_modules/xlsx',
