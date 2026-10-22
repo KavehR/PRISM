@@ -18,6 +18,8 @@ export default defineConfig({
     forbidOnly: isCI,
     retries: 0,
     workers: 1,
+    // Test runs yield the CPU to other work on this machine (not on CI).
+    globalSetup: './tests/global-setup.mjs',
     timeout: 90000,
 
     reporter: [['list'], ['html', { open: 'never', outputFolder: 'test-report-stress' }]],

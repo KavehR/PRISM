@@ -53,6 +53,8 @@ export default defineConfig({
     // renders on the CPU (SwiftShader), and at 6 boots and heavy tests timed
     // out under load. Parallel *commands* remain banned.
     workers: isCI ? 2 : 3,
+    // Test runs yield the CPU to other work on this machine (not on CI).
+    globalSetup: './tests/global-setup.mjs',
     timeout: 60000,
 
     reporter: [

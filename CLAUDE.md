@@ -61,6 +61,8 @@ npm run test:report       # Open HTML test report
 - **DEFAULT: multi-worker** — `npm test` runs parallel chrome-headless-shell workers. `--workers=1` is NO LONGER the default — only add it as an emergency fallback if a specific run actually misbehaves. Orphans of a killed run are cleaned at the next session start (hooks below).
 - **STILL BANNED:** never launch **multiple `npm test` invocations concurrently** — the ban is on parallel *commands*, not parallel workers within one command. In-flight concurrent commands pin CPU/RAM and can destabilize the system.
 - Always wait for one test run to complete before starting another. Use `run_in_background: true` + Monitor for long runs; don't issue multiple foreground invocations.
+- **Low priority (not on CI):** `tests/global-setup.mjs` (both configs) drops the runner to BelowNormal before its workers start; workers and browsers inherit it. Chrome raises its own GPU process (headless WebGL draws there, on the CPU) to AboveNormal at launch, so every 5 s any chrome-headless-shell above BelowNormal is moved down.
+- **No Playwright-MCP browser checks while a test run is going:** the MCP browser competes for the CPU and pushes tests into load timeouts; wait for the run to end.
 - If the system becomes sluggish mid-run: let it finish if possible; else `powershell -Command "Get-Process -Name 'chrome-headless-shell','node' -ErrorAction SilentlyContinue | Stop-Process -Force"` (note: also kills MCP servers, which relaunch automatically).
 - The 2 persistent Node.js processes that relaunch after kill are MCP servers managed by the Claude Code harness — they are expected and harmless.
 
@@ -81,6 +83,7 @@ Prefer `npm test` over MCP browser tools for structural checks — only use MCP 
 ### Test Directory Structure
 ```
 tests/
+├── global-setup.mjs             # Test runs yield the CPU (BelowNormal; Chrome's GPU process moved down)
 ├── fixtures/
 │   └── prism-app.fixture.mjs   # Shared fixture: navigates, waits for init, collects errors
 ├── helpers/
