@@ -44,6 +44,22 @@ test.describe('Dock Layout Persistence', () => {
         expect(restored.control).toBe('right');
     });
 
+    test('a panel its CSS centres: its position not saved; a saved one restored where its box was', async ({
+        prismPage: page,
+    }) => {
+        const r = await page.evaluate(() => {
+            const dm = APP.dockManager;
+            // The Import Data panel, never moved: left 50%, shifted back half its width
+            const saved = dm.getLayoutState()['data-import-panel'];
+            dm.applyLayoutState({ 'data-import-panel': { float: { left: 120, top: 90 } } });
+            APP.dataImportPanel.show();
+            const box = APP.dataImportPanel.panel.getBoundingClientRect();
+            APP.dataImportPanel.hide();
+            return { savedLeft: saved?.float?.left, left: box.left, top: box.top };
+        });
+        expect(r).toEqual({ savedLeft: undefined, left: 120, top: 90 });
+    });
+
     test('PrismStorage cascade falls through to sessionStorage when localStorage throws', async ({
         prismPage: page,
     }) => {

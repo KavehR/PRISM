@@ -145,10 +145,8 @@ export class DockManager {
      * @returns {Object} serializable layout state keyed by panelId
      */
     getLayoutState() {
-        const parsePx = (v) => {
-            const n = parseFloat(v);
-            return Number.isFinite(n) ? Math.round(n) : undefined;
-        };
+        // Pixel positions only: a panel its CSS centres (left: 50%) stays centred
+        const parsePx = (v) => (/px$/.test(v) ? Math.round(parseFloat(v)) : undefined);
         const state = {};
         for (const [id, entry] of this.panels) {
             const el = entry.panel?.panelElement;
@@ -199,6 +197,8 @@ export class DockManager {
                 const { left, top, width, height } = rec.float;
                 if (typeof left === 'number') el.style.left = left + 'px';
                 if (typeof top === 'number') el.style.top = top + 'px';
+                // Where the panel's box was: no centring shift, as after a drag
+                if (typeof left === 'number' || typeof top === 'number') el.style.transform = 'none';
                 if (typeof width === 'number') el.style.width = width + 'px';
                 if (typeof height === 'number') el.style.height = height + 'px';
                 el.style.right = 'auto';
