@@ -16,7 +16,7 @@
  * @license MIT
  */
 import '../../libs/proj4/proj4.js';
-import { EPSG, ESRI, SHIFTS, WGS84_LIKE } from './crsTable.js';
+import { EPSG, ESRI, NAMES, SHIFTS, WGS84_LIKE } from './crsTable.js';
 
 const proj4 = globalThis.proj4;
 // proj4js registers with an AMD loader instead when the page has one
@@ -35,24 +35,41 @@ const reduce = (name) => `${name}`.toLowerCase().replace(/[^a-z0-9]/g, '');
  */
 const WGS84_FAMILY = /^d?(wgs84|wgs1984|worldgeodeticsystem1984|notspecified|unspecified|unknown)|etrf|etrs|itrf|euref/;
 
-/** UTM zones by EPSG number: the first number of a run, its zone, hemisphere and datum */
+/** UTM zones by EPSG number: the first number of a run, its zone, hemisphere, datum and its name in PROJ */
 const UTM = [
-    { first: 32601, last: 32660, zone: 1, south: false, datum: '+datum=WGS84' },
-    { first: 32701, last: 32760, zone: 1, south: true, datum: '+datum=WGS84' },
-    { first: 25828, last: 25838, zone: 28, south: false, datum: '+ellps=GRS80' },
-    { first: 23028, last: 23038, zone: 28, south: false, datum: `+ellps=intl +towgs84=${SHIFTS.europeandatum1950}` },
-    { first: 26901, last: 26923, zone: 1, south: false, datum: '+datum=NAD83' },
+    { first: 32601, last: 32660, zone: 1, south: false, datum: '+datum=WGS84', of: 'WGS 84' },
+    { first: 32701, last: 32760, zone: 1, south: true, datum: '+datum=WGS84', of: 'WGS 84' },
+    { first: 25828, last: 25838, zone: 28, south: false, datum: '+ellps=GRS80', of: 'ETRS89' },
+    {
+        first: 23028,
+        last: 23038,
+        zone: 28,
+        south: false,
+        datum: `+ellps=intl +towgs84=${SHIFTS.europeandatum1950}`,
+        of: 'ED50',
+    },
+    { first: 26901, last: 26923, zone: 1, south: false, datum: '+datum=NAD83', of: 'NAD83' },
 ];
 
 /** ESRI's names of those zones (WGS_1984_UTM_Zone_32N …): the number of zone 0, north and south */
 const UTM_ESRI = { WGS_1984: [32600, 32700], ETRS_1989: [25800], ED_1950: [23000], NAD_1983: [26900] };
 
-/** The definition of a system known by number, or null */
-function known(code) {
+/** The UTM zone run of a number, or undefined */
+const utmRun = (code) => UTM.find((r) => code >= r.first && code <= r.last);
+
+/** The proj4js definition of a system known by number, or null */
+export function known(code) {
     if (EPSG[code]) return EPSG[code];
-    const run = UTM.find((r) => code >= r.first && code <= r.last);
+    const run = utmRun(code);
     if (!run) return null;
     return `+proj=utm +zone=${run.zone + code - run.first}${run.south ? ' +south' : ''} ${run.datum} +units=m +no_defs`;
+}
+
+/** PROJ's name of a system known by number ("WGS 84 / UTM zone 32N"), or null */
+function nameOf(code) {
+    if (NAMES[code]) return NAMES[code];
+    const run = utmRun(code);
+    return run ? `${run.of} / UTM zone ${run.zone + code - run.first}${run.south ? 'S' : 'N'}` : null;
 }
 
 /** The EPSG number a definition names: 'EPSG:n', an OGC URN or URL, or a WKT text's own id */
@@ -146,7 +163,8 @@ export function coordinateSystem(definition) {
     // ESRI's mark of an unknown geographic system (its datum a default NAD27): degrees on WGS 84
     if (/^GEOGCS\["GCS_Assumed_Geographic/i.test(text)) return lonLat('GCS_Assumed_Geographic_1', null);
     const code = epsgCode(text) ?? (wkt ? esriCode(text) : null);
-    const name = (wkt && /^\w+\["([^"]+)"/.exec(text)?.[1]) || (code !== null ? `EPSG:${code}` : text);
+    // A text's own name; a number's in PROJ
+    const name = (wkt && /^\w+\["([^"]+)"/.exec(text)?.[1]) || (code !== null ? nameOf(code) || `EPSG:${code}` : text);
     let def = code !== null ? known(code) : null;
     if (!def) {
         if (wkt) def = wktDefinition(text);

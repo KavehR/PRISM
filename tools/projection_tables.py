@@ -234,7 +234,7 @@ def main():
         for n in names:
             shifts[n] = entry
 
-    epsg, esri, points = {}, {}, []
+    epsg, names, esri, points = {}, {}, {}, []
     for code in CODES + UTM_SAMPLES:
         crs = CRS.from_epsg(code)
         definition, _ = proj4_of(crs, shifts, like)
@@ -243,6 +243,7 @@ def main():
         m = re.match(r'(PROJCS|GEOGCS)\["([^"]+)"', esri_wkt)
         if code not in UTM_SAMPLES:
             epsg[code] = definition
+            names[code] = crs.name
             if m:
                 esri[m.group(2)] = code
         lon, lat = centre(crs)
@@ -267,7 +268,7 @@ def main():
         x, y = Transformer.from_crs(WGS84, ref, always_xy=True).transform(lon, lat)
         extra.append({'label': label, 'text': text, 'lon': lon, 'lat': lat, 'x': x, 'y': y})
 
-    write_table(epsg, esri, shifts, like)
+    write_table(epsg, names, esri, shifts, like)
     POINTS.parent.mkdir(parents=True, exist_ok=True)
     POINTS.write_text(json.dumps({'pyproj': pyproj.__version__, 'proj': pyproj.proj_version_str,
                                   'points': points, 'extra': extra}, indent=1) + '\n', encoding='utf-8', newline='\n')
@@ -282,12 +283,14 @@ def metres(lon1, lat1, lon2, lat2):
     return math.hypot((lon1 - lon2) * k, lat1 - lat2) * 111320
 
 
-def write_table(epsg, esri, shifts, like):
+def write_table(epsg, names, esri, shifts, like):
+    quoted = lambda text: "'" + text.replace('\\', '\\\\').replace("'", "\\'") + "'"
     out = [
         '/**',
         ' * crsTable.js - Coordinate systems PRISM knows by number, written by',
         ' * tools/projection_tables.py from PROJ ' + pyproj.proj_version_str + ' (pyproj ' + pyproj.__version__ + '): do not edit.',
-        ' * EPSG: proj4js definitions by EPSG number; ESRI: ESRI names → numbers;',
+        ' * EPSG: proj4js definitions by EPSG number; NAMES: their names in PROJ;',
+        ' * ESRI: ESRI names → numbers;',
         ' * SHIFTS: legacy datums → towgs84 (the widest-area Helmert shift to WGS 84',
         ' * in PROJ); WGS84_LIKE: datum names placed as WGS 84. Datum names are lower',
         ' * case letters and digits only (projections.js reduces a text\'s the same way).',
@@ -298,6 +301,8 @@ def write_table(epsg, esri, shifts, like):
         'export const EPSG = Object.freeze({',
     ]
     out += [f"    {code}: '{definition}'," for code, definition in sorted(epsg.items())]
+    out += ['});', '', 'export const NAMES = Object.freeze({']
+    out += [f'    {code}: {quoted(name)},' for code, name in sorted(names.items())]
     out += ['});', '', 'export const ESRI = Object.freeze({']
     out += [f"    '{name}': {code}," for name, code in sorted(esri.items()) if "'" not in name]
     out += ['});', '', 'export const SHIFTS = Object.freeze({']

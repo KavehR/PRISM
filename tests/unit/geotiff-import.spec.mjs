@@ -1,7 +1,8 @@
 /**
  * GeoTIFF files as Import Data rows (src/data/import/geotiffImport.js): a
- * row per band of values in degrees, the others refused saying why
- * (projected, pictures, no placement, across 180°); the copy a row reads
+ * row per band of values, in degrees or redrawn from another system (named:
+ * EPSG numbers, projections of their own), the others refused saying why
+ * (pictures, no placement, across 180°); the copy a row reads
  * under the budget (the full data, else the finest overview that fits,
  * else the coarsest at a step; a file without overviews at a step); the
  * dataset a row becomes: a 2-D field placed by its cell edges (a point
@@ -35,7 +36,7 @@ function rowsOf(page, files, budget) {
     );
 }
 
-test('a row per band of values in degrees; projected grids, pictures, no placement, across 180° refused', async ({
+test('a row per band: degrees read, other systems redrawn; pictures, no placement, across 180° refused', async ({
     page,
 }) => {
     const r = await rowsOf(page, [
@@ -50,6 +51,11 @@ test('a row per band of values in degrees; projected grids, pictures, no placeme
         'palette',
         'plain',
         'depth',
+        'web',
+        'ed50',
+        'lcc',
+        'polar',
+        'feet',
     ]);
     expect(r).toEqual({
         lonlat: [['sst', 'sst (degC) · 7 × 5 · ≈ 1 KB']],
@@ -62,12 +68,18 @@ test('a row per band of values in degrees; projected grids, pictures, no placeme
         overviews: [['band 1', 'band 1 · 256 × 128 · ≈ 128 KB']],
         lon360: [['band 1', 'band 1 · 36 × 18 · ≈ 3 KB']],
         pacific: [['pacific.tif', 'crosses 180° (the date line): not placed in one piece yet']],
-        utm: [['utm.tif', 'a projected grid (EPSG:32632): not read yet']],
+        // Other systems redrawn onto latitude/longitude, named
+        utm: [['band 1', 'band 1 · 40 × 30 · redrawn from WGS 84 / UTM zone 32N · ≈ 5 KB']],
         rgb: [['rgb.tif', 'a picture (RGB): not read yet']],
         palette: [['palette.tif', 'a picture (a colour table): not read yet']],
         plain: [['plain.tif', 'no placement (no GeoTIFF tags)']],
         // No band name or unit of its own: the file's description, its vertical system's metres
         depth: [['Sea floor depth', 'Sea floor depth (m) · 3 × 2 · ≈ 1 KB']],
+        web: [['band 1', 'band 1 · 6 × 4 · redrawn from WGS 84 / Pseudo-Mercator · ≈ 1 KB']],
+        ed50: [['band 1', 'band 1 · 6 × 4 · redrawn from ED50 · ≈ 1 KB']],
+        lcc: [['band 1', 'band 1 · 30 × 20 · redrawn from a Lambert conformal conic projection of its own · ≈ 2 KB']],
+        polar: [['band 1', 'band 1 · 70 × 23 · redrawn from a polar stereographic projection of its own · ≈ 6 KB']],
+        feet: [['band 1', 'band 1 · 8 × 6 · redrawn from a Transverse Mercator projection of its own · ≈ 1 KB']],
     });
 });
 

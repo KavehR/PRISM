@@ -124,6 +124,35 @@ export class GeoTIFFReader {
             offset: meta.offset,
         });
     }
+
+    /**
+     * A band in another coordinate system redrawn onto a latitude/longitude
+     * grid: the copy read whole at the step, each node the value of the cell
+     * it falls in (NaN outside).
+     * @param {number} image - Index in `images`
+     * @param {number} band - 0-based
+     * @param {number} step
+     * @param {{definition: number|string, source: Object, grid: Object}} redraw - The system
+     *   (projections.js), the copy's corner, cells and size in it, the nodes' grid (geotiffImport.js redrawnRow)
+     * @returns {Promise<{values: Float32Array, width: number, height: number}>} Rows from the north
+     */
+    warp(image, band, step, { definition, source, grid }) {
+        const meta = this.bands[band] ?? {};
+        return request({
+            op: 'warp',
+            key: this._key,
+            blob: this.blob,
+            image,
+            sample: band,
+            step,
+            noData: this.noData,
+            scale: meta.scale,
+            offset: meta.offset,
+            definition,
+            source,
+            grid,
+        });
+    }
 }
 
 export default GeoTIFFReader;

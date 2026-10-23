@@ -24,25 +24,57 @@ columns x from the west; each value follows a formula the tests recompute:
   lon360.tif     Float32 36 × 18, EPSG:4326, 10° cells from 0°E to 360°E;
                  v = y*100 + x (a global grid on 0–360)
   pacific.tif    Float32 2 × 2, EPSG:4326, 10° cells from 170°E (across 180°)
-  utm.tif        Float32 4 × 3, EPSG:32632, 1000 m cells from 500000 E
-                 4900000 N; v = y*10 + x
   rgb.tif        Byte 4 × 2 × 3 bands, RGB, EPSG:4326
   palette.tif    Byte 4 × 2, a colour table, EPSG:4326
   plain.tif      Float32 3 × 2, no placement at all
 
+Grids in other systems, v = y*100 + x (redrawn onto latitude/longitude):
+
+  utm.tif        40 × 30, EPSG:32632 (UTM 32N), 1000 m cells from 500000 E 4900000 N
+  web.tif        6 × 4, EPSG:3857 (Web Mercator), 50 km cells from 1000000 E 5000000 N
+  ed50.tif       6 × 4, EPSG:4230 (degrees on ED50), 0.5° cells from 2°E 42°N
+  lcc.tif        30 × 20, a Lambert conformal conic of its own (no EPSG number:
+                 GDAL's user-defined keys), 5 km cells
+  polar.tif      40 × 40, a north polar stereographic of its own (latitude of
+                 true scale 71°), 50 km cells around the pole
+  feet.tif       8 × 6, a Transverse Mercator of its own on NAD83 in US survey
+                 feet (false easting in feet), 1 km cells
+
+systems.json: for each of them, cell centres in its system (x, y) and in
+degrees on WGS 84 (lon, lat) by PROJ, from the system GDAL wrote (ED50 with
+the table's shift, EPSG:1133).
+
 Usage: python -X utf8 tools/geotiff_fixtures.py
 """
+import json
 import sys
 import warnings
 from pathlib import Path
 
 import numpy as np
 import rasterio
+from pyproj import CRS as ProjCRS, Transformer
+from rasterio.crs import CRS
 from rasterio.enums import Resampling
 from rasterio.errors import NotGeoreferencedWarning
 from rasterio.transform import from_origin
 
 OUT = Path(__file__).resolve().parent.parent / 'tests/fixtures/geotiff'
+FT = 1200 / 3937  # metres in a US survey foot
+# name: (system, width, height, transform)
+OTHER_SYSTEMS = {
+    'utm': ('EPSG:32632', 40, 30, from_origin(500000, 4900000, 1000, 1000)),
+    'web': ('EPSG:3857', 6, 4, from_origin(1000000, 5000000, 50000, 50000)),
+    'ed50': ('EPSG:4230', 6, 4, from_origin(2, 42, 0.5, 0.5)),
+    'lcc': ('+proj=lcc +lat_1=40 +lat_2=46 +lat_0=43 +lon_0=10 +x_0=500000 +y_0=100000 +datum=WGS84 +units=m',
+            30, 20, from_origin(300000, 400000, 5000, 5000)),
+    'polar': ('+proj=stere +lat_0=90 +lat_ts=71 +lon_0=-40 +x_0=0 +y_0=0 +datum=WGS84 +units=m',
+              40, 40, from_origin(-1000000, 1000000, 50000, 50000)),
+    'feet': ('+proj=tmerc +lat_0=0 +lon_0=-81 +k=0.9999 +x_0=200000 +y_0=0 +datum=NAD83 +units=us-ft',
+             8, 6, from_origin(200000 / FT, 3000000 / FT, 1000 / FT, 1000 / FT)),
+}
+# The table's ED50 shift, so the reference is the shift PRISM applies (PROJ would pick a local one)
+ED50_TABLE = '+proj=longlat +ellps=intl +towgs84=-87,-98,-121,0,0,0,0 +no_defs'
 
 
 def grid(h, w, f):
@@ -109,8 +141,23 @@ def main():
           transform=from_origin(0, 90, 10, 10))
     write('pacific.tif', grid(2, 2, lambda y, x: y * 10 + x).astype('float32'),
           transform=from_origin(170, 10, 10, 10))
-    write('utm.tif', grid(3, 4, lambda y, x: y * 10 + x).astype('float32'), crs='EPSG:32632',
-          transform=from_origin(500000, 4900000, 1000, 1000))
+    systems = {}
+    wgs84 = ProjCRS.from_epsg(4326)
+    for name, (system, w, h, transform) in OTHER_SYSTEMS.items():
+        crs = CRS.from_user_input(system) if system.startswith('EPSG') else CRS.from_proj4(system)
+        write(f'{name}.tif', grid(h, w, lambda y, x: y * 100 + x).astype('float32'), crs=crs, transform=transform)
+        with rasterio.open(OUT / f'{name}.tif') as ds:
+            written = ProjCRS.from_wkt(ds.crs.to_wkt())
+        source = ProjCRS.from_proj4(ED50_TABLE) if name == 'ed50' else written
+        to_wgs84 = Transformer.from_crs(source, wgs84, always_xy=True)
+        points = []
+        for c, r in [(0, 0), (w - 1, h - 1), (w // 2, h // 2), (1, h - 2)]:
+            x, y = transform * (c + 0.5, r + 0.5)
+            lon, lat = to_wgs84.transform(x, y)
+            points.append({'c': c, 'r': r, 'x': x, 'y': y, 'lon': lon, 'lat': lat})
+        systems[name] = {'width': w, 'height': h, 'points': points}
+    (OUT / 'systems.json').write_text(json.dumps(systems, indent=1) + '\n', encoding='utf-8', newline='\n')
+
     rgb = np.stack([grid(2, 4, lambda y, x, c=c: (c * 80 + y * 4 + x) % 256) for c in range(3)]).astype('uint8')
     write('rgb.tif', rgb, transform=from_origin(0, 10, 1, 1), photometric='RGB')
     with rasterio.open(OUT / 'palette.tif', 'w', driver='GTiff', width=4, height=2, count=1, dtype='uint8',

@@ -6,12 +6,17 @@
  * window at a step: each tile holding a chosen row and column decoded once
  * (by geotiff.js's pool of decoders: a 677 MB file read at 1 value in 7 in
  * 4 s, 10 s on one thread), 1 value in N kept, no data NaN, the band's
- * scale and offset applied.
+ * scale and offset applied. A band in another coordinate system is redrawn
+ * onto a latitude/longitude grid: each node the value of the cell it falls
+ * in (projections.js; positions exact every LATTICE nodes, between them
+ * interpolated).
  * GeoTIFFReader.js speaks to it; requests run one at a time.
  *
  *   {id, op: 'open', key, blob}  → {id, result: {images, description, geo, noData, bands}}
  *   {id, op: 'read', key, blob, image, sample, window, step, noData, scale, offset}
  *                                → {id, result: {values, width, height}} (values transferred)
+ *   {id, op: 'warp', key, blob, image, sample, step, noData, scale, offset, definition, source, grid}
+ *                                → {id, result: {values, width, height}} (rows from the north)
  *   a failure                    → {id, error}
  *
  * A read names its file again (key and blob): a worker started anew opens it.
@@ -19,8 +24,13 @@
  * @license MIT
  */
 import '../../libs/geotiff/geotiff.min.js';
+import { coordinateSystem } from '../data/projections.js';
 
 const { fromBlob, Pool } = globalThis.GeoTIFF;
+
+/** Nodes between exact positions of a redrawn grid, and the source cells an interpolated one may miss by */
+const LATTICE = 8;
+const TOLERANCE = 0.01;
 
 /** Threads decoding tiles (geotiff.js's pool, made at the first read), and tiles read at once */
 const DECODERS = Math.max(1, Math.min(4, (self.navigator?.hardwareConcurrency || 2) - 1));
@@ -183,11 +193,74 @@ async function read({ key, blob, image: index, sample, window, step, noData, sca
     return { result: { values, width, height }, transfer: [values.buffer] };
 }
 
+/**
+ * A band in another system redrawn onto a latitude/longitude grid: the
+ * source copy read whole at its step, then each node (west to east, north to
+ * south) the value of the source cell it falls in, the nearest node read at
+ * the step; outside the source NaN.
+ * @param {{x0, y0, dx, dy, width, height}} args.source - The copy's corner, cells and size, in its system
+ * @param {{west, north, dlon, dlat, nLon, nLat}} args.grid - The nodes' grid, cell centres
+ */
+async function warp({ definition, source, grid, ...args }) {
+    const {
+        values: src,
+        width: sw,
+        height: sh,
+    } = (await read({ ...args, window: [0, 0, source.width, source.height] })).result;
+    const crs = coordinateSystem(definition);
+    const { west, north, dlon, dlat, nLon, nLat } = grid;
+    const { x0, y0, dx, dy, width, height } = source;
+    const { step } = args;
+    // A node's place among the source's cells (column, row; fractions), exact
+    const cell = (i, j) => {
+        const [x, y] = crs.fromLonLat(west + (i + 0.5) * dlon, north - (j + 0.5) * dlat);
+        return [(x - x0) / dx, (y - y0) / dy];
+    };
+    // Exact every LATTICE nodes (and at the last), interpolated between; a lattice cell whose middle the
+    // interpolation misses by more than TOLERANCE, or with a corner outside the projection, exact throughout
+    const at = (n) => Array.from({ length: Math.ceil((n - 1) / LATTICE) + 1 }, (_, a) => Math.min(a * LATTICE, n - 1));
+    const ai = at(nLon);
+    const aj = at(nLat);
+    const lattice = aj.map((j) => ai.map((i) => cell(i, j)));
+    const last = (list, k) => Math.min(k + 1, list.length - 1);
+    const interpolated = (i, j, a, b) => {
+        const ti = ai.length > 1 ? (i - ai[a]) / (ai[a + 1] - ai[a]) : 0;
+        const tj = aj.length > 1 ? (j - aj[b]) / (aj[b + 1] - aj[b]) : 0;
+        const [c00, c10] = [lattice[b][a], lattice[b][last(ai, a)]];
+        const [c01, c11] = [lattice[last(aj, b)][a], lattice[last(aj, b)][last(ai, a)]];
+        const mix = (k) => (1 - tj) * ((1 - ti) * c00[k] + ti * c10[k]) + tj * ((1 - ti) * c01[k] + ti * c11[k]);
+        return [mix(0), mix(1)];
+    };
+    const exact = aj.map((jb, b) =>
+        ai.map((ia, a) => {
+            const [i, j] = [Math.round((ia + ai[last(ai, a)]) / 2), Math.round((jb + aj[last(aj, b)]) / 2)];
+            const [eu, ev] = cell(i, j);
+            const [u, v] = interpolated(i, j, a, b);
+            return !(Math.abs(eu - u) <= TOLERANCE && Math.abs(ev - v) <= TOLERANCE);
+        })
+    );
+    const values = new Float32Array(nLon * nLat).fill(NaN);
+    for (let j = 0, b = 0; j < nLat; j++) {
+        while (b < aj.length - 2 && j > aj[b + 1]) b++;
+        for (let i = 0, a = 0; i < nLon; i++) {
+            while (a < ai.length - 2 && i > ai[a + 1]) a++;
+            const [u, v] = exact[b][a] ? cell(i, j) : interpolated(i, j, a, b);
+            if (!(u >= 0 && u < width && v >= 0 && v < height)) continue;
+            // The node read at the step nearest the cell (the cell itself at step 1)
+            const c = Math.min(sw - 1, Math.round((u - 0.5) / step));
+            const r = Math.min(sh - 1, Math.round((v - 0.5) / step));
+            values[j * nLon + i] = src[r * sw + c];
+        }
+    }
+    return { result: { values, width: nLon, height: nLat }, transfer: [values.buffer] };
+}
+
 async function handle({ id, op, ...args }) {
     try {
         let reply;
         if (op === 'open') reply = { result: await describe(await open(args.key, args.blob)) };
         else if (op === 'read') reply = await read(args);
+        else if (op === 'warp') reply = await warp(args);
         else throw new Error(`Unknown request ${op}`);
         self.postMessage({ id, result: reply.result }, reply.transfer ?? []);
     } catch (err) {
