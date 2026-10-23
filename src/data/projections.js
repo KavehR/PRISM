@@ -133,9 +133,10 @@ function wktDefinition(text) {
 /**
  * A coordinate system.
  * @param {number|string} definition - An EPSG number, 'EPSG:n', a WKT text or a proj string
- * @returns {{name: string, code: number|null, geographic: boolean,
+ * @returns {{name: string, code: number|null, geographic: boolean, shifted: boolean,
  *   toLonLat: (x: number, y: number) => number[], fromLonLat: (lon: number, lat: number) => number[]}}
- *   toLonLat: degrees on WGS 84 (not finite outside the projection's domain)
+ *   toLonLat: degrees on WGS 84 (not finite outside the projection's domain); shifted: its datum
+ *   moves points to WGS 84
  * @throws {Error} Not read (the message says why: an unknown number, datum or form)
  */
 export function coordinateSystem(definition) {
@@ -166,6 +167,7 @@ export function coordinateSystem(definition) {
         name,
         code,
         geographic,
+        shifted: SHIFTING.has(proj.datum?.datum_type),
         toLonLat: (x, y) => toWgs84.forward([x, y]),
         fromLonLat: (lon, lat) => toWgs84.inverse([lon, lat]),
     };
@@ -173,5 +175,6 @@ export function coordinateSystem(definition) {
 
 /** A system of degrees on WGS 84, or placed as it */
 function lonLat(name, code) {
-    return { name, code, geographic: true, toLonLat: (x, y) => [x, y], fromLonLat: (lon, lat) => [lon, lat] };
+    const same = (x, y) => [x, y];
+    return { name, code, geographic: true, shifted: false, toLonLat: same, fromLonLat: same };
 }

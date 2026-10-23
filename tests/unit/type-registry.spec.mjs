@@ -630,6 +630,7 @@ test('Import Data scans, sniffs and loads through the registered importers', asy
             f('roads.shp'),
             f('roads.dbf'),
             f('birds.csv', csv),
+            f('scan.tif'),
             f('s104_x.json', JSON.stringify(s104)),
             f('s104_x.bin'),
         ];
@@ -657,6 +658,7 @@ test('Import Data scans, sniffs and loads through the registered importers', asy
         'hdf5',
         'netcdf',
         'csv',
+        'geotiff',
         'shapefile',
         'geopackage',
         'xlsx',
@@ -667,6 +669,7 @@ test('Import Data scans, sniffs and loads through the registered importers', asy
         ['hdf5', 'hdf5', 'S-102 Bathymetry (HDF5)', false, true],
         ['netcdf', 'netcdf', 'NetCDF — not read', false, true],
         ['csv', 'csv-tracking', 'CSV — Tracking', true, false],
+        ['geotiff', 'geotiff', 'GeoTIFF — not read', false, true],
         ['shapefile', 'shapefile', 'Shapefile (no .prj)', true, false],
     ]);
     expect(r.s104).toBe('2x3, 4 steps, height [-1.0, 2.0]m');

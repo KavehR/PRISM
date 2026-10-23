@@ -205,10 +205,11 @@ export class DataImportPanel {
         });
         document.body.appendChild(this.fileInput);
 
-        // Single-file picker (Select File... button): CSV, XLSX, NetCDF, PRISM volumes
+        // Single-file picker (Select File... button): CSV, XLSX, NetCDF, GeoTIFF, PRISM volumes
         this.singleFileInput = document.createElement('input');
         this.singleFileInput.type = 'file';
-        this.singleFileInput.accept = '.csv,.xlsx,.xls,.nc,.nc3,.nc4,.netcdf,.cdf,.grd,.bin,.json';
+        this.singleFileInput.accept =
+            '.csv,.xlsx,.xls,.nc,.nc3,.nc4,.netcdf,.cdf,.grd,.tif,.tiff,.gtif,.gtiff,.bin,.json';
         this.singleFileInput.style.display = 'none';
         this.singleFileInput.addEventListener('change', (e) => {
             const files = Array.from(e.target.files);
@@ -252,7 +253,7 @@ export class DataImportPanel {
     }
 
     /**
-     * Pick a single file (CSV, XLSX, NetCDF, a PRISM volume) and route through the same scanner
+     * Pick a single file (CSV, XLSX, NetCDF, GeoTIFF, a PRISM volume) and route through the same scanner
      * pipeline as a folder. Used by the "Select File..." toolbar button.
      */
     _browseFile() {

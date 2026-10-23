@@ -46,3 +46,37 @@ typeRegistry.registerImporter({
         return loadNetcdf(c);
     },
 });
+
+/**
+ * GeoTIFF (.tif, .tiff …): a stub per file; sniff() reads its structure and
+ * lists one row per band (src/data/import/geotiffImport.js, loaded then).
+ */
+typeRegistry.registerImporter({
+    id: 'geotiff',
+    order: 3,
+    scan(fileMap) {
+        const candidates = [];
+        for (const [path, file] of fileMap) {
+            if (!/\.(tif|tiff|gtif|gtiff)$/i.test(path)) continue;
+            candidates.push({
+                id: 'tif:' + path,
+                name: file.name,
+                type: 'GeoTIFF — reading…',
+                description: `${(file.size / 1024).toFixed(0)} KB`,
+                icon: '\u{1F30D}', // 🌍
+                files: { tif: file },
+                checked: false,
+                format: 'geotiff-pending',
+            });
+        }
+        return candidates;
+    },
+    async sniff(c, ctx) {
+        const { sniffGeotiff } = await import('../data/import/geotiffImport.js');
+        return sniffGeotiff(c, ctx);
+    },
+    async load(c) {
+        const { loadGeotiff } = await import('../data/import/geotiffImport.js');
+        return loadGeotiff(c);
+    },
+});
