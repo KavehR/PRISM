@@ -3,6 +3,8 @@
  * first importable one ticked); imported, each becomes a dataset whose layer
  * draws it and whose node shows in the Outliner — a volume playing its time
  * steps on the timeline, a 2-D field. The same for NetCDF-3 and NetCDF-4.
+ * Each importable row has Subset…; a subset applied rewrites the row and is
+ * what imports.
  */
 import { test, expect } from '@playwright/test';
 import { APP_BASE } from '../helpers/app-base.mjs';
@@ -70,3 +72,48 @@ for (const [format, path] of [
         await expect.poll(() => page.evaluate(listed, ids), { timeout: 15000 }).toBe(2);
     });
 }
+
+test('Subset… on a NetCDF row: its description rewritten, the dataset read as chosen', async ({ page }) => {
+    await page.goto(`${APP_BASE}/prism-app.html?autoload=minimal`, { waitUntil: 'domcontentloaded' });
+    await page.waitForFunction(() => typeof APP !== 'undefined' && APP.datasetEventRouter != null, null, {
+        timeout: 60000,
+    });
+    const r = await page.evaluate(async () => {
+        const blob = await (await fetch('tests/fixtures/netcdf/grid_classic.nc')).blob();
+        const panel = APP.dataImportPanel;
+        await panel._scanFiles(new Map([['grid_classic.nc', new File([blob], 'grid_classic.nc')]]));
+        const buttons = [...panel.listEl.querySelectorAll('button')].filter((b) => b.textContent === 'Subset…');
+        const temp = panel.candidates.find((c) => c.name.startsWith('temp'));
+        const t0 = Date.UTC(2020, 0, 1);
+        await panel._applySubsetResult(temp, {
+            area: { west: -4, east: -2, south: 31, north: 32 },
+            levels: [10, 50],
+            times: [t0 + 1.5 * 86400000, t0 + 31 * 86400000],
+        });
+        await panel._importSelected();
+        const d = [...projectManager.datasets.values()].find((x) => x.dataSource?.format === 'netcdf');
+        const layer = APP.layers.get(d.id);
+        return {
+            buttons: buttons.length,
+            description: temp.description,
+            checked: temp.checked,
+            name: d.name,
+            dimensions: d.dataMetadata.dimensions,
+            bounds: d.dataMetadata.bounds,
+            ready: await layer?.ready,
+            frames: layer?.frameCount,
+        };
+    });
+    expect(r).toEqual({
+        buttons: 3,
+        description:
+            'Sea water temperature (degC) · 3 × 2 × 2 levels · 31°N–32°N 4°W–2°W · 10–50 m · 2 times · ' +
+            '2020-01-02 12:00 → 2020-02-01 00:00 · ≈ 1 KB',
+        checked: true,
+        name: 'grid_classic — Sea water temperature',
+        dimensions: { x: 3, y: 2, z: 2 },
+        bounds: { lon: [-4.5, -1.5], lat: [30.5, 32.5], depth: [-10, -50] },
+        ready: true,
+        frames: 2,
+    });
+});

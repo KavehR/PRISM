@@ -18,6 +18,18 @@ import { listTrackProfiles } from '../../data/import/trackProfiles.js';
 
 const log = createLogger('DataImportPanel');
 
+/** A button at the end of a row (Columns & profile…, Subset…) */
+const ROW_BUTTON =
+    'padding:3px 8px;background:rgba(79,195,247,0.15);border:1px solid #4fc3f7;' +
+    'border-radius:3px;color:#4fc3f7;cursor:pointer;font-size:11px;white-space:nowrap;flex-shrink:0;';
+
+/** The data viewport's area (Subset… "Use the view"); null without one */
+function viewArea() {
+    const r = window.APP?.viewportManager?.getEffectiveLatLonRange?.();
+    if (!r || ![r.lonMin, r.lonMax, r.latMin, r.latMax].every(Number.isFinite)) return null;
+    return { west: r.lonMin, east: r.lonMax, south: r.latMin, north: r.latMax };
+}
+
 export class DataImportPanel {
     /**
      * @param {HTMLElement} container - Parent element to append panel to
@@ -477,9 +489,7 @@ export class DataImportPanel {
                 if (c.needsBinding || isTrackingBind) {
                     const bindBtn = document.createElement('button');
                     bindBtn.textContent = '🔧 Columns & profile…'; // 🔧
-                    bindBtn.style.cssText =
-                        'padding:3px 8px;background:rgba(79,195,247,0.15);border:1px solid #4fc3f7;' +
-                        'border-radius:3px;color:#4fc3f7;cursor:pointer;font-size:11px;white-space:nowrap;flex-shrink:0;';
+                    bindBtn.style.cssText = ROW_BUTTON;
                     bindBtn.addEventListener('click', (e) => {
                         e.stopPropagation();
                         this._openBindingDialog(c).then((applied) => {
@@ -493,6 +503,23 @@ export class DataImportPanel {
                         });
                     });
                     row.appendChild(bindBtn);
+                }
+
+                // Area, levels, times and step of a NetCDF row (NetcdfSubsetDialog)
+                if (c.format === 'netcdf' && c._netcdf?.row.kind) {
+                    const subsetBtn = document.createElement('button');
+                    subsetBtn.textContent = 'Subset…';
+                    subsetBtn.style.cssText = ROW_BUTTON;
+                    subsetBtn.addEventListener('click', (e) => {
+                        e.stopPropagation();
+                        this._openSubsetDialog(c).then((applied) => {
+                            if (!applied) return;
+                            info.children[1].textContent = c.description;
+                            cb.checked = true;
+                            cb.dispatchEvent(new Event('change')); // the group's tick and the Import button follow
+                        });
+                    });
+                    row.appendChild(subsetBtn);
                 }
 
                 itemsDiv.appendChild(row);
@@ -606,6 +633,35 @@ export class DataImportPanel {
         if (c.columnMap.dataset) bits.push(`group→${c.columnMap.dataset}`);
         if (c.profile) bits.push(`profile ${c.profile.label}`);
         c.description = `Bound: ${bits.join(' · ')}`;
+        return true;
+    }
+
+    /**
+     * Open Subset… for a NetCDF row: the area, levels, times and step it
+     * reads. Resolves to `true` once applied, `false` on cancel.
+     * @private
+     */
+    async _openSubsetDialog(c) {
+        const { NetcdfSubsetDialog } = await import('../components/NetcdfSubsetDialog.js');
+        const choice = await NetcdfSubsetDialog.show({ fileName: c.files.nc.name, row: c._netcdf.row, view: viewArea });
+        if (!choice) return false;
+        return this._applySubsetResult(c, choice);
+    }
+
+    /**
+     * Read a NetCDF row as a Subset… choice: its plan and description
+     * rewritten, the row ticked. Split from _openSubsetDialog so tests can
+     * drive it without the dialog.
+     * @param {Object} c - A NetCDF row's candidate (mutated in place)
+     * @param {Object} choice - The dialog's (netcdfImport.js subsetRow)
+     * @returns {Promise<boolean>} true once applied
+     * @private
+     */
+    async _applySubsetResult(c, choice) {
+        const { subsetRow } = await import('../../data/import/netcdfImport.js');
+        c._netcdf.row = subsetRow(c._netcdf.row, choice);
+        c.description = c._netcdf.row.description;
+        c.checked = true;
         return true;
     }
 

@@ -6,11 +6,15 @@
  * 180°, pressure levels and grids without latitude/longitude refused with
  * their reason; datasets placed by cell edges, levels top first, values
  * unpacked (NaN where filled), a volume's as texels over its range.
+ * Subset… (subsetRow, NetcdfSubsetDialog): an area, levels and times read
+ * the nodes nearest their edges, at a step that follows the budget; an area
+ * across Greenwich on 0–360 read in two pieces.
  */
 import { test, expect } from '@playwright/test';
 import { APP_BASE } from '../helpers/app-base.mjs';
 
 const IMPORT = '../../src/data/import/netcdfImport.js';
+const DIALOG = '../../src/ui/components/NetcdfSubsetDialog.js';
 const TEXEL_MIN = 0.001;
 const DAY = 86400000;
 
@@ -197,8 +201,233 @@ for (const { format, dir } of [
             expect(r.glob.bounds).toEqual({ lon: [-180, 180], lat: [-90, 90] });
             expect(r.glob.data).toEqual([2, 3, 0, 1, 12, 13, 10, 11]);
         });
+
+        test('Subset…: an area, levels and times read the nodes nearest their edges; none: the whole grid', async ({
+            page,
+        }) => {
+            const r = await page.evaluate(async (url) => {
+                const { netcdfRows, netcdfDataset, subsetRow } = await import(url);
+                const { nc, rows } = await netcdfRows(await fixture('grid_classic.nc'));
+                const temp = rows[0];
+                const t0 = Date.UTC(2020, 0, 1);
+                const sub = subsetRow(temp, {
+                    // Nearest nodes: longitudes -4 and -2, latitudes 31 and 32
+                    area: { west: -4.2, east: -1.9, south: 30.6, north: 32.4 },
+                    levels: [10, 50],
+                    times: [t0 + 1.5 * 86400000, t0 + 31 * 86400000],
+                });
+                const ds = await netcdfDataset(nc, sub, 'grid_classic.nc');
+                const frames = ds.localData.frames;
+                return {
+                    whole: [subsetRow(temp).description, subsetRow(sub, {}).description, temp.description],
+                    single: subsetRow(temp, { levels: [50, 50], times: [t0, t0] }).description,
+                    description: sub.description,
+                    choice: sub.choice,
+                    meta: ds.dataMetadata,
+                    times: frames.map((f) => f.timeMs),
+                    sizes: frames.map((f) => f.data.length),
+                    northWestTop: frames[0].data[0],
+                    southEastBottom: frames[1].data[1 * 6 + 1 * 3 + 2],
+                };
+            }, IMPORT);
+            const t0 = Date.UTC(2020, 0, 1);
+            const whole = 'Sea water temperature (degC) · 7 × 5 × 4 levels · 3 times · ≈ 2 KB';
+            expect(r.whole).toEqual([whole, whole, whole]);
+            expect(r.single).toBe(
+                'Sea water temperature (degC) · 7 × 5 × 1 level · 50 m · 1 time · 2020-01-01 00:00 · ≈ 1 KB'
+            );
+            expect(r.description).toBe(
+                'Sea water temperature (degC) · 3 × 2 × 2 levels · 31°N–32°N 4°W–2°W · 10–50 m · 2 times · ' +
+                    '2020-01-02 12:00 → 2020-02-01 00:00 · ≈ 1 KB'
+            );
+            expect(r.choice).toEqual({
+                area: { west: -4, east: -2, south: 31, north: 32 },
+                levels: [10, 50],
+                times: [t0 + 1.5 * DAY, t0 + 31 * DAY],
+                step: null,
+            });
+            expect(r.meta).toMatchObject({
+                dimensions: { x: 3, y: 2, z: 2 },
+                bounds: { lon: [-4.5, -1.5], lat: [30.5, 32.5], depth: [-10, -50] },
+                depthLevels: [10, 50],
+                actualRange: { min: 1112, max: 2224 },
+                timeRange: { min: t0 + 1.5 * DAY, max: t0 + 31 * DAY },
+            });
+            expect(r.times).toEqual([t0 + 1.5 * DAY, t0 + 31 * DAY]);
+            expect(r.sizes).toEqual([12, 12]);
+            const texel = (v) => TEXEL_MIN + ((1 - TEXEL_MIN) * (v - 1112)) / (2224 - 1112);
+            // Time 1, level 10 m, latitude 32, longitude -4: 1000 + 100 + 20 + 2
+            expect(r.northWestTop).toBeCloseTo(texel(1122), 6);
+            // Time 2, level 50 m, latitude 31, longitude -2: 2000 + 200 + 10 + 4
+            expect(r.southEastBottom).toBeCloseTo(texel(2214), 6);
+        });
+
+        test('Subset…: the step follows the budget, the finest that fits unless a coarser one is picked', async ({
+            page,
+        }) => {
+            const steps = await page.evaluate(async (url) => {
+                const { netcdfRows, subsetRow } = await import(url);
+                // 4 levels × 4 B within 100 B: the whole 7 × 5 grid at 1 value in 3
+                const { rows } = await netcdfRows(await fixture('grid_classic.nc'), 100);
+                const temp = rows[0];
+                // 3 × 2 nodes × 4 levels × 4 B = 96 B: every value
+                const small = { area: { west: -6, east: -4, south: 30, north: 31 } };
+                const step = (choice) => [subsetRow(temp, choice).step, subsetRow(temp, choice).finest];
+                return {
+                    whole: step({}),
+                    small: step(small),
+                    smallAt2: step({ ...small, step: 2 }),
+                    wholeAt1: step({ step: 1 }),
+                    wholeAt4: step({ step: 4 }),
+                };
+            }, IMPORT);
+            expect(steps).toEqual({
+                whole: [3, 3],
+                small: [1, 1],
+                smallAt2: [2, 1],
+                wholeAt1: [3, 3],
+                wholeAt4: [4, 3],
+            });
+        });
+
+        test('Subset…: an area across Greenwich on a 0–360 grid is read in its two pieces', async ({ page }) => {
+            const r = await page.evaluate(async (url) => {
+                const { netcdfRows, netcdfDataset, subsetRow } = await import(url);
+                const { nc, rows } = await netcdfRows(await fixture('axes_cases.nc'));
+                const glob = rows.find((row) => row.variable === 'glob');
+                const sub = subsetRow(glob, { area: { west: -50, east: 50 } });
+                const ds = await netcdfDataset(nc, sub, 'axes_cases.nc');
+                return {
+                    description: sub.description,
+                    runs: sub.plan.runs,
+                    lons: sub.plan.lons,
+                    bounds: ds.dataMetadata.bounds,
+                    data: Array.from(ds.localData.tiles[0].data),
+                };
+            }, IMPORT);
+            // Longitudes 315 and 45 (columns 3 and 0) as -45 and 45; values y*10 + x
+            expect(r.description).toBe('glob · 2 × 2 · 45°S–45°N 45°W–45°E · ≈ 1 KB');
+            expect(r.runs).toEqual([
+                { start: 0, count: 1 },
+                { start: 3, count: 1 },
+            ]);
+            expect(r.lons).toEqual([-45, 45]);
+            expect(r.bounds).toEqual({ lon: [-90, 90], lat: [-90, 90] });
+            expect(r.data).toEqual([3, 0, 13, 10]);
+        });
     });
 }
+
+test.describe('NetCDF import: the Subset… dialog', () => {
+    test.beforeEach(async ({ page }) => {
+        await page.goto(`${APP_BASE}/tests/unit/harness.html`);
+        await page.evaluate(() => {
+            window.fixture = async (name) => (await fetch(`../fixtures/netcdf/${name}`)).blob();
+        });
+    });
+
+    test('fields at the nodes read, "Use the view", the step following the budget; Apply gives the choice', async ({
+        page,
+    }) => {
+        const r = await page.evaluate(
+            async ([url, dialogUrl]) => {
+                const { netcdfRows, subsetRow } = await import(url);
+                const { NetcdfSubsetDialog } = await import(dialogUrl);
+                // Within 100 B a frame of the whole 7 × 5 × 4 grid reads 1 value in 3
+                const { rows } = await netcdfRows(await fixture('grid_classic.nc'), 100);
+                let view = { west: 10, east: 20, south: 10, north: 20 }; // outside the file
+                const open = (row) => NetcdfSubsetDialog.show({ fileName: 'grid_classic.nc', row, view: () => view });
+                const box = () => document.querySelector('.prism-dialog-content');
+                const field = (name) => box().querySelector(`[name="${name}"]`);
+                const button = (text) => [...box().querySelectorAll('button')].find((b) => b.textContent === text);
+                const set = (name, value) => {
+                    field(name).value = String(value);
+                    field(name).dispatchEvent(new Event('change'));
+                };
+                const state = () => ({
+                    area: ['south', 'north', 'west', 'east'].map((name) => field(name).value),
+                    levels: ['top', 'bottom'].map((name) => field(name).selectedOptions[0].textContent),
+                    times: ['from', 'to'].map((name) => field(name).value),
+                    step: [field('step').value, field('step').nextElementSibling.textContent],
+                    size: [...box().querySelector('.prism-subset-size').children].map((line) => line.textContent),
+                    note: button('Use the view').parentElement.lastElementChild.textContent,
+                });
+
+                const shown = open(rows[0]);
+                const states = [state()];
+                button('Use the view').click();
+                states.push(state());
+                view = { west: -4.4, east: -1.6, south: 30.8, north: 40 };
+                button('Use the view').click();
+                states.push(state());
+                set('top', 1); // 10 m
+                set('bottom', 2); // 50 m
+                states.push(state());
+                set('step', 2);
+                set('from', 1);
+                states.push(state());
+                button('Apply').click();
+                const choice = await shown;
+                const closed = !document.querySelector('.prism-dialog-overlay');
+
+                // Reopened on the subset: its fields; Reset: the whole grid; Escape: nothing chosen
+                const again = open(subsetRow(rows[0], choice));
+                const reopened = state();
+                button('Reset').click();
+                const reset = state();
+                document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape' }));
+                return { states, choice, closed, reopened, reset, escaped: await again };
+            },
+            [IMPORT, DIALOG]
+        );
+        const size = (grid, frame, all) => [grid, `a frame ${frame} of 1 KB · ≈ ${all} in all`];
+        const whole = {
+            area: ['30', '34', '-6', '0'],
+            levels: ['0 m', '200 m'],
+            times: ['0', '2'],
+            step: ['3', 'finest that fits'],
+            size: size('3 × 2 × 4 levels · 3 times', '1 KB', '1 KB'),
+            note: '',
+        };
+        expect(r.states[0]).toEqual(whole);
+        expect(r.states[1]).toEqual({ ...whole, note: 'the view lies outside the file' });
+        // The view within the file, at its nearest nodes: 3 × 4 nodes × 4 levels need 1 value in 2
+        expect(r.states[2]).toEqual({
+            ...whole,
+            area: ['31', '34', '-4', '-2'],
+            step: ['2', 'finest that fits'],
+            size: size('2 × 2 × 4 levels · 3 times', '1 KB', '1 KB'),
+        });
+        // 2 levels: every value fits, and the step follows
+        expect(r.states[3]).toEqual({
+            ...whole,
+            area: ['31', '34', '-4', '-2'],
+            levels: ['10 m', '50 m'],
+            step: ['1', 'finest that fits'],
+            size: size('3 × 4 × 2 levels · 3 times', '1 KB', '1 KB'),
+        });
+        // A coarser step picked stays
+        expect(r.states[4]).toEqual({
+            ...whole,
+            area: ['31', '34', '-4', '-2'],
+            levels: ['10 m', '50 m'],
+            times: ['1', '2'],
+            step: ['2', 'finest that fits: 1'],
+            size: size('2 × 2 × 2 levels · 2 times', '1 KB', '1 KB'),
+        });
+        const t0 = Date.UTC(2020, 0, 1);
+        expect(r.choice).toEqual({
+            area: { west: -4, east: -2, south: 31, north: 34 },
+            levels: [10, 50],
+            times: [t0 + 1.5 * DAY, t0 + 31 * DAY],
+            step: 2,
+        });
+        expect(r.closed).toBe(true);
+        expect(r.reopened).toEqual(r.states[4]);
+        expect(r.reset).toEqual(whole);
+        expect(r.escaped).toBeNull();
+    });
+});
 
 test.describe('NetCDF import: NetCDF-4 only', () => {
     test.beforeEach(async ({ page }) => {

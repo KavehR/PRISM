@@ -5,11 +5,12 @@
  * depth levels in metres, else a 2-D field. Its frames are its time steps
  * (up to MAX_TIME_FRAMES, spread evenly); other dimensions stay at their
  * first index. A frame is read at the step (every Nth value along latitude
- * and longitude) that keeps it within the frame budget. Axes, packing,
- * depths and times read by CF (cf.js); grids placed as Remote Data Stream
- * grids are (scaleVolume, surfaceGrid), by their cell edges: a grid east of
- * 180° moved west, a global one on 0–360° turned to −180..180, one across
- * 180° refused.
+ * and longitude) that keeps it within the frame budget. Subset… narrows a
+ * row to an area, levels and times, at a step no finer than that
+ * (subsetRow). Axes, packing, depths and times read by CF (cf.js); grids
+ * placed as Remote Data Stream grids are (scaleVolume, surfaceGrid), by
+ * their cell edges: a grid east of 180° moved west, a global one on 0–360
+ * turned to −180..180, one across 180° refused.
  *
  * @license MIT
  */
@@ -30,9 +31,6 @@ const text = (value) => (typeof value === 'string' ? value.trim() : '');
 const isCoordinate = (v) => v.dims.length === 1 && v.dims[0] === v.name;
 const plural = (n, word) => `${n} ${word}${n === 1 ? '' : 's'}`;
 
-/** Indices 0, step, 2·step… of an axis of `size` values */
-const stepped = (size, step) => Array.from({ length: Math.ceil(size / step) }, (_, k) => k * step);
-
 /** Up to `max` of the indices 0..n-1, spread evenly (the first and last kept) */
 function spread(n, max) {
     if (n <= max) return Array.from({ length: n }, (_, i) => i);
@@ -48,38 +46,86 @@ function frameStep(nLat, nLon, levels, budget) {
     return step;
 }
 
-function bytesText(bytes) {
+export function bytesText(bytes) {
     if (bytes < 1024 * 1024) return `${Math.max(1, Math.round(bytes / 1024))} KB`;
     return `${(bytes / (1024 * 1024)).toFixed(bytes < 10 * 1024 * 1024 ? 1 : 0)} MB`;
 }
 
+const degrees = (v) => `${+Math.abs(v).toFixed(2)}°`;
+
+/** An area as read: "31°N–33°N 4°W–2°W" */
+export function areaText({ west, east, south, north }) {
+    const lat = (v) => degrees(v) + (v < 0 ? 'S' : 'N');
+    const lon = (v) => degrees(v) + (v < 0 ? 'W' : 'E');
+    return `${lat(south)}–${lat(north)} ${lon(west)}–${lon(east)}`;
+}
+
+/** Metres of a level along its axis (down a depth axis, up a height one) */
+const metres = (value, vertical) => +(value * vertical.metres).toFixed(1);
+
+/** A level as read: "10 m" */
+export function levelText(value, vertical) {
+    return `${metres(value, vertical)} m`;
+}
+
+/** A time as read, UTC: "2020-01-02 12:00" */
+export function timeText(ms) {
+    return Number.isFinite(ms) ? new Date(ms).toISOString().slice(0, 16).replace('T', ' ') : '?';
+}
+
+/** Position of the value nearest `x` (the first of equals) */
+function nearest(values, x) {
+    let best = 0;
+    for (let i = 1; i < values.length; i++) if (Math.abs(values[i] - x) < Math.abs(values[best] - x)) best = i;
+    return best;
+}
+
+/** Positions of the values nearest `a` and `b`, the lower first */
+function between(values, a, b) {
+    const i = nearest(values, a);
+    const j = nearest(values, b);
+    return i <= j ? [i, j] : [j, i];
+}
+
+/** Positions of the values nearest those picked [a, b], else of all */
+const positions = (values, picked) => (picked ? between(values, ...picked) : [0, values.length - 1]);
+
 /**
- * Where the longitudes read (every `step`-th of the axis) go in the scene,
- * which runs −180..180: the columns in scene order (positions in the read
- * window) and their longitudes. East of 180° moves 360° west; a global axis
+ * A longitude axis as the scene runs it, −180..180: its file indices west
+ * to east and their longitudes. East of 180° moves 360° west; a global axis
  * on 0–360 turns at 180°; null for one crossing 180° without going round
  * the world (it cannot be placed in one piece).
  * @param {Float64Array} all - The axis values, in file order
- * @param {number} step
- * @returns {{cols: number[], lons: number[]}|null}
+ * @returns {{order: number[], values: number[]}|null}
  */
-function sceneColumns(all, step) {
-    const lons = stepped(all.length, step).map((i) => all[i]);
-    const cols = lons.map((_, k) => k);
+function sceneAxis(all) {
     let min = Infinity;
     let max = -Infinity;
-    for (const l of lons) {
+    for (const l of all) {
         if (l < min) min = l;
         if (l > max) max = l;
     }
-    if (min >= 180) return { cols, lons: lons.map((l) => l - 360) };
-    if (max <= 180) return { cols, lons };
-    const n = all.length;
-    const edgeToEdge = n > 1 ? (Math.abs(all[n - 1] - all[0]) * n) / (n - 1) : 0;
-    if (edgeToEdge < 359.9) return null;
-    const west = (l) => (l > 180 ? l - 360 : l);
-    cols.sort((a, b) => west(lons[a]) - west(lons[b]));
-    return { cols, lons: cols.map((k) => west(lons[k])) };
+    let scene = (l) => l;
+    if (min >= 180) scene = (l) => l - 360;
+    else if (max > 180) {
+        const n = all.length;
+        const edgeToEdge = n > 1 ? (Math.abs(all[n - 1] - all[0]) * n) / (n - 1) : 0;
+        if (edgeToEdge < 359.9) return null;
+        scene = (l) => (l > 180 ? l - 360 : l);
+    }
+    const order = Array.from(all.keys()).sort((a, b) => scene(all[a]) - scene(all[b]));
+    return { order, values: order.map((i) => scene(all[i])) };
+}
+
+/** Ascending file indices as runs at `step`: {start, count} each */
+function runsOf(sorted, step) {
+    const runs = [];
+    for (const i of sorted) {
+        const last = runs[runs.length - 1];
+        if (last && i === last.start + last.count * step) last.count++;
+        else runs.push({ start: i, count: 1 });
+    }
+    return runs;
 }
 
 /** Why a variable without latitude/longitude axes is not read */
@@ -90,8 +136,8 @@ function noGridReason(v) {
 }
 
 /**
- * A data variable as a row: how it is read (`plan`) and what the panel shows,
- * or why it cannot be (`reason`, kind null).
+ * A data variable as a row: its grid (its axes as read) and how the whole
+ * of it is read (subsetRow), or why it cannot be (`reason`, kind null).
  */
 async function describe(nc, v, budget) {
     const row = { variable: v.name, label: text(v.attributes.long_name) || v.name, unit: text(v.attributes.units) };
@@ -119,71 +165,168 @@ async function describe(nc, v, budget) {
             const units = vertical.units ? ` (${vertical.units})` : '';
             return refuse(`levels are ${vertical.pressure ? 'pressure' : 'no depth'}${units}, not metres`);
         }
-        depth = { index: axes.depth.index, size: axes.depth.size, vertical };
+        depth = { index: axes.depth.index, vertical };
         depth.values = Array.from(await nc.read(axes.depth.dim, {}, Float64Array));
     }
-    const levels = depth ? depth.size : 1;
 
-    const step = frameStep(axes.lat.size, axes.lon.size, levels, budget);
-    const place = sceneColumns(await nc.read(axes.lon.dim, {}, Float64Array), step);
-    if (!place) return refuse('crosses 180° (the date line): not placed in one piece yet');
-    const latsAll = await nc.read(axes.lat.dim, {}, Float64Array);
-    const lats = stepped(latsAll.length, step).map((i) => latsAll[i]);
+    const lon = sceneAxis(await nc.read(axes.lon.dim, {}, Float64Array));
+    if (!lon) return refuse('crosses 180° (the date line): not placed in one piece yet');
+    const lats = Array.from(await nc.read(axes.lat.dim, {}, Float64Array));
 
-    // Time steps in time order, spread evenly; a time axis without units: its first step
-    let times = [{ index: 0, ms: NaN }];
-    let timeNote = '';
+    // Time steps in time order; a time axis without units: its first step
+    let time = null;
     if (axes.time) {
         const units = timeUnits(axes.time.coord?.attributes.units);
         if (units) {
             const values = await nc.read(axes.time.dim, {}, Float64Array);
             const order = Array.from(values.keys()).sort((a, b) => values[a] - values[b]);
-            times = spread(order.length, MAX_TIME_FRAMES).map((k) => ({
-                index: order[k],
-                ms: Date.parse(timeToIso(values[order[k]], units)),
-            }));
-            const n = axes.time.size;
-            timeNote = times.length < n ? `${times.length} of ${n} times` : plural(n, 'time');
-        } else if (axes.time.size > 1) {
-            timeNote = 'time without units: its first step';
+            time = { order, ms: order.map((i) => Date.parse(timeToIso(values[i], units))) };
         }
     }
 
-    // The window: latitude and longitude at the step, every level, a time set per frame, others first
+    // Other dimensions stay at their first index
     const used = new Set([axes.lat.index, axes.lon.index, depth?.index, axes.time?.index]);
     const extras = [];
     v.dims.forEach((dim, i) => {
         if (!used.has(i) && v.shape[i] > 1) extras.push(`first of ${v.shape[i]} ${dim}`);
     });
-    const window = { start: v.dims.map(() => 0), count: v.dims.map(() => 1), step: v.dims.map(() => 1) };
-    for (const i of [axes.lat.index, axes.lon.index]) {
-        window.count[i] = Math.ceil(v.shape[i] / step);
-        window.step[i] = step;
-    }
-    if (depth) window.count[depth.index] = depth.size;
 
-    const nLon = place.lons.length;
-    const bytes = lats.length * nLon * levels * TEXEL_BYTES * times.length;
-    const parts = [row.unit ? `${row.label} (${row.unit})` : row.label];
-    parts.push(`${nLon} × ${lats.length}${depth ? ` × ${levels} levels` : ''}`);
+    const grid = {
+        ndim: v.dims.length,
+        lat: { index: axes.lat.index, values: lats },
+        lon: { index: axes.lon.index, ...lon },
+        depth,
+        time,
+        timeIndex: axes.time ? axes.time.index : null,
+        untimed: !time && axes.time?.size > 1,
+        extras,
+        budget,
+    };
+    return subsetRow({ ...row, kind: depth ? 'volume' : 'field', grid });
+}
+
+/** The area of a row's whole grid, by its outer nodes */
+function wholeArea({ lat, lon }) {
+    const [first, last] = [lat.values[0], lat.values[lat.values.length - 1]];
+    return {
+        west: lon.values[0],
+        east: lon.values[lon.values.length - 1],
+        south: Math.min(first, last),
+        north: Math.max(first, last),
+    };
+}
+
+/**
+ * A row read as chosen (Subset…): along latitude and longitude, the nodes
+ * nearest the area's edges and those between; the levels and times between
+ * those nearest the chosen (times spread evenly to MAX_TIME_FRAMES); at the
+ * step chosen, never finer than the finest that keeps a frame within the
+ * budget, which is the step when none is chosen. Columns are stepped from
+ * the area's west edge; across the seam of an axis on 0–360 they are read
+ * in two runs.
+ * @param {Object} row - A row with a kind (netcdfRows, or subsetRow)
+ * @param {Object} [choice] - What differs from the whole grid: area {west, east, south, north}
+ *   (degrees; longitudes as the scene runs, −180..180), levels [a, b] (values of the depth axis),
+ *   times [a, b] (ms), step (null: the finest that fits)
+ * @returns {Object} The row as chosen: choice (at the nodes found), step, finest, frameBytes, bytes,
+ *   gridNote, timeNote, description, plan
+ */
+export function subsetRow(row, choice = {}) {
+    const { grid } = row;
+    const area = { ...wholeArea(grid), ...choice.area };
+    const lat = grid.lat.values;
+    const lon = grid.lon.values;
+
+    // Rows from the first in file order, columns from the west, levels, times in time order
+    const [j0, j1] = between(lat, area.south, area.north);
+    const [p0, p1] = between(lon, area.west, area.east);
+    const [k0, k1] = grid.depth ? positions(grid.depth.values, choice.levels) : [0, 0];
+    const [t0, t1] = grid.time ? positions(grid.time.ms, choice.times) : [0, 0];
+    const levels = k1 - k0 + 1;
+
+    const finest = frameStep(j1 - j0 + 1, p1 - p0 + 1, levels, grid.budget);
+    const step = Math.min(Math.max(finest, choice.step || 1), Math.max(j1 - j0 + 1, p1 - p0 + 1));
+    const lats = [];
+    for (let j = j0; j <= j1; j += step) lats.push(lat[j]);
+    const picked = []; // file indices of the columns, west to east
+    const lons = [];
+    for (let p = p0; p <= p1; p += step) {
+        picked.push(grid.lon.order[p]);
+        lons.push(lon[p]);
+    }
+    // Read in file order, a run at a time; cols: each column's place in what is read
+    const sorted = [...picked].sort((a, b) => a - b);
+    const runs = runsOf(sorted, step);
+    const rank = new Map(sorted.map((i, r) => [i, r]));
+    const cols = picked.map((i) => rank.get(i));
+
+    let times = [{ index: 0, ms: NaN }];
+    let timeNote = grid.untimed ? 'time without units: its first step' : '';
+    if (grid.time) {
+        const n = t1 - t0 + 1;
+        times = spread(n, MAX_TIME_FRAMES).map((k) => ({ index: grid.time.order[t0 + k], ms: grid.time.ms[t0 + k] }));
+        timeNote = times.length < n ? `${times.length} of ${n} times` : plural(n, 'time');
+    }
+
+    // The window: latitude and longitude at the step, the levels, a time set per frame, others first
+    const window = {
+        start: new Array(grid.ndim).fill(0),
+        count: new Array(grid.ndim).fill(1),
+        step: new Array(grid.ndim).fill(1),
+    };
+    const set = (i, start, count, at = 1) => {
+        window.start[i] = start;
+        window.count[i] = count;
+        window.step[i] = at;
+    };
+    set(grid.lat.index, j0, lats.length, step);
+    set(grid.lon.index, runs[0].start, picked.length, step);
+    if (grid.depth) set(grid.depth.index, k0, levels);
+
+    const chosen = {
+        area: { west: lon[p0], east: lon[p1], south: Math.min(lat[j0], lat[j1]), north: Math.max(lat[j0], lat[j1]) },
+        levels: grid.depth && [grid.depth.values[k0], grid.depth.values[k1]],
+        times: grid.time && [grid.time.ms[t0], grid.time.ms[t1]],
+        step: choice.step || null,
+    };
+    const frameBytes = lats.length * lons.length * levels * TEXEL_BYTES;
+    const bytes = frameBytes * times.length;
+    const gridNote = `${lons.length} × ${lats.length}${grid.depth ? ` × ${plural(levels, 'level')}` : ''}`;
+    const parts = [row.unit ? `${row.label} (${row.unit})` : row.label, gridNote];
+    // What a subset leaves out of the whole grid
+    if (j0 > 0 || j1 < lat.length - 1 || p0 > 0 || p1 < lon.length - 1) parts.push(areaText(chosen.area));
+    if (grid.depth && (k0 > 0 || k1 < grid.depth.values.length - 1)) {
+        const [top, bottom] = chosen.levels.map((d) => metres(d, grid.depth.vertical)).sort((a, b) => a - b);
+        parts.push(k0 === k1 ? `${top} m` : `${top}–${bottom} m`);
+    }
     if (timeNote) parts.push(timeNote);
+    if (grid.time && (t0 > 0 || t1 < grid.time.ms.length - 1)) {
+        const [first, last] = chosen.times.map(timeText);
+        parts.push(t0 === t1 ? first : `${first} → ${last}`);
+    }
     if (step > 1) parts.push(`1 value in ${step}`);
-    parts.push(...extras, `≈ ${bytesText(bytes)}`);
+    parts.push(...grid.extras, `≈ ${bytesText(bytes)}`);
     return {
         ...row,
-        kind: depth ? 'volume' : 'field',
-        description: parts.join(' · '),
+        choice: chosen,
+        step,
+        finest,
+        frameBytes,
         bytes,
+        gridNote,
+        timeNote,
+        description: parts.join(' · '),
         plan: {
             window,
             step,
-            lat: axes.lat.index,
-            lon: axes.lon.index,
-            time: axes.time ? axes.time.index : null,
-            depth,
+            lat: grid.lat.index,
+            lon: grid.lon.index,
+            time: grid.timeIndex,
+            depth: grid.depth && { ...grid.depth, size: levels, values: grid.depth.values.slice(k0, k1 + 1) },
             lats,
-            lons: place.lons,
-            cols: place.cols,
+            lons,
+            cols,
+            runs,
             times,
         },
     };
@@ -206,6 +349,35 @@ export async function netcdfRows(file, budget = IMPORT_FRAME_BYTES) {
         rows.push(await describe(nc, v, budget));
     }
     return { nc, rows };
+}
+
+/**
+ * A frame's window read, its longitude runs side by side (two across the
+ * seam of an axis on 0–360) as the values of one window.
+ */
+async function readWindow(nc, name, window, { lon, runs }) {
+    if (runs.length === 1) return nc.read(name, window);
+    const pieces = [];
+    for (const run of runs) {
+        const start = [...window.start];
+        const count = [...window.count];
+        start[lon] = run.start;
+        count[lon] = run.count;
+        pieces.push(await nc.read(name, { ...window, start, count }));
+    }
+    // Block by block of the dimensions before longitude, each run's values in turn
+    const inner = window.count.slice(lon + 1).reduce((a, b) => a * b, 1);
+    const outer = window.count.slice(0, lon).reduce((a, b) => a * b, 1);
+    const out = new Float32Array(outer * window.count[lon] * inner);
+    let o = 0;
+    for (let a = 0; a < outer; a++) {
+        runs.forEach((run, r) => {
+            const n = run.count * inner;
+            out.set(pieces[r].subarray(a * n, a * n + n), o);
+            o += n;
+        });
+    }
+    return out;
 }
 
 /**
@@ -251,7 +423,7 @@ export async function netcdfDataset(nc, row, fileName) {
     for (const t of plan.times) {
         const start = [...plan.window.start];
         if (plan.time !== null) start[plan.time] = t.index;
-        const raw = await nc.read(row.variable, { ...plan.window, start });
+        const raw = await readWindow(nc, row.variable, { ...plan.window, start }, plan);
         const values = gridOrder(cfUnpack(raw, packing), plan);
         for (let i = 0; i < values.length; i++) {
             const x = values[i];
