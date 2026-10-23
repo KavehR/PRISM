@@ -5,8 +5,8 @@
  * an array of GeoJSON-like features with WGS84 lon/lat coordinates.
  *
  * Supported geometry types: Point, PolyLine, Polygon, PointZ, PolyLineZ, PolygonZ.
- * Supported projections: WGS84 Geographic (passthrough) and WGS84 Mercator
- * (inverse-projected to lon/lat via Standard_Parallel_1 from .prj).
+ * Coordinates: the .prj's system placed on WGS 84 longitude/latitude by
+ * projections.js (proj4js); without a .prj, longitude/latitude as they are.
  *
  * @license MIT
  */
@@ -27,121 +27,6 @@ const SHAPE_TYPE = {
     18: 'MultiPointZ', 21: 'PointM', 23: 'PolyLineM', 25: 'PolygonM',
     28: 'MultiPointM', 31: 'MultiPatch',
 };
-
-const DEG2RAD = Math.PI / 180;
-const RAD2DEG = 180 / Math.PI;
-
-// ============================================================================
-// Projection helpers
-// ============================================================================
-
-/**
- * Parse a WKT .prj string and return projection metadata.
- * Detects PROJCS (projected) vs GEOGCS (geographic).
- */
-export function parsePrj(prjText) {
-    if (!prjText || !prjText.trim()) return { type: 'geographic' };
-
-    const text = prjText.trim();
-
-    if (text.startsWith('GEOGCS')) {
-        return { type: 'geographic' };
-    }
-
-    if (text.startsWith('PROJCS')) {
-        const proj = { type: 'projected' };
-
-        // Extract projection name
-        const projMatch = text.match(/PROJECTION\["([^"]+)"\]/);
-        proj.projection = projMatch ? projMatch[1] : 'Unknown';
-
-        // Extract parameters
-        const paramRe = /PARAMETER\["([^"]+)",([^\]]+)\]/g;
-        let m;
-        while ((m = paramRe.exec(text)) !== null) {
-            const key = m[1].toLowerCase().replace(/\s+/g, '_');
-            proj[key] = parseFloat(m[2]);
-        }
-
-        // Extract spheroid
-        const sphMatch = text.match(/SPHEROID\["[^"]*",([^,]+),([^\]]+)\]/);
-        if (sphMatch) {
-            proj.semiMajorAxis = parseFloat(sphMatch[1]);
-            proj.inverseFlattening = parseFloat(sphMatch[2]);
-        }
-
-        return proj;
-    }
-
-    return { type: 'geographic' };
-}
-
-/**
- * Create an inverse-projection function from parsed PRJ metadata.
- * Returns (x, y) => [lon, lat] in degrees.
- */
-export function createInverseProjection(prj) {
-    if (!prj || prj.type === 'geographic') {
-        return (x, y) => [x, y]; // passthrough
-    }
-
-    const projName = (prj.projection || '').toLowerCase();
-
-    if (projName === 'mercator') {
-        return _inverseMercator(prj);
-    }
-
-    if (projName === 'transverse_mercator') {
-        return _inverseTransverseMercator(prj);
-    }
-
-    log.warn(`Unsupported projection "${prj.projection}", treating as geographic`);
-    return (x, y) => [x, y];
-}
-
-function _inverseMercator(prj) {
-    const a = prj.semiMajorAxis || 6378137.0;
-    const phi1 = (prj.standard_parallel_1 || 0) * DEG2RAD;
-    const lam0 = (prj.central_meridian || 0) * DEG2RAD;
-    const fe = prj.false_easting || 0;
-    const fn = prj.false_northing || 0;
-    const k0 = Math.cos(phi1);
-    const Rk = a * k0;
-
-    return (x, y) => {
-        const lon = ((x - fe) / Rk + lam0) * RAD2DEG;
-        const lat = (2 * Math.atan(Math.exp((y - fn) / Rk)) - Math.PI / 2) * RAD2DEG;
-        return [lon, lat];
-    };
-}
-
-function _inverseTransverseMercator(prj) {
-    const a = prj.semiMajorAxis || 6378137.0;
-    const f = 1 / (prj.inverseFlattening || 298.257223563);
-    const k0 = prj.scale_factor || 1.0;
-    const lam0 = (prj.central_meridian || 0) * DEG2RAD;
-    const fe = prj.false_easting || 0;
-    const fn = prj.false_northing || 0;
-    const e2 = 2 * f - f * f;
-    const e = Math.sqrt(e2);
-
-    // Simplified inverse via iteration (Bowring's method)
-    return (x, y) => {
-        const xp = (x - fe) / (a * k0);
-        const yp = (y - fn) / (a * k0);
-        const phiF = yp; // footpoint latitude approximation
-        let phi = phiF;
-        for (let i = 0; i < 10; i++) {
-            const sinPhi = Math.sin(phi);
-            const N = a / Math.sqrt(1 - e2 * sinPhi * sinPhi);
-            phi = Math.atan((yp + fe !== 0 ? yp : 0) * (1 - e2 * sinPhi * sinPhi) + e2 * sinPhi) || phiF;
-        }
-        // Fallback: treat as Mercator-like for simple cases
-        const lon = (xp + lam0) * RAD2DEG;
-        const lat = (2 * Math.atan(Math.exp(yp)) - Math.PI / 2) * RAD2DEG;
-        return [lon, lat];
-    };
-}
 
 // ============================================================================
 // SHP parser
@@ -391,6 +276,7 @@ function _decodeLatin1(uint8arr) {
  *
  * @param {Object} files - { shp: File|ArrayBuffer, dbf: File|ArrayBuffer, prj: File|string }
  * @returns {Promise<{ name:string, features:Array, geomType:string, bbox:{west,south,east,north} }>}
+ * @throws {Error} The .prj's system is not read (projections.js says why)
  */
 export async function loadShapefile(files) {
     const [shpBuf, dbfBuf, prjText] = await Promise.all([
@@ -401,8 +287,9 @@ export async function loadShapefile(files) {
 
     const shpData = parseShp(shpBuf);
     const dbfData = dbfBuf ? parseDbf(dbfBuf) : null;
-    const prj = parsePrj(prjText);
-    const inv = createInverseProjection(prj);
+    // The .prj's system (a refusal throws, naming why); none: longitude/latitude
+    const crs = prjText?.trim() ? (await import('../projections.js')).coordinateSystem(prjText) : null;
+    const inv = crs ? crs.toLonLat : (x, y) => [x, y];
 
     const features = [];
     let minLon = Infinity, maxLon = -Infinity;
@@ -482,12 +369,12 @@ export async function loadShapefile(files) {
     }
 
     const name = files.name || 'shapefile';
-    log.info(`Loaded ${name}: ${features.length} features, type=${shpData.shapeTypeName}, proj=${prj.type}${prj.projection ? '/' + prj.projection : ''}`);
+    log.info(`Loaded ${name}: ${features.length} features, type=${shpData.shapeTypeName}, proj=${crs?.name ?? 'lon/lat'}`);
 
     return {
         name,
         geomType: shpData.shapeTypeName,
-        projection: prj,
+        projection: crs?.name ?? null,
         features,
         bbox: { west: minLon, south: minLat, east: maxLon, north: maxLat },
         fields: dbfData ? dbfData.fields : [],

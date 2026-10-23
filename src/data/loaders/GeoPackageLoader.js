@@ -6,16 +6,15 @@
  * reads feature tables and decodes GeoPackage WKB geometry blobs
  * into GeoJSON-like features with WGS84 lon/lat coordinates.
  *
- * Supported projections: EPSG:4326 (passthrough), EPSG:3857 (Web Mercator
- * inverse), plus any PROJCS with Mercator/Transverse_Mercator from the
- * gpkg_spatial_ref_sys definition field (delegates to ShapefileLoader's
- * PRJ parser for the WKT).
+ * Coordinates: EPSG:4326 and the undefined geographic system (srs_id 0) as
+ * they are; any other system of gpkg_spatial_ref_sys placed on WGS 84
+ * longitude/latitude by projections.js (proj4js), from its definition or
+ * EPSG number.
  *
  * @license MIT
  */
 
 import { createLogger } from '../../utils/Logger.js';
-import { parsePrj, createInverseProjection } from './ShapefileLoader.js';
 import { codeUrl } from '../../utils/appUrls.js';
 
 const log = createLogger('GeoPackageLoader');
@@ -45,18 +44,6 @@ function _ensureSqlJs() {
         document.head.appendChild(script);
     });
     return _sqlPromise;
-}
-
-// ============================================================================
-// EPSG:3857 Web Mercator inverse
-// ============================================================================
-
-const EARTH_R = 6378137.0;
-
-function _inverseMercator3857(x, y) {
-    const lon = (x / EARTH_R) * (180 / Math.PI);
-    const lat = (Math.atan(Math.exp(y / EARTH_R)) * 2 - Math.PI / 2) * (180 / Math.PI);
-    return [lon, lat];
 }
 
 // ============================================================================
@@ -294,8 +281,8 @@ export async function loadGpkgLayer(source, layerName, options = {}) {
         const geomType = gcRes[0].values[0][1];
         const srsId = gcRes[0].values[0][2];
 
-        // Build inverse projection from SRS
-        const inv = _getInverseProjection(db, srsId);
+        // The layer's system on WGS 84 longitude/latitude (a refusal throws, naming why)
+        const inv = await _lonLatOf(db, srsId);
 
         // Get non-geometry columns for attribute extraction
         const colInfo = db.exec(`PRAGMA table_info("${layerName}")`);
@@ -359,22 +346,24 @@ export async function loadGpkgLayer(source, layerName, options = {}) {
 // Projection helpers
 // ============================================================================
 
-function _getInverseProjection(db, srsId) {
-    if (srsId === 4326) return (x, y) => [x, y];
-    if (srsId === 3857) return _inverseMercator3857;
-
-    // Try to read WKT definition from gpkg_spatial_ref_sys
-    try {
-        const res = db.exec(`SELECT definition FROM gpkg_spatial_ref_sys WHERE srs_id = ${srsId}`);
-        if (res.length > 0 && res[0].values[0][0]) {
-            const wkt = res[0].values[0][0];
-            const prj = parsePrj(wkt);
-            return createInverseProjection(prj);
-        }
-    } catch { /* empty */ }
-
-    log.warn(`Unknown SRS ${srsId}, treating as geographic`);
-    return (x, y) => [x, y];
+/**
+ * (x, y) → [lon, lat] of a layer's system: EPSG:4326 and the undefined
+ * geographic system (0) as they are; another from gpkg_spatial_ref_sys, by
+ * its definition (WKT), else its EPSG number.
+ * @throws {Error} Undefined Cartesian coordinates (-1), or a system projections.js does not read
+ */
+async function _lonLatOf(db, srsId) {
+    if (srsId === 4326 || srsId === 0) return (x, y) => [x, y];
+    if (srsId === -1) throw new Error('coordinates in an undefined Cartesian system: not placed');
+    const res = db.exec(
+        `SELECT organization, organization_coordsys_id, definition FROM gpkg_spatial_ref_sys WHERE srs_id = ${srsId}`
+    );
+    const [organization, code, definition] = res[0]?.values[0] ?? [];
+    const wkt = typeof definition === 'string' && definition.trim() && !/^undefined$/i.test(definition.trim());
+    const epsg = /^epsg$/i.test(organization ?? '') && code > 0 ? code : null;
+    if (!wkt && epsg === null) throw new Error(`system ${srsId}: no definition`);
+    const { coordinateSystem } = await import('../projections.js');
+    return coordinateSystem(wkt ? definition : epsg).toLonLat;
 }
 
 function _reprojectGeom(geom, inv) {

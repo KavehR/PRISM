@@ -280,6 +280,8 @@ typeRegistry.registerImporter({
             dbf: dbf ? await dbf.arrayBuffer() : null,
             prj: prj ? await prj.text() : null,
         };
+        // A .prj whose system is not read is refused here, saying why (its layer would draw nothing)
+        if (localData.prj?.trim()) (await import('../data/projections.js')).coordinateSystem(localData.prj);
         const source = { type: 'file', format: 'shapefile', path: shp.name };
         return {
             candidate: c,
