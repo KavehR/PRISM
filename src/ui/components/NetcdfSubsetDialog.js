@@ -12,45 +12,7 @@
  * @license MIT
  */
 import { areaText, bytesText, levelText, subsetRow, timeText } from '../../data/import/netcdfImport.js';
-
-const FIELD =
-    'background:rgba(30,30,50,0.8);border:1px solid #333355;border-radius:3px;' +
-    'color:#e0e0e0;padding:5px 8px;font-size:12px;';
-const LABEL = 'color:#e0e0e0;font-size:13px;';
-const HINT = 'color:#888;font-size:11px;';
-
-/** A number as a box shows it: up to 4 decimals */
-const boxText = (v) => String(+v.toFixed(4));
-
-function span(text, css = HINT) {
-    const el = document.createElement('span');
-    el.textContent = text;
-    el.style.cssText = css;
-    return el;
-}
-
-function numberBox(name, css = 'width:90px;') {
-    const input = document.createElement('input');
-    input.type = 'number';
-    input.step = 'any';
-    input.name = name;
-    input.style.cssText = FIELD + css;
-    return input;
-}
-
-/** A list of [value, label] options */
-function list(name, options) {
-    const sel = document.createElement('select');
-    sel.name = name;
-    sel.style.cssText = FIELD;
-    for (const [value, label] of options) {
-        const opt = document.createElement('option');
-        opt.value = String(value);
-        opt.textContent = label;
-        sel.appendChild(opt);
-    }
-    return sel;
-}
+import { LABEL, boxText, list, numberBox, span } from './subsetFields.js';
 
 export class NetcdfSubsetDialog {
     /**

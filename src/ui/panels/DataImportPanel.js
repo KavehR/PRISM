@@ -506,8 +506,12 @@ export class DataImportPanel {
                     row.appendChild(bindBtn);
                 }
 
-                // Area, levels, times and step of a NetCDF row (NetcdfSubsetDialog)
-                if (c.format === 'netcdf' && c._netcdf?.row.kind) {
+                // Area, levels, times and step of a NetCDF row (NetcdfSubsetDialog); area, copy and
+                // step of a GeoTIFF row (GeotiffSubsetDialog)
+                if (
+                    (c.format === 'netcdf' && c._netcdf?.row.kind) ||
+                    (c.format === 'geotiff' && c._geotiff?.row.kind)
+                ) {
                     const subsetBtn = document.createElement('button');
                     subsetBtn.textContent = 'Subset…';
                     subsetBtn.style.cssText = ROW_BUTTON;
@@ -638,30 +642,47 @@ export class DataImportPanel {
     }
 
     /**
-     * Open Subset… for a NetCDF row: the area, levels, times and step it
-     * reads. Resolves to `true` once applied, `false` on cancel.
+     * Open Subset… for a NetCDF row (the area, levels, times and step it
+     * reads) or a GeoTIFF row (its area, the file's copy and the step).
+     * Resolves to `true` once applied, `false` on cancel.
      * @private
      */
     async _openSubsetDialog(c) {
-        const { NetcdfSubsetDialog } = await import('../components/NetcdfSubsetDialog.js');
-        const choice = await NetcdfSubsetDialog.show({ fileName: c.files.nc.name, row: c._netcdf.row, view: viewArea });
+        let choice;
+        if (c.format === 'geotiff') {
+            const { GeotiffSubsetDialog } = await import('../components/GeotiffSubsetDialog.js');
+            choice = await GeotiffSubsetDialog.show({
+                fileName: c.files.tif.name,
+                row: c._geotiff.row,
+                view: viewArea,
+            });
+        } else {
+            const { NetcdfSubsetDialog } = await import('../components/NetcdfSubsetDialog.js');
+            choice = await NetcdfSubsetDialog.show({ fileName: c.files.nc.name, row: c._netcdf.row, view: viewArea });
+        }
         if (!choice) return false;
         return this._applySubsetResult(c, choice);
     }
 
     /**
-     * Read a NetCDF row as a Subset… choice: its plan and description
-     * rewritten, the row ticked. Split from _openSubsetDialog so tests can
-     * drive it without the dialog.
-     * @param {Object} c - A NetCDF row's candidate (mutated in place)
-     * @param {Object} choice - The dialog's (netcdfImport.js subsetRow)
+     * Read a NetCDF or GeoTIFF row as a Subset… choice: its plan and
+     * description rewritten, the row ticked. Split from _openSubsetDialog so
+     * tests can drive it without the dialog.
+     * @param {Object} c - A NetCDF or GeoTIFF row's candidate (mutated in place)
+     * @param {Object} choice - The dialog's (netcdfImport.js subsetRow, geotiffImport.js subsetGeotiff)
      * @returns {Promise<boolean>} true once applied
      * @private
      */
     async _applySubsetResult(c, choice) {
-        const { subsetRow } = await import('../../data/import/netcdfImport.js');
-        c._netcdf.row = subsetRow(c._netcdf.row, choice);
-        c.description = c._netcdf.row.description;
+        if (c.format === 'geotiff') {
+            const { subsetGeotiff } = await import('../../data/import/geotiffImport.js');
+            c._geotiff.row = subsetGeotiff(c._geotiff.row, choice);
+            c.description = c._geotiff.row.description;
+        } else {
+            const { subsetRow } = await import('../../data/import/netcdfImport.js');
+            c._netcdf.row = subsetRow(c._netcdf.row, choice);
+            c.description = c._netcdf.row.description;
+        }
         c.checked = true;
         return true;
     }

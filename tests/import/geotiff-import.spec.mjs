@@ -3,6 +3,8 @@
  * file's first ticked), a grid in another system redrawn onto latitude/
  * longitude; a picture says why it is not read; imported, each row becomes a
  * 2-D field whose layer draws it and whose node shows in the Outliner.
+ * Each importable row has Subset…; a subset applied rewrites the row and is
+ * what imports.
  */
 import { test, expect } from '@playwright/test';
 import { APP_BASE } from '../helpers/app-base.mjs';
@@ -76,4 +78,52 @@ test('a GeoTIFF imports its bands as 2-D fields, a UTM grid redrawn; a picture s
     };
     const ids = r.datasets.map((d) => d.id);
     await expect.poll(() => page.evaluate(listed, ids), { timeout: 15000 }).toBe(3);
+});
+
+test('Subset… on a GeoTIFF row: its description rewritten, the dataset read as chosen', async ({ page }) => {
+    await page.goto(`${APP_BASE}/prism-app.html?autoload=minimal`, { waitUntil: 'domcontentloaded' });
+    await page.waitForFunction(() => typeof APP !== 'undefined' && APP.datasetEventRouter != null, null, {
+        timeout: 60000,
+    });
+    const r = await page.evaluate(async () => {
+        const files = new Map();
+        for (const name of ['overviews.tif', 'rgb.tif']) {
+            const blob = await (await fetch(`tests/fixtures/geotiff/${name}`)).blob();
+            files.set(name, new File([blob], name));
+        }
+        const panel = APP.dataImportPanel;
+        await panel._scanFiles(files);
+        const buttons = [...panel.listEl.querySelectorAll('button')].filter((b) => b.textContent === 'Subset…');
+        const row = panel.candidates.find((c) => c.name.endsWith('overviews.tif'));
+        row.checked = false;
+        // The file's 1:2 overview, 1 value in 2 of it
+        await panel._applySubsetResult(row, { area: { west: 5, east: 10, south: 2, north: 6 }, copy: 1, step: 2 });
+        await panel._importSelected();
+        const d = [...projectManager.datasets.values()].find((x) => x.dataSource?.format === 'geotiff');
+        const { meta, data } = d._localData.tiles[0];
+        return {
+            buttons: buttons.length,
+            description: row.description,
+            checked: row.checked,
+            name: d.name,
+            source: [d.dataSource.image, d.dataSource.step],
+            grid: meta.grid,
+            bounds: d.dataMetadata.bounds.lon.concat(d.dataMetadata.bounds.lat).map((v) => +v.toFixed(9)),
+            corners: [data[0], data[12], data[data.length - 13], data[data.length - 1]],
+            ready: await APP.layers.get(d.id)?.ready,
+        };
+    });
+    expect(r).toEqual({
+        buttons: 1,
+        description: "band 1 · 13 × 10 · 2.1°N–5.9°N 4.9°E–9.9°E · the file's overview 1:2 · 1 value in 2 · ≈ 1 KB",
+        checked: true,
+        name: 'overviews — band 1',
+        source: [1, 2],
+        grid: { nLon: 13, nLat: 10 },
+        // Nodes 4.9°E–9.7°E and 2.3°N–5.9°N, 0.4° apart
+        bounds: [4.7, 9.9, 2.1, 6.1],
+        // The overview's v = 2*y*1000 + 2*x: rows 52 (south) to 34, columns 24 to 48
+        corners: [104048, 104096, 68048, 68096],
+        ready: true,
+    });
 });

@@ -195,10 +195,11 @@ async function read({ key, blob, image: index, sample, window, step, noData, sca
 
 /**
  * A band in another system redrawn onto a latitude/longitude grid: the
- * source copy read whole at its step, then each node (west to east, north to
+ * source part read at its step, then each node (west to east, north to
  * south) the value of the source cell it falls in, the nearest node read at
- * the step; outside the source NaN.
- * @param {{x0, y0, dx, dy, width, height}} args.source - The copy's corner, cells and size, in its system
+ * the step; outside the part NaN.
+ * @param {{x0, y0, dx, dy, width, height, window?}} args.source - The read part's corner, the copy's
+ *   cells and the part's size, in its system; window: that part of the copy (the whole by default)
  * @param {{west, north, dlon, dlat, nLon, nLat}} args.grid - The nodes' grid, cell centres
  */
 async function warp({ definition, source, grid, ...args }) {
@@ -206,7 +207,7 @@ async function warp({ definition, source, grid, ...args }) {
         values: src,
         width: sw,
         height: sh,
-    } = (await read({ ...args, window: [0, 0, source.width, source.height] })).result;
+    } = (await read({ ...args, window: source.window ?? [0, 0, source.width, source.height] })).result;
     const crs = coordinateSystem(definition);
     const { west, north, dlon, dlat, nLon, nLat } = grid;
     const { x0, y0, dx, dy, width, height } = source;

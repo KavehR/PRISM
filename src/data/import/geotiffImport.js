@@ -23,7 +23,7 @@ import { GeoTIFFReader } from '../decoders/GeoTIFFReader.js';
 import { coordinateSystem, known } from '../projections.js';
 import { surfaceGrid } from '../loaders/RemoteGridLoader.js';
 import { IMPORT_FRAME_BYTES } from '../../utils/EngineConfig.js';
-import { TEXEL_BYTES, bytesText, frameStep, runsOf, sceneAxis } from './gridArea.js';
+import { TEXEL_BYTES, areaText, between, bytesText, frameStep, runsOf, sceneAxis } from './gridArea.js';
 
 const GROUP = Object.freeze({ group: 'Imported GeoTIFF', groupIcon: 'globe' });
 const ICON = '\u{1F30D}'; // 🌍
@@ -250,76 +250,204 @@ function copiesOf(images) {
     }));
 }
 
-/**
- * The copy a row reads and its step (Kaveh: the file's overviews when it has
- * them): the finest copy whose values fit the budget, whole; else the
- * coarsest at the step that fits.
- */
-export function chooseCopy(copies, budget) {
-    const found = copies.find((c) => c.width * c.height * TEXEL_BYTES <= budget);
-    if (found) return { copy: found, step: 1 };
-    const last = copies[copies.length - 1];
-    return { copy: last, step: frameStep(last.height, last.width, 1, budget) };
+/** A copy's cells: a reduced copy covers the full image's area with fewer, larger ones */
+function cellsOf(grid, copy) {
+    return { cdx: (grid.place.dx * grid.width) / copy.width, cdy: (grid.place.dy * grid.height) / copy.height };
+}
+
+/** A degrees row's axes in a copy: longitudes in scene order (with their file columns), latitudes first row first */
+function axesOf(grid, copy) {
+    const { cdx, cdy } = cellsOf(grid, copy);
+    const lon = sceneAxis(Float64Array.from({ length: copy.width }, (_, c) => grid.place.x0 + (c + 0.5) * cdx));
+    const lats = Array.from({ length: copy.height }, (_, r) => grid.place.y0 + (r + 0.5) * cdy);
+    return { lon, lats };
+}
+
+/** The file's area (Subset… shows it): a degrees row's by its outer nodes, a redrawn row's box */
+export const geotiffArea = (row) => wholeArea(row.grid);
+
+function wholeArea(grid) {
+    if (grid.system.redraw) return { ...grid.box };
+    const { lon, lats } = axesOf(grid, grid.copies[0]);
+    const [first, last] = [lats[0], lats[lats.length - 1]];
+    return {
+        west: lon.values[0],
+        east: lon.values[lon.values.length - 1],
+        south: Math.min(first, last),
+        north: Math.max(first, last),
+    };
 }
 
 /**
- * A row as read: its copy and step, the nodes' latitudes (first row first)
- * and longitudes (scene order, read in runs of file columns), its sizes and
- * description.
- * @param {Object} row - A row with a kind (geotiffRows)
+ * The part of a copy an area needs, [c0, c1] × [r0, r1]: a degrees row's
+ * nodes nearest its edges (c in scene order), a redrawn row's source cells
+ * the area's points fall in (17 × 17 of them), a cell around; the whole
+ * copy for the whole file.
  */
-export function geotiffRow(row) {
-    const { grid } = row;
-    const { copy, step } = chooseCopy(grid.copies, grid.budget);
-    const { x0, y0, dx, dy } = grid.place;
-    // A reduced copy covers the full image's area with fewer, larger cells
-    const cdx = (dx * grid.width) / copy.width;
-    const cdy = (dy * grid.height) / copy.height;
-    const axis = sceneAxis(Float64Array.from({ length: copy.width }, (_, c) => x0 + (c + 0.5) * cdx));
-    const picked = []; // file columns, west to east
-    const lons = [];
-    for (let p = 0; p < copy.width; p += step) {
-        picked.push(axis.order[p]);
-        lons.push(axis.values[p]);
+function windowOf(grid, copy, area, whole) {
+    if (!grid.system.redraw) {
+        const { lon, lats } = axesOf(grid, copy);
+        const [r0, r1] = between(lats, area.south, area.north);
+        const [c0, c1] = between(lon.values, area.west, area.east);
+        return { c0, c1, r0, r1, lon, lats };
     }
-    const sorted = [...picked].sort((a, b) => a - b);
-    const rank = new Map(sorted.map((i, r) => [i, r]));
-    const lats = [];
-    for (let r = 0; r < copy.height; r += step) lats.push(y0 + (r + 0.5) * cdy);
+    if (whole) return { c0: 0, c1: copy.width - 1, r0: 0, r1: copy.height - 1 };
+    const { crs } = grid.system;
+    const { cdx, cdy } = cellsOf(grid, copy);
+    let [u0, v0, u1, v1] = [Infinity, Infinity, -Infinity, -Infinity];
+    for (let a = 0; a <= 16; a++) {
+        for (let b = 0; b <= 16; b++) {
+            const [x, y] = crs.fromLonLat(
+                area.west + ((area.east - area.west) * a) / 16,
+                area.south + ((area.north - area.south) * b) / 16
+            );
+            const [u, v] = [(x - grid.place.x0) / cdx, (y - grid.place.y0) / cdy];
+            if (!Number.isFinite(u) || !Number.isFinite(v)) continue;
+            [u0, u1, v0, v1] = [Math.min(u0, u), Math.max(u1, u), Math.min(v0, v), Math.max(v1, v)];
+        }
+    }
+    return {
+        c0: Math.max(0, Math.floor(u0) - 1),
+        c1: Math.min(copy.width - 1, Math.ceil(u1)),
+        r0: Math.max(0, Math.floor(v0) - 1),
+        r1: Math.min(copy.height - 1, Math.ceil(v1)),
+    };
+}
+
+const valuesOf = (w) => Math.max(0, w.c1 - w.c0 + 1) * Math.max(0, w.r1 - w.r0 + 1);
+
+/** An area within the file's (the file's when none, or none overlaps) */
+function areaWithin(choice, whole) {
+    if (!choice) return { ...whole };
+    const area = {
+        west: Math.max(choice.west, whole.west),
+        east: Math.min(choice.east, whole.east),
+        south: Math.max(choice.south, whole.south),
+        north: Math.min(choice.north, whole.north),
+    };
+    return area.west < area.east && area.south < area.north ? area : { ...whole };
+}
+
+/**
+ * The file's copies a row can read an area from (Subset…): the full data,
+ * then its overviews, each with the values it holds there (at step 1).
+ * @param {Object} row - A row with a kind
+ * @param {{west, east, south, north}} [area] - Degrees; the file's whole area by default
+ * @returns {{index: number, factor: number, cols: number, rows: number, bytes: number}[]}
+ */
+export function geotiffCopies(row, area) {
+    const { grid } = row;
+    const whole = wholeArea(grid);
+    const within = areaWithin(area, whole);
+    return grid.copies.map((copy) => {
+        const w = windowOf(grid, copy, within, !area);
+        const [cols, rows] = [w.c1 - w.c0 + 1, w.r1 - w.r0 + 1];
+        return { index: copy.index, factor: copy.factor, cols, rows, bytes: cols * rows * TEXEL_BYTES };
+    });
+}
+
+/**
+ * A row read as chosen (Subset…): over the area (degrees, the scene's
+ * −180..180; the file's when none), from the copy picked, else the finest
+ * whose part there fits the budget whole, else the coarsest (Kaveh: the
+ * file's overviews when it has them); at the step picked within that copy,
+ * never finer than the finest that fits, which is the step when none is.
+ * A row in degrees reads the nodes nearest the area's edges; one in another
+ * system the source cells covering the area, redrawn over it ([5/8]) with
+ * as many cells as they hold, shaped as the area is on the ground (its
+ * width at its middle latitude; GDAL's equal-diagonal rule gives a polar
+ * grid two rows) — degrees on a shifted datum keep their own cells —
+ * within the budget, each node the value of the cell it falls in.
+ * The choice keeps the area asked for (within the file's), not the nodes
+ * one copy found there: another copy picked then reads that same area.
+ * @param {Object} row - A row with a kind (geotiffRows, or subsetGeotiff)
+ * @param {{area?: Object, copy?: number, step?: number}} [choice] - copy: an image index (none: the finest that fits)
+ * @returns {Object} The row as chosen: choice (none: null), area (as read), copy, step, finest, frameBytes,
+ *   gridNote, description, plan
+ */
+export function subsetGeotiff(row, choice = {}) {
+    const { grid } = row;
+    const whole = wholeArea(grid);
+    const area = areaWithin(choice.area, whole);
+    const all = !choice.area;
+    const picked = grid.copies.find((c) => c.index === choice.copy);
+    const copy =
+        picked ??
+        grid.copies.find((c) => valuesOf(windowOf(grid, c, area, all)) * TEXEL_BYTES <= grid.budget) ??
+        grid.copies[grid.copies.length - 1];
+    const w = windowOf(grid, copy, area, all);
+    const [cols, rows] = [w.c1 - w.c0 + 1, w.r1 - w.r0 + 1];
+    const finest = frameStep(rows, cols, 1, grid.budget);
+    const step = Math.min(Math.max(finest, choice.step || 1), Math.max(rows, cols));
+    const read = grid.system.redraw ? redrawnPlan(grid, copy, w, step, area) : degreesPlan(copy, w, step);
+    const { lats, lons } = read.plan;
+    // Less than the whole: a part of the copy (degrees), an area of the file's box (redrawn)
+    const subset = grid.system.redraw
+        ? !all && ['west', 'east', 'south', 'north'].some((k) => Math.abs(area[k] - whole[k]) > 1e-9)
+        : w.c0 > 0 || w.c1 < copy.width - 1 || w.r0 > 0 || w.r1 < copy.height - 1;
     const frameBytes = lats.length * lons.length * TEXEL_BYTES;
-    const parts = [row.unit ? `${row.label} (${row.unit})` : row.label, `${lons.length} × ${lats.length}`];
+    const gridNote = `${lons.length} × ${lats.length}`;
+    const parts = [row.unit ? `${row.label} (${row.unit})` : row.label, gridNote];
+    if (grid.system.redraw) parts.push(`redrawn from ${grid.system.name}`);
+    if (subset) parts.push(areaText(read.area));
     if (copy.index > 0) parts.push(`the file's overview 1:${+copy.factor.toFixed(2)}`);
     if (step > 1) parts.push(`1 value in ${step}`);
     parts.push(`≈ ${bytesText(frameBytes)}`);
     return {
         ...row,
+        choice: { area: all ? null : area, copy: picked ? copy.index : null, step: choice.step || null },
+        area: read.area,
+        copy,
+        step,
+        finest,
         frameBytes,
+        gridNote,
         description: parts.join(' · '),
-        plan: { copy, step, lats, lons, runs: runsOf(sorted, step), cols: picked.map((i) => rank.get(i)) },
+        plan: { copy, step, ...read.plan },
     };
 }
 
-/**
- * A row in another system as redrawn ([5/8]): its copy and step chosen as a
- * latitude/longitude row's, then a latitude/longitude grid over its box
- * with as many cells as the copy read, shaped as the box is on the ground
- * (its width at its middle latitude; GDAL's equal-diagonal rule gives a
- * polar grid two rows) — degrees on a shifted datum keep their own cells —
- * within the budget; each node takes the value of the cell it falls in.
- * @param {Object} row - A row with a kind whose grid has a system to redraw and a box (geotiffRows)
- */
-export function redrawnRow(row) {
-    const { grid } = row;
-    const { copy, step } = chooseCopy(grid.copies, grid.budget);
-    const { west, east, south, north } = grid.box;
+/** A degrees row's plan: the window's nodes at the step, columns stepped from its west edge, read in runs */
+function degreesPlan(copy, { c0, c1, r0, r1, lon, lats: all }, step) {
+    const picked = []; // file columns, west to east
+    const lons = [];
+    for (let p = c0; p <= c1; p += step) {
+        picked.push(lon.order[p]);
+        lons.push(lon.values[p]);
+    }
+    const sorted = [...picked].sort((a, b) => a - b);
+    const rank = new Map(sorted.map((i, r) => [i, r]));
+    const lats = [];
+    for (let r = r0; r <= r1; r += step) lats.push(all[r]);
+    return {
+        area: {
+            west: lon.values[c0],
+            east: lon.values[c1],
+            south: Math.min(all[r0], all[r1]),
+            north: Math.max(all[r0], all[r1]),
+        },
+        plan: {
+            lats,
+            lons,
+            rows: { start: r0, end: r0 + (lats.length - 1) * step + 1 },
+            runs: runsOf(sorted, step),
+            cols: picked.map((i) => rank.get(i)),
+        },
+    };
+}
+
+/** A redrawn row's plan: a latitude/longitude grid over the area, its source the window read at the step */
+function redrawnPlan(grid, copy, { c0, c1, r0, r1 }, step, area) {
+    const { west, east, south, north } = area;
+    const { cdx, cdy } = cellsOf(grid, copy);
     let nLon;
     let nLat;
     if (grid.system.crs.geographic) {
         // Degrees on a shifted datum: cells of the copy's own size
-        nLon = Math.max(1, Math.round((east - west) / Math.abs((grid.place.dx * grid.width * step) / copy.width)));
-        nLat = Math.max(1, Math.round((north - south) / Math.abs((grid.place.dy * grid.height * step) / copy.height)));
+        nLon = Math.max(1, Math.round((east - west) / Math.abs(cdx * step)));
+        nLat = Math.max(1, Math.round((north - south) / Math.abs(cdy * step)));
     } else {
-        const cells = Math.ceil(copy.width / step) * Math.ceil(copy.height / step);
+        const cells = Math.ceil((c1 - c0 + 1) / step) * Math.ceil((r1 - r0 + 1) / step);
         const middle = (((north + south) / 2) * Math.PI) / 180;
         const aspect = ((east - west) * Math.max(Math.cos(middle), 0.01)) / Math.max(north - south, 1e-9);
         nLat = Math.max(1, Math.round(Math.sqrt(cells / aspect)));
@@ -331,32 +459,22 @@ export function redrawnRow(row) {
     }
     const dlon = (east - west) / nLon;
     const dlat = (north - south) / nLat;
-    const frameBytes = nLon * nLat * TEXEL_BYTES;
-    const parts = [row.unit ? `${row.label} (${row.unit})` : row.label, `${nLon} × ${nLat}`];
-    parts.push(`redrawn from ${grid.system.name}`);
-    if (copy.index > 0) parts.push(`the file's overview 1:${+copy.factor.toFixed(2)}`);
-    if (step > 1) parts.push(`1 value in ${step}`);
-    parts.push(`≈ ${bytesText(frameBytes)}`);
-    const { x0, y0, dx, dy } = grid.place;
     return {
-        ...row,
-        frameBytes,
-        description: parts.join(' · '),
+        area: { ...area },
         plan: {
-            copy,
-            step,
             lats: Array.from({ length: nLat }, (_, j) => north - (j + 0.5) * dlat),
             lons: Array.from({ length: nLon }, (_, i) => west + (i + 0.5) * dlon),
             redraw: {
                 definition: grid.system.definition,
-                // The copy's own cells: a reduced copy covers the full image's area
+                // The window's corner, the copy's cells, the window's size
                 source: {
-                    x0,
-                    y0,
-                    dx: (dx * grid.width) / copy.width,
-                    dy: (dy * grid.height) / copy.height,
-                    width: copy.width,
-                    height: copy.height,
+                    x0: grid.place.x0 + c0 * cdx,
+                    y0: grid.place.y0 + r0 * cdy,
+                    dx: cdx,
+                    dy: cdy,
+                    width: c1 - c0 + 1,
+                    height: r1 - r0 + 1,
+                    window: [c0, r0, c1 + 1, r1 + 1],
                 },
                 grid: { west, north, dlon, dlat, nLon, nLat },
             },
@@ -409,7 +527,7 @@ export async function geotiffRows(file, budget = IMPORT_FRAME_BYTES) {
         // Sample formats: 1 unsigned, 2 signed, 3 float, 4 undefined; 5 and 6 complex
         if (full.formats[b] === 5 || full.formats[b] === 6)
             return { ...row, kind: null, reason: 'complex values: not read' };
-        return (system.redraw ? redrawnRow : geotiffRow)({ ...row, kind: 'field', grid });
+        return subsetGeotiff({ ...row, kind: 'field', grid });
     });
     return { reader, rows };
 }
@@ -423,7 +541,7 @@ export async function geotiffRows(file, budget = IMPORT_FRAME_BYTES) {
  * @returns {Promise<Object>} Options of a 2-D field dataset
  */
 export async function geotiffDataset(reader, row, fileName) {
-    const { copy, step, lats, lons, runs, cols, redraw } = row.plan;
+    const { copy, step, lats, lons, rows, runs, cols, redraw } = row.plan;
     const nLat = lats.length;
     const nLon = lons.length;
     let values;
@@ -436,7 +554,7 @@ export async function geotiffDataset(reader, row, fileName) {
         const inRun = [];
         for (const run of runs) {
             const x1 = run.start + (run.count - 1) * step + 1;
-            reads.push(await reader.read(copy.index, row.band, [run.start, 0, x1, copy.height], step));
+            reads.push(await reader.read(copy.index, row.band, [run.start, rows.start, x1, rows.end], step));
             for (let k = 0; k < run.count; k++) {
                 runOf.push(reads.length - 1);
                 inRun.push(k);

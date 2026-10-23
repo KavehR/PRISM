@@ -127,13 +127,14 @@ export class GeoTIFFReader {
 
     /**
      * A band in another coordinate system redrawn onto a latitude/longitude
-     * grid: the copy read whole at the step, each node the value of the cell
-     * it falls in (NaN outside).
+     * grid: the part of the copy read at the step, each node the value of the
+     * cell it falls in (NaN outside).
      * @param {number} image - Index in `images`
      * @param {number} band - 0-based
      * @param {number} step
      * @param {{definition: number|string, source: Object, grid: Object}} redraw - The system
-     *   (projections.js), the copy's corner, cells and size in it, the nodes' grid (geotiffImport.js redrawnRow)
+     *   (projections.js), the part's corner, the copy's cells, the part's size and window in it, the nodes'
+     *   grid (geotiffImport.js subsetGeotiff)
      * @returns {Promise<{values: Float32Array, width: number, height: number}>} Rows from the north
      */
     warp(image, band, step, { definition, source, grid }) {
