@@ -32,6 +32,7 @@ test('a release holds src and the files pages load, and is made only once', () =
             'libs/h5wasm/hdf5_hl.js',
             'libs/h5wasm/hdf5_util.js',
             'libs/h5wasm/plugins/libH5Zzstd.so',
+            'libs/proj4/proj4.js',
             'libs/uuidv7-main/dist/index.js',
             'libs/three.js-master/examples/jsm/controls/OrbitControls.js',
         ];
