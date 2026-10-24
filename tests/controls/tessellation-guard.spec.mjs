@@ -88,6 +88,28 @@ test.describe('R19 — Tessellation Guard', () => {
         expect(result.preserved).toBe(true);
     });
 
+    test('the globe shows at level 6 the first time, the menu saying so; a level set before stays', async ({
+        prismPage: page,
+    }) => {
+        await page.waitForFunction(() => !!APP.terrainDem?.(), null, { timeout: 60000 });
+        const result = await page.evaluate(() => {
+            const r = APP.terrainDem();
+            const segments = () => r.sphereGeometry.parameters.widthSegments;
+            const planar = [r._sphereTessellation, segments()];
+            APP.setProjection('spherical');
+            const globe = [r._sphereTessellation, segments(), APP.controlPanel.values['Sphere Detail']];
+            APP.setProjection('planar');
+            // A level set by hand stays when the globe shows again
+            r.setSphereTessellation(4);
+            APP.setProjection('spherical');
+            const kept = [r._sphereTessellation, segments()];
+            APP.setProjection('planar');
+            return { planar, globe, kept };
+        });
+        // Planar boots keep the light level 3 (256 × 128 segments); the globe 2048 × 1024 (Kaveh 2026-10-24)
+        expect(result).toEqual({ planar: [3, 256], globe: [6, 2048, '6'], kept: [4, 512] });
+    });
+
     test('Sphere Detail dropdown labels mark over-budget levels with ⚠', async ({ prismPage: page }) => {
         const labels = await page.evaluate(() => {
             const ctrl = APP.controlPanel.controls.get('Sphere Detail');

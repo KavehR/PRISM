@@ -165,7 +165,8 @@ export class DEMTileRenderer extends BaseRenderer {
         this.sphereGeometry = null;
         this.sphereMaterial = null;
         this.sphereMesh = null;
-        this._sphereTessellation = 3; // default level (256×128)
+        this._sphereTessellation = 3; // default level (256×128), while planar
+        this._sphereDetailChosen = false; // a level set: the globe keeps it (GLOBE_TESSELLATION until then)
         this._geoClippingEnabled = false; // disabled by default — viewport clipping handles bounds
         this.projection = 'planar';
         this.sphereRadius = GLOBE_R.dem;
@@ -1670,6 +1671,10 @@ export class DEMTileRenderer extends BaseRenderer {
     // We apply a 25M safety budget — level 6 (12.5M) is the highest safe level.
     static MAX_SAFE_INDEX_COUNT = 25_000_000;
 
+    // The globe's level the first time it shows, unless one was set (Kaveh 2026-10-24:
+    // level 3 looks poor to first-time testers); planar keeps the light level 3.
+    static GLOBE_TESSELLATION = 6;
+
     /** Projected drawElements index count for a tessellation level. */
     static getTessellationIndexCount(level) {
         const seg = DEMTileRenderer.TESSELLATION_LEVELS[level];
@@ -1723,11 +1728,15 @@ export class DEMTileRenderer extends BaseRenderer {
      * state instead of a half-applied one where `_sphereTessellation` no longer
      * matches the actual `sphereGeometry`.
      *
+     * A level set here stays: the globe no longer goes to GLOBE_TESSELLATION
+     * when it first shows.
+     *
      * @param {number} level - Tessellation level (1-10)
      * @returns {boolean} true if the new geometry committed, false on allocation failure
      */
     setSphereTessellation(level) {
         level = Math.max(1, Math.min(10, level));
+        this._sphereDetailChosen = true;
         if (level === this._sphereTessellation) return true;
 
         const [w, h] = DEMTileRenderer.TESSELLATION_LEVELS[level];
@@ -3430,10 +3439,16 @@ export class DEMTileRenderer extends BaseRenderer {
         if (this.sphereMesh) {
             this.sphereMesh.visible = visible && this.projection === 'spherical';
         }
+        if (visible && this.projection === 'spherical') this._globeDetail();
         // If becoming visible in spherical mode, ensure globe texture is loaded
         if (visible && this.projection === 'spherical' && !this._globeDisplacementTexture) {
             this._loadGlobeTiles();
         }
+    }
+
+    /** The globe shown: GLOBE_TESSELLATION the first time, unless a level was set (planar boots stay light) */
+    _globeDetail() {
+        if (!this._sphereDetailChosen) this.setSphereTessellation(DEMTileRenderer.GLOBE_TESSELLATION);
     }
 
     setProjection(mode) {
@@ -3450,6 +3465,7 @@ export class DEMTileRenderer extends BaseRenderer {
         }
 
         if (mode === 'spherical' && this._datasetVisible) {
+            this._globeDetail();
             // Use cached globe texture if available, otherwise load
             if (this._globeDisplacementTexture && this.sphereMaterial) {
                 const gps = this._globePlaneSize || DEFAULT_PLANE_SIZE;

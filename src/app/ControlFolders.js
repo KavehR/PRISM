@@ -242,6 +242,10 @@ export function createControlFolders(app, page) {
         const status = document.getElementById('mode-value');
         if (status) status.textContent = label;
         syncDetailRows();
+        // The selected DEM's Sphere Detail (its globe goes to level 6 the first time it shows)
+        const dem = activeDemLayer(app)?.renderer;
+        if (dem && panel.controls.has('Sphere Detail'))
+            panel.setValue('Sphere Detail', String(dem._sphereTessellation));
 
         // Render-on-demand: the switch needs a redraw
         app.requestRender?.(5);
