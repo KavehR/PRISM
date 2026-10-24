@@ -506,6 +506,29 @@ export class DataImportPanel {
                     row.appendChild(bindBtn);
                 }
 
+                // A GeoTIFF picture drapes on the reference terrain (ticked while there is one), else
+                // lies on its own plane at sea level (Kaveh, GeoTIFF step 6 [4/8])
+                const terrain =
+                    c.format === 'geotiff' &&
+                    c._geotiff?.row.kind === 'picture' &&
+                    window.APP?.layers?.terrain?.layer();
+                if (terrain) {
+                    const drapeWrap = document.createElement('label');
+                    drapeWrap.title = `Drape on terrain (${terrain.dataset.name}); unticked: its own plane at sea level`;
+                    drapeWrap.style.cssText =
+                        'display:flex;align-items:center;gap:3px;color:#cc9;font-size:10px;cursor:pointer;flex-shrink:0;';
+                    const drapeCb = document.createElement('input');
+                    drapeCb.type = 'checkbox';
+                    drapeCb.checked = c.drape !== false;
+                    c.drape = drapeCb.checked;
+                    drapeCb.addEventListener('change', () => {
+                        c.drape = drapeCb.checked;
+                    });
+                    drapeWrap.appendChild(drapeCb);
+                    drapeWrap.appendChild(document.createTextNode('Drape'));
+                    row.appendChild(drapeWrap);
+                }
+
                 // Area, levels, times and step of a NetCDF row (NetcdfSubsetDialog); area, copy and
                 // step of a GeoTIFF row (GeotiffSubsetDialog)
                 if (

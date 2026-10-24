@@ -634,13 +634,15 @@ export class WMSOverlayRenderer {
     }
 
     async _refresh() {
-        // A picture in memory is drawn whole (_showPicture): nothing to fetch
-        if (!this._datasetVisible || this.picture) return;
+        if (!this._datasetVisible) return;
 
-        // Tile mode: tiled viewport-tracking with per-tile cache.
+        // Tile mode: tiled viewport-tracking with per-tile cache (a draped picture: its composite).
         if (this.tileMode && this.projection === 'planar' && this._vp) {
             return this._refreshTiled();
         }
+
+        // A picture in memory is drawn whole (_showPicture): nothing to fetch
+        if (this.picture) return;
 
         const vp = this._vp;
         let fetchBBox;
@@ -1449,7 +1451,8 @@ export class WMSOverlayRenderer {
      * @private
      */
     async _fetchMissingTiles(z, tiles, compositeBounds) {
-        if (this._disposed) return;
+        // A picture in memory has no tiles to fetch: its composite draws it whole
+        if (this._disposed || this.picture) return;
 
         // Record latest demand bounds and source keys before any early
         // return — pending completions on independent tiled callers
@@ -1563,7 +1566,12 @@ export class WMSOverlayRenderer {
         // pick up black pixels instead of the previous valid composite.
         let drawn = 0;
         let canvasCleared = false;
-        for (const tile of tiles) {
+        // A picture in memory: drawn whole, clear around it, every time (no tiles)
+        if (this.picture) {
+            drawn = this._drawPicture(ctx, canvasWest, canvasLatMin, lonRange, cw, ch);
+            canvasCleared = true;
+        }
+        for (const tile of this.picture ? [] : tiles) {
             const key = this._tileKey(tile.z, tile.x, tile.y);
             let img = this._tileCache.get(key);
             let srcRect = null;
@@ -1619,8 +1627,9 @@ export class WMSOverlayRenderer {
             }
         }
 
-        if (drawn === 0 && !this.isDrapeMode) return;
-        if (drawn === 0 && this._compositeTexture) return;
+        // A picture's composite is published even empty: the picture lies elsewhere
+        if (drawn === 0 && !this.picture && !this.isDrapeMode) return;
+        if (drawn === 0 && !this.picture && this._compositeTexture) return;
 
         // Initial black publication (drape mode, no tiles cached yet):
         // canvas was not cleared above because no tiles were drawable.
@@ -1640,7 +1649,8 @@ export class WMSOverlayRenderer {
             this._compositeTexture.minFilter = THREE.LinearFilter;
             this._compositeTexture.magFilter = THREE.LinearFilter;
             this._compositeTexture.colorSpace = THREE.NoColorSpace;
-            this._applyImageTexture(this._compositeTexture);
+            // Draped, the composite goes to the terrain; the globe segment keeps its own image
+            if (!this.isDrapeMode) this._applyImageTexture(this._compositeTexture);
         }
         this._compositeTexture.needsUpdate = true;
 
@@ -1656,16 +1666,43 @@ export class WMSOverlayRenderer {
         // Drape callback: push the texture + composite bounds to the DEM
         // shader. The bounds tell the shader where this canvas maps
         // geographically, enabling correct remapping across zoom transitions.
+        // Kept for a layer that paints the terrain again later.
+        this._compositeBounds = {
+            west: canvasWest,
+            east: canvasWest + lonRange,
+            south: canvasLatMin,
+            north: canvasLatMin + lonRange,
+        };
         if (this.onTileComposite) {
-            const compositeBounds = {
-                west: canvasWest,
-                east: canvasWest + lonRange,
-                south: canvasLatMin,
-                north: canvasLatMin + lonRange,
-            };
-            this.onTileComposite(this._compositeTexture, compositeBounds);
+            this.onTileComposite(this._compositeTexture, this._compositeBounds);
         }
         this.onDrawn?.();
+    }
+
+    /**
+     * Draw a picture in memory on the composite canvas, rows from the south
+     * as tiles go, clear elsewhere; again 360° east and west where the
+     * canvas runs past ±180°.
+     * @returns {number} Draws made (0: the picture lies outside the canvas)
+     * @private
+     */
+    _drawPicture(ctx, canvasWest, canvasLatMin, range, cw, ch) {
+        ctx.clearRect(0, 0, cw, ch);
+        ctx.save();
+        ctx.translate(0, ch);
+        ctx.scale(1, -1);
+        let drawn = 0;
+        for (const shift of [-360, 0, 360]) {
+            const box = {
+                west: canvasWest + shift,
+                east: canvasWest + range + shift,
+                south: canvasLatMin,
+                north: canvasLatMin + range,
+            };
+            if (this.picture.draw(ctx, box, cw, ch)) drawn++;
+        }
+        ctx.restore();
+        return drawn;
     }
 
     /**

@@ -1538,6 +1538,8 @@ export class DEMTileRenderer extends BaseRenderer {
                 overlayBounds: { value: new THREE.Vector4(-180, -90, 180, 90) },
                 meshGeoBounds: { value: new THREE.Vector4(-180, -90, 180, 90) },
                 overlayPanOffset: { value: new THREE.Vector2(0, 0) },
+                // 1: the terrain keeps its colours under the overlay's clear pixels (a picture)
+                overlayKeepsGround: { value: 0.0 },
             },
             vertexShader: this._getVertexShader(),
             fragmentShader: this._getFragmentShader(),
@@ -1635,6 +1637,8 @@ export class DEMTileRenderer extends BaseRenderer {
                 overlayBounds: { value: new THREE.Vector4(-180, -90, 180, 90) },
                 meshGeoBounds: { value: new THREE.Vector4(-180, -90, 180, 90) },
                 overlayPanOffset: { value: new THREE.Vector2(0, 0) },
+                // 1: the terrain keeps its colours under the overlay's clear pixels (a picture)
+                overlayKeepsGround: { value: 0.0 },
             },
             vertexShader: this._getAtlasVertexShader(),
             fragmentShader: this._getAtlasFragmentShader(),
@@ -2347,6 +2351,7 @@ export class DEMTileRenderer extends BaseRenderer {
             uniform vec4 overlayBounds;  // vec4(west, south, east, north) of composite canvas
             uniform vec4 meshGeoBounds;  // vec4(west, south, east, north) of DEM mesh coverage
             uniform vec2 overlayPanOffset; // mosaic drift since last composite
+            uniform float overlayKeepsGround; // 1: the gradient stays under the overlay (a picture)
 
             // Per-fragment sampling uniforms (shared with vertex shader)
             uniform sampler2D displacementMap;
@@ -2465,7 +2470,8 @@ export class DEMTileRenderer extends BaseRenderer {
                 }
                 // When overlay is active, suppress gradient to black so the
                 // DEM surface keeps specularity but shows only the overlay color.
-                if (overlayOpacity > 0.0) {
+                // A picture keeps the terrain's colours around it and under its clear pixels.
+                if (overlayOpacity > 0.0 && overlayKeepsGround < 0.5) {
                     color.rgb = vec3(0.0);
                 }
                 // Blend WMS overlay on top using overlayOpacity
@@ -2792,6 +2798,7 @@ export class DEMTileRenderer extends BaseRenderer {
             uniform vec4 overlayBounds;  // vec4(west, south, east, north) of composite canvas
             uniform vec4 meshGeoBounds;  // vec4(west, south, east, north) of DEM mesh coverage
             uniform vec2 overlayPanOffset; // mosaic drift since last composite
+            uniform float overlayKeepsGround; // 1: the gradient stays under the overlay (a picture)
 
             // Per-fragment sampling uniforms
             // One sampler per atlas array texture.  GLSL ES 3.00 cannot
@@ -3002,7 +3009,8 @@ export class DEMTileRenderer extends BaseRenderer {
                 }
                 // When overlay is active, suppress gradient to black so the
                 // DEM surface keeps specularity but shows only the overlay color.
-                if (overlayOpacity > 0.0) {
+                // A picture keeps the terrain's colours around it and under its clear pixels.
+                if (overlayOpacity > 0.0 && overlayKeepsGround < 0.5) {
                     color.rgb = vec3(0.0);
                 }
                 // Blend WMS overlay on top using overlayOpacity
@@ -3243,13 +3251,19 @@ export class DEMTileRenderer extends BaseRenderer {
      * @param {{ west, south, east, north }|null} [bounds] — geographic
      *     extent of the composite canvas. When set, updates overlayBounds
      *     so the shader can remap UV across zoom transitions.
+     * @param {boolean} [keepGround] — the terrain keeps its colours around
+     *     the overlay and under its clear pixels (a picture), rather than
+     *     black; unchanged when not given, off without a texture.
      */
-    setOverlayTexture(texture, opacity = 1.0, bounds = null) {
+    setOverlayTexture(texture, opacity = 1.0, bounds = null, keepGround = undefined) {
         const mats = [this.planeMaterial, this._cpuMaterial, this._atlasMaterial];
         for (const mat of mats) {
             if (!mat?.uniforms) continue;
             if (mat.uniforms.overlayTexture) mat.uniforms.overlayTexture.value = texture;
             if (mat.uniforms.overlayOpacity) mat.uniforms.overlayOpacity.value = texture ? opacity : 0.0;
+            if (mat.uniforms.overlayKeepsGround && (keepGround !== undefined || !texture)) {
+                mat.uniforms.overlayKeepsGround.value = texture && keepGround ? 1.0 : 0.0;
+            }
             if (bounds && mat.uniforms.overlayBounds) {
                 mat.uniforms.overlayBounds.value.set(bounds.west, bounds.south, bounds.east, bounds.north);
             }

@@ -430,10 +430,10 @@ export class DatasetEventRouter {
         // Dataset layers
         if (APP.layers?.setVisible(datasetId, visible)) {
             log.info(`Layer visibility changed (${datasetId}):`, visible);
-            // A terrain shown again: the WMS overlay draped on it at that overlay's opacity
+            // A terrain shown again: the WMS overlay painting it at that overlay's opacity
             const terrain = visible ? APP.layers.get(datasetId).renderer : null;
             for (const [wmsId, layer] of terrain ? APP.layers : []) {
-                if (layer.drapeTerrain === terrain && layer.shown) {
+                if (layer.drapeTerrain === terrain && layer.paintsTerrain) {
                     const opacity = projectManager.getDataset(wmsId)?.visualization?.opacity ?? 1.0;
                     terrain.setOverlayTexture(terrain.planeMaterial?.uniforms?.overlayTexture?.value, opacity);
                     break;

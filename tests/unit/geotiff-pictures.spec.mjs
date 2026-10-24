@@ -9,7 +9,8 @@
  * another system redrawn onto latitude/longitude, each node the colour of
  * the cell it falls in. It becomes a WMS overlay drawing it whole (nothing
  * fetched, uploaded once, the plane showing its part in view), its pixels
- * saved in the project file.
+ * saved in the project file; draped on the reference terrain when its row's
+ * Drape box is ticked ([4/8]; the drape itself: wms-drape.spec).
  */
 import { test, expect } from '@playwright/test';
 import fs from 'node:fs';
@@ -236,5 +237,43 @@ test("a picture's pixels travel in the project file: saved as assets, restored w
         icon: { char: '\u{1F5BC}', color: '#ce93d8' },
         group: 'Imported GeoTIFF',
         source: { type: 'file', format: 'geotiff', path: 'rgba.tif', image: 0, step: 1 },
+    });
+});
+
+test("a picture's row has a Drape box while there is a terrain: ticked, draped; unticked, its own plane", async ({
+    page,
+}) => {
+    const r = await page.evaluate(async (DIR) => {
+        await import('../../src/project/Dataset.js');
+        const { DataImportPanel } = await import('../../src/ui/panels/DataImportPanel.js');
+        const { loadGeotiff } = await import('../../src/data/import/geotiffImport.js');
+        const file = new File([await (await fetch(`${DIR}rgb.tif`)).blob()], 'rgb.tif');
+        // The panel's list of rgb.tif, with or without a reference terrain
+        const scan = async (terrainName) => {
+            window.APP = terrainName
+                ? { layers: { terrain: { layer: () => ({ dataset: { name: terrainName } }) } } }
+                : undefined;
+            const panel = new DataImportPanel(document.body, {});
+            await panel._scanFiles(new Map([['rgb.tif', file]]));
+            const box = [...panel.listEl.querySelectorAll('label')].find((l) => l.textContent === 'Drape');
+            return { c: panel.candidates[0], box };
+        };
+        const bare = await scan(null);
+        const { c, box } = await scan('GEBCO 2024');
+        const tick = box.querySelector('input');
+        const ticked = { checked: tick.checked, title: box.title, wms: (await loadGeotiff(c)).dataset.wmsMetadata };
+        tick.click();
+        const unticked = { drape: c.drape, wms: (await loadGeotiff(c)).dataset.wmsMetadata };
+        return { bare: bare.box ?? null, bareDrape: bare.c.drape ?? null, ticked, unticked };
+    }, DIR);
+    expect(r).toEqual({
+        bare: null,
+        bareDrape: null,
+        ticked: {
+            checked: true,
+            title: 'Drape on terrain (GEBCO 2024); unticked: its own plane at sea level',
+            wms: { layerName: 'rgb.tif', drapeOnTerrain: true, tileMode: true },
+        },
+        unticked: { drape: false, wms: { layerName: 'rgb.tif' } },
     });
 });

@@ -567,11 +567,11 @@ export async function geotiffRows(file, budget = IMPORT_FRAME_BYTES) {
 
 /**
  * Dataset options of a picture row: its pixels read at its copy and step
- * (RGBA, rows from the north) as a WMS overlay whose images are crops of
- * them ([7/8]), placed by the edges of its blocks of step × step cells (a
- * redrawn picture by its grid's).
+ * (RGBA, rows from the north) as a WMS overlay drawing them ([7/8]), on its
+ * own plane or draped on the reference terrain, placed by the edges of its
+ * blocks of step × step cells (a redrawn picture by its grid's).
  */
-async function pictureDataset(reader, row, fileName) {
+async function pictureDataset(reader, row, fileName, drape) {
     const { copy, step, lats, lons, rows, runs, cols, redraw } = row.plan;
     const nLat = lats.length;
     const nLon = lons.length;
@@ -639,7 +639,8 @@ async function pictureDataset(reader, row, fileName) {
             icon: { char: PICTURE_ICON, color: '#ce93d8' },
             bounds: { lon: [west, east], lat: [south, north] },
         },
-        wmsMetadata: { layerName: fileName },
+        // Draped: composited on the terrain as WMS tiles are (no tile fetched)
+        wmsMetadata: { layerName: fileName, ...(drape && { drapeOnTerrain: true, tileMode: true }) },
         visualization: { visible: true, opacity: 1 },
         localData: { picture: { width: nLon, height: nLat, pixels, bounds } },
     };
@@ -652,10 +653,11 @@ async function pictureDataset(reader, row, fileName) {
  * @param {GeoTIFFReader} reader - The file's reader (geotiffRows)
  * @param {Object} row - A row with a kind
  * @param {string} fileName
+ * @param {{drape?: boolean}} [options] - drape: a picture draped on the reference terrain
  * @returns {Promise<Object>} Options of a 2-D field dataset, or of a WMS overlay
  */
-export async function geotiffDataset(reader, row, fileName) {
-    if (row.kind === 'picture') return pictureDataset(reader, row, fileName);
+export async function geotiffDataset(reader, row, fileName, { drape = false } = {}) {
+    if (row.kind === 'picture') return pictureDataset(reader, row, fileName, drape);
     const { copy, step, lats, lons, rows, runs, cols, redraw } = row.plan;
     const nLat = lats.length;
     const nLon = lons.length;
@@ -748,7 +750,8 @@ export async function sniffGeotiff(c, ctx) {
 }
 
 /**
- * Import Data: the dataset of a ticked row.
+ * Import Data: the dataset of a ticked row (a picture draped when its Drape
+ * box is ticked: candidate.drape).
  * @returns {Promise<Object|null>} null: not importable as it stands
  */
 export async function loadGeotiff(c) {
@@ -757,6 +760,6 @@ export async function loadGeotiff(c) {
     return {
         candidate: c,
         format: 'geotiff',
-        dataset: await geotiffDataset(found.reader, found.row, c.files.tif.name),
+        dataset: await geotiffDataset(found.reader, found.row, c.files.tif.name, { drape: !!c.drape }),
     };
 }
