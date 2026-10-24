@@ -101,6 +101,8 @@ function _makeSphereSegment(west, east, south, north, wSegs, hSegs, radius) {
     const IndexArray = count > 65535 ? Uint32Array : Uint16Array;
     const indices = new IndexArray(wSegs * hSegs * 6);
     let io = 0;
+    // Wound counter-clockwise seen from outside: only the near side is drawn (FrontSide). Drawn after the
+    // terrain's depth clear, a double-sided segment showed its far half over its near one, mirrored.
     for (let j = 0; j < hSegs; j++) {
         for (let i = 0; i < wSegs; i++) {
             const a = j * nVW + i;
@@ -108,11 +110,11 @@ function _makeSphereSegment(west, east, south, north, wSegs, hSegs, radius) {
             const c = a + nVW;
             const d = c + 1;
             indices[io++] = a;
-            indices[io++] = c;
-            indices[io++] = b;
             indices[io++] = b;
             indices[io++] = c;
+            indices[io++] = b;
             indices[io++] = d;
+            indices[io++] = c;
         }
     }
     geom.setAttribute('position', new THREE.BufferAttribute(positions, 3));
@@ -358,7 +360,8 @@ export class WMSOverlayRenderer {
             transparent: true,
             opacity: this.opacity,
             depthWrite: false,
-            side: THREE.DoubleSide,
+            // Its outward faces only: the globe's far side is not drawn over its near one
+            side: THREE.FrontSide,
         });
         this.sphereMesh = new THREE.Mesh(this.sphereGeometry, this.sphereMaterial);
         this.sphereMesh.frustumCulled = false;

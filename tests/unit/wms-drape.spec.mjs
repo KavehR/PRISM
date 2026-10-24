@@ -4,7 +4,9 @@
  * drawn on the terrain's overlay whole, clear around it, the terrain keeping
  * its colours there (no tile fetched); the terrain takes one draped overlay,
  * painted by the shown draped layer highest in the Outliner (the latest made
- * among equals); on the globe a draped layer shows on its own sphere segment.
+ * among equals); on the globe a draped layer shows on its own sphere segment,
+ * whose outward faces only are drawn (its far half, drawn after the terrain's
+ * depth clear, showed mirrored over its near half: Kaveh's visual check).
  * The terrain is a stand-in recording what it is given.
  */
 import { test, expect } from '@playwright/test';
@@ -213,6 +215,51 @@ test('on the globe a draped layer shows on its own sphere segment: a picture its
         return out;
     });
     expect(r).toEqual({ pictureGlobe: [true, 4], back: false, keepGround: false, wmsGlobe: [true, 8], getMap: true });
+});
+
+test("a globe segment's faces all face outward and only they are drawn: the globe's far side never shows", async ({
+    page,
+}) => {
+    const r = await page.evaluate(async () => {
+        const THREE = await import('three');
+        const { WMSOverlayRenderer } = await import('../../src/rendering/renderers/WMSOverlayRenderer.js');
+        const world = new WMSOverlayRenderer(
+            { add() {}, remove() {} },
+            { bbox: { west: -180, east: 180, south: -90, north: 90 }, serverUrl: 'https://wms.example.test/wms' }
+        );
+        const { position, uv } = world.sphereGeometry.attributes;
+        const index = world.sphereGeometry.index;
+        const p = (k) => new THREE.Vector3().fromBufferAttribute(position, index.getX(k));
+        // Each triangle's winding normal against its centre's direction (pole fans may be degenerate)
+        let outward = 0;
+        let inward = 0;
+        for (let t = 0; t < index.count; t += 3) {
+            const [a, b, c] = [p(t), p(t + 1), p(t + 2)];
+            const normal = new THREE.Vector3().subVectors(b, a).cross(new THREE.Vector3().subVectors(c, a));
+            const facing = normal.dot(a.add(b).add(c));
+            if (facing > 1e-12) outward++;
+            else if (facing < -1e-12) inward++;
+        }
+        // Its texture's middle (0°E, the equator) faces +Z, a quarter east (90°E) +X, as the coastlines
+        let mid = 0;
+        let east = 0;
+        for (let i = 0; i < uv.count; i++) {
+            if (Math.abs(uv.getX(i) - 0.5) < 1e-6 && Math.abs(uv.getY(i) - 0.5) < 1e-6) mid = i;
+            if (Math.abs(uv.getX(i) - 0.75) < 1e-6 && Math.abs(uv.getY(i) - 0.5) < 1e-6) east = i;
+        }
+        const at = (i) =>
+            [position.getX(i), position.getY(i), position.getZ(i)].map((v) => Math.round(v * 1000) / 1000);
+        const out = {
+            outward: outward > 0,
+            inward,
+            frontOnly: world.sphereMaterial.side === THREE.FrontSide,
+            mid: at(mid),
+            east: at(east),
+        };
+        world.dispose();
+        return out;
+    });
+    expect(r).toEqual({ outward: true, inward: 0, frontOnly: true, mid: [0, 0, 1.006], east: [1.006, 0, 0] });
 });
 
 test("the terrain's shader keeps its colours under a picture's overlay; a WMS overlay blacks them out as before", async ({
