@@ -24,9 +24,25 @@ columns x from the west; each value follows a formula the tests recompute:
   lon360.tif     Float32 36 × 18, EPSG:4326, 10° cells from 0°E to 360°E;
                  v = y*100 + x (a global grid on 0–360)
   pacific.tif    Float32 2 × 2, EPSG:4326, 10° cells from 170°E (across 180°)
-  rgb.tif        Byte 4 × 2 × 3 bands, RGB, EPSG:4326
-  palette.tif    Byte 4 × 2, a colour table, EPSG:4326
+  rgb.tif        Byte 4 × 2 × 3 bands, RGB, EPSG:4326, 1° cells from 0°E 10°N;
+                 band c = (c*80 + y*4 + x) % 256
+  palette.tif    Byte 4 × 2, a colour table, EPSG:4326, as rgb.tif; entry
+                 i = (i*30, 255 - i*30, 128), pixels y*4 + x
   plain.tif      Float32 3 × 2, no placement at all
+
+Pictures, placed as rgb.tif unless said (pictures.json: GDAL's RGBA of each
+but utm_rgb, row by row from the north, alpha from its alpha band, no data or mask):
+
+  rgba.tif           Byte 4 × 2 × 4, RGB + alpha: colours of rgb.tif, alpha (y*4 + x) * 36
+  ycbcr.tif          Byte 32 × 32 × 3, JPEG in YCbCr, tiles 16 × 16, 0.1° cells from
+                     20°E 40°N, with GDAL's internal mask: its 8 western columns no data
+  cmyk.tif           Byte 4 × 2 × 4, CMYK (GDAL reads it as RGBA)
+  rgb16.tif          UInt16 4 × 2 × 3, RGB, the colours of rgb.tif × 257
+  rgb_nodata.tif     Byte 4 × 2 × 3, RGB, no data 0: the first pixel black (no data),
+                     the second (0, 0, 1)
+  palette_nodata.tif Byte 4 × 2, the colour table of palette.tif, no data 3
+  utm_rgb.tif        Byte 40 × 30 × 3, RGB, placed as utm.tif (UTM 32N), colours
+                     (x*6, y*8, 100)
 
 Grids in other systems, v = y*100 + x (redrawn onto latitude/longitude):
 
@@ -55,7 +71,7 @@ import numpy as np
 import rasterio
 from pyproj import CRS as ProjCRS, Transformer
 from rasterio.crs import CRS
-from rasterio.enums import Resampling
+from rasterio.enums import ColorInterp, Resampling
 from rasterio.errors import NotGeoreferencedWarning
 from rasterio.transform import from_origin
 
@@ -90,6 +106,58 @@ def write(name, data, crs='EPSG:4326', transform=None, nodata=None, **opts):
     with rasterio.open(OUT / name, 'w', **{k: v for k, v in profile.items() if v is not None}) as ds:
         ds.write(data if data.ndim == 3 else data[np.newaxis])
         return ds
+
+
+def rgba_of(path):
+    """GDAL's RGBA of a picture, row by row from the north: its colours (a colour table's
+    entries; 16 bits brought to 8), alpha from its alpha band, else its no data or mask"""
+    with rasterio.open(path) as ds:
+        data = ds.read()
+        if ds.count == 1:
+            table = ds.colormap(1)
+            colours = np.stack([np.vectorize(lambda v, c=c: table[int(v)][c])(data[0]) for c in range(3)])
+        else:
+            colours = data[:3]
+        if colours.dtype == np.uint16:
+            colours = np.round(colours / 257)
+        alpha = data[3] if ds.count == 4 and ds.colorinterp[3] == ColorInterp.alpha else ds.dataset_mask()
+        rgba = np.concatenate([colours.astype('uint8'), alpha[np.newaxis].astype('uint8')])
+        return {'width': ds.width, 'height': ds.height, 'rgba': rgba.transpose(1, 2, 0).reshape(-1).tolist()}
+
+
+def pictures(rgb):
+    """The picture files beside rgb.tif and palette.tif, and pictures.json"""
+    place = from_origin(0, 10, 1, 1)
+    alpha = grid(2, 4, lambda y, x: (y * 4 + x) * 36).astype('uint8')
+    write('rgba.tif', np.concatenate([rgb, alpha[np.newaxis]]), transform=place, photometric='RGB', alpha='YES')
+
+    smooth = np.stack([grid(32, 32, lambda y, x: x * 8), grid(32, 32, lambda y, x: y * 8),
+                       np.full((32, 32), 128)]).astype('uint8')
+    with rasterio.Env(GDAL_TIFF_INTERNAL_MASK=True):
+        with rasterio.open(OUT / 'ycbcr.tif', 'w', driver='GTiff', width=32, height=32, count=3, dtype='uint8',
+                           crs='EPSG:4326', transform=from_origin(20, 40, 0.1, 0.1), photometric='YCBCR',
+                           compress='JPEG', tiled=True, blockxsize=16, blockysize=16) as ds:
+            ds.write(smooth)
+            mask = np.full((32, 32), 255, 'uint8')
+            mask[:, :8] = 0
+            ds.write_mask(mask)
+
+    cmyk = np.stack([grid(2, 4, lambda y, x, v=v: v + y * 16 + x * 8) for v in (0, 64, 128, 32)]).astype('uint8')
+    write('cmyk.tif', cmyk, transform=place, photometric='CMYK')
+    write('rgb16.tif', rgb.astype('uint16') * 257, transform=place, photometric='RGB')
+    nodata = rgb.copy()
+    nodata[:, 0, 0] = 0
+    nodata[:, 0, 1] = (0, 0, 1)
+    write('rgb_nodata.tif', nodata, transform=place, photometric='RGB', nodata=0)
+
+    system, w, h, transform = OTHER_SYSTEMS['utm']
+    colours = np.stack([grid(h, w, lambda y, x: x * 6), grid(h, w, lambda y, x: y * 8),
+                        np.full((h, w), 100)]).astype('uint8')
+    write('utm_rgb.tif', colours, crs=system, transform=transform, photometric='RGB')
+
+    names = ['rgb', 'palette', 'rgba', 'ycbcr', 'cmyk', 'rgb16', 'rgb_nodata', 'palette_nodata']
+    reference = {name: rgba_of(OUT / f'{name}.tif') for name in names}
+    (OUT / 'pictures.json').write_text(json.dumps(reference) + '\n', encoding='utf-8', newline='\n')
 
 
 def main():
@@ -160,10 +228,14 @@ def main():
 
     rgb = np.stack([grid(2, 4, lambda y, x, c=c: (c * 80 + y * 4 + x) % 256) for c in range(3)]).astype('uint8')
     write('rgb.tif', rgb, transform=from_origin(0, 10, 1, 1), photometric='RGB')
-    with rasterio.open(OUT / 'palette.tif', 'w', driver='GTiff', width=4, height=2, count=1, dtype='uint8',
-                       crs='EPSG:4326', transform=from_origin(0, 10, 1, 1), photometric='palette') as ds:
-        ds.write(grid(2, 4, lambda y, x: y * 4 + x).astype('uint8'), 1)
-        ds.write_colormap(1, {i: (i * 30, 255 - i * 30, 128, 255) for i in range(8)})
+    colour_table = {i: (i * 30, 255 - i * 30, 128, 255) for i in range(8)}
+    for name, nodata in [('palette.tif', None), ('palette_nodata.tif', 3)]:
+        with rasterio.open(OUT / name, 'w', driver='GTiff', width=4, height=2, count=1, dtype='uint8',
+                           crs='EPSG:4326', transform=from_origin(0, 10, 1, 1), photometric='palette',
+                           **({'nodata': nodata} if nodata is not None else {})) as ds:
+            ds.write(grid(2, 4, lambda y, x: y * 4 + x).astype('uint8'), 1)
+            ds.write_colormap(1, colour_table)
+    pictures(rgb)
     with warnings.catch_warnings():
         warnings.simplefilter('ignore', NotGeoreferencedWarning)
         with rasterio.open(OUT / 'plain.tif', 'w', driver='GTiff', width=3, height=2, count=1,

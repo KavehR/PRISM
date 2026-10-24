@@ -4,7 +4,9 @@
  * WMS is a raster service: each refresh fetches one PNG/JPEG image from
  * GetMap and uploads it as a THREE.Texture onto a plane (planar projection)
  * or sphere segment (spherical projection) covering the layer's BBox. No
- * numeric data — colour is baked by the remote server.
+ * numeric data — colour is baked by the remote server. A picture held in
+ * memory (a GeoTIFF import, PictureSource.js) answers the same requests with
+ * crops of itself, at its own detail.
  *
  * Viewport-reactive: `setViewport(scaleX, scaleZ, lonMin, lonMax, latMin, latMax)`
  * is called by its layer (WmsLayer) on every viewport change. The renderer:
@@ -29,6 +31,7 @@ import { GLOBE_R, LEGACY_PLANAR_Y, lonLatToSphere } from '../../utils/Coordinate
 import { NETWORK, CACHE_CAPS } from '../../utils/EngineConfig.js';
 import { eventBus } from '../../utils/EventBus.js';
 import { credentialManager } from '../../utils/CredentialManager.js';
+import { PictureSource } from '../PictureSource.js';
 
 const log = createLogger('WMSOverlayRenderer');
 
@@ -227,6 +230,9 @@ export class WMSOverlayRenderer {
      * @param {{matrixSet: string, matrices: string[]} | null} [options.wmts] — a WMTS
      *     layer (serverUrl its GetTile address): each image is drawn from its
      *     tiles on this renderer's tile grid, tile zoom z = matrix z − 1
+     * @param {{width: number, height: number, pixels: Uint8ClampedArray, bounds: Object} | null}
+     *     [options.picture] — a picture held in memory (PictureSource.js),
+     *     drawn whole: no image is fetched
      */
     constructor(scene, options = {}) {
         this.scene = scene;
@@ -245,6 +251,7 @@ export class WMSOverlayRenderer {
         this.projection = options.projection === 'spherical' ? 'spherical' : 'planar';
         this.authContext = options.authContext && options.authContext.serviceId ? options.authContext : null;
         this.wmts = options.wmts?.matrices?.length ? options.wmts : null;
+        this.picture = options.picture ? new PictureSource(options.picture) : null;
         // Callback for drape-on-terrain mode: called with the CanvasTexture
         // after each tile composite so the DEM shader can use it as an overlay.
         this.onTileComposite = null;
@@ -365,6 +372,8 @@ export class WMSOverlayRenderer {
         // prism-app.html's VISIBILITY_CHANGED handler.
         this._datasetVisible = true;
 
+        if (this.picture) this._showPicture();
+
         log.info(`WMSOverlayRenderer created for ${this.layerName} (${this.version})`);
     }
 
@@ -430,6 +439,32 @@ export class WMSOverlayRenderer {
         const spanY = (clip.north - clip.south) / latRange;
         // PlaneGeometry is X × Y; after -π/2 X rotation, geometry Y → world Z.
         this.planarMesh.scale.set(spanX * vp.scaleX, spanY * vp.scaleZ, 1);
+
+        // A picture: the plane shows its part in view (v runs south to north)
+        if (this.picture) {
+            const { west, east, south, north } = this.picture.bounds;
+            const map = this.planarMaterial.map;
+            map.repeat.set((clip.east - clip.west) / (east - west), (clip.north - clip.south) / (north - south));
+            map.offset.set((clip.west - west) / (east - west), (clip.south - south) / (north - south));
+        }
+    }
+
+    /**
+     * A picture in memory on both meshes, uploaded once: whole on the globe
+     * segment, its part in view on the plane (_updatePlanarPlacement sets it).
+     */
+    _showPicture() {
+        const texture = new THREE.CanvasTexture(this.picture.texture());
+        texture.colorSpace = THREE.SRGBColorSpace;
+        texture.magFilter = THREE.LinearFilter;
+        texture.wrapS = THREE.ClampToEdgeWrapping;
+        texture.wrapT = THREE.ClampToEdgeWrapping;
+        this.sphereMaterial.map = texture;
+        // Its own placement in the picture, the same pixels
+        this.planarMaterial.map = texture.clone();
+        this.sphereMaterial.needsUpdate = true;
+        this.planarMaterial.needsUpdate = true;
+        this._updatePlanarPlacement();
     }
 
     /**
@@ -599,7 +634,8 @@ export class WMSOverlayRenderer {
     }
 
     async _refresh() {
-        if (!this._datasetVisible) return;
+        // A picture in memory is drawn whole (_showPicture): nothing to fetch
+        if (!this._datasetVisible || this.picture) return;
 
         // Tile mode: tiled viewport-tracking with per-tile cache.
         if (this.tileMode && this.projection === 'planar' && this._vp) {

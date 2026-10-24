@@ -3,7 +3,21 @@ import { PLANAR_SPHERICAL, elevationEntries, opacityControl, serviceEntry } from
 import { createWmsBridge } from '../ui/bridges/ControlBridges.js';
 import { createWmsLayer } from '../layers/WmsLayer.js';
 
-/** OGC WMS raster overlay (server-rendered map tiles). */
+const WMS_ICON = { char: '□', color: '#ce93d8' };
+
+const service = serviceEntry('wmsMetadata', [
+    'serverUrl',
+    'layerName',
+    'version',
+    'styles',
+    'dimensions',
+    'formats',
+    'tileMode',
+    'drapeOnTerrain',
+    'wmts',
+]);
+
+/** OGC WMS raster overlay (server-rendered map tiles; or a picture imported from a file). */
 typeRegistry.register({
     id: 'wms',
     label: 'WMS Overlay',
@@ -13,21 +27,39 @@ typeRegistry.register({
     controls: wmsControls,
     bridge: createWmsBridge,
     createLayer: createWmsLayer,
-    ...serviceEntry('wmsMetadata', [
-        'serverUrl',
-        'layerName',
-        'version',
-        'styles',
-        'dimensions',
-        'formats',
-        'tileMode',
-        'drapeOnTerrain',
-        'wmts',
-    ]),
+    save: saveWms,
+    restore: restoreWms,
     // Data Resolution also sets the WMS tile zoom.
     globalControls: ['Data Resolution'],
-    outliner: { icon: { char: '□', color: '#ce93d8' } },
+    // A source may name its own icon (dataMetadata.icon: a picture's).
+    outliner: { icon: (ds) => ds?.dataMetadata?.icon || WMS_ICON },
 });
+
+// What a project file embeds of a picture imported from a file: its size and box, its pixels
+const PICTURE_META = 'picture.json';
+const PICTURE_PIXELS = 'picture.rgba';
+
+/** Saved source: the service's location; a picture imported from a file embedded whole (RGBA). */
+function saveWms(ds, embed, options) {
+    const picture = ds._localData?.picture;
+    if (picture) {
+        const { pixels, ...meta } = picture;
+        embed(PICTURE_META, new TextEncoder().encode(JSON.stringify(meta)));
+        embed(PICTURE_PIXELS, new Uint8Array(pixels.buffer, pixels.byteOffset, pixels.byteLength));
+    }
+    return service.save(ds, embed, options);
+}
+
+function restoreWms(entry) {
+    const options = service.restore(entry);
+    const meta = entry.assets?.[PICTURE_META];
+    const bytes = entry.assets?.[PICTURE_PIXELS];
+    if (meta && bytes) {
+        const pixels = new Uint8ClampedArray(bytes.buffer.slice(bytes.byteOffset, bytes.byteOffset + bytes.byteLength));
+        options.localData = { picture: { ...JSON.parse(new TextDecoder().decode(meta)), pixels } };
+    }
+    return options;
+}
 
 /** An elevation as its menu shows it: 4 significant digits, whole from 1000 (the value sent stays exact) */
 function elevationLabel(v) {

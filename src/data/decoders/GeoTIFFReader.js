@@ -3,8 +3,8 @@
  * in a background worker (src/workers/geotiffWorker.js): its images (the
  * full data, its reduced copies, masks), its placement tags and geo keys,
  * its bands (GDAL's descriptions, units, scales, offsets), its no-data
- * value, and a band read by a window at a step. The file is read where it
- * lies, so a file of any size opens. One worker serves every GeoTIFF: it
+ * value, and a band or a picture read by a window at a step. The file is
+ * read where it lies, so a file of any size opens. One worker serves every GeoTIFF: it
  * starts with the first, stops after a minute without work (its memory
  * freed), and a later read starts it again, reopening the file.
  *
@@ -86,7 +86,8 @@ export class GeoTIFFReader {
         this._key = key;
         /**
          * The images, full data first: {width, height, tileWidth, tileHeight, tiled, samples, bits[],
-         * formats[] (1 unsigned, 2 signed, 3 float), photometric, compression, overview, mask}
+         * formats[] (1 unsigned, 2 signed, 3 float), photometric, extra (ExtraSamples, or null),
+         * compression, overview, mask}
          */
         this.images = header.images;
         /** The full image's placement: {keys (geo keys), tiepoint, scale, transform} (tags, or null) */
@@ -122,6 +123,57 @@ export class GeoTIFFReader {
             noData: this.noData,
             scale: meta.scale,
             offset: meta.offset,
+        });
+    }
+
+    /**
+     * A picture's pixels over a window at a step, as RGBA bytes (first row
+     * first): its colours, clear where its alpha, no-data value or mask says
+     * so; each output pixel the average of a block of step × step pixels, or
+     * the block's first pixel.
+     * @param {number} image - Index in `images`
+     * @param {number[]} window - [x0, y0, x1, y1) in the image's pixels
+     * @param {number} [step=1]
+     * @param {{mask?: number|null, nearest?: boolean}} [options] - mask: index of the image masking it
+     * @returns {Promise<{values: Uint8ClampedArray, width: number, height: number}>}
+     */
+    picture(image, window, step = 1, { mask = null, nearest = false } = {}) {
+        return request({
+            op: 'picture',
+            key: this._key,
+            blob: this.blob,
+            image,
+            mask,
+            window,
+            step,
+            nearest,
+            noData: this.noData,
+        });
+    }
+
+    /**
+     * A picture in another coordinate system redrawn onto a latitude/
+     * longitude grid as warp() redraws a band: each node the colour of the
+     * block it falls in (clear outside).
+     * @param {number} image - Index in `images`
+     * @param {number} step
+     * @param {{definition: number|string, source: Object, grid: Object}} redraw - As warp()'s
+     * @param {{mask?: number|null, nearest?: boolean}} [options] - As picture()'s
+     * @returns {Promise<{values: Uint8ClampedArray, width: number, height: number}>} Rows from the north
+     */
+    warpPicture(image, step, { definition, source, grid }, { mask = null, nearest = false } = {}) {
+        return request({
+            op: 'warpPicture',
+            key: this._key,
+            blob: this.blob,
+            image,
+            mask,
+            step,
+            nearest,
+            noData: this.noData,
+            definition,
+            source,
+            grid,
         });
     }
 

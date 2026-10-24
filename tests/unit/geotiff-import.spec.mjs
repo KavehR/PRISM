@@ -1,8 +1,9 @@
 /**
  * GeoTIFF files as Import Data rows (src/data/import/geotiffImport.js): a
  * row per band of values, in degrees or redrawn from another system (named:
- * EPSG numbers, projections of their own), the others refused saying why
- * (pictures, no placement, across 180°); the copy a row reads
+ * EPSG numbers, projections of their own), a picture one row
+ * (geotiff-pictures.spec), the others refused saying why (no placement,
+ * across 180°); the copy a row reads
  * under the budget (the full data, else the finest overview that fits,
  * else the coarsest at a step; a file without overviews at a step); the
  * dataset a row becomes: a 2-D field placed by its cell edges (a point
@@ -36,7 +37,7 @@ function rowsOf(page, files, budget) {
     );
 }
 
-test('a row per band: degrees read, other systems redrawn; pictures, no placement, across 180° refused', async ({
+test('a row per band: degrees read, other systems redrawn; a picture one row; no placement, across 180° refused', async ({
     page,
 }) => {
     const r = await rowsOf(page, [
@@ -70,8 +71,9 @@ test('a row per band: degrees read, other systems redrawn; pictures, no placemen
         pacific: [['pacific.tif', 'crosses 180° (the date line): not placed in one piece yet']],
         // Other systems redrawn onto latitude/longitude, named
         utm: [['band 1', 'band 1 · 40 × 30 · redrawn from WGS 84 / UTM zone 32N · ≈ 5 KB']],
-        rgb: [['rgb.tif', 'a picture (RGB): not read yet']],
-        palette: [['palette.tif', 'a picture (a colour table): not read yet']],
+        // A picture: one row, all its bands
+        rgb: [['picture (RGB)', 'picture (RGB) · 4 × 2 · ≈ 1 KB']],
+        palette: [['picture (colour table)', 'picture (colour table) · 4 × 2 · ≈ 1 KB']],
         plain: [['plain.tif', 'no placement (no GeoTIFF tags)']],
         // No band name or unit of its own: the file's description, its vertical system's metres
         depth: [['Sea floor depth', 'Sea floor depth (m) · 3 × 2 · ≈ 1 KB']],

@@ -135,7 +135,7 @@ export function serviceEntry(blockKey, fields, mapBlock = (block) => block) {
     return {
         save: (ds) => ({
             dataSource: { ...ds.dataSource },
-            dataMetadata: pick(ds.dataMetadata, ['bounds', 'description', ...GROUP_FIELDS, 'unit']),
+            dataMetadata: pick(ds.dataMetadata, ['bounds', 'description', ...GROUP_FIELDS, 'unit', 'icon']),
             [blockKey]: mapBlock(pick(ds[blockKey], fields)),
         }),
         restore: ({ id, name, type, source }) => ({ id, name, dataSpec: type, ...source }),

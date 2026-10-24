@@ -4,8 +4,9 @@
  * boxes, or the data viewport's area by "Use the view"; a projected file's
  * too, read where it covers it and redrawn), the copy of the file it reads
  * (the full data or one of its overviews, each with its size there; the
- * finest that fits until one is picked), the step within that copy, and the
- * size that reads, live (geotiffImport.js subsetGeotiff). The step follows
+ * finest that fits until one is picked), the step within that copy (a
+ * picture's: blocks of step × step pixels averaged, a colour table's 1 pixel
+ * in N), and the size that reads, live (geotiffImport.js subsetGeotiff). The step follows
  * the budget: never finer than the finest that keeps a frame within it, and
  * that one unless a coarser one is picked. A choice is the row's own.
  *
@@ -97,7 +98,10 @@ export class GeotiffSubsetDialog {
             stepBox.step = '1';
             stepBox.min = '1';
             const finestNote = span('');
-            line('Step', span('1 value in', LABEL), stepBox, finestNote);
+            // A picture's step: blocks averaged, or (a colour table's) 1 pixel in N
+            if (row.kind !== 'picture') line('Step', span('1 value in', LABEL), stepBox, finestNote);
+            else if (row.nearest) line('Step', span('1 pixel in', LABEL), stepBox, finestNote);
+            else line('Step', span('blocks of', LABEL), stepBox, span('pixels a side, averaged', LABEL), finestNote);
             box.appendChild(form);
 
             // ----- What it reads -----

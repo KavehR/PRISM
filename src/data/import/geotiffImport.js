@@ -5,12 +5,16 @@
  * degrees on WGS 84 (or a datum placed as it) as it is; in another system
  * (an EPSG number, or a projection or datum of the file's own geo keys)
  * redrawn onto latitude/longitude, each node the value of the cell it
- * falls in (Kaveh, [5/8]). Pictures (RGB, colour tables) are listed with
- * why they are not read yet. A row reads the copy that keeps a frame within the
- * budget, whole: the full data when it fits, else the file's finest reduced
+ * falls in (Kaveh, [5/8]). A picture (RGB, a colour table, YCbCr, CMYK, CIE
+ * Lab) is one row, all its bands: read as RGBA pixels, clear where its
+ * alpha, no-data value or mask says so, and drawn as a WMS overlay whose
+ * images are crops of it (Kaveh, [7/8]). A row reads the copy that keeps a
+ * frame within the budget, whole: the full data when it fits, else the file's finest reduced
  * copy (an overview, its maker's resampling: the row names it) that fits,
  * else the coarsest copy at the step that fits, 1 value in N (Kaveh: the
- * file's overviews when it has them). Placed by cell edges as NetCDF grids
+ * file's overviews when it has them); a picture at a step averages each
+ * block of N × N pixels (a colour table's: 1 pixel in N, no colour outside
+ * the table). Placed by cell edges as NetCDF grids
  * are (a point raster's cells centred on its tie points): a grid east of
  * 180° moved west, a global one on 0–360 turned to −180..180, one across
  * 180° refused. A band is named by GDAL's description, else (one band) the
@@ -27,8 +31,9 @@ import { TEXEL_BYTES, areaText, between, bytesText, frameStep, runsOf, sceneAxis
 
 const GROUP = Object.freeze({ group: 'Imported GeoTIFF', groupIcon: 'globe' });
 const ICON = '\u{1F30D}'; // 🌍
-/** Photometric interpretations of pictures */
-const PICTURES = { 2: 'RGB', 3: 'a colour table', 5: 'CMYK', 6: 'YCbCr', 8: 'CIE L*a*b*' };
+const PICTURE_ICON = '\u{1F5BC}'; // 🖼
+/** Photometric interpretations of pictures, by name */
+const PICTURES = { 2: 'RGB', 3: 'colour table', 5: 'CMYK', 6: 'YCbCr', 8: 'CIE L*a*b*' };
 const DEGREE = 9102; // EPSG angle unit
 const METRE = 9001; // EPSG length unit
 const USER_DEFINED = 32767;
@@ -235,18 +240,26 @@ function lonLatExtent(crs, { x0, y0, dx, dy }, width, height) {
     return { west, east, south, north };
 }
 
-/** The copies a band can be read from, finest first: the full data, then its overviews */
+/**
+ * The copies a band can be read from, finest first: the full data, then its
+ * overviews; each with the image masking it (GDAL's, of its size), or null
+ */
 function copiesOf(images) {
     const [full] = images;
     const overviews = images
         .map((image, index) => ({ ...image, index }))
         .filter((im) => im.overview && im.samples === full.samples && im.width < full.width)
         .sort((a, b) => b.width - a.width);
+    const maskOf = (width, height) => {
+        const i = images.findIndex((im) => im.mask && im.width === width && im.height === height);
+        return i < 0 ? null : i;
+    };
     return [{ ...full, index: 0 }, ...overviews].map(({ index, width, height }) => ({
         index,
         width,
         height,
         factor: full.width / width,
+        mask: maskOf(width, height),
     }));
 }
 
@@ -391,7 +404,7 @@ export function subsetGeotiff(row, choice = {}) {
     if (grid.system.redraw) parts.push(`redrawn from ${grid.system.name}`);
     if (subset) parts.push(areaText(read.area));
     if (copy.index > 0) parts.push(`the file's overview 1:${+copy.factor.toFixed(2)}`);
-    if (step > 1) parts.push(`1 value in ${step}`);
+    if (step > 1) parts.push(stepText(row, step));
     parts.push(`≈ ${bytesText(frameBytes)}`);
     return {
         ...row,
@@ -405,6 +418,12 @@ export function subsetGeotiff(row, choice = {}) {
         description: parts.join(' · '),
         plan: { copy, step, ...read.plan },
     };
+}
+
+/** What a row reads at a step: 1 value in N; a picture's blocks averaged (a colour table's: 1 pixel in N) */
+export function stepText(row, step) {
+    if (row.kind !== 'picture') return `1 value in ${step}`;
+    return row.nearest ? `1 pixel in ${step}` : `each ${step} × ${step} block averaged`;
 }
 
 /** A degrees row's plan: the window's nodes at the step, columns stepped from its west edge, read in runs */
@@ -483,8 +502,22 @@ function redrawnPlan(grid, copy, { c0, c1, r0, r1 }, step, area) {
 }
 
 /**
- * The rows of a GeoTIFF file: one per band of values; a file that cannot be
- * read or placed is one row saying why (`reason`, kind null).
+ * A picture's row: all its bands, its kind named (and its alpha); colours
+ * of whole numbers of 16 bits at most, else the reason.
+ */
+function pictureRow(full, grid) {
+    const alpha = full.photometric === 2 && full.samples > 3 && full.extra?.length > 0 && full.extra[0] !== 0;
+    const label = `picture (${PICTURES[full.photometric]}${alpha ? ' + alpha' : ''})`;
+    if (full.formats.some((f) => f !== 1) || full.bits.some((b) => b > 16)) {
+        return { band: null, label, kind: null, reason: `${label} of colours other than 8- or 16-bit: not read` };
+    }
+    return subsetGeotiff({ band: null, label, kind: 'picture', nearest: full.photometric === 3, grid });
+}
+
+/**
+ * The rows of a GeoTIFF file: one per band of values, or one for a picture;
+ * a file that cannot be read or placed is one row saying why (`reason`,
+ * kind null).
  * @param {Blob} file
  * @param {number} [budget=IMPORT_FRAME_BYTES] - Bytes of a frame, at most
  * @returns {Promise<{reader: GeoTIFFReader, rows: Object[]}>}
@@ -495,7 +528,6 @@ export async function geotiffRows(file, budget = IMPORT_FRAME_BYTES) {
     const { keys } = reader.geo;
     const refuse = (reason) => ({ reader, rows: [{ band: null, label: file.name, kind: null, reason }] });
 
-    if (full.photometric in PICTURES) return refuse(`a picture (${PICTURES[full.photometric]}): not read yet`);
     if (full.photometric === 4) return refuse('a transparency mask: not read');
     const place = placement(reader.geo);
     if (place.reason) return refuse(place.reason);
@@ -509,6 +541,7 @@ export async function geotiffRows(file, budget = IMPORT_FRAME_BYTES) {
         const lons = Float64Array.from({ length: full.width }, (_, c) => place.x0 + (c + 0.5) * place.dx);
         if (!sceneAxis(lons)) return refuse('crosses 180° (the date line): not placed in one piece yet');
     }
+    if (full.photometric in PICTURES) return { reader, rows: [pictureRow(full, grid)] };
 
     // A vertical unit or system of the file's own: its bands' when they name none; a depth system's lie as depths
     const vertical = keys?.VerticalCSTypeGeoKey;
@@ -533,14 +566,96 @@ export async function geotiffRows(file, budget = IMPORT_FRAME_BYTES) {
 }
 
 /**
+ * Dataset options of a picture row: its pixels read at its copy and step
+ * (RGBA, rows from the north) as a WMS overlay whose images are crops of
+ * them ([7/8]), placed by the edges of its blocks of step × step cells (a
+ * redrawn picture by its grid's).
+ */
+async function pictureDataset(reader, row, fileName) {
+    const { copy, step, lats, lons, rows, runs, cols, redraw } = row.plan;
+    const nLat = lats.length;
+    const nLon = lons.length;
+    const options = { mask: copy.mask, nearest: row.nearest };
+    let pixels;
+    let bounds;
+    if (redraw) {
+        pixels = (await reader.warpPicture(copy.index, step, redraw, options)).values;
+        bounds = { ...row.area };
+    } else {
+        // Each run of file columns read in blocks of the step, the last ones cut by the copy's edge
+        const y1 = Math.min(rows.start + nLat * step, copy.height);
+        const reads = [];
+        const runOf = [];
+        const inRun = [];
+        for (const run of runs) {
+            const x1 = Math.min(run.start + run.count * step, copy.width);
+            reads.push(await reader.picture(copy.index, [run.start, rows.start, x1, y1], step, options));
+            for (let k = 0; k < run.count; k++) {
+                runOf.push(reads.length - 1);
+                inRun.push(k);
+            }
+        }
+        // Rows from the north: those of a file whose rows run north reversed
+        const { cdx, cdy } = cellsOf(row.grid, copy);
+        pixels = new Uint8ClampedArray(nLat * nLon * 4);
+        for (let r = 0; r < nLat; r++) {
+            const fileRow = cdy > 0 ? nLat - 1 - r : r;
+            for (let c = 0; c < nLon; c++) {
+                const k = cols[c];
+                const read = reads[runOf[k]];
+                const from = (fileRow * read.width + inRun[k]) * 4;
+                for (let q = 0; q < 4; q++) pixels[(r * nLon + c) * 4 + q] = read.values[from + q];
+            }
+        }
+        const west = lons[0] - Math.abs(cdx) / 2;
+        const edge = lats[0] - cdy / 2;
+        const far = edge + nLat * step * cdy;
+        bounds = {
+            west,
+            east: west + nLon * step * Math.abs(cdx),
+            south: Math.min(edge, far),
+            north: Math.max(edge, far),
+        };
+    }
+    let shown = false;
+    for (let i = 3; i < pixels.length && !shown; i += 4) shown = pixels[i] > 0;
+    if (!shown) throw new Error(`${row.label}: every pixel clear`);
+
+    const { west, east, south, north } = bounds;
+    return {
+        name: fileName.replace(/\.[^.]+$/, ''),
+        dataSource: {
+            type: 'file',
+            format: 'geotiff',
+            path: fileName,
+            image: copy.index,
+            step,
+            ...(redraw && { redrawnFrom: row.grid.system.name }),
+        },
+        dataSpec: 'wms',
+        dataMetadata: {
+            description: `${row.label}, read from ${fileName}`,
+            ...GROUP,
+            icon: { char: PICTURE_ICON, color: '#ce93d8' },
+            bounds: { lon: [west, east], lat: [south, north] },
+        },
+        wmsMetadata: { layerName: fileName },
+        visualization: { visible: true, opacity: 1 },
+        localData: { picture: { width: nLon, height: nLat, pixels, bounds } },
+    };
+}
+
+/**
  * Dataset options of a row: its band read at its copy and step (no data
- * NaN, scale and offset applied) as a 2-D field placed by its cell edges.
+ * NaN, scale and offset applied) as a 2-D field placed by its cell edges;
+ * a picture's as a WMS overlay.
  * @param {GeoTIFFReader} reader - The file's reader (geotiffRows)
  * @param {Object} row - A row with a kind
  * @param {string} fileName
- * @returns {Promise<Object>} Options of a 2-D field dataset
+ * @returns {Promise<Object>} Options of a 2-D field dataset, or of a WMS overlay
  */
 export async function geotiffDataset(reader, row, fileName) {
+    if (row.kind === 'picture') return pictureDataset(reader, row, fileName);
     const { copy, step, lats, lons, rows, runs, cols, redraw } = row.plan;
     const nLat = lats.length;
     const nLon = lons.length;
@@ -620,9 +735,9 @@ export async function sniffGeotiff(c, ctx) {
         Object.assign(target, {
             id: `${c.id.split('#')[0]}#${row.band ?? 'file'}`,
             name: row.band === null ? file.name : `${row.label} — ${file.name}`,
-            type: row.kind ? 'GeoTIFF — 2-D fields' : 'GeoTIFF — not read',
+            type: { field: 'GeoTIFF — 2-D fields', picture: 'GeoTIFF — pictures' }[row.kind] ?? 'GeoTIFF — not read',
             description: row.kind ? row.description : row.reason,
-            icon: ICON,
+            icon: row.kind === 'picture' ? PICTURE_ICON : ICON,
             format: 'geotiff',
             checked: i === ticked,
             disabled: !row.kind,

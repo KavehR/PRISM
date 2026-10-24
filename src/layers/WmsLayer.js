@@ -2,7 +2,8 @@
  * WmsLayer.js - Layer of an OGC WMS overlay dataset. Server-rendered map
  * tiles go on the renderer's own plane / sphere segment or, draped, into the
  * reference terrain's overlay texture (no geometry of its own), following
- * the role to whichever DEM holds it.
+ * the role to whichever DEM holds it. A picture imported from a file (the
+ * dataset's local data) takes the server's place.
  */
 import * as THREE from 'three';
 import { WMSOverlayRenderer } from '../rendering/renderers/WMSOverlayRenderer.js';
@@ -44,9 +45,12 @@ class WmsLayer {
             authContext: dataset.dataSource?.authContext || null,
             // A WMTS layer (Copernicus Marine): images drawn from its tiles
             wmts: wm.wmts || null,
+            // A picture imported from a file (GeoTIFF): drawn whole, nothing fetched
+            picture: dataset._localData?.picture ?? null,
         });
         // Images arrive after the input that asked for them: the idle loop must draw them
         this.renderer.onDrawn = () => host.requestRender?.(2);
+        if (this.renderer.picture) this.renderer.onDrawn();
 
         this.draped = !!wm.drapeOnTerrain;
         this._dem = null; // the terrain renderer the overlay is painted on

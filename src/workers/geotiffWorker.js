@@ -6,16 +6,22 @@
  * window at a step: each tile holding a chosen row and column decoded once
  * (by geotiff.js's pool of decoders: a 677 MB file read at 1 value in 7 in
  * 4 s, 10 s on one thread), 1 value in N kept, no data NaN, the band's
- * scale and offset applied. A band in another coordinate system is redrawn
- * onto a latitude/longitude grid: each node the value of the cell it falls
- * in (projections.js; positions exact every LATTICE nodes, between them
- * interpolated).
+ * scale and offset applied. A picture is read as RGBA bytes: its colours
+ * (geotiff.js converts colour tables, YCbCr, CMYK and CIE Lab), clear where
+ * its alpha, no-data value or mask says so, at a step each block of N × N
+ * pixels averaged (or its first pixel). A band or picture in another
+ * coordinate system is redrawn onto a latitude/longitude grid: each node the
+ * value of the cell it falls in (projections.js; positions exact every
+ * LATTICE nodes, between them interpolated).
  * GeoTIFFReader.js speaks to it; requests run one at a time.
  *
  *   {id, op: 'open', key, blob}  → {id, result: {images, description, geo, noData, bands}}
  *   {id, op: 'read', key, blob, image, sample, window, step, noData, scale, offset}
  *                                → {id, result: {values, width, height}} (values transferred)
+ *   {id, op: 'picture', key, blob, image, mask, window, step, nearest, noData}
+ *                                → {id, result: {values, width, height}} (RGBA bytes, transferred)
  *   {id, op: 'warp', key, blob, image, sample, step, noData, scale, offset, definition, source, grid}
+ *   {id, op: 'warpPicture', key, blob, image, mask, step, nearest, noData, definition, source, grid}
  *                                → {id, result: {values, width, height}} (rows from the north)
  *   a failure                    → {id, error}
  *
@@ -55,6 +61,16 @@ function open(key, blob) {
     return files.get(key);
 }
 
+/** Image `index` of the file of `key` */
+async function imageOf(key, blob, index) {
+    const { images } = await open(key, blob);
+    if (!images[index]) throw new Error(`No image ${index}`);
+    return images[index];
+}
+
+/** geotiff.js's pool of decoders, made at the first read */
+const decoders = () => (pool ??= new Pool(DECODERS));
+
 /** A tag's value, or null (absent, or not loadable) */
 async function tag(image, name) {
     try {
@@ -83,6 +99,7 @@ async function describe({ images }) {
             bits: Array.from({ length: samples }, (_, s) => image.getBitsPerSample(s)),
             formats: Array.from({ length: samples }, (_, s) => image.getSampleFormat(s)),
             photometric: await tag(image, 'PhotometricInterpretation'),
+            extra: list(await tag(image, 'ExtraSamples')),
             compression: (await tag(image, 'Compression')) ?? 1,
             overview: !!(subfile & 1) && !(subfile & 4),
             mask: !!(subfile & 4),
@@ -137,25 +154,15 @@ async function inTurn(tasks, limit) {
 }
 
 /**
- * A band's window [x0, y0, x1, y1) at a step: the values of its columns
- * x0, x0 + step … and rows y0, y0 + step …, row by row
+ * Each tile of an image holding a chosen row and column of the window
+ * [x0, y0, x1, y1) at the step (columns x0, x0 + step …, rows y0, y0 +
+ * step …): visit(cols, rows) with the tile's chosen columns and rows,
+ * {first, count} each, CONCURRENCY tiles at a time
  */
-async function read({ key, blob, image: index, sample, window, step, noData, scale, offset }) {
-    const { images } = await open(key, blob);
-    const image = images[index];
-    if (!image) throw new Error(`No image ${index}`);
-    const [x0, y0, x1, y1] = window;
-    const width = Math.ceil((x1 - x0) / step);
-    const height = Math.ceil((y1 - y0) / step);
-    const values = new Float32Array(width * height);
+async function forTiles(image, [x0, y0, x1, y1], step, visit) {
     const tw = image.getTileWidth();
     const th = image.getTileHeight();
-    const k = scale ?? 1;
-    const b = offset ?? 0;
-    const hasNoData = noData !== null && noData !== undefined;
-    const noDataNaN = hasNoData && Number.isNaN(noData);
-    const stored = hasNoData ? Math.fround(noData) : NaN;
-    // The chosen rows (columns) within [a, b): the first one and how many
+    // The chosen rows (columns) within [a, z): the first one and how many
     const chosen = (a, z, start) => {
         const first = start + Math.ceil(Math.max(0, a - start) / step) * step;
         return first < z ? { first, count: Math.ceil((z - first) / step) } : null;
@@ -166,32 +173,176 @@ async function read({ key, blob, image: index, sample, window, step, noData, sca
         if (!rows) continue;
         for (let tx = Math.floor(x0 / tw); tx * tw < x1; tx++) {
             const cols = chosen(Math.max(x0, tx * tw), Math.min(x1, (tx + 1) * tw), x0);
-            if (!cols) continue;
-            tasks.push(async () => {
-                // The tile's part spanning its chosen rows and columns, decoded with its tile
-                const wx1 = cols.first + (cols.count - 1) * step + 1;
-                const wy1 = rows.first + (rows.count - 1) * step + 1;
-                const [raw] = await image.readRasters({
-                    window: [cols.first, rows.first, wx1, wy1],
-                    samples: [sample],
-                    pool: (pool ??= new Pool(DECODERS)),
-                });
-                const rw = wx1 - cols.first;
-                for (let r = 0; r < rows.count; r++) {
-                    const out = ((rows.first - y0) / step + r) * width + (cols.first - x0) / step;
-                    const at = r * step * rw;
-                    for (let c = 0; c < cols.count; c++) {
-                        const v = raw[at + c * step];
-                        values[out + c] =
-                            (hasNoData && (v === noData || v === stored)) || (noDataNaN && v !== v) ? NaN : v * k + b;
-                    }
-                }
-            });
+            if (cols) tasks.push(() => visit(cols, rows));
         }
     }
     await inTurn(tasks, CONCURRENCY);
+}
+
+/** The window a tile's chosen columns and rows span (decoded with its tile) */
+const spanOf = (cols, rows, step) => [
+    cols.first,
+    rows.first,
+    cols.first + (cols.count - 1) * step + 1,
+    rows.first + (rows.count - 1) * step + 1,
+];
+
+/**
+ * A band's window [x0, y0, x1, y1) at a step: the values of its columns
+ * x0, x0 + step … and rows y0, y0 + step …, row by row
+ */
+async function read({ key, blob, image: index, sample, window, step, noData, scale, offset }) {
+    const image = await imageOf(key, blob, index);
+    const [x0, y0, x1, y1] = window;
+    const width = Math.ceil((x1 - x0) / step);
+    const height = Math.ceil((y1 - y0) / step);
+    const values = new Float32Array(width * height);
+    const k = scale ?? 1;
+    const b = offset ?? 0;
+    const hasNoData = noData !== null && noData !== undefined;
+    const noDataNaN = hasNoData && Number.isNaN(noData);
+    const stored = hasNoData ? Math.fround(noData) : NaN;
+    await forTiles(image, window, step, async (cols, rows) => {
+        const part = spanOf(cols, rows, step);
+        const [raw] = await image.readRasters({ window: part, samples: [sample], pool: decoders() });
+        const rw = part[2] - part[0];
+        for (let r = 0; r < rows.count; r++) {
+            const out = ((rows.first - y0) / step + r) * width + (cols.first - x0) / step;
+            const at = r * step * rw;
+            for (let c = 0; c < cols.count; c++) {
+                const v = raw[at + c * step];
+                values[out + c] =
+                    (hasNoData && (v === noData || v === stored)) || (noDataNaN && v !== v) ? NaN : v * k + b;
+            }
+        }
+    });
     return { result: { values, width, height }, transfer: [values.buffer] };
 }
+
+/**
+ * How a picture's pixels are read: (window, mask) → RGBA bytes of the
+ * window, row by row. Colours as geotiff.js gives them (a colour table's
+ * entries, YCbCr, CMYK and CIE Lab converted; RGB as stored, 16 bits brought
+ * to 8); alpha from the alpha band (premultiplied colours restored); clear
+ * where every colour band equals the no-data value (a colour table: where
+ * the entry is it) or where the mask image (GDAL's: 0 no data) is 0.
+ */
+async function coloursOf(image, noData) {
+    const fd = image.fileDirectory;
+    const photometric = fd.getValue('PhotometricInterpretation');
+    const hasNoData = noData !== null && noData !== undefined;
+    const clearMasked = async (rgba, window, mask) => {
+        if (!mask) return rgba;
+        const [m] = await mask.readRasters({ window, samples: [0], pool: decoders() });
+        for (let i = 0; i < m.length; i++) if (!m[i]) rgba[i * 4 + 3] = 0;
+        return rgba;
+    };
+    if (photometric === 3) {
+        // Colour table: 16-bit red, green and blue entries one after the other
+        const map = await fd.loadValue('ColorMap');
+        const n = map.length / 3;
+        return async (window, mask) => {
+            const [entries] = await image.readRasters({ window, samples: [0], pool: decoders() });
+            const rgba = new Uint8ClampedArray(entries.length * 4);
+            for (let i = 0; i < entries.length; i++) {
+                const e = entries[i];
+                rgba[i * 4] = map[e] >> 8;
+                rgba[i * 4 + 1] = map[n + e] >> 8;
+                rgba[i * 4 + 2] = map[2 * n + e] >> 8;
+                rgba[i * 4 + 3] = hasNoData && e === noData ? 0 : 255;
+            }
+            return clearMasked(rgba, window, mask);
+        };
+    }
+    // RGB comes as stored (its bits); the other kinds converted to 8 bits
+    const k = photometric === 2 ? 255 / (2 ** image.getBitsPerSample(0) - 1) : 1;
+    const premultiplied = fd.hasTag('ExtraSamples') && (await fd.loadValue('ExtraSamples'))[0] === 1;
+    return async (window, mask) => {
+        const rgb = await image.readRGB({ window, interleave: true, enableAlpha: true, pool: decoders() });
+        const count = rgb.width * rgb.height;
+        const per = rgb.length / count;
+        const rgba = new Uint8ClampedArray(count * 4);
+        for (let i = 0; i < count; i++) {
+            const s = i * per;
+            const [r, g, b] = [rgb[s], rgb[s + 1], rgb[s + 2]];
+            const a = per > 3 ? rgb[s + 3] * k : 255;
+            // Premultiplied (associated alpha): each colour divided by its alpha
+            const f = premultiplied && a > 0 ? (255 / a) * k : k;
+            rgba[i * 4] = r * f;
+            rgba[i * 4 + 1] = g * f;
+            rgba[i * 4 + 2] = b * f;
+            rgba[i * 4 + 3] = hasNoData && r === noData && g === noData && b === noData ? 0 : a;
+        }
+        return clearMasked(rgba, window, mask);
+    };
+}
+
+/**
+ * A picture's window [x0, y0, x1, y1) at a step as RGBA bytes, row by row:
+ * each output pixel a block of step × step pixels of the window (the last
+ * ones cut by its edge), the block's average, its colours weighted by their
+ * alpha, or with `nearest` its first pixel (no colour outside a colour
+ * table). `mask`: the index of the image masking this one, or null.
+ */
+async function picture({ key, blob, image: index, mask, window, step, nearest, noData }) {
+    const image = await imageOf(key, blob, index);
+    const masks = mask == null ? null : await imageOf(key, blob, mask);
+    const colours = await coloursOf(image, noData);
+    const [x0, y0, x1, y1] = window;
+    const width = Math.ceil((x1 - x0) / step);
+    const height = Math.ceil((y1 - y0) / step);
+    const values = new Uint8ClampedArray(width * height * 4);
+    if (nearest || step === 1) {
+        await forTiles(image, window, step, async (cols, rows) => {
+            const part = spanOf(cols, rows, step);
+            const rgba = await colours(part, masks);
+            const rw = part[2] - part[0];
+            for (let r = 0; r < rows.count; r++) {
+                const out = ((rows.first - y0) / step + r) * width + (cols.first - x0) / step;
+                for (let c = 0; c < cols.count; c++) {
+                    const at = (r * step * rw + c * step) * 4;
+                    const to = (out + c) * 4;
+                    for (let q = 0; q < 4; q++) values[to + q] = rgba[at + q];
+                }
+            }
+        });
+        return { result: { values, width, height }, transfer: [values.buffer] };
+    }
+    // Each block's sums: its colours weighted by alpha, and its alpha
+    const sums = new Float32Array(width * height * 4);
+    await forTiles(image, window, 1, async (cols, rows) => {
+        const part = spanOf(cols, rows, 1);
+        const rgba = await colours(part, masks);
+        for (let r = 0; r < rows.count; r++) {
+            const block = Math.floor((rows.first + r - y0) / step) * width;
+            for (let c = 0; c < cols.count; c++) {
+                const p = (r * cols.count + c) * 4;
+                const s = (block + Math.floor((cols.first + c - x0) / step)) * 4;
+                const a = rgba[p + 3];
+                sums[s] += rgba[p] * a;
+                sums[s + 1] += rgba[p + 1] * a;
+                sums[s + 2] += rgba[p + 2] * a;
+                sums[s + 3] += a;
+            }
+        }
+    });
+    for (let j = 0; j < height; j++) {
+        const rowsIn = Math.min(step, y1 - (y0 + j * step));
+        for (let i = 0; i < width; i++) {
+            const s = (j * width + i) * 4;
+            const a = sums[s + 3];
+            if (!(a > 0)) continue;
+            values[s] = sums[s] / a;
+            values[s + 1] = sums[s + 1] / a;
+            values[s + 2] = sums[s + 2] / a;
+            values[s + 3] = a / (rowsIn * Math.min(step, x1 - (x0 + i * step)));
+        }
+    }
+    return { result: { values, width, height }, transfer: [values.buffer] };
+}
+
+/** The part of the copy a redrawn grid's source is read from (the whole by default) */
+const sourceWindow = (source) => source.window ?? [0, 0, source.width, source.height];
 
 /**
  * A band in another system redrawn onto a latitude/longitude grid: the
@@ -203,15 +354,40 @@ async function read({ key, blob, image: index, sample, window, step, noData, sca
  * @param {{west, north, dlon, dlat, nLon, nLat}} args.grid - The nodes' grid, cell centres
  */
 async function warp({ definition, source, grid, ...args }) {
-    const {
-        values: src,
-        width: sw,
-        height: sh,
-    } = (await read({ ...args, window: source.window ?? [0, 0, source.width, source.height] })).result;
+    const { values: src, width: sw, height: sh } = (await read({ ...args, window: sourceWindow(source) })).result;
+    const nodes = nodesOf(definition, source, grid, args.step, sw, sh, false);
+    const values = new Float32Array(nodes.length);
+    for (let i = 0; i < nodes.length; i++) values[i] = nodes[i] < 0 ? NaN : src[nodes[i]];
+    return { result: { values, width: grid.nLon, height: grid.nLat }, transfer: [values.buffer] };
+}
+
+/**
+ * A picture in another system redrawn the same way: the source part read
+ * at its step (blocks averaged, or their first pixels with `nearest`), each
+ * node the colour of the block it falls in; outside the part clear.
+ */
+async function warpPicture({ definition, source, grid, ...args }) {
+    const { values: src, width: sw, height: sh } = (await picture({ ...args, window: sourceWindow(source) })).result;
+    const nodes = nodesOf(definition, source, grid, args.step, sw, sh, !args.nearest);
+    const values = new Uint8ClampedArray(nodes.length * 4);
+    for (let i = 0; i < nodes.length; i++) {
+        if (nodes[i] < 0) continue;
+        for (let q = 0; q < 4; q++) values[i * 4 + q] = src[nodes[i] * 4 + q];
+    }
+    return { result: { values, width: grid.nLon, height: grid.nLat }, transfer: [values.buffer] };
+}
+
+/**
+ * Where each node of a latitude/longitude grid (west to east, north to
+ * south) takes its value: the index of the source node read at the step
+ * nearest the cell it falls in (with `blocks`, the block holding it), -1
+ * outside the source part.
+ * @returns {Int32Array}
+ */
+function nodesOf(definition, source, grid, step, sw, sh, blocks) {
     const crs = coordinateSystem(definition);
     const { west, north, dlon, dlat, nLon, nLat } = grid;
     const { x0, y0, dx, dy, width, height } = source;
-    const { step } = args;
     // A node's place among the source's cells (column, row; fractions), exact
     const cell = (i, j) => {
         const [x, y] = crs.fromLonLat(west + (i + 0.5) * dlon, north - (j + 0.5) * dlat);
@@ -240,20 +416,19 @@ async function warp({ definition, source, grid, ...args }) {
             return !(Math.abs(eu - u) <= TOLERANCE && Math.abs(ev - v) <= TOLERANCE);
         })
     );
-    const values = new Float32Array(nLon * nLat).fill(NaN);
+    const nodes = new Int32Array(nLon * nLat).fill(-1);
+    // The node read at the step nearest a cell (the cell itself at step 1), or the block holding it
+    const toRead = blocks ? (u) => Math.floor(u / step) : (u) => Math.round((u - 0.5) / step);
     for (let j = 0, b = 0; j < nLat; j++) {
         while (b < aj.length - 2 && j > aj[b + 1]) b++;
         for (let i = 0, a = 0; i < nLon; i++) {
             while (a < ai.length - 2 && i > ai[a + 1]) a++;
             const [u, v] = exact[b][a] ? cell(i, j) : interpolated(i, j, a, b);
             if (!(u >= 0 && u < width && v >= 0 && v < height)) continue;
-            // The node read at the step nearest the cell (the cell itself at step 1)
-            const c = Math.min(sw - 1, Math.round((u - 0.5) / step));
-            const r = Math.min(sh - 1, Math.round((v - 0.5) / step));
-            values[j * nLon + i] = src[r * sw + c];
+            nodes[j * nLon + i] = Math.min(sh - 1, toRead(v)) * sw + Math.min(sw - 1, toRead(u));
         }
     }
-    return { result: { values, width: nLon, height: nLat }, transfer: [values.buffer] };
+    return nodes;
 }
 
 async function handle({ id, op, ...args }) {
@@ -261,7 +436,9 @@ async function handle({ id, op, ...args }) {
         let reply;
         if (op === 'open') reply = { result: await describe(await open(args.key, args.blob)) };
         else if (op === 'read') reply = await read(args);
+        else if (op === 'picture') reply = await picture(args);
         else if (op === 'warp') reply = await warp(args);
+        else if (op === 'warpPicture') reply = await warpPicture(args);
         else throw new Error(`Unknown request ${op}`);
         self.postMessage({ id, result: reply.result }, reply.transfer ?? []);
     } catch (err) {
