@@ -186,6 +186,15 @@ export const MC = {
     },
 };
 
+// ── Where MetaCube puts its elements ───────────────────────────────
+// Its page's body; inside PRISM, its .metacube root (plugin.js)
+
+let _root = null;
+export const mcRoot = () => _root ?? document.body;
+export function setMcRoot(el) {
+    _root = el;
+}
+
 // ── Window shims ───────────────────────────────────────────────────
 // Proxy every MC property to window.* so existing code is unaffected.
 

@@ -38,7 +38,7 @@ import { MaskPass, ClearMaskPass } from 'three/addons/postprocessing/MaskPass.js
 import * as bioModels from './MGS.2.js';
 import * as MC_UI from './MGS.2.GUI.js';
 import * as UI from './ui.js';
-import { MC } from './MGS.2.state.js';
+import { MC, mcRoot } from './MGS.2.state.js';
 import { mcInteraction } from './mc-interaction.js';
 import { eventBus } from '../../src/utils/EventBus.js';
 import { RenderPanel, RenderPanelManager } from './mc-render-panel.js';
@@ -415,7 +415,7 @@ export function setupScenes() {
         labels: true,
         clearColor: 0x000000
     });
-    metadagPanel.mount(document.body);
+    metadagPanel.mount(mcRoot());
 
     // Use the panel's renderer/camera/controls as the module-level exports
     renderer = metadagPanel.renderer;

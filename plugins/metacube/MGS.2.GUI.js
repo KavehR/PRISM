@@ -5,7 +5,7 @@ import { MenuBar } from '../../src/ui/components/MenuBar.js';
 import * as updateRender from './MGS.2.geometry.js';
 import * as bioModels from './MGS.2.js';
 import * as UI from './ui.js';
-import { MC } from './MGS.2.state.js';
+import { MC, mcRoot } from './MGS.2.state.js';
 import { menuItems } from './index.js';
 import { KEGGLoader } from './kegg/KEGGLoader.js';
 import { KEGGRenderer } from './kegg/KEGGRenderer.js';
@@ -16,7 +16,7 @@ import { MegaGraph } from './kegg/MegaGraph.js';
 import { MegaGraphBuilder } from './kegg/MegaGraphBuilder.js';
 import { entityRegistry } from './mc-entity-registry.js';
 import { mcInteraction } from './mc-interaction.js';
-import { RenderPanel, RenderPanelManager } from './mc-render-panel.js';
+import { RenderPanel, RenderPanelManager, makeDockable } from './mc-render-panel.js';
 import { projectManager } from '../../src/project/ProjectManager.js';
 import { Dataset, DataSpec } from '../../src/project/Dataset.js';
 import { codeUrl, dataUrl } from '../../src/utils/appUrls.js';
@@ -102,7 +102,7 @@ function _mcModal(title, contentEl, buttons, width = 350) {
     dlg.appendChild(bar);
     dlg.addEventListener('keypress', e => { if (e.key === 'Enter' && firstBtn) firstBtn.click(); });
     overlay.appendChild(dlg);
-    document.body.appendChild(overlay);
+    mcRoot().appendChild(overlay);
     if (firstBtn) firstBtn.focus();
     return close;
 }
@@ -1966,18 +1966,14 @@ async function _ensureKeggPanel() {
         labels: false,
         clearColor: 0x1a1a2e
     });
-    _keggPanel.mount(document.body);
+    _keggPanel.mount(mcRoot());
     RenderPanelManager.register(_keggPanel);
     RenderPanelManager.tile();
     MC.scene.keggPanel = _keggPanel;
     if (window.APP) window.APP.keggPanel = _keggPanel;
 
-    // Wire with DockManager if available
-    if (window.APP?.dockManager) {
-        const { applyDockableBehavior } = await import('../../src/ui/mixins/DockablePanelMixin.js');
-        window.APP.dockManager.registerPanel(_keggPanel);
-        applyDockableBehavior(_keggPanel, window.APP.dockManager);
-    }
+    // Wire with DockManager if available (once: its placement may have done it)
+    makeDockable(_keggPanel, window.APP?.dockManager);
 
     // Orbit suppression: clear hover state when orbit starts
     _keggPanel.onOrbitStart = () => {
@@ -3538,50 +3534,62 @@ const MC_MENUS = {
     }
 };
 
+// MetaCube's menu actions: its page's menu bar and PRISM's MetaCube menu
+const MENU_ACTIONS = {
+    'mc:file:new':      () => fileGUIParameters.newMCProject(),
+    'mc:file:load':     () => fileGUIParameters.loadMGPFile(),
+    'mc:file:save':     () => fileGUIParameters.saveMGPFileAs(),
+    'mc:file:import':   () => fileGUIParameters.importCompressed(),
+    'mc:file:export':   () => fileGUIParameters.exportCompressed(),
+    'mc:create:metagenome': () => _createActions.metagenome(),
+    'mc:create:organism':   () => _createActions.organism(),
+    'mc:create:reaction':   () => _createActions.reaction(),
+    'mc:window:outliner':    () => window.APP?.outlinerPanel?.toggle(),
+    'mc:window:controls':    () => window.APP?.controlPanel?.toggle(),
+    'mc:window:analysis':    () => window.APP?.analysisPanel?.toggle(),
+    'mc:window:rawdata':     () => window.APP?.rawDataPanel?.toggle(),
+    'mc:windows:show':       () => _showWindows(),
+    'mc:megagraph:update':   () => _buildMegaGraph(),
+    'mc:megagraph:save':     () => _saveMegaGraph(),
+    'mc:megagraph:load':     () => _loadMegaGraphFromFile(),
+};
+
+/** A MetaCube menu action: from its page's menu bar or PRISM's MetaCube menu */
+export function runMenuAction(action, item) {
+    if (action === 'mc:example:load') {
+        if (item?.type === 'legionella-venn') {
+            _loadLegionellaVenn(item.label);
+        } else if (item?.type === 'kegg') {
+            _loadKEGGExample(item.mapId, item.label);
+        } else if (item?.type === 'reactome') {
+            _loadNetworkExample('reactome', item.pathwayId, item.label);
+        } else if (item?.type === 'string') {
+            _loadNetworkExample('string', item.proteins, item.label);
+        } else if (item?.url) {
+            _loadExampleFromURL(item.url, item.label);
+        }
+        return;
+    }
+    const handler = MENU_ACTIONS[action];
+    if (handler) handler();
+}
+
+/** MetaCube's closed or minimized 3-D windows shown again, in their places */
+function _showWindows() {
+    for (const panel of [updateRender.metadagPanel, _keggPanel]) {
+        if (!panel || panel._disposed) continue;
+        if (!panel._visible) panel.show();
+        if (panel._dockMixin?.minimized) panel._dockMixin.toggleMinimize();
+    }
+    RenderPanelManager.tile();
+}
+
 export function createMenuBar() {
     const menuBar = new MenuBar({
         logoUrl: codeUrl('logo/prism_logo_64x64.png'),
         menus: MC_MENUS
     });
-
-    // Wire menu actions to existing handlers
-    const actionMap = {
-        'mc:file:new':      () => fileGUIParameters.newMCProject(),
-        'mc:file:load':     () => fileGUIParameters.loadMGPFile(),
-        'mc:file:save':     () => fileGUIParameters.saveMGPFileAs(),
-        'mc:file:import':   () => fileGUIParameters.importCompressed(),
-        'mc:file:export':   () => fileGUIParameters.exportCompressed(),
-        'mc:create:metagenome': () => _createActions.metagenome(),
-        'mc:create:organism':   () => _createActions.organism(),
-        'mc:create:reaction':   () => _createActions.reaction(),
-        'mc:window:outliner':    () => window.APP?.outlinerPanel?.toggle(),
-        'mc:window:controls':    () => window.APP?.controlPanel?.toggle(),
-        'mc:window:analysis':    () => window.APP?.analysisPanel?.toggle(),
-        'mc:window:rawdata':     () => window.APP?.rawDataPanel?.toggle(),
-        'mc:megagraph:update':   () => _buildMegaGraph(),
-        'mc:megagraph:save':     () => _saveMegaGraph(),
-        'mc:megagraph:load':     () => _loadMegaGraphFromFile(),
-    };
-
-    menuBar.on('action', ({ action, item }) => {
-        if (action === 'mc:example:load') {
-            if (item?.type === 'legionella-venn') {
-                _loadLegionellaVenn(item.label);
-            } else if (item?.type === 'kegg') {
-                _loadKEGGExample(item.mapId, item.label);
-            } else if (item?.type === 'reactome') {
-                _loadNetworkExample('reactome', item.pathwayId, item.label);
-            } else if (item?.type === 'string') {
-                _loadNetworkExample('string', item.proteins, item.label);
-            } else if (item?.url) {
-                _loadExampleFromURL(item.url, item.label);
-            }
-            return;
-        }
-        const handler = actionMap[action];
-        if (handler) handler();
-    });
-
+    menuBar.on('action', ({ action, item }) => runMenuAction(action, item));
     menuBar.mount(document.body);
     MC.ui.menuBar = menuBar;
 }

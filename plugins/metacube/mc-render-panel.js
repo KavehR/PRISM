@@ -13,6 +13,7 @@
 import * as THREE from 'three';
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
 import { CSS2DRenderer } from 'three/addons/renderers/CSS2DRenderer.js';
+import { applyDockableBehavior } from '../../src/ui/mixins/DockablePanelMixin.js';
 
 // ═══════════════════════════════════════════════════════════════════════════════
 // RenderPanel
@@ -296,6 +297,7 @@ class _RenderPanelManager {
         this._rafId = 0;
         this._running = false;
         this._onTick = null; // optional per-frame callback (e.g. mcInteraction.tick)
+        this._place = null; // places the panels instead of tile() (MetaCube inside PRISM)
     }
 
     register(panel) {
@@ -310,6 +312,11 @@ class _RenderPanelManager {
 
     get(id) {
         return this._panels.get(id) || null;
+    }
+
+    /** Place the panels another way than tiling them (plugin.js: beside PRISM's map) */
+    setPlacement(fn) {
+        this._place = fn;
     }
 
     /** Set a per-frame callback (called before panel renders) */
@@ -329,6 +336,7 @@ class _RenderPanelManager {
             if (!p._disposed && p._visible !== false && p.panelElement) panels.push(p);
         }
         if (!panels.length) return;
+        if (this._place) return this._place(panels);
 
         // Read insets from DockManager's sceneContainer (if present)
         const sc = document.getElementById('sceneContainer');
@@ -389,3 +397,10 @@ class _RenderPanelManager {
 }
 
 export const RenderPanelManager = new _RenderPanelManager();
+
+/** A panel registered with PRISM's dock once: drag, resize, dock, minimize, close */
+export function makeDockable(panel, dockManager) {
+    if (!panel || !dockManager || panel._dockMixin) return;
+    dockManager.registerPanel(panel);
+    applyDockableBehavior(panel, dockManager);
+}

@@ -11,6 +11,7 @@
  *   mcInteraction.tick(performance.now() / 1000);
  */
 import * as THREE from 'three';
+import { mcRoot } from './MGS.2.state.js';
 
 class McInteraction {
     constructor() {
@@ -361,7 +362,7 @@ class McInteraction {
             whiteSpace: 'normal', wordBreak: 'break-word',
             transform: 'translate(-50%, 0)'
         });
-        document.body.appendChild(el);
+        mcRoot().appendChild(el);
     }
 
     // ── Primary tooltip DOM ───────────────────────────────────────────────
@@ -376,7 +377,7 @@ class McInteraction {
             border: '1px solid rgba(100,120,255,0.3)',
             whiteSpace: 'normal', wordBreak: 'break-word'
         });
-        document.body.appendChild(el);
+        mcRoot().appendChild(el);
     }
 
     // ── Private: mouse tracking ───────────────────────────────────────────

@@ -1,6 +1,6 @@
 import * as MC_UI from './MGS.2.GUI.js';
 import * as updateRender from './MGS.2.geometry.js';
-import { MC } from './MGS.2.state.js';
+import { MC, mcRoot } from './MGS.2.state.js';
 import { McDialog } from './mc-dialog.js';
 import { codeUrl } from '../../src/utils/appUrls.js';
 
@@ -100,7 +100,7 @@ export class UI {
         const el = document.createElement('div');
         el.className = cls;
         el.style.display = 'none';
-        document.body.appendChild(el);
+        mcRoot().appendChild(el);
         return el;
     }
 
@@ -1224,6 +1224,8 @@ export class UI {
                     $("#sceneGraphTree").trigger("nodeCommand", { cmd: ui.cmd, node });
                 }
             });
+            // Its menu beside MetaCube's other elements (inside PRISM: its root)
+            mcRoot().appendChild($("#sceneGraphTree").contextmenu("getMenu")[0]);
         };
         // Run FancyTree init (DOM should be ready since modules are deferred)
         if (document.readyState === 'loading') {

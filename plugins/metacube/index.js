@@ -635,3 +635,10 @@ export const menu = {
         { id: 'mc-show-windows', label: 'Show MetaCube windows', action: 'mc:windows:show' },
     ],
 };
+
+/** PRISM's MetaCube menu actions: MetaCube opens on the first one (plugin.js) */
+export async function onAction(action, item, app) {
+    const { openInPrism, runMenuAction } = await import('./plugin.js');
+    await openInPrism(app);
+    runMenuAction(action, item);
+}

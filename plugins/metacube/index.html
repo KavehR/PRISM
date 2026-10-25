@@ -71,11 +71,7 @@
         import { LineMaterial } from 'three/addons/lines/LineMaterial.js';
         import { LineGeometry } from 'three/addons/lines/LineGeometry.js';
         import { RoundedBoxGeometry } from 'three/addons/geometries/RoundedBoxGeometry.js';
-        import { setupScenes, metadagPanel } from './MGS.2.geometry.js';
-        import { createFileGUI, createMenuBar, createSettingsGUI, initUI, getKeggPanel } from './MGS.2.GUI.js';
         import { RenderPanelManager } from './mc-render-panel.js';
-
-        import { renderCube, selectElement, toggleElementVisibility, renderer, camera, labelRenderer } from './MGS.2.geometry.js';
 
         // ── PRISM UI integration ──────────────────────────────────────────
         import { OutlinerPanel } from '../../src/ui/panels/OutlinerPanel.js';
@@ -85,11 +81,11 @@
         import { applyDockableBehavior } from '../../src/ui/mixins/DockablePanelMixin.js';
         import { createBridgeForDataset } from '../../src/ui/bridges/ControlBridges.js';
         import { projectManager, ProjectEvents } from '../../src/project/ProjectManager.js';
-        import { DataSpec } from '../../src/project/Dataset.js';
         import { eventBus } from '../../src/utils/EventBus.js';
         import { RawDataPanel } from '../../src/ui/panels/RawDataPanel.js';
         import { readDataHome } from '../../src/utils/appUrls.js';
         import { start } from './start.js';
+        import { open, updateSortAndOperations } from './open.js';
         import './index.js';
 
         // APP shim: OutlinerPanel has 4 optional APP.* refs (volumeRenderer,
@@ -122,9 +118,7 @@
         docReady(function () { console.info("Document ready"); init(); });
 
 
-        function init() {
-
-            initUI();
+        async function init() {
 
             // ── PRISM OutlinerPanel ──────────────────────────────────────
             const outlinerPanel = new OutlinerPanel(document.body);
@@ -181,48 +175,15 @@
                 if (!dataset || !window.APP.controlFactory) return;
                 const bridge = createBridgeForDataset(window.APP, dataset);
                 window.APP.controlFactory.clearSchemaFolders();
-                const schema = dataset.getControlSchema();
-                window.APP.controlFactory.buildFromSchema(schema, dataset, bridge);
+                window.APP.controlFactory.buildFromSchema(dataset.getControlSchema(), dataset, bridge);
 
                 // Build analysis controls (sort + boolean ops) into the
                 // Visualization Controls panel so everything is in one place.
-                const analysisEntries = schema.filter(e => e.panel === 'analysis');
-                if (analysisEntries.length > 0) {
-                    const folder = controlPanel.addDatasetFolder('Sort', true);
-                    window.APP.controlFactory.buildIntoFolder(analysisEntries, dataset, bridge, folder);
-                }
-                const boolOps = window.APP.mcState?.ui?._booleanOpsElement;
-                if (boolOps && dataset.dataSpec === DataSpec.METAGENOME) {
-                    controlPanel.datasetContentElement.appendChild(boolOps);
-                }
+                updateSortAndOperations(window.APP, dataset, bridge);
             });
 
-            // Wire MetaDAG Outliner events to 3D scene
-            eventBus.on('metadag:node:selected', ({ nodeKey, nodeType }) => {
-                selectElement(nodeKey, nodeType, null, true);
-            });
-            eventBus.on('metadag:visibility:changed', ({ nodeKey, nodeType, visible }) => {
-                toggleElementVisibility(nodeKey, nodeType, !visible);
-            });
-
-            window.addEventListener('MC_UI:ready', () => {
-                setupScenes();
-
-                // Wire MetaDAG panel with DockManager
-                import('./MGS.2.geometry.js').then(geomMod => {
-                    const mdPanel = geomMod.metadagPanel;
-                    if (mdPanel) {
-                        dockManager.registerPanel(mdPanel);
-                        applyDockableBehavior(mdPanel, dockManager);
-                    }
-                });
-            });
-
-            createFileGUI();      // file I/O handlers (hidden inputs)
-            createMenuBar();      // PRISM MenuBar (File, Create, Examples, Windows)
-            createSettingsGUI();  // settings panel (sliders, dropdowns, operations)
-
-            renderCube();
+            // MetaCube itself (open.js, shared with PRISM), with its own menu bar
+            await open({ app: window.APP, menuBar: true });
 
         }
 
