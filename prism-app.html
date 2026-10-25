@@ -2334,8 +2334,10 @@
                 : _zoomBase;
             if (_dem) {
                 const _uz = _dem._userZoom;
-                const _ez = _dem.zoom ?? 0;
-                const _ps = _dem.planeSize ?? '-';
+                // On the globe: the globe's level (Data Resolution, at most its best whole-world one) and texture
+                const _globe = _dem.projection === 'spherical';
+                const _ez = _globe ? _dem.globeLevel() : (_dem.zoom ?? 0);
+                const _ps = _globe ? _dem._computeGlobePlaneSize(_ez) : (_dem.planeSize ?? '-');
                 document.getElementById('datares-value').textContent =
                     _uz != null ? `L${_ez} tex:${_ps}` : `Auto L${_ez}`;
             }
