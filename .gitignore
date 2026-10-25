@@ -118,6 +118,8 @@ data/Malo_Rio/
 data/coastlines.json
 data/sat_world.bin
 data/all-datasets-yelkouans_latest.csv
+# MetaCube's Korean vs Western example: a copy of Giuseppe/'s (d'Auria)
+data/metacube/LastKoreanWestern.mgp
 # UU-P07 sources sat_world.bin was baked from; no app code reads them
 data/UU-P07_lon_lat_depth_dTemp
 data/sat_world.json

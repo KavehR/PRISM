@@ -12,11 +12,6 @@ import { filterKnownErrors } from '../helpers/known-errors.mjs';
 const PAGE_URL = `${APP_BASE}/plugins/metacube/index.html`;
 
 async function boot(page, url = PAGE_URL) {
-    // The page loads a jQuery plugin from cdn.jsdelivr.net over plain http,
-    // which the CDN often resets; keep the smoke test off the network.
-    await page.route('**/cdn.jsdelivr.net/npm/ui-contextmenu/**', (route) =>
-        route.fulfill({ contentType: 'application/javascript', body: '' })
-    );
     const errors = [];
     page.on('console', (msg) => {
         if (msg.type() === 'error') errors.push(msg.text());

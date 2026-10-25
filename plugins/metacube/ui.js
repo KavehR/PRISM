@@ -108,7 +108,6 @@ export class UI {
 
     /* ---------- dialog initialiser ---------- */
     initTaxonomyGraphDialog() {
-        const API_KEY = "***REMOVED***";
         const BASE = "https://api.ncbi.nlm.nih.gov/datasets/v2/taxonomy/";
         const TAXON_BASE = BASE + "taxon/";
         const SUGGEST = BASE + "taxon_suggest/";
@@ -198,7 +197,7 @@ export class UI {
                     async function expandToTaxid(taxid, callback) {
                         // Note: This function relies on the `tree` variable being available from its parent scope.
                         // Do NOT add a line like `const tree = $("#TaxonomyGraphTree").fancytree("getTree");` here.
-                        const endpoint = `https://api.ncbi.nlm.nih.gov/datasets/v2/taxonomy/taxon/${encodeURIComponent(taxid)}?api_key=${API_KEY}`;
+                        const endpoint = `https://api.ncbi.nlm.nih.gov/datasets/v2/taxonomy/taxon/${encodeURIComponent(taxid)}`;
 
                         //return;
 
@@ -231,7 +230,7 @@ export class UI {
                                 console.log("fullPath:", fullPath);
 
                                 // 4. Fetch all metadata for the full lineage (critical!)
-                                const batchEndpoint = `https://api.ncbi.nlm.nih.gov/datasets/v2/taxonomy/taxon/${fullPath.join(",")}?api_key=${API_KEY}`;
+                                const batchEndpoint = `https://api.ncbi.nlm.nih.gov/datasets/v2/taxonomy/taxon/${fullPath.join(",")}`;
                                 const response2 = await fetch(batchEndpoint);
                                 if (!response2.ok) throw new Error("Failed to fetch lineage metadata");
                                 const json2 = await response2.json();
@@ -316,11 +315,10 @@ export class UI {
                             }
                         else
                             try {
-                                const API_KEY = "***REMOVED***";
                                 const BASE = "https://api.ncbi.nlm.nih.gov/datasets/v2/taxonomy/";
 
                                 // 1. Fetch the leaf node's full lineage information first
-                                const lineageEndpoint = `${BASE}taxon/${encodeURIComponent(taxid)}?api_key=${API_KEY}`;
+                                const lineageEndpoint = `${BASE}taxon/${encodeURIComponent(taxid)}`;
                                 const lineageResp = await fetch(lineageEndpoint);
                                 if (!lineageResp.ok) throw new Error(`Failed to get taxonomy for taxid ${taxid}`);
                                 const lineageJson = await lineageResp.json();
@@ -335,7 +333,7 @@ export class UI {
                                 const fullPath = (leafTaxNode.lineage || []).concat([leafTaxNode.tax_id]);
 
                                 // 3. Batch-fetch metadata for every node in the lineage path
-                                const batchEndpoint = `${BASE}taxon/${fullPath.join(",")}?api_key=${API_KEY}`;
+                                const batchEndpoint = `${BASE}taxon/${fullPath.join(",")}`;
                                 const batchResp = await fetch(batchEndpoint);
                                 if (!batchResp.ok) throw new Error("Failed to fetch lineage metadata");
                                 const batchJson = await batchResp.json();
@@ -400,7 +398,7 @@ export class UI {
 
 
                                         // Fetch and add all children (siblings) from NCBI
-                                        const childIdsEndpoint = `${BASE}taxon/${parent.tax_id}/related_ids?relation_types=child&api_key=${API_KEY}`;
+                                        const childIdsEndpoint = `${BASE}taxon/${parent.tax_id}/related_ids?relation_types=child`;
                                         const childIdsResp = await fetch(childIdsEndpoint);
                                         if (!childIdsResp.ok) continue; // or throw error
                                         const childIdsJson = await childIdsResp.json();
@@ -408,8 +406,8 @@ export class UI {
                                         //const childIds = childIdsJson.related_ids?.[parent.tax_id]?.child_ids || [];
 
                                         if (childIds.length > 0) {
-                                            const childrenMetaEndpoint = `${BASE}taxon/${childIds.join(',')}?api_key=${API_KEY}`;
-                                            //const childrenMetaEndpoint = `${BASE}taxon/${childIds.join(',')}/?api_key=${API_KEY}`;
+                                            const childrenMetaEndpoint = `${BASE}taxon/${childIds.join(',')}`;
+                                            //const childrenMetaEndpoint = `${BASE}taxon/${childIds.join(',')}/`;
                                             const childrenMetaResp = await fetch(childrenMetaEndpoint);
                                             if (!childrenMetaResp.ok) continue;
                                             const childrenMetaJson = await childrenMetaResp.json();
@@ -490,8 +488,7 @@ export class UI {
                                 return;
                             }
                             const urlIds = `${TAXON_BASE}${data.node.key}/related_ids`
-                                + `?api_key=${API_KEY}`
-                                + `&page_size=1000`
+                                + `?page_size=1000`
                                 + `&ranks=${encodeURIComponent(nextRank)}`;
                             data.result = fetch(urlIds)
                                 .then(r => r.ok ? r.json() : { tax_ids: [] })
@@ -506,7 +503,7 @@ export class UI {
                                     }
                                     return Promise.all(idBatches.map(batch => {
                                         const idParam = batch.join(',');
-                                        return fetch(`${TAXON_BASE}${idParam}?api_key=${API_KEY}`)
+                                        return fetch(`${TAXON_BASE}${idParam}`)
                                             .then(r => r.ok ? r.json() : { taxonomy_nodes: [] })
                                             .then(js => js.taxonomy_nodes || []);
                                     }))
@@ -546,7 +543,7 @@ export class UI {
                         source(request, response) {
                             $.ajax({
                                 url: `${SUGGEST}${encodeURIComponent(request.term)}`,
-                                data: { limit: 10, api_key: API_KEY },
+                                data: { limit: 10 },
                                 dataType: 'json',
                                 success(data) {
                                     const hits = data.sci_name_and_ids || [];

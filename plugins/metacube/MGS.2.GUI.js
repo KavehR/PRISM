@@ -18,7 +18,7 @@ import { mcInteraction } from './mc-interaction.js';
 import { RenderPanel, RenderPanelManager } from './mc-render-panel.js';
 import { projectManager } from '../../src/project/ProjectManager.js';
 import { Dataset, DataSpec } from '../../src/project/Dataset.js';
-import { codeUrl } from '../../src/utils/appUrls.js';
+import { codeUrl, dataUrl } from '../../src/utils/appUrls.js';
 MC.entityRegistry = entityRegistry; // expose on MC for cross-module access
 
 // Pre-populate EntityRegistry with all ~12K KEGG reactions so cross-view
@@ -1464,7 +1464,7 @@ function onB(val) {
 // ────────────────────────────────────────────────────────────────────────────────
 // Example loader (menu UI created in createMenuBar)
 const MC_EXAMPLES = [
-    { label: 'Korean vs Western diet', url: '/prism/Giuseppe/LastKoreanWestern.mgp' },
+    { label: 'Korean vs Western diet', url: 'data/metacube/LastKoreanWestern.mgp' },
     { label: 'Legionella \u2014 5-Strain Venn Analysis', type: 'legionella-venn', action: 'mc:example:load' },
     { type: 'separator' },
     { label: 'KEGG Reference Maps', hasSubmenu: true, items: [
@@ -1504,7 +1504,7 @@ async function _loadExampleFromURL(url, label) {
                 console.info("[Examples] Loading example:", label);
 
                 // Fetch the remote .mgp file
-                const resp = await fetch(url, { mode: "cors" });
+                const resp = await fetch(dataUrl(url), { mode: "cors" });
                 if (!resp.ok) throw new Error(`HTTP ${resp.status} ${resp.statusText}`);
                 const arrayBuffer = await resp.arrayBuffer();
 

@@ -36,7 +36,7 @@
     <link href="../../libs/fancytree-master/dist/skin-xp/ui.fancytree.css" rel="stylesheet" type="text/css">
     <link rel="stylesheet" type="text/css" href="css/ui.css">
 
-    <script src="//cdn.jsdelivr.net/npm/ui-contextmenu/jquery.ui-contextmenu.min.js"></script>
+    <script src="libs/ui-contextmenu/jquery.ui-contextmenu.min.js"></script>
 
     <script src="../../libs/fancytree-master/src/jquery.fancytree.js"></script>
     <script src="../../libs/fancytree-master/src/jquery.fancytree.dnd.js"></script>
@@ -91,6 +91,7 @@
         import { DataSpec } from '../../src/project/Dataset.js';
         import { eventBus } from '../../src/utils/EventBus.js';
         import { RawDataPanel } from '../../src/ui/panels/RawDataPanel.js';
+        import { readDataHome } from '../../src/utils/appUrls.js';
         import './index.js';
 
         // APP shim: OutlinerPanel has 4 optional APP.* refs (volumeRenderer,
@@ -115,6 +116,9 @@
                 document.addEventListener("DOMContentLoaded", fn);
             }
         }
+        // Read with the data home: where the heavy data comes from is known
+        // before any data loads (src/utils/appUrls.js)
+        await readDataHome();
         docReady(function () { console.info("Document ready"); init(); });
 
 
