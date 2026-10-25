@@ -224,7 +224,10 @@ export class MenuBar {
         this.element.className = 'prism-menubar';
 
         const menus = this.options.menus;
-        const menuOrder = ['logo', 'file', 'edit', 'create', 'windows', 'examples', 'about'];
+        // The built-in menus in their order; any other (a plugin's) before About
+        const builtIn = ['logo', 'file', 'edit', 'create', 'windows', 'examples'];
+        const others = Object.keys(menus).filter((id) => !builtIn.includes(id) && id !== 'about');
+        const menuOrder = [...builtIn, ...others, 'about'];
 
         for (const menuId of menuOrder) {
             const menu = menus[menuId];
@@ -268,72 +271,73 @@ export class MenuBar {
         // Dropdown
         const dropdown = document.createElement('div');
         dropdown.className = 'prism-menu-dropdown';
-
-        for (const item of menu.items) {
-            if (item.type === 'separator') {
-                const separator = document.createElement('div');
-                separator.className = 'prism-menu-separator';
-                dropdown.appendChild(separator);
-            } else {
-                const dropdownItem = document.createElement('div');
-                dropdownItem.className = 'prism-menu-dropdown-item';
-                if (item.disabled) {
-                    dropdownItem.classList.add('disabled');
-                }
-                if (item.hasSubmenu) {
-                    dropdownItem.classList.add('has-submenu');
-                }
-                dropdownItem.dataset.action = item.action || '';
-                // Stash the full item on the DOM element so the click
-                // handler can pass arbitrary fields (e.g. `file` for
-                // Examples menu entries) through to action callbacks
-                // without enlarging the dataset/string surface.
-                dropdownItem._menuItem = item;
-
-                // Label
-                const label = document.createElement('span');
-                label.textContent = item.label;
-                dropdownItem.appendChild(label);
-
-                // Hint text (e.g. "Available soon") for disabled items
-                if (item.hint) {
-                    const hint = document.createElement('span');
-                    hint.className = 'prism-menu-hint';
-                    hint.textContent = item.hint;
-                    dropdownItem.appendChild(hint);
-                }
-
-                // Shortcut
-                if (item.shortcut) {
-                    const shortcut = document.createElement('span');
-                    shortcut.className = 'prism-menu-shortcut';
-                    shortcut.textContent = item.shortcut;
-                    dropdownItem.appendChild(shortcut);
-                }
-
-                // Flyout submenu
-                if (item.hasSubmenu && item.items) {
-                    const submenu = document.createElement('div');
-                    submenu.className = 'prism-menu-submenu';
-                    for (const sub of item.items) {
-                        const subItem = document.createElement('div');
-                        subItem.className = 'prism-menu-dropdown-item';
-                        subItem.dataset.action = sub.action || '';
-                        subItem._menuItem = sub;
-                        const subLabel = document.createElement('span');
-                        subLabel.textContent = sub.label;
-                        subItem.appendChild(subLabel);
-                        submenu.appendChild(subItem);
-                    }
-                    dropdownItem.appendChild(submenu);
-                }
-
-                dropdown.appendChild(dropdownItem);
-            }
-        }
+        this._appendItems(dropdown, menu.items);
 
         menuItem.appendChild(dropdown);
         return menuItem;
+    }
+
+    /**
+     * A menu's items into its dropdown, a flyout's into the flyout: every
+     * level drawn alike (separators, greyed items, hints, nested flyouts)
+     * @param {HTMLElement} container
+     * @param {Object[]} items
+     * @private
+     */
+    _appendItems(container, items) {
+        for (const item of items) {
+            if (item.type === 'separator') {
+                const separator = document.createElement('div');
+                separator.className = 'prism-menu-separator';
+                container.appendChild(separator);
+                continue;
+            }
+            const dropdownItem = document.createElement('div');
+            dropdownItem.className = 'prism-menu-dropdown-item';
+            if (item.disabled) {
+                dropdownItem.classList.add('disabled');
+            }
+            if (item.hasSubmenu) {
+                dropdownItem.classList.add('has-submenu');
+            }
+            dropdownItem.dataset.action = item.action || '';
+            // Stash the full item on the DOM element so the click
+            // handler can pass arbitrary fields (e.g. `file` for
+            // Examples menu entries) through to action callbacks
+            // without enlarging the dataset/string surface.
+            dropdownItem._menuItem = item;
+
+            // Label
+            const label = document.createElement('span');
+            label.textContent = item.label;
+            dropdownItem.appendChild(label);
+
+            // Hint text (e.g. "Available soon") for disabled items
+            if (item.hint) {
+                const hint = document.createElement('span');
+                hint.className = 'prism-menu-hint';
+                hint.textContent = item.hint;
+                dropdownItem.appendChild(hint);
+            }
+
+            // Shortcut
+            if (item.shortcut) {
+                const shortcut = document.createElement('span');
+                shortcut.className = 'prism-menu-shortcut';
+                shortcut.textContent = item.shortcut;
+                dropdownItem.appendChild(shortcut);
+            }
+
+            // Flyout submenu
+            if (item.hasSubmenu && item.items) {
+                const submenu = document.createElement('div');
+                submenu.className = 'prism-menu-submenu';
+                this._appendItems(submenu, item.items);
+                dropdownItem.appendChild(submenu);
+            }
+
+            container.appendChild(dropdownItem);
+        }
     }
 
     /**

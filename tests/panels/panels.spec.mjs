@@ -63,6 +63,10 @@ const menus = (page) =>
 test("prism-app: every panel, hidden; its menus as before; a click runs the module's action or the page's", async ({
     page,
 }) => {
+    // PRISM's own menus: the install's plugins add theirs (plugins.spec)
+    await page.route('**/data/plugins.json', (route) =>
+        route.fulfill({ json: { format: 'prism-plugins/v1', plugins: [] } })
+    );
     await boot(page, null);
     const made = await page.evaluate(() => ({
         panels: ['perfMonitor', 'dataAnalysisPanel', 'legendPanel', 'rawDataPanel', 'historyPanel'].map(

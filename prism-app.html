@@ -208,6 +208,7 @@
         import { createTimeline } from './src/app/Timeline.js';
         import { createHover } from './src/app/Hover.js';
         import { createPanels } from './src/app/Panels.js';
+        import { loadPlugins, pluginActions, pluginMenus } from './src/app/Plugins.js';
         import { MantleDynamics } from './src/simulation/MantleDynamics.js';
         import { CornerLabels } from './src/app/CornerLabels.js';
 
@@ -356,8 +357,9 @@
         // SPLASH SCREEN — named and signed by the deployment profile
         // ====================================================================
         // Read with the data home: where the heavy data comes from is known
-        // before any data loads (src/utils/appUrls.js)
-        [APP.profile] = await Promise.all([loadProfile(), readDataHome()]);
+        // before any data loads (src/utils/appUrls.js); the install's plugins
+        // register their types before the boot restores datasets (src/app/Plugins.js)
+        [APP.profile, , APP.plugins] = await Promise.all([loadProfile(), readDataHome(), loadPlugins()]);
         document.title = tabTitle(APP.profile);
         const splash = new SplashScreen({
             logoUrl: APP.profile.logo.splash,
@@ -1306,8 +1308,14 @@
         /** The optional panels and the menu bar, with the menu actions only this page has */
         function initPanels(examples) {
             panels = createPanels(APP, {
-                menus: examples ? { examples: examplesMenu(examples, EXAMPLES_PATH) } : {},
+                // The app's Examples and the plugins' menus (before About)
+                menus: {
+                    ...(examples && { examples: examplesMenu(examples, EXAMPLES_PATH) }),
+                    ...pluginMenus(APP.plugins),
+                },
                 actions: {
+                    // The plugins' menu actions (src/app/Plugins.js)
+                    ...pluginActions(APP.plugins, APP),
                     // Project operations
                     'file:new': () => handleNewProject(),
                     'file:open': () => handleOpenProject(),

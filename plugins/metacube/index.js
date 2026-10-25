@@ -621,3 +621,17 @@ export const menuItems = {
         { id: 'mc-megagraph-load', label: 'Load Mega-Graph...', action: 'mc:megagraph:load' },
     ],
 };
+
+/** PRISM's top-level MetaCube menu, shown before About (src/app/Plugins.js) */
+export const menu = {
+    id: 'metacube',
+    label: 'MetaCube',
+    items: [
+        { id: 'mc-project', label: 'Project', hasSubmenu: true, items: menuItems.project },
+        { id: 'mc-create', label: 'Create', hasSubmenu: true, items: menuItems.create },
+        { id: 'mc-examples', label: 'Examples', hasSubmenu: true, items: menuItems.examples },
+        { id: 'mc-megagraph', label: 'Mega-Graph', hasSubmenu: true, items: menuItems.megaGraph },
+        { type: 'separator' },
+        { id: 'mc-show-windows', label: 'Show MetaCube windows', action: 'mc:windows:show' },
+    ],
+};
