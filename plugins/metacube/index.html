@@ -26,9 +26,6 @@
 
     <script src="../../libs/jquery/jquery-3.6.0.min.js"></script>
     <script src="../../libs/jquery/jquery-ui-1.12.1.custom/jquery-ui.min.js"></script>
-    <script type="module" src="MGS.2.js"></script>
-    <script type="module" src="MGS.2.GUI.js"></script>
-    <script type="module" src="MGS.2.geometry.js"></script>
 
     <link type="text/css" rel="stylesheet" href="css/main.css?v=2">
 
@@ -47,7 +44,7 @@
 
 </head>
 
-<body>
+<body class="metacube">
     <!-- jQuery FancyTree dialogs replaced by PRISM OutlinerPanel -->
     <div id="sceneGraphDialog" title="outliner" style="display:none">
         <div id="sceneGraphTree"></div>
@@ -92,6 +89,7 @@
         import { eventBus } from '../../src/utils/EventBus.js';
         import { RawDataPanel } from '../../src/ui/panels/RawDataPanel.js';
         import { readDataHome } from '../../src/utils/appUrls.js';
+        import { start } from './start.js';
         import './index.js';
 
         // APP shim: OutlinerPanel has 4 optional APP.* refs (volumeRenderer,
@@ -119,6 +117,8 @@
         // Read with the data home: where the heavy data comes from is known
         // before any data loads (src/utils/appUrls.js)
         await readDataHome();
+        // MetaCube's modules act on the page only once started
+        await start();
         docReady(function () { console.info("Document ready"); init(); });
 
 

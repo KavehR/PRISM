@@ -755,6 +755,8 @@ export class UI {
         // Override the renderTitle prototype method
         $.ui.fancytree._FancytreeNodeClass.prototype.renderTitle = function () {
             originalFancytreeRenderTitle.apply(this, arguments);
+            // MetaCube's own trees only (on its page: every tree)
+            if (!this.tree?.$container?.[0]?.closest('.metacube')) return;
 
             const node = this;
             const span = node.span;

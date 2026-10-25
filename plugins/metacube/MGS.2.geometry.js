@@ -154,7 +154,6 @@ async function loadPathwaysFromServer() {
     }
 }
 
-MC.data.pathwaysDescription = await loadPathwaysFromServer();
 
 async function loadReactionsFromServer() {
     try {
@@ -184,7 +183,6 @@ async function loadReactionsFromServer() {
     }
 }
 
-MC.data.reactionsDescription = await loadReactionsFromServer();
 
 // Update the setupPostProcessing function
 export function setupPostProcessing() {
@@ -1007,8 +1005,6 @@ function onWindowResize() {
     }
 }
 
-// Add the event listener in setupScenes()
-window.addEventListener('resize', onWindowResize, false);
 
 
 export function updatePathways() {
@@ -5318,7 +5314,6 @@ let _neighborhoodTimer = null;
 let _wasOverMetaDAG = false;
 let _cancelPending = false;       // guards _cancelNeighborhood from per-frame reset
 function _triggerNeighborhood(cleanRNumber) {
-    console.log('[NBR] _triggerNeighborhood', cleanRNumber);
     _cancelPending = false;       // new trigger supersedes pending cancel
     clearTimeout(_neighborhoodTimer);
     _neighborhoodTimer = setTimeout(() => {
@@ -5329,12 +5324,10 @@ function _triggerNeighborhood(cleanRNumber) {
 }
 function _cancelNeighborhood() {
     if (_cancelPending) return;   // timer already running — don't reset every frame
-    console.log('[NBR] _cancelNeighborhood (starting 200ms timer)');
     _cancelPending = true;
     clearTimeout(_neighborhoodTimer);
     _neighborhoodTimer = setTimeout(() => {
         _cancelPending = false;
-        console.log('[NBR] _cancelNeighborhood timer fired → calling restore');
         if (MC._restoreFullKeggNetwork) MC._restoreFullKeggNetwork();
     }, 200);
 }
@@ -5454,7 +5447,6 @@ const _tooltip = {
     hide() { mcInteraction.hideTooltip(); }
 };
 let _lastMouseEvt = null; // kept for tooltip positioning in renderCube
-document.addEventListener('mousemove', e => { _lastMouseEvt = e; }, { passive: true });
 // ─────────────────────────────────────────────────────────────────────────────
 
 export function renderCube() {
@@ -5463,22 +5455,23 @@ export function renderCube() {
     // Breathe animation (per-frame scale oscillation on hovered cubes)
     _tickBreathe(performance.now() / 1000);
 
+    // Rest while the MetaDAG window is closed or minimized: the mouse counts as gone
+    const _resting = !!metadagPanel && !metadagPanel.showing;
+
     // Only raycast when mouse is over the MetaDAG panel — prevents fighting with KEGG panel loop
-    const _doRaycast = !metadagPanel || metadagPanel.mouseOver;
+    const _doRaycast = !_resting && (!metadagPanel || metadagPanel.mouseOver);
     const _orbitBlock = metadagPanel?._orbiting ?? false;
 
     // Mouse left MetaDAG panel → restore full KEGG network immediately
     if (!_doRaycast && _wasOverMetaDAG) {
-        console.log('[NBR] mouse-leave transition fired (_doRaycast=false, was=true)');
         _cancelPending = false;
         clearTimeout(_neighborhoodTimer);
         if (MC._restoreFullKeggNetwork) {
             MC._restoreFullKeggNetwork();
-        } else {
-            console.warn('[NBR] MC._restoreFullKeggNetwork not defined!');
         }
     }
     _wasOverMetaDAG = _doRaycast;
+    if (_resting) return;
 
     // Always use the currently active camera if you sometimes swap it
     const _cam = (window.activeCamera && window.activeCamera.isCamera) ? window.activeCamera : camera;
@@ -5860,7 +5853,7 @@ export function clearAll() {
 // === REPLACEMENT: safer raycast-selection click handler ======================
 // Location: MGS.2.GUI.js (replace the existing document.body 'click' listener)
 
-(function () {
+function _installClickSelection() {
     // Helper: clicks inside UI elements we must ignore entirely
     function isInUI(el) {
         return !!(el.closest &&
@@ -5891,6 +5884,9 @@ export function clearAll() {
     document.body.addEventListener('click', function (evt) {
         // Only fire on quick clicks (< 250ms hold) — ignore drags/orbits
         if (performance.now() - _clickDownAt > 250) return;
+
+        // Only clicks on MetaCube's own elements (on its page: the whole page)
+        if (!evt.target?.closest?.('.metacube')) return;
 
         // 1) Ignore clicks on checkboxes (as you already did)
         if (evt.target && evt.target.type === 'checkbox') return;
@@ -5938,11 +5934,11 @@ export function clearAll() {
             }
         }
     }, { passive: true });
-})();
+}
 
 
 // === MICRO-PROFILER (TEMP) ===================================================
-(function () {
+function _installProfiler() {
     // (1) Create or extend the global profiler object
     if (!window.__PROF) window.__PROF = {};
     const PROF = window.__PROF;
@@ -6055,7 +6051,7 @@ export function clearAll() {
 
     // (4) Begin periodic console table (prints even if __PROF pre-existed)
     PROF.startTable(750 /*ms*/, false /*autoClear*/);
-})();
+}
 // ============================================================================
 // ─────────────────────────────────────────────────────────────────────────────
 // LMB hold-based selection suppression (NEW)
@@ -6063,7 +6059,7 @@ export function clearAll() {
 //    *since the 1000 ms threshold* and continue suppressing until 1000 ms
 //    after the subsequent left-button mouseup.
 // ─────────────────────────────────────────────────────────────────────────────
-(function __injectSelectSuppressionGate() {
+function __injectSelectSuppressionGate() {
     // Internal timer handle
     let __lmbHoldTimer = null;
 
@@ -6106,4 +6102,20 @@ export function clearAll() {
             MC.animation._lmbDownAt = 0;
         }
     }, true);
-})();
+}
+
+
+/**
+ * What this module did as it loaded, run once by MetaCube's start (start.js):
+ * the KEGG catalogues, the page listeners, click selection, the profiler and
+ * the hold-to-suppress gate.
+ */
+export async function startGeometry() {
+    MC.data.pathwaysDescription = await loadPathwaysFromServer();
+    MC.data.reactionsDescription = await loadReactionsFromServer();
+    window.addEventListener('resize', onWindowResize, false);
+    document.addEventListener('mousemove', e => { _lastMouseEvt = e; }, { passive: true });
+    _installClickSelection();
+    _installProfiler();
+    __injectSelectSuppressionGate();
+}

@@ -6,7 +6,7 @@
     font-style: normal;
 }
 
-.lil-gui
+:where(.metacube) .lil-gui
 {
     z-index: 10000000 !important;
     font-family: 'mainFont' !important;
@@ -16,14 +16,14 @@
 
 
 
-.lil-gui.root>.title
+:where(.metacube) .lil-gui.root>.title
 {
     background: var(--title-background-color);
     color: #bbf;
 }
 
 /* 3) Tweak the controller/button text */
-.lil-gui .button
+:where(.metacube) .lil-gui .button
 {
     font-family: 'mainFont' !important;
     /*font-size: 0.95em !important;*/
@@ -32,7 +32,7 @@
 }
 
 /* 4) (Optional) Tweak other controller labels */
-.lil-gui .name
+:where(.metacube) .lil-gui .name
 {
     font-family: 'mainFont' !important;
     font-size: 0.9em !important;
@@ -40,7 +40,7 @@
     color: #bbf;
 }
 
-.reactionLabelDiv
+:where(.metacube) .reactionLabelDiv
 {
     position: relative;
     color: #5F5;
@@ -58,11 +58,11 @@
 
 }
 
-.reactionLabel{
+:where(.metacube) .reactionLabel{
 
 }
 
-.gridXLabelsDiv
+:where(.metacube) .gridXLabelsDiv
 {
     position: relative;
     color: #F55;
@@ -81,7 +81,7 @@
 
 }
 
-.gridZLabelsDiv
+:where(.metacube) .gridZLabelsDiv
 {
     position: relative;
     color: #55F;
@@ -100,7 +100,7 @@
 
 }
 
-.reactionLabelDiv:hover
+:where(.metacube) .reactionLabelDiv:hover
 {
 
     user-select: none;
@@ -108,7 +108,7 @@
 
 }
 
-.pathwayLabel
+:where(.metacube) .pathwayLabel
 {
     position: relative;
     color: #006;
@@ -127,7 +127,7 @@
 
 }
 
-.pathwayLabel:hover
+:where(.metacube) .pathwayLabel:hover
 {
     color: #5F5;
     font-size: 12px;
@@ -138,7 +138,7 @@
 
 }
 
-#fileGUI
+:where(.metacube) #fileGUI
 {
     position: absolute;
     top: 2px;
@@ -147,7 +147,7 @@
         /* TODO Solve this in HTML */
 
 }
-#createGUI
+:where(.metacube) #createGUI
 {
     position: absolute;
     top: 2px;
@@ -158,7 +158,7 @@
 
 }
 
-#examplesGUI
+:where(.metacube) #examplesGUI
 {
     position: absolute;
     top: 2px;
@@ -169,7 +169,7 @@
 
 }
 
-#windowsGUI
+:where(.metacube) #windowsGUI
 {
     position: absolute;
     top: 2px;
@@ -180,7 +180,7 @@
 
 }
 
-#settingsGUI.lil-gui
+:where(.metacube) #settingsGUI.lil-gui
 {
     position: absolute !important;
     top: 2px !important;
@@ -189,13 +189,13 @@
 }
 
 
-.name
+:where(.metacube) .name
 {
     text-align: left;
     padding-left: 5px;
 }
 
-.lil-gui
+:where(.metacube) .lil-gui
 {
     position: relative;
     left: 0 !important;
@@ -207,7 +207,7 @@
     font-family: 'mainFont';
 }
 
-.lil-gui .resize-handle
+:where(.metacube) .lil-gui .resize-handle
 {
     position: absolute;
     top: 0;
@@ -220,7 +220,7 @@
 }
 
 /* 1) Make the input a positioning context & size it */
-.lil-gui input[type="checkbox"].datasetVisible
+:where(.metacube) .lil-gui input[type="checkbox"].datasetVisible
 {
     position: relative;
     width: var(--checkbox-size);
@@ -234,7 +234,7 @@
     cursor: pointer;
 }
 
-.lil-gui input[type="checkbox"].datasetVisible::before
+:where(.metacube) .lil-gui input[type="checkbox"].datasetVisible::before
 {
     content: "";
     position: absolute;
@@ -250,13 +250,13 @@
     pointer-events: none;
 }
 
-.lil-gui input[type="checkbox"].datasetVisible:checked::before
+:where(.metacube) .lil-gui input[type="checkbox"].datasetVisible:checked::before
 {
     content: "👁️";
     top: -3px;
 }
 
-.lil-gui input[type="checkbox"].datasetVisible:not(:checked)::before
+:where(.metacube) .lil-gui input[type="checkbox"].datasetVisible:not(:checked)::before
 {
     content: '';
     background: url('icons/closed_eye.png') center/contain no-repeat;
@@ -264,7 +264,7 @@
 }
 
 
-#sceneContainer
+:where(.metacube) #sceneContainer
 {
     position: absolute;
     top: 0;
@@ -276,7 +276,7 @@
 
 
 
-#sceneContainer canvas
+:where(.metacube) #sceneContainer canvas
 {
     width: 100% !important;
     height: 100% !important;
@@ -285,14 +285,14 @@
 
 
 
-.ui-menu
+:where(.metacube) .ui-menu
 {
     width: 150px;
     font-family: 'mainFont';
 }
 
 
-.dock-highlight
+:where(.metacube) .dock-highlight
 {
     position: absolute;
     background-color: rgba(0, 0, 255, 0.2);
@@ -301,7 +301,7 @@
     pointer-events: none;
 }
 
-.undock-highlight
+:where(.metacube) .undock-highlight
 {
     position: absolute;
     left: 25%;
@@ -315,24 +315,24 @@
     display: none;
 }
 
-.ui-dialog
+:where(.metacube) .ui-dialog
 {
     /*z-index: 100000 !important;*/
 }
 
 /* if you ever use an overlay, boost that too: */
-.ui-widget-overlay
+:where(.metacube) .ui-widget-overlay
 {
     z-index: 19999999 !important;
 }
 
 /* Adjust title bar button pane */
-.ui-dialog .ui-dialog-titlebar
+:where(.metacube) .ui-dialog .ui-dialog-titlebar
 {
     position: relative;
 }
 
-.ui-dialog .ui-dialog-titlebar-buttonpane
+:where(.metacube) .ui-dialog .ui-dialog-titlebar-buttonpane
 {
     position: absolute;
     right: .3em;
@@ -340,7 +340,7 @@
     transform: translateY(-50%);
 }
 
-.ui-dialog .ui-dialog-titlebar-buttonpane .ui-button
+:where(.metacube) .ui-dialog .ui-dialog-titlebar-buttonpane .ui-button
 {
     margin: 0 .1em;
     position: relative;
@@ -348,7 +348,7 @@
 }
 
 /* Full size for canvas */
-#renderCanvas
+:where(.metacube) #renderCanvas
 {
     display: block;
     position: absolute;
@@ -356,7 +356,7 @@
     left: 0;
 }
 
-#settingsPanel
+:where(.metacube) #settingsPanel
 {
     position: absolute;
     top: -4px;
@@ -377,14 +377,14 @@
 }
 
 /* transparent bars on left and bottom edges to catch drags */
-.resizer
+:where(.metacube) .resizer
 {
     position: absolute;
     z-index: 10;
     background: rgba(0, 0, 0, 0);
 }
 
-.resizer.left
+:where(.metacube) .resizer.left
 {
     top: 0;
     bottom: 0;
@@ -393,7 +393,7 @@
     cursor: ew-resize;
 }
 
-.resizer.bottom
+:where(.metacube) .resizer.bottom
 {
     left: 0;
     right: 0;
@@ -403,7 +403,7 @@
 }
 
 /* Target the GUI inside your floating panel */
-#settingsPanel>.lil-gui
+:where(.metacube) #settingsPanel>.lil-gui
 {
     /* override its inline width */
     width: 100% !important;
@@ -414,7 +414,7 @@
     overflow-y: auto !important;
 }
 
-#settingsPanel
+:where(.metacube) #settingsPanel
 {
     overflow: visible;
     /* your custom handles do the resizing */
@@ -423,7 +423,7 @@
 
 
 
-body
+body:where(.metacube)
 {
     font-family: 'mainFont';
     margin: 0;
@@ -442,7 +442,7 @@ body
 }
 
 /* 1. Define your 3-column layout with a true 10px fixed value column */
-#settingsPanel .lil-gui .controller
+:where(.metacube) #settingsPanel .lil-gui .controller
 {
     display: grid !important;
     grid-template-columns:
@@ -461,13 +461,13 @@ body
 }
 
 /* 2. Let every child in the controller shrink if needed */
-#settingsPanel .lil-gui .controller>*
+:where(.metacube) #settingsPanel .lil-gui .controller>*
 {
     min-width: 0;
 }
 
 /* 3. Constrain the value cell and its input */
-#settingsPanel .lil-gui .controller .value
+:where(.metacube) #settingsPanel .lil-gui .controller .value
 {
     /* keep the cell itself from ever growing */
     width: 10px !important;
@@ -479,7 +479,7 @@ body
     white-space: nowrap;
 }
 
-#settingsPanel .lil-gui .controller .value input
+:where(.metacube) #settingsPanel .lil-gui .controller .value input
 {
     /* force the input itself to obey the 10px width */
     width: 10px !important;
@@ -489,17 +489,17 @@ body
     /* include padding/border in that width */
 }
 
-.lil-gui .title
+:where(.metacube) .lil-gui .title
 {
     text-transform: none !important;
 }
-.ui-menu .ui-menu-item-wrapper{
+:where(.metacube) .ui-menu .ui-menu-item-wrapper{
     font-size:11px;
     padding: 0px 0em 0px .5em;
 }
 
 /* ── Vanilla settings panel (replaces lil-gui) ─────────────────────────── */
-.mc-settings-panel {
+:where(.metacube) .mc-settings-panel {
     font-family: ‘mainFont’, sans-serif;
     font-size: 12px;
     color: #bbf;
@@ -509,15 +509,15 @@ body
     width: 100%;
     box-sizing: border-box;
 }
-.mc-ctrl-row {
+:where(.metacube) .mc-ctrl-row {
     display: flex;
     align-items: center;
     padding: 3px 8px;
     gap: 6px;
     border-bottom: 1px solid rgba(100,100,180,.15);
 }
-.mc-ctrl-row:hover { background: rgba(100,100,180,.08); }
-.mc-ctrl-label {
+:where(.metacube) .mc-ctrl-row:hover { background: rgba(100,100,180,.08); }
+:where(.metacube) .mc-ctrl-label {
     flex: 0 0 130px;
     font-size: 11px;
     color: #99b;
@@ -526,7 +526,7 @@ body
     overflow: hidden;
     text-overflow: ellipsis;
 }
-.mc-ctrl-slider {
+:where(.metacube) .mc-ctrl-slider {
     flex: 1;
     -webkit-appearance: none;
     appearance: none;
@@ -536,21 +536,21 @@ body
     outline: none;
     cursor: pointer;
 }
-.mc-ctrl-slider::-webkit-slider-thumb {
+:where(.metacube) .mc-ctrl-slider::-webkit-slider-thumb {
     -webkit-appearance: none;
     width: 12px; height: 12px;
     border-radius: 50%;
     background: #88f;
     cursor: pointer;
 }
-.mc-ctrl-value {
+:where(.metacube) .mc-ctrl-value {
     flex: 0 0 40px;
     font-size: 10px;
     color: #aac;
     text-align: right;
     font-family: monospace;
 }
-.mc-ctrl-select {
+:where(.metacube) .mc-ctrl-select {
     flex: 1;
     background: #252540;
     color: #bbf;
@@ -561,15 +561,15 @@ body
     font-size: 11px;
     cursor: pointer;
 }
-.mc-ctrl-checkbox {
+:where(.metacube) .mc-ctrl-checkbox {
     width: 14px; height: 14px;
     accent-color: #88f;
     cursor: pointer;
 }
-.mc-folder {
+:where(.metacube) .mc-folder {
     border-top: 1px solid rgba(100,100,180,.2);
 }
-.mc-folder-header {
+:where(.metacube) .mc-folder-header {
     padding: 5px 8px;
     font-size: 11px;
     font-weight: bold;
@@ -580,13 +580,13 @@ body
     text-transform: none;
     letter-spacing: .5px;
 }
-.mc-folder-header::before {
+:where(.metacube) .mc-folder-header::before {
     content: ‘▾ ‘;
     font-size: 9px;
 }
-.mc-folder-closed .mc-folder-header::before { content: ‘▸ ‘; }
-.mc-folder-closed .mc-folder-body { display: none; }
-.mc-ctrl-disabled {
+:where(.metacube) .mc-folder-closed .mc-folder-header::before { content: ‘▸ ‘; }
+:where(.metacube) .mc-folder-closed .mc-folder-body { display: none; }
+:where(.metacube) .mc-ctrl-disabled {
     opacity: 0.4;
     pointer-events: none;
 }
@@ -598,7 +598,7 @@ body
 
 
 
-.pathway-label-container
+:where(.metacube) .pathway-label-container
 {
     position: relative;
     /* Establishes a positioning context */
@@ -608,7 +608,7 @@ body
     pointer-events: none;
 }
 
-.pathway-label-svg
+:where(.metacube) .pathway-label-svg
 {
     position: absolute;
     overflow: visible;
@@ -616,7 +616,7 @@ body
     pointer-events: none;
 }
 
-.pathway-label-text
+:where(.metacube) .pathway-label-text
 {
     font-family: 'Arial', sans-serif;
     font-size: 14px;
@@ -631,20 +631,20 @@ body
 }
 
 /* Styles for the leader line */
-.leader-line-path
+:where(.metacube) .leader-line-path
 {
     stroke-width: 1.5px;
     fill: none;
 }
 
 /* Colors based on your example image */
-.primary-pathway-line
+:where(.metacube) .primary-pathway-line
 {
     stroke: #ff6b6b;
     /* Reddish color */
 }
 
-.secondary-pathway-line
+:where(.metacube) .secondary-pathway-line
 {
     stroke: #48c774;
     /* Greenish color */

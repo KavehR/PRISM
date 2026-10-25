@@ -91,6 +91,11 @@ export class RenderPanel {
         this._visible = false;
     }
 
+    /** Open, not minimized, not disposed: worth rendering */
+    get showing() {
+        return this._visible && !this._disposed && !this._dockMixin?.minimized;
+    }
+
     dispose() {
         if (this._disposed) return;
         this._disposed = true;
@@ -364,9 +369,13 @@ class _RenderPanelManager {
         const loop = () => {
             if (!this._running) return;
             this._rafId = requestAnimationFrame(loop);
+            // Rest while every panel is closed or minimized
+            let showing = false;
+            for (const panel of this._panels.values()) showing ||= panel.showing;
+            if (!showing) return;
             if (this._onTick) this._onTick(performance.now() / 1000);
             for (const panel of this._panels.values()) {
-                panel.render();
+                if (panel.showing) panel.render();
             }
         };
         this._rafId = requestAnimationFrame(loop);

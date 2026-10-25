@@ -1,5 +1,5 @@
 /* Main menu container */
-#menu
+:where(.metacube) #menu
 {
     display: flex;
     padding: 0;
@@ -14,7 +14,7 @@
 }
 
 /* Style top-level menu items */
-#menu>li
+:where(.metacube) #menu>li
 {
     position: relative;
     margin-right: 20px;
@@ -22,7 +22,7 @@
 }
 
 /* Increase padding and center text */
-#menu>li>a
+:where(.metacube) #menu>li>a
 {
     text-decoration: none;
     color: #aaf;
@@ -39,19 +39,19 @@
 }
 
 /* Hover effect on top-level menu items */
-#menu>li>a:hover
+:where(.metacube) #menu>li>a:hover
 {
     background-color: #55f;
 }
 
 /* Active menu item */
-#menu>li>a.active
+:where(.metacube) #menu>li>a.active
 {
     background-color: #55f;
 }
 
 /* Style submenus */
-#menu li ul
+:where(.metacube) #menu li ul
 {
     position: absolute;
     top: 100%;
@@ -67,12 +67,12 @@
 }
 
 /* Style submenu items */
-#menu li ul li
+:where(.metacube) #menu li ul li
 {
     list-style: none;
 }
 
-#menu li ul li a
+:where(.metacube) #menu li ul li a
 {
     display: block;
     padding: 5px 15px;
@@ -83,18 +83,18 @@
 }
 
 /* Hover effect on submenu items */
-#menu li ul li a:hover
+:where(.metacube) #menu li ul li a:hover
 {
     background-color: #55f;
 }
 
 /* Hide the submenu indicators */
-.ui-menu .ui-menu-icon
+:where(.metacube) .ui-menu .ui-menu-icon
 {
     display: none;
 }
 
-.ui-menu
+:where(.metacube) .ui-menu
 {
     width: 100%;
     border-radius: 3px;
@@ -110,28 +110,28 @@
 
 
 /* Set the desired font-family for all jQuery UI widgets */
-.ui-widget
+:where(.metacube) .ui-widget
 {
     font-family: mainFont;
 }
 
-.ui-widget,
-.ui-widget input,
-.ui-widget select,
-.ui-widget textarea,
-.ui-widget button
+:where(.metacube) .ui-widget,
+:where(.metacube) .ui-widget input,
+:where(.metacube) .ui-widget select,
+:where(.metacube) .ui-widget textarea,
+:where(.metacube) .ui-widget button
 {
     font-family: mainFont;
 }
 
 /* Apply mainFont to all elements within .ui-widget */
-.ui-widget,
-.ui-widget *
+:where(.metacube) .ui-widget,
+:where(.metacube) .ui-widget *
 {
     font-family: mainFont !important;
 }
 
-.ui-dialog .ui-dialog-content
+:where(.metacube) .ui-dialog .ui-dialog-content
 {
     position: relative;
     border: 0;
@@ -141,18 +141,18 @@
     min-width: 430px;
 }
 
-.ui-dialog
+:where(.metacube) .ui-dialog
 {
 
     min-width: 430px;
 }
 
-.ui-dialog .ui-widget-content
+:where(.metacube) .ui-dialog .ui-widget-content
 {
     border: 0px solid #BBF;
 }
 
-#sceneGraphTree
+:where(.metacube) #sceneGraphTree
 {
     max-width: 600px;
     /* or whatever “reasonable” default */
@@ -164,7 +164,7 @@
     /* Ensure padding doesn’t increase element size */
 }
 
-ul.fancytree-container
+:where(.metacube) ul.fancytree-container
 {
     font-family: tahoma, arial, helvetica;
     font-size: 10pt;
@@ -177,7 +177,7 @@ ul.fancytree-container
     position: relative;
 }
 
-span.fancytree-title
+:where(.metacube) span.fancytree-title
 {
     color: #bbf;
     cursor: pointer;
@@ -194,7 +194,7 @@ span.fancytree-title
     border-radius: 0px;
 }
 
-.fancytree-plain .fancytree-node
+:where(.metacube) .fancytree-plain .fancytree-node
 {
     position: relative;
     display: block;
@@ -206,13 +206,13 @@ span.fancytree-title
 
 }
 
-.hidden-node-title
+:where(.metacube) .hidden-node-title
 {
     color: #669 !important;
     font-style: italic;
 }
 
-.toggle-btn
+:where(.metacube) .toggle-btn
 {
     position: absolute;
     background-color: transparent;
@@ -229,33 +229,33 @@ span.fancytree-title
     color: #bbf;
 }
 
-.fancytree-selected span.fancytree-title
+:where(.metacube) .fancytree-selected span.fancytree-title
 {
     color: #0fa;
     font-style: italic;
 }
 
-.fancytree-plain .fancytree-node:hover,
-.fancytree-plain .fancytree-node span:hover
+:where(.metacube) .fancytree-plain .fancytree-node:hover,
+:where(.metacube) .fancytree-plain .fancytree-node span:hover
 {
     /*color: #006;
     background-color: #bbf;*/
     border: 0px solid #bbf;
 }
 
-.fancytree-plain .fancytree-node:hover
+:where(.metacube) .fancytree-plain .fancytree-node:hover
 {
     /*color: #006;
     background-color: #bbf;*/
     border: 1px solid #bbf;
 }
 
-span.fancytree-icon
+:where(.metacube) span.fancytree-icon
 {
     margin-top: 6px;
 }
 
-.fancytree-grabbing .fancytree-title
+:where(.metacube) .fancytree-grabbing .fancytree-title
 {
     cursor: -webkit-grabbing;
     cursor: grabbing;
@@ -338,7 +338,7 @@ span.fancytree-icon
 }
 */
 
-.ui-contextmenu
+:where(.metacube) .ui-contextmenu
 {
 
     max-width: 300px;
@@ -346,19 +346,19 @@ span.fancytree-icon
 
 }
 
-#sceneGraphTree .fancytree-icon
+:where(.metacube) #sceneGraphTree .fancytree-icon
 {
     background-image: none !important;
     width: auto !important;
     /* let emoji sizing be natural */
 }
 
-.fancytree-folder span.fancytree-title
+:where(.metacube) .fancytree-folder span.fancytree-title
 {
     font-weight: normal;
 }
 
-#TaxonomyGraphTree
+:where(.metacube) #TaxonomyGraphTree
 {
     /*height: 400px;   */
     /* or 100%, or flex:1 if you’re using a flex layout */
@@ -367,20 +367,20 @@ span.fancytree-icon
     overflow: auto;
 }
 
-.ui-autocomplete
+:where(.metacube) .ui-autocomplete
 {
     z-index: 100000 !important;
     background-color: rgba(0, 0, 0, 0.85);
 }
 
-#taxonomy-search
+:where(.metacube) #taxonomy-search
 {
     position: fixed;
     max-width: 250px;
     z-index: 10000;
 }
 
-#show-siblings-checkbox{
+:where(.metacube) #show-siblings-checkbox{
 
     position: fixed;
         max-width: 250px;
@@ -390,13 +390,13 @@ span.fancytree-icon
 }
 
 /* Example CSS to help position the button */
-.fancytree-node
+:where(.metacube) .fancytree-node
 {
     position: relative;
     /* Essential for positioning child elements absolutely */
 }
 
-.fancytree-custom-buttons
+:where(.metacube) .fancytree-custom-buttons
 {
     display: inline-block;
     /* Helps align it with the title */
@@ -407,7 +407,7 @@ span.fancytree-icon
     /* Add specific positioning if needed, e.g., for multiple buttons */
 }
 
-.toggle-btn
+:where(.metacube) .toggle-btn
 {
     /* Your existing button styles */
     /* If you want the button absolutely positioned within the node span: */
@@ -418,7 +418,7 @@ span.fancytree-icon
     /* ... other button styles ... */
 }
 
-.ui-front
+:where(.metacube) .ui-front
 {
     z-index: 2;
 }

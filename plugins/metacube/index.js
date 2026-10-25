@@ -1,6 +1,7 @@
 /**
- * MetaCube's types for PRISM: metabolic network and metagenome views,
- * loaded by MetaCube's page (index.html) only.
+ * MetaCube's light entry: its types for PRISM (metabolic network and
+ * metagenome views) and its menu items. Imports nothing of MetaCube itself:
+ * the rest loads when MetaCube opens (start.js).
  */
 import { typeRegistry } from '../../src/types/TypeRegistry.js';
 import { eventBus } from '../../src/utils/EventBus.js';
@@ -514,3 +515,109 @@ function createKEGGBridge(app, datasetId) {
         },
     };
 }
+
+// ── Menu ─────────────────────────────────────────────────────────────────────
+// MetaCube's menu items: its page's menu bar shows them (MGS.2.GUI.js handles
+// their actions).
+
+const EXAMPLES = [
+    { label: 'Korean vs Western diet', url: 'data/metacube/LastKoreanWestern.mgp' },
+    { label: 'Legionella \u2014 5-Strain Venn Analysis', type: 'legionella-venn', action: 'mc:example:load' },
+    { type: 'separator' },
+    {
+        label: 'KEGG Reference Maps',
+        hasSubmenu: true,
+        items: [
+            { label: 'Metabolic pathways', type: 'kegg', mapId: 'map01100', action: 'mc:example:load' },
+            {
+                label: 'Biosynthesis of secondary metabolites',
+                type: 'kegg',
+                mapId: 'map01110',
+                action: 'mc:example:load',
+            },
+            {
+                label: 'Microbial metabolism in diverse env.',
+                type: 'kegg',
+                mapId: 'map01120',
+                action: 'mc:example:load',
+            },
+            { label: 'Carbon metabolism', type: 'kegg', mapId: 'map01200', action: 'mc:example:load' },
+            { label: '2-Oxocarboxylic acid metabolism', type: 'kegg', mapId: 'map01210', action: 'mc:example:load' },
+            { label: 'Fatty acid metabolism', type: 'kegg', mapId: 'map01212', action: 'mc:example:load' },
+            { label: 'Degradation of aromatic compounds', type: 'kegg', mapId: 'map01220', action: 'mc:example:load' },
+            { label: 'Biosynthesis of amino acids', type: 'kegg', mapId: 'map01230', action: 'mc:example:load' },
+            { label: 'Nucleotide metabolism', type: 'kegg', mapId: 'map01232', action: 'mc:example:load' },
+            { label: 'Biosynthesis of cofactors', type: 'kegg', mapId: 'map01240', action: 'mc:example:load' },
+            { label: 'Biosynthesis of nucleotide sugars', type: 'kegg', mapId: 'map01250', action: 'mc:example:load' },
+        ],
+    },
+    {
+        label: 'Reactome Pathways',
+        hasSubmenu: true,
+        items: [
+            { label: 'Metabolism', type: 'reactome', pathwayId: 'R-HSA-1430728', action: 'mc:example:load' },
+            { label: 'Signal Transduction', type: 'reactome', pathwayId: 'R-HSA-162582', action: 'mc:example:load' },
+            { label: 'Immune System', type: 'reactome', pathwayId: 'R-HSA-168256', action: 'mc:example:load' },
+            { label: 'Cell Cycle', type: 'reactome', pathwayId: 'R-HSA-1640170', action: 'mc:example:load' },
+            { label: 'Gene Expression', type: 'reactome', pathwayId: 'R-HSA-74160', action: 'mc:example:load' },
+            { label: 'DNA Repair', type: 'reactome', pathwayId: 'R-HSA-73894', action: 'mc:example:load' },
+            { label: 'Programmed Cell Death', type: 'reactome', pathwayId: 'R-HSA-5357801', action: 'mc:example:load' },
+        ],
+    },
+    {
+        label: 'STRING Networks',
+        hasSubmenu: true,
+        items: [
+            {
+                label: 'TP53 DNA Damage Response',
+                type: 'string',
+                proteins: ['TP53', 'BRCA1', 'BRCA2', 'ATM', 'ATR', 'CHEK1', 'CHEK2'],
+                action: 'mc:example:load',
+            },
+            {
+                label: 'EGFR Signaling Cascade',
+                type: 'string',
+                proteins: ['EGFR', 'ERBB2', 'KRAS', 'BRAF', 'MAP2K1', 'MAPK1', 'PIK3CA', 'AKT1'],
+                action: 'mc:example:load',
+            },
+            {
+                label: 'Cell Cycle Regulators',
+                type: 'string',
+                proteins: ['MYC', 'MAX', 'CDK4', 'CDK6', 'CCND1', 'RB1', 'E2F1', 'CDKN2A'],
+                action: 'mc:example:load',
+            },
+            {
+                label: 'Wnt Signaling Pathway',
+                type: 'string',
+                proteins: ['WNT1', 'FZD1', 'CTNNB1', 'APC', 'AXIN1', 'GSK3B', 'TCF7', 'LEF1'],
+                action: 'mc:example:load',
+            },
+        ],
+    },
+];
+
+export const menuItems = {
+    project: [
+        { id: 'mc-new', label: 'New project...', action: 'mc:file:new' },
+        { id: 'mc-load', label: 'Load project...', action: 'mc:file:load' },
+        { id: 'mc-save', label: 'Save project as...', action: 'mc:file:save' },
+        { type: 'separator' },
+        { id: 'mc-import', label: 'Import (MetaDAG) zip...', action: 'mc:file:import' },
+        { id: 'mc-export', label: 'Export (MetaDAG) zip...', action: 'mc:file:export' },
+    ],
+    create: [
+        { id: 'mc-metagenome', label: 'Metagenome', action: 'mc:create:metagenome' },
+        { id: 'mc-organism', label: 'Organism', action: 'mc:create:organism' },
+        { id: 'mc-metabolism', label: 'Metabolism', action: 'mc:create:metabolism', disabled: true },
+        { id: 'mc-pathway', label: 'Pathway', action: 'mc:create:pathway', disabled: true },
+        { id: 'mc-reaction', label: 'Reaction', action: 'mc:create:reaction' },
+        { id: 'mc-enzyme', label: 'Enzyme', action: 'mc:create:enzyme', disabled: true },
+        { id: 'mc-enzyme-sub', label: 'Custom Enzyme SubType', action: 'mc:create:enzyme-sub', disabled: true },
+    ],
+    examples: EXAMPLES.map((ex, i) => ({ id: `mc-example-${i}`, action: 'mc:example:load', ...ex })),
+    megaGraph: [
+        { id: 'mc-megagraph-update', label: 'Update Mega-Graph...', action: 'mc:megagraph:update' },
+        { id: 'mc-megagraph-save', label: 'Save Mega-Graph', action: 'mc:megagraph:save' },
+        { id: 'mc-megagraph-load', label: 'Load Mega-Graph...', action: 'mc:megagraph:load' },
+    ],
+};

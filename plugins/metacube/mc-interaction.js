@@ -35,6 +35,11 @@ class McInteraction {
         this._tooltipKey = null;
         this._lastMouseEvt = null;
         this._crossViewLocked = false;
+    }
+
+    /** Set up once by MetaCube's start (start.js): the hover tooltip and pointer tracking */
+    start() {
+        if (this._tooltipEl) return;
         this._initTooltip();
         this._initPointerTracking();
     }
@@ -378,6 +383,8 @@ class McInteraction {
     _initPointerTracking() {
         document.addEventListener('mousemove', e => { this._lastMouseEvt = e; }, { passive: true });
         document.addEventListener('pointerleave', e => {
+            // MetaCube's own canvases only (on its page: every canvas)
+            if (!e.target?.closest?.('.metacube')) return;
             if (e.target && (e.target.tagName === 'CANVAS' || e.target.id === 'sceneContainer')) {
                 this.clearBreathe();
                 this.hideTooltip();

@@ -198,8 +198,9 @@ function _shim(prop, obj) {
     });
 }
 
-for (const sub of Object.values(MC)) {
-    for (const key of Object.keys(sub)) {
-        _shim(key, sub);
-    }
+// The names declared above, set up once by MetaCube's start (start.js)
+const _SHIMMED = Object.values(MC).flatMap((sub) => Object.keys(sub).map((key) => [key, sub]));
+
+export function installWindowShims() {
+    for (const [key, sub] of _SHIMMED) _shim(key, sub);
 }

@@ -6,6 +6,7 @@ import * as updateRender from './MGS.2.geometry.js';
 import * as bioModels from './MGS.2.js';
 import * as UI from './ui.js';
 import { MC } from './MGS.2.state.js';
+import { menuItems } from './index.js';
 import { KEGGLoader } from './kegg/KEGGLoader.js';
 import { KEGGRenderer } from './kegg/KEGGRenderer.js';
 import { NetworkRenderer } from './kegg/NetworkRenderer.js';
@@ -19,38 +20,47 @@ import { RenderPanel, RenderPanelManager } from './mc-render-panel.js';
 import { projectManager } from '../../src/project/ProjectManager.js';
 import { Dataset, DataSpec } from '../../src/project/Dataset.js';
 import { codeUrl, dataUrl } from '../../src/utils/appUrls.js';
-MC.entityRegistry = entityRegistry; // expose on MC for cross-module access
 
-// Pre-populate EntityRegistry with all ~12K KEGG reactions so cross-view
-// lookups succeed regardless of which KEGG map is loaded
-if (MC.data.reactionsDescription) {
-    entityRegistry.populateFromReactionCatalog(MC.data.reactionsDescription);
+/**
+ * What this module did as it loaded, run once by MetaCube's start (start.js)
+ * after the KEGG catalogues: the entity registry, the mega-graph, the empty
+ * project and the UI instance.
+ */
+export function startGUI() {
+    MC.entityRegistry = entityRegistry; // expose on MC for cross-module access
+
+    // Pre-populate EntityRegistry with all ~12K KEGG reactions so cross-view
+    // lookups succeed regardless of which KEGG map is loaded
+    if (MC.data.reactionsDescription) {
+        entityRegistry.populateFromReactionCatalog(MC.data.reactionsDescription);
+    }
+
+    // Load pre-built mega-graph at startup (silently fail if not found)
+    (async () => {
+        try {
+            const mg = new MegaGraph();
+            await mg.loadFromURL(new URL('data/kegg_mega_graph.json', import.meta.url));
+            await mg.loadBriteCategories();
+            MC.megaGraph = mg;
+            console.info(`[MegaGraph] Loaded: ${mg.reactionCount} reactions, ${mg.compoundCount} compounds` +
+                (mg.pathwayCategories ? `, ${Object.keys(mg.pathwayCategories).length} pathway→category mappings` : ''));
+        } catch {
+            MC.megaGraph = null;
+        }
+    })();
+
+    MC.data.currentProject = new bioModels.MCProject();
+    MC.data.currentSample = new bioModels.Sample();
+
+    MC.data.allProjects = [];
+
+    MC.ui.ui = new UI.UI(updateRender.canvas, updateRender.renderer, updateRender.camera);
 }
 
-// Load pre-built mega-graph at startup (silently fail if not found)
-(async () => {
-    try {
-        const mg = new MegaGraph();
-        await mg.loadFromURL(new URL('data/kegg_mega_graph.json', import.meta.url));
-        await mg.loadBriteCategories();
-        MC.megaGraph = mg;
-        console.info(`[MegaGraph] Loaded: ${mg.reactionCount} reactions, ${mg.compoundCount} compounds` +
-            (mg.pathwayCategories ? `, ${Object.keys(mg.pathwayCategories).length} pathway→category mappings` : ''));
-    } catch {
-        MC.megaGraph = null;
-    }
-})();
 //----------------------------------------------------------------------------------------- GUI functions
 export let fileGUIParameters, settingsGUIParameters;
 let settingsGUI;
 let orbitControls;
-
-MC.data.currentProject = new bioModels.MCProject();
-MC.data.currentSample = new bioModels.Sample();
-
-MC.data.allProjects = [];
-
-MC.ui.ui = new UI.UI(updateRender.canvas, updateRender.renderer, updateRender.camera);
 
 export let depthWrite = false;
 
@@ -1462,41 +1472,7 @@ function onB(val) {
 // ────────────────────────────────────────────────────────────────────────────────
 // Examples menu (next to Create) — loads a .mgp from a URL just like loadMGPFile
 // ────────────────────────────────────────────────────────────────────────────────
-// Example loader (menu UI created in createMenuBar)
-const MC_EXAMPLES = [
-    { label: 'Korean vs Western diet', url: 'data/metacube/LastKoreanWestern.mgp' },
-    { label: 'Legionella \u2014 5-Strain Venn Analysis', type: 'legionella-venn', action: 'mc:example:load' },
-    { type: 'separator' },
-    { label: 'KEGG Reference Maps', hasSubmenu: true, items: [
-        { label: 'Metabolic pathways',                      type: 'kegg', mapId: 'map01100', action: 'mc:example:load' },
-        { label: 'Biosynthesis of secondary metabolites',   type: 'kegg', mapId: 'map01110', action: 'mc:example:load' },
-        { label: 'Microbial metabolism in diverse env.',    type: 'kegg', mapId: 'map01120', action: 'mc:example:load' },
-        { label: 'Carbon metabolism',                       type: 'kegg', mapId: 'map01200', action: 'mc:example:load' },
-        { label: '2-Oxocarboxylic acid metabolism',         type: 'kegg', mapId: 'map01210', action: 'mc:example:load' },
-        { label: 'Fatty acid metabolism',                   type: 'kegg', mapId: 'map01212', action: 'mc:example:load' },
-        { label: 'Degradation of aromatic compounds',       type: 'kegg', mapId: 'map01220', action: 'mc:example:load' },
-        { label: 'Biosynthesis of amino acids',             type: 'kegg', mapId: 'map01230', action: 'mc:example:load' },
-        { label: 'Nucleotide metabolism',                   type: 'kegg', mapId: 'map01232', action: 'mc:example:load' },
-        { label: 'Biosynthesis of cofactors',               type: 'kegg', mapId: 'map01240', action: 'mc:example:load' },
-        { label: 'Biosynthesis of nucleotide sugars',       type: 'kegg', mapId: 'map01250', action: 'mc:example:load' },
-    ]},
-    { label: 'Reactome Pathways', hasSubmenu: true, items: [
-        { label: 'Metabolism',                type: 'reactome', pathwayId: 'R-HSA-1430728', action: 'mc:example:load' },
-        { label: 'Signal Transduction',       type: 'reactome', pathwayId: 'R-HSA-162582',  action: 'mc:example:load' },
-        { label: 'Immune System',             type: 'reactome', pathwayId: 'R-HSA-168256',  action: 'mc:example:load' },
-        { label: 'Cell Cycle',                type: 'reactome', pathwayId: 'R-HSA-1640170', action: 'mc:example:load' },
-        { label: 'Gene Expression',           type: 'reactome', pathwayId: 'R-HSA-74160',   action: 'mc:example:load' },
-        { label: 'DNA Repair',                type: 'reactome', pathwayId: 'R-HSA-73894',   action: 'mc:example:load' },
-        { label: 'Programmed Cell Death',     type: 'reactome', pathwayId: 'R-HSA-5357801', action: 'mc:example:load' },
-    ]},
-    { label: 'STRING Networks', hasSubmenu: true, items: [
-        { label: 'TP53 DNA Damage Response',  type: 'string', proteins: ['TP53','BRCA1','BRCA2','ATM','ATR','CHEK1','CHEK2'], action: 'mc:example:load' },
-        { label: 'EGFR Signaling Cascade',    type: 'string', proteins: ['EGFR','ERBB2','KRAS','BRAF','MAP2K1','MAPK1','PIK3CA','AKT1'], action: 'mc:example:load' },
-        { label: 'Cell Cycle Regulators',     type: 'string', proteins: ['MYC','MAX','CDK4','CDK6','CCND1','RB1','E2F1','CDKN2A'], action: 'mc:example:load' },
-        { label: 'Wnt Signaling Pathway',     type: 'string', proteins: ['WNT1','FZD1','CTNNB1','APC','AXIN1','GSK3B','TCF7','LEF1'], action: 'mc:example:load' },
-    ]},
-];
-
+// Example loader (items: index.js menuItems.examples; menu UI created in createMenuBar)
 async function _loadExampleFromURL(url, label) {
             _resetVennState();
             let __savedBoolean = null;
@@ -2362,14 +2338,12 @@ function _buildStratifiedLayout(sub, mg) {
 }
 
 MC._renderMegaGraphNeighborhood = function(cleanRNumber) {
-    console.log('[NBR] _renderMegaGraphNeighborhood', cleanRNumber,
-        'last=', _lastNeighborhoodRx, 'fullMap=', !!_fullMapRenderer);
-    if (cleanRNumber === _lastNeighborhoodRx) { console.log('[NBR]   → skip (same rx)'); return; }
+    if (cleanRNumber === _lastNeighborhoodRx) return;
     _lastNeighborhoodRx = cleanRNumber;
 
     const mg = MC.megaGraph;
-    if (!mg?.hasReaction(cleanRNumber)) { console.log('[NBR]   → skip (no reaction in megaGraph)'); return; }
-    if (!_keggPanel || _keggPanel._disposed) { console.log('[NBR]   → skip (keggPanel missing/disposed)'); return; }
+    if (!mg?.hasReaction(cleanRNumber)) return;
+    if (!_keggPanel || _keggPanel._disposed) return;
     const keggPanel = _keggPanel;
 
     // Lazy cache: compute once, reuse on re-hover
@@ -2486,13 +2460,8 @@ function _frameCycleInView(renderer, panel) {
 // ── Restore full KEGG network (triggered from MetaDAG hover-miss) ────────────
 
 MC._restoreFullKeggNetwork = function() {
-    console.log('[NBR] _restoreFullKeggNetwork called.',
-        'lastRx=', _lastNeighborhoodRx,
-        'fullMap=', !!_fullMapRenderer,
-        'panel=', !!_keggPanel, 'disposed=', _keggPanel?._disposed);
-    if (!_lastNeighborhoodRx) { console.log('[NBR]   → early-return: no _lastNeighborhoodRx'); return; }
-    if (!_fullMapRenderer || !_keggPanel || _keggPanel._disposed) { console.log('[NBR]   → early-return: missing renderer/panel'); return; }
-    console.log('[NBR]   → proceeding with restore');
+    if (!_lastNeighborhoodRx) return;
+    if (!_fullMapRenderer || !_keggPanel || _keggPanel._disposed) return;
     _lastNeighborhoodRx = null;
     _centerPulse = null;
 
@@ -3552,40 +3521,9 @@ const _windowActions = {
 // PRISM MenuBar — replaces 4 lil-gui menus (File, Create, Examples, Windows)
 // ============================================================================
 const MC_MENUS = {
-    file: {
-        id: 'file',
-        label: 'File',
-        items: [
-            { id: 'mc-new', label: 'New project...', action: 'mc:file:new' },
-            { id: 'mc-load', label: 'Load project...', action: 'mc:file:load' },
-            { id: 'mc-save', label: 'Save project as...', action: 'mc:file:save' },
-            { type: 'separator' },
-            { id: 'mc-import', label: 'Import (MetaDAG) zip...', action: 'mc:file:import' },
-            { id: 'mc-export', label: 'Export (MetaDAG) zip...', action: 'mc:file:export' },
-        ]
-    },
-    create: {
-        id: 'create',
-        label: 'Create',
-        items: [
-            { id: 'mc-metagenome', label: 'Metagenome', action: 'mc:create:metagenome' },
-            { id: 'mc-organism', label: 'Organism', action: 'mc:create:organism' },
-            { id: 'mc-metabolism', label: 'Metabolism', action: 'mc:create:metabolism', disabled: true },
-            { id: 'mc-pathway', label: 'Pathway', action: 'mc:create:pathway', disabled: true },
-            { id: 'mc-reaction', label: 'Reaction', action: 'mc:create:reaction' },
-            { id: 'mc-enzyme', label: 'Enzyme', action: 'mc:create:enzyme', disabled: true },
-            { id: 'mc-enzyme-sub', label: 'Custom Enzyme SubType', action: 'mc:create:enzyme-sub', disabled: true },
-        ]
-    },
-    examples: {
-        id: 'examples',
-        label: 'Examples',
-        items: MC_EXAMPLES.map((ex, i) => ({
-            id: `mc-example-${i}`,
-            action: 'mc:example:load',
-            ...ex
-        }))
-    },
+    file: { id: 'file', label: 'File', items: menuItems.project },
+    create: { id: 'create', label: 'Create', items: menuItems.create },
+    examples: { id: 'examples', label: 'Examples', items: menuItems.examples },
     windows: {
         id: 'windows',
         label: 'Windows',
@@ -3595,9 +3533,7 @@ const MC_MENUS = {
             { id: 'mc-analysis', label: 'Data analysis', action: 'mc:window:analysis' },
             { id: 'mc-rawdata', label: 'Raw Data', action: 'mc:window:rawdata' },
             { type: 'separator' },
-            { id: 'mc-megagraph-update', label: 'Update Mega-Graph...', action: 'mc:megagraph:update' },
-            { id: 'mc-megagraph-save', label: 'Save Mega-Graph', action: 'mc:megagraph:save' },
-            { id: 'mc-megagraph-load', label: 'Load Mega-Graph...', action: 'mc:megagraph:load' },
+            ...menuItems.megaGraph,
         ]
     }
 };

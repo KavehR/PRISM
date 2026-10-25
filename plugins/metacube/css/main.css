@@ -1,4 +1,4 @@
-body {
+body:where(.metacube) {
 	margin: 0;
 	background-color: #000;
 	color: #fff;
@@ -8,27 +8,27 @@ body {
 	overscroll-behavior: none;
 }
 
-a {
+:where(.metacube) a {
 	color: #ff0;
 	text-decoration: none;
 }
 
-a:hover {
+:where(.metacube) a:hover {
 	text-decoration: underline;
 }
 
-button {
+:where(.metacube) button {
 	cursor: pointer;
 	text-transform: uppercase;
 }
 
-.prism-menubar button,
-.prism-control-panel button,
-.outliner-panel button {
+:where(.metacube) .prism-menubar button,
+:where(.metacube) .prism-control-panel button,
+:where(.metacube) .outliner-panel button {
 	text-transform: none;
 }
 
-#info {
+:where(.metacube) #info {
 	position: absolute;
 	top: 0px;
 	width: 100%;
@@ -43,17 +43,17 @@ button {
 	z-index: 1; /* TODO Solve this in HTML */
 }
 
-a, button, input, select {
+:where(.metacube) a, :where(.metacube) button, :where(.metacube) input, :where(.metacube) select {
 	pointer-events: auto;
 }
 
-.lil-gui {
+:where(.metacube) .lil-gui {
 	z-index: 2 !important; /* TODO Solve this in HTML */
 }
 
 
 @media all and ( max-width: 640px ) {
-	.lil-gui.root { 
+	:where(.metacube) .lil-gui.root { 
 		right: auto;
 		top: auto;
 		max-height: 50%;
@@ -63,7 +63,7 @@ a, button, input, select {
 	}
 }
 
-#overlay {
+:where(.metacube) #overlay {
 	position: absolute;
 	font-size: 16px;
 	z-index: 2;
@@ -78,7 +78,7 @@ a, button, input, select {
 	background: rgba(0,0,0,0.7);
 }
 
-	#overlay button {
+	:where(.metacube) #overlay button {
 		background: transparent;
 		border: 0;
 		border: 1px solid rgb(255, 255, 255);
@@ -89,7 +89,7 @@ a, button, input, select {
 		cursor: pointer;
 	}
 
-#notSupported {
+:where(.metacube) #notSupported {
 	width: 50%;
 	margin: auto;
 	background-color: #f00;
