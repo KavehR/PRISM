@@ -2,7 +2,6 @@
   "name": "prism",
   "version": "1.0.0",
   "description": "Platform for Real-Time Interactive Multidisciplinary Scientific Visualization",
-  "main": "src/core/PrismApp.js",
   "type": "module",
   "scripts": {
     "dev": "http-server -p 8080 -c-1",
@@ -18,15 +17,7 @@
     "test:stress": "npx playwright test --config=playwright.stress.config.mjs",
     "test:report": "npx playwright show-report",
     "lint": "eslint src/**/*.js",
-    "format": "prettier --write \"src/**/*.{js,json,md}\"",
-    "build": "webpack --mode production",
-    "build:rollup": "rollup -c",
-    "serve": "http-server dist/ -p 3000",
-    "prepare": "husky"
-  },
-  "repository": {
-    "type": "git",
-    "url": "git+https://github.com/YOUR-USERNAME/prism.git"
+    "format": "prettier --write \"src/**/*.{js,json,md}\""
   },
   "keywords": [
     "scientific-visualization",
@@ -42,55 +33,20 @@
     "ncbi",
     "research"
   ],
-  "author": "PRISM Project Contributors",
+  "author": "Kaveh Rassoulzadegan",
   "license": "MIT",
-  "bugs": {
-    "url": "https://github.com/YOUR-USERNAME/prism/issues"
-  },
-  "homepage": "https://github.com/YOUR-USERNAME/prism#readme",
   "devDependencies": {
     "@playwright/test": "^1.58.2",
-    "@rollup/plugin-commonjs": "^25.0.7",
-    "@rollup/plugin-node-resolve": "^15.2.3",
-    "@rollup/plugin-terser": "^0.4.4",
     "eslint": "^8.57.0",
+    "fflate": "0.8.3",
     "http-server": "^14.1.1",
-    "husky": "^9.1.7",
-    "lint-staged": "^16.4.0",
     "lz4js": "^0.2.0",
     "playwright": "^1.57.0",
     "prettier": "^3.2.5",
-    "rollup": "^4.12.0",
-    "webpack": "^5.90.3",
-    "webpack-cli": "^5.1.4"
-  },
-  "dependencies": {
-    "fflate": "^0.8.3",
-    "puppeteer": "^24.34.0",
-    "three": "^0.161.0",
-    "xlsx": "^0.18.5"
-  },
-  "optionalDependencies": {
-    "jszip": "^3.10.1",
-    "lz4": "^0.6.5"
+    "three": "0.176.0"
   },
   "engines": {
-    "node": ">=16.0.0",
+    "node": ">=18.0.0",
     "npm": ">=8.0.0"
-  },
-  "browserslist": [
-    "> 1%",
-    "last 2 versions",
-    "not dead",
-    "not ie <= 11"
-  ],
-  "lint-staged": {
-    "src/**/*.js": [
-      "eslint --fix --no-error-on-unmatched-pattern",
-      "prettier --write"
-    ],
-    "tests/**/*.mjs": [
-      "prettier --write"
-    ]
   }
 }
