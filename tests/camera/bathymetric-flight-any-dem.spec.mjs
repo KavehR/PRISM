@@ -17,6 +17,7 @@ import { filterKnownErrors } from '../helpers/known-errors.mjs';
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', '..');
 const FLIGHT_URL = `${APP_BASE}/programs/bathymetric-flight/`;
 const VGG_PAGE = `${FLIGHT_URL}__vgg-flight.html`;
+const HOME = JSON.parse(fs.readFileSync(path.join(ROOT, 'data/home.json'), 'utf-8'));
 
 test.describe.configure({ timeout: FLIGHT_TEST_TIMEOUT, mode: 'serial' });
 
@@ -62,8 +63,13 @@ test('flies VGG from its manifest: its own tiles, levels and ramp, no drape, no 
     const requests = [];
     page.on('console', (m) => m.type() === 'error' && errors.push(m.text()));
     page.on('pageerror', (e) => errors.push(e.message));
-    page.on('request', (r) => requests.push(r.url()));
-    page.on('response', (r) => /_tile_lz4\//.test(r.url()) && tiles.push([r.url(), r.status()]));
+    // The start check (data/home.json): one HEAD request, not a tile load
+    const isCheck = (r) => r.method() === 'HEAD' && r.url().endsWith(`/${HOME.check}`);
+    page.on('request', (r) => !isCheck(r) && requests.push(r.url()));
+    page.on(
+        'response',
+        (r) => !isCheck(r.request()) && /_tile_lz4\//.test(r.url()) && tiles.push([r.url(), r.status()])
+    );
     // Matched by path: the page is opened with a query
     await page.route(
         (url) => url.pathname === VGG_PAGE,
