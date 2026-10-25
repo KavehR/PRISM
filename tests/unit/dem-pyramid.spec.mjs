@@ -66,6 +66,12 @@ test('GEBCO and VGGA describe their pyramids; older metadata reads as today', as
         'wrapLon false: only true is supported yet',
         'noData -32768: only NaN is supported yet',
     ]);
+    // Metadata named by its path under the data root: the tile folder a path
+    // beside it, which the layer fetches through dataUrl (a fork: the data home)
+    expect(demPyramid(gebco, 'data/GEBCO_2024_metadata.json').tileFolder).toBe('data/GEBCO_2024_tile_lz4');
+    expect(demPyramid({ pyramid: { tileFolder: 'https://tiles.example.org/gebco' } }, 'data/x.json').tileFolder).toBe(
+        'https://tiles.example.org/gebco'
+    );
 });
 
 const HARNESS_URL = `${APP_BASE}/tests/unit/__dem-pyramid-harness.html`;

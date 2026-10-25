@@ -24,17 +24,20 @@ const SUPPORTED = { tileSize: 256, wrapLon: true, noData: 'NaN' };
 export const TODAY_FORMATS = Object.freeze({ bin: [0, 9], lz4: [0, Infinity] });
 
 /** A path beside a file (relative to its folder); absolute paths stay as they are. */
-function besideFile(fileUrl, path) {
+function besideFile(file, path) {
     try {
-        return new URL(path, fileUrl).href;
+        return new URL(path, file).href;
     } catch {
-        return fileUrl.slice(0, fileUrl.lastIndexOf('/') + 1) + path;
+        // A file given by its path under the data root: a path beside it
+        if (/^([a-z][a-z\d+.-]*:|\/)/i.test(path)) return path;
+        return file.slice(0, file.lastIndexOf('/') + 1) + path;
     }
 }
 
 /**
  * @param {Object} metadata - The pyramid's metadata JSON
- * @param {string} [metadataUrl] - Where it was read from
+ * @param {string} [metadataUrl] - Where it was read from: a URL, or its path under the data
+ *   root (the tile folder is then a path too, for dataUrl)
  * @returns {{tileFolder: string|null, tileSize: number, zoom: {min: number, start: number, max: number},
  *   formats: {bin: number[]|null, lz4: number[]|null}, alignment: {x: number, y: number}|null,
  *   wrapLon: boolean, unit: string|null, noData: string|number, unsupported: string[]}}

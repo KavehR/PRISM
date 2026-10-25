@@ -25,13 +25,15 @@ import { NEUTRAL_PROFILE } from './profile.js';
 import { createScene } from './SceneFactory.js';
 import { createTimeline } from './Timeline.js';
 import { ViewportManager } from './ViewportManager.js';
-import { setDataRoot } from '../utils/appUrls.js';
+import { readDataHome, setDataRoot } from '../utils/appUrls.js';
 // Modules: their dataset types and volume effects
 import '../modules/tropical-signals/index.js';
 import '../modules/seismology/index.js';
 
 const root = document.getElementById('manifest')?.dataset.root;
 if (root !== undefined) setDataRoot(new URL(root, location.href).href);
+// Heavy data the install lacks comes from the data home: known before any data loads
+await readDataHome();
 
 const app = createApp();
 // Signed by the manifest's profile once it is read (Prism.js)

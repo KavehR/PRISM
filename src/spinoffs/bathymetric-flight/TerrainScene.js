@@ -390,8 +390,7 @@ export class TerrainScene {
         const gl = this.renderer.getContext();
         dem.setGLContext(gl, this.renderer);
 
-        const metadataUrl = dataUrl(source.metadataPath);
-        await dem.loadMetadata(metadataUrl);
+        await dem.loadMetadata(dataUrl(source.metadataPath));
 
         if (this._disposed) {
             dem.setVisible(false);
@@ -401,8 +400,9 @@ export class TerrainScene {
         }
 
         // What the pyramid says of itself (its metadata's `pyramid` block),
-        // read as the app's DEM layer reads it (DemLayer._load).
-        const p = demPyramid(dem.metadata, metadataUrl);
+        // read as the app's DEM layer reads it (DemLayer._load): its tile
+        // folder a path beside the metadata's, fetched through dataUrl.
+        const p = demPyramid(dem.metadata, source.metadataPath);
         const refused = p.unsupported.length ? p.unsupported.join('; ')
             : (!p.tileFolder && !dem.options.folder ? 'no tile folder' : null);
         if (refused) {
@@ -412,7 +412,7 @@ export class TerrainScene {
             throw new Error(`${source.name || source.metadataPath} cannot be flown: ${refused}`);
         }
         this.pyramid = p;
-        if (p.tileFolder) dem.options.folder = p.tileFolder;
+        if (p.tileFolder) dem.options.folder = dataUrl(p.tileFolder);
         dem.formats = p.formats;
         dem.minZoom = p.zoom.min;
         dem.maxZoom = p.zoom.max;

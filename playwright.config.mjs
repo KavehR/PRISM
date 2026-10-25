@@ -24,6 +24,7 @@ const HEAVY = [
     // Boots, examples, bundled data, project files
     'smoke/end-states',
     'panels/bundled-sources',
+    'panels/data-home',
     'panels/currents-save-restore',
     'panels/terrain-pick',
     'panels/terrain-role',

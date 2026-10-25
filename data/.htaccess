@@ -1,0 +1,8 @@
+# Pages on other addresses may read this data: a fork without its own copy
+# reads the heavy data from here (data/home.json, src/utils/appUrls.js).
+# Range is allowed for the MEDSEA frames, read by byte ranges. Ignored where
+# mod_headers is off.
+<IfModule mod_headers.c>
+    Header always set Access-Control-Allow-Origin "*"
+    Header always set Access-Control-Allow-Headers "Range"
+</IfModule>

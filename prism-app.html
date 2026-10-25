@@ -177,6 +177,7 @@
         // PRISM Core
         import { createLogger, setLogLevel, LogLevel } from './src/utils/Logger.js';
         import { eventBus } from './src/utils/EventBus.js';
+        import { readDataHome } from './src/utils/appUrls.js';
 
         // PRISM UI
         import { SplashScreen } from './src/ui/components/SplashScreen.js';
@@ -354,7 +355,9 @@
         // ====================================================================
         // SPLASH SCREEN — named and signed by the deployment profile
         // ====================================================================
-        APP.profile = await loadProfile();
+        // Read with the data home: where the heavy data comes from is known
+        // before any data loads (src/utils/appUrls.js)
+        [APP.profile] = await Promise.all([loadProfile(), readDataHome()]);
         document.title = tabTitle(APP.profile);
         const splash = new SplashScreen({
             logoUrl: APP.profile.logo.splash,

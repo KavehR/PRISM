@@ -183,18 +183,20 @@ class DemLayer {
     async _load() {
         const r = this.renderer;
         const ds = this.dataset;
-        const metadataUrl = dataUrl(ds.dataSource?.metadataPath || '');
-        await r.loadMetadata(metadataUrl);
+        const metadataPath = ds.dataSource?.metadataPath || '';
+        await r.loadMetadata(dataUrl(metadataPath));
         if (this._disposed) return false;
         // What the pyramid says of itself (its metadata's `pyramid` block);
-        // older entries' tile folder and alignment where it does not say
-        const p = demPyramid(r.metadata, metadataUrl);
+        // older entries' tile folder and alignment where it does not say.
+        // Its tile folder is a path beside the metadata's: an install without
+        // the tiles reads them from the data home (dataUrl)
+        const p = demPyramid(r.metadata, metadataPath);
         if (p.unsupported.length) {
             log.error(`${ds.name} not drawn: ${p.unsupported.join('; ')}`);
             return false;
         }
         this.pyramid = p;
-        if (p.tileFolder) r.options.folder = p.tileFolder;
+        if (p.tileFolder) r.options.folder = dataUrl(p.tileFolder);
         r.formats = p.formats;
         // Its levels: narrower views enlarge the last one, as at any maxZoom
         r.minZoom = p.zoom.min;

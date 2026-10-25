@@ -30,7 +30,7 @@ import { DesktopInput } from './DesktopInput.js';
 import { DebugObserver } from './DebugObserver.js';
 import { FeatureLabels, LabelCollider } from './FeatureLabels.js';
 import { readFlightManifest } from './FlightManifest.js';
-import { dataUrl } from '../../utils/appUrls.js';
+import { dataUrl, readDataHome } from '../../utils/appUrls.js';
 import { SpyView } from './SpyView.js';
 import { XRFlight, DEFAULT_WORLD_SCALE } from './XRFlight.js';
 import { FlightBridge } from './FlightBridge.js';
@@ -1052,6 +1052,8 @@ function syncRemoteSelection() {
 
 async function boot() {
     try {
+        // DEM tiles this install lacks come from the data home
+        await readDataHome();
         // Labels are independent of the terrain; a failed load must not
         // stop the flight.
         const loadLabels = (layer, el) => layer.load().catch((err) => {

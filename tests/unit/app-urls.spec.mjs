@@ -2,12 +2,13 @@
  * H01 regression: one resolver with two roots. codeUrl resolves from the
  * module's own location (any install path), dataUrl from one data root set
  * at boot (default: the app root). In prism-app both give the same URLs the
- * page-relative paths gave before.
+ * page-relative paths gave before. The heavy paths an install lacks resolve
+ * on the data home (data/home.json).
  */
 import path from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { test, expect } from '../fixtures/prism-app.fixture.mjs';
-import { codeUrl, dataUrl, setDataRoot } from '../../src/utils/appUrls.js';
+import { codeUrl, dataUrl, setDataHome, setDataRoot } from '../../src/utils/appUrls.js';
 
 const ROOT = pathToFileURL(path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', '..') + path.sep).href;
 
@@ -25,6 +26,29 @@ test('codeUrl and dataUrl resolve from the app root; the data root can move', ()
     expect(dataUrl('data/x')).toBe(ROOT + 'data/x');
 });
 
+test('an install without its heavy data reads those paths from the data home, the rest from its own root', () => {
+    try {
+        setDataHome({
+            url: 'https://home.example.org/app',
+            paths: ['data/GEBCO_2024_tile_lz4/', 'data/sat_world.bin'],
+        });
+        expect(dataUrl('data/GEBCO_2024_tile_lz4/3/4/2.bin')).toBe(
+            'https://home.example.org/app/data/GEBCO_2024_tile_lz4/3/4/2.bin'
+        );
+        expect(dataUrl('data/sat_world.bin')).toBe('https://home.example.org/app/data/sat_world.bin');
+        // A DEM's tile folder, named without its slash
+        expect(dataUrl('data/GEBCO_2024_tile_lz4')).toBe('https://home.example.org/app/data/GEBCO_2024_tile_lz4');
+        // Light files, endpoints and absolute URLs stay where they were
+        expect(dataUrl('data/GEBCO_2024_metadata.json')).toBe(ROOT + 'data/GEBCO_2024_metadata.json');
+        expect(dataUrl('data/bundles/gebco.json')).toBe(ROOT + 'data/bundles/gebco.json');
+        expect(dataUrl('api/cors-proxy.php')).toBe(ROOT + 'api/cors-proxy.php');
+        expect(dataUrl('https://elsewhere.org/data/sat_world.bin')).toBe('https://elsewhere.org/data/sat_world.bin');
+    } finally {
+        setDataHome(null);
+    }
+    expect(dataUrl('data/sat_world.bin')).toBe(ROOT + 'data/sat_world.bin');
+});
+
 test('vendor scripts load from the code root', async ({ prismPage: page }) => {
     const r = await page.evaluate(async () => {
         const urls = await import('./src/utils/appUrls.js');
@@ -40,6 +64,8 @@ test('vendor scripts load from the code root', async ({ prismPage: page }) => {
         return {
             code: urls.codeUrl('libs/x.js') === pageRelative('./libs/x.js'),
             data: urls.dataUrl('data/x.json') === pageRelative('data/x.json'),
+            // This install holds its heavy data: read from itself
+            heavy: urls.dataUrl('data/sat_world.bin') === pageRelative('data/sat_world.bin'),
             geotiff: document.querySelector('script[data-geotiff-umd="1"]')?.src,
             sqljs: [...document.scripts].map((s) => s.src).find((s) => s.endsWith('sql-wasm.js')),
             wasm: performance
@@ -52,6 +78,7 @@ test('vendor scripts load from the code root', async ({ prismPage: page }) => {
     });
     expect(r.code).toBe(true);
     expect(r.data).toBe(true);
+    expect(r.heavy).toBe(true);
     expect(r.geotiff).toBe(r.expected + 'geotiff/geotiff.min.js');
     expect(r.sqljs).toBe(r.expected + 'sql.js/sql-wasm.js');
     expect(r.wasm).toBe(r.expected + 'sql.js/sql-wasm.wasm');
