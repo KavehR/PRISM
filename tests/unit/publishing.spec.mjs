@@ -24,7 +24,7 @@ test('a release holds src and the files pages load, and is made only once', () =
         const links = [...template.matchAll(/\{\{CODE\}\}([^"]+)"/g)].map((m) => m[1]);
         const loaded = [
             'lz4Worker.js',
-            'libs/node_modules/lz4-wasm/dist/bundle.js',
+            'libs/lz4-wasm/bundle.js',
             'fonts/Play-Regular.ttf',
             'libs/sql.js/sql-wasm.js',
             'libs/sql.js/sql-wasm.wasm',

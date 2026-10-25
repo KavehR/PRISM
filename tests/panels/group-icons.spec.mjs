@@ -10,15 +10,11 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { test, expect } from '../fixtures/prism-app.fixture.mjs';
 import { APP_BASE } from '../helpers/app-base.mjs';
+import { importsFor } from '../../tools/import-map.mjs';
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', '..');
 const HARNESS_URL = `${APP_BASE}/tests/unit/__group-icons-harness.html`;
-const IMPORTS = {
-    three: '../../libs/three.js-master/build/three.module.min.js',
-    'three/addons/': '../../libs/three.js-master/examples/jsm/',
-    fflate: '../../node_modules/fflate/esm/browser.js',
-    xlsx: '../../node_modules/xlsx/xlsx.mjs',
-};
+const IMPORTS = importsFor('../../');
 
 /** The full boot's groups as the Outliner showed them before H11: [group, icon class, folded into its dataset]. */
 const BOOT_GROUPS = [

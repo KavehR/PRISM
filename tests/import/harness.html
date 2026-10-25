@@ -6,13 +6,13 @@
 <!-- Same-origin page used by unit tests (csv-column-detect.spec.mjs,
      xlsx-column-detect.spec.mjs) as an ESM origin for dynamic-import.
 
-     The importmap resolves 'xlsx' to the locally-installed SheetJS ESM
-     build so tests can `import * as XLSX from 'xlsx'` the same way the
-     runtime panel does. -->
+     The importmap resolves 'xlsx' to the vendored SheetJS ESM build
+     (libs/sheetjs) so tests can `import * as XLSX from 'xlsx'` the same
+     way the runtime panel does. -->
 <script type="importmap">
 {
     "imports": {
-        "xlsx": "../../node_modules/xlsx/xlsx.mjs"
+        "xlsx": "../../libs/sheetjs/xlsx.mjs"
     }
 }
 </script>

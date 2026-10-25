@@ -1,5 +1,5 @@
 
-import LZ4WasmBundle from "./libs/node_modules/lz4-wasm/dist/bundle.js";
+import LZ4WasmBundle from "./libs/lz4-wasm/bundle.js";
 
 self.onmessage = async function (e) {
     const { id, data } = e.data;

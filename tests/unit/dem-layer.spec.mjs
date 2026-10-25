@@ -9,14 +9,10 @@
 import { test, expect } from '@playwright/test';
 import { APP_BASE } from '../helpers/app-base.mjs';
 import { DEM_DATASETS, DEM_NARROW, DEM_SHALLOW, routeDems } from '../helpers/dem-fixtures.mjs';
+import { importsFor } from '../../tools/import-map.mjs';
 
 const HARNESS_URL = `${APP_BASE}/tests/unit/__dem-layer-harness.html`;
-const IMPORTS = {
-    three: '../../libs/three.js-master/build/three.module.min.js',
-    'three/addons/': '../../libs/three.js-master/examples/jsm/',
-    fflate: '../../node_modules/fflate/esm/browser.js',
-    xlsx: '../../node_modules/xlsx/xlsx.mjs',
-};
+const IMPORTS = importsFor('../../');
 
 test.beforeEach(async ({ page }) => {
     await page.route(HARNESS_URL, (route) =>

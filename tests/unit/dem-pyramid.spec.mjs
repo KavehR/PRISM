@@ -13,6 +13,7 @@ import { fileURLToPath } from 'node:url';
 import { test, expect } from '@playwright/test';
 import { APP_BASE } from '../helpers/app-base.mjs';
 import { DEM_SELF_DESCRIBED, DEM_UNSUPPORTED, routeDems } from '../helpers/dem-fixtures.mjs';
+import { importsFor } from '../../tools/import-map.mjs';
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', '..');
 const read = (file) => JSON.parse(fs.readFileSync(path.join(ROOT, file), 'utf-8'));
@@ -68,12 +69,7 @@ test('GEBCO and VGGA describe their pyramids; older metadata reads as today', as
 });
 
 const HARNESS_URL = `${APP_BASE}/tests/unit/__dem-pyramid-harness.html`;
-const IMPORTS = {
-    three: '../../libs/three.js-master/build/three.module.min.js',
-    'three/addons/': '../../libs/three.js-master/examples/jsm/',
-    fflate: '../../node_modules/fflate/esm/browser.js',
-    xlsx: '../../node_modules/xlsx/xlsx.mjs',
-};
+const IMPORTS = importsFor('../../');
 
 test('a DEM layer reads its pyramid, keeps its latitudes on the globe, refuses what it cannot draw', async ({
     page,

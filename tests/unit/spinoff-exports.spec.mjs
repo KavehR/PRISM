@@ -8,14 +8,10 @@
  */
 import { test, expect } from '@playwright/test';
 import { APP_BASE } from '../helpers/app-base.mjs';
+import { importsFor } from '../../tools/import-map.mjs';
 
 const HARNESS_URL = `${APP_BASE}/tests/unit/__spinoff-harness.html`;
-const IMPORTS = {
-    three: '../../libs/three.js-master/build/three.module.min.js',
-    'three/addons/': '../../libs/three.js-master/examples/jsm/',
-    fflate: '../../node_modules/fflate/esm/browser.js',
-    xlsx: '../../node_modules/xlsx/xlsx.mjs',
-};
+const IMPORTS = importsFor('../../');
 
 const d = (id, dataSpec, dataSource = {}, extra = {}) => ({ id, name: id, dataSpec, dataSource, ...extra });
 const WMS = { serverUrl: 'https://ogc.test/wms', layerName: 'a', version: '1.3.0' };

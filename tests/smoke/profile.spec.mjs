@@ -6,14 +6,10 @@
  */
 import { test, expect } from '@playwright/test';
 import { APP_BASE } from '../helpers/app-base.mjs';
+import { importsFor } from '../../tools/import-map.mjs';
 
 const HARNESS_URL = `${APP_BASE}/tests/unit/__profile-harness.html`;
-const IMPORTS = {
-    three: '../../libs/three.js-master/build/three.module.min.js',
-    'three/addons/': '../../libs/three.js-master/examples/jsm/',
-    fflate: '../../node_modules/fflate/esm/browser.js',
-    xlsx: '../../node_modules/xlsx/xlsx.mjs',
-};
+const IMPORTS = importsFor('../../');
 
 const EXPANSION = 'Platform for Real-Time Interactive Multidisciplinary Scientific Visualization';
 const SIGNING = [

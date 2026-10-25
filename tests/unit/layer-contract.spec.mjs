@@ -16,14 +16,10 @@ import { COASTLINE_DATASETS, routeCoastlines } from '../helpers/coastline-fixtur
 import { VOLUME_DATASETS } from '../helpers/volume-fixtures.mjs';
 import { TS_DATASETS, routeStations } from '../helpers/ts-fixtures.mjs';
 import { DEM_DATASETS, routeDems } from '../helpers/dem-fixtures.mjs';
+import { importsFor } from '../../tools/import-map.mjs';
 
 const HARNESS_URL = `${APP_BASE}/tests/unit/__layer-contract-harness.html`;
-const IMPORTS = {
-    three: '../../libs/three.js-master/build/three.module.min.js',
-    'three/addons/': '../../libs/three.js-master/examples/jsm/',
-    fflate: '../../node_modules/fflate/esm/browser.js',
-    xlsx: '../../node_modules/xlsx/xlsx.mjs',
-};
+const IMPORTS = importsFor('../../');
 
 /**
  * Types that create layers → two sample datasets (a, b) and a view box

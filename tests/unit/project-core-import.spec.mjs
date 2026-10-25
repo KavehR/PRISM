@@ -5,10 +5,10 @@
  */
 import { test, expect } from '@playwright/test';
 import { APP_BASE } from '../helpers/app-base.mjs';
+import { importsFor } from '../../tools/import-map.mjs';
 
 const HARNESS_URL = `${APP_BASE}/tests/unit/__importmap-harness.html`;
-const THREE = '../../libs/three.js-master/build/three.module.min.js';
-const FFLATE = '../../node_modules/fflate/esm/browser.js';
+const { three: THREE, fflate: FFLATE } = importsFor('../../');
 
 /** Serve a blank page carrying the given import map (relative to tests/unit/). */
 async function openHarness(page, imports) {
