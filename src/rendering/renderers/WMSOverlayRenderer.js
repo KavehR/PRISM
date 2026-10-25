@@ -22,13 +22,18 @@
  * BufferGeometry (S-111 convention, same as S-102/S-104) — no viewport
  * transform needed, because the sphere is world-sized.
  *
+ * Draped on the terrain (drape mode), the layer has no mesh of its own: its
+ * tile composite goes to the terrain's plane (refreshFromDEM), and on the
+ * globe one image of its whole box at the terrain's globe level goes to the
+ * terrain's globe (refreshGlobe).
+ *
  * @license MIT
  */
 
 import * as THREE from 'three';
 import { createLogger } from '../../utils/Logger.js';
 import { GLOBE_R, LEGACY_PLANAR_Y, lonLatToSphere } from '../../utils/CoordinateTransforms.js';
-import { NETWORK, CACHE_CAPS } from '../../utils/EngineConfig.js';
+import { NETWORK, CACHE_CAPS, MEMORY_CAPS } from '../../utils/EngineConfig.js';
 import { eventBus } from '../../utils/EventBus.js';
 import { credentialManager } from '../../utils/CredentialManager.js';
 import { PictureSource } from '../PictureSource.js';
@@ -69,6 +74,10 @@ const TILE_RETRY_BASE_MS = NETWORK.wmsTiles.retryBaseMs; // initial retry backof
 const TILE_RETRY_MAX_MS = NETWORK.wmsTiles.retryMaxMs; // max retry backoff
 const TILE_MAX_FAILURES = NETWORK.wmsTiles.maxFailures; // backoff exponent cap (no permanent exclusion)
 const TRAVEL_FETCH_THROTTLE_MS = 500; // min interval between fetch rounds during continuous travel
+
+// Draped on the globe: one image of the layer's box, at most GEBCO's globe texture a side
+const GLOBE_IMAGE_MAX = MEMORY_CAPS.demTexturePx;
+const GLOBE_REDRAW_MS = 100; // tile arrivals gathered into one redraw (each uploads the whole image)
 
 const DEFAULT_TRANSPARENT_PIXEL =
     'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNkAAIAAAoAAv/lxKUAAAAASUVORK5CYII=';
@@ -260,6 +269,15 @@ export class WMSOverlayRenderer {
         // Called when a new image or tile composite is ready to draw (it lands
         // after the input that asked for it: the host must draw a frame).
         this.onDrawn = null;
+        // Draped, on the globe: called with the globe image (north up) and its box
+        // after each draw (refreshGlobe); its level asked of the host (_getGlobeLevel).
+        this.onGlobeComposite = null;
+        this._getGlobeLevel = null;
+        this._globeLevel = null; // the level the globe image was drawn at
+        this._globeBox = null; // the box it covers: the layer's, in degrees
+        this._globeCanvas = null;
+        this._globeTexture = null;
+        this._globeRedrawTimer = null;
         // Drape mode: when true, setViewport() only stores _vp without
         // scheduling its own refresh timer. The DEM render pipeline drives
         // compositing via refreshFromDEM() — guaranteed sync, no timer gap.
@@ -457,7 +475,9 @@ export class WMSOverlayRenderer {
      * segment, its part in view on the plane (_updatePlanarPlacement sets it).
      */
     _showPicture() {
-        const texture = new THREE.CanvasTexture(this.picture.texture());
+        // Kept: the globe image of a draped picture is these pixels too
+        this._pictureCanvas = this.picture.texture();
+        const texture = new THREE.CanvasTexture(this._pictureCanvas);
         texture.colorSpace = THREE.SRGBColorSpace;
         texture.magFilter = THREE.LinearFilter;
         texture.wrapS = THREE.ClampToEdgeWrapping;
@@ -507,7 +527,8 @@ export class WMSOverlayRenderer {
      *     from cache (LOD fallback) still fires instantly.
      */
     refreshFromDEM(bounds, isSettled) {
-        if (!this._datasetVisible || !this.tileMode || !this._vp || this._disposed) return;
+        // On the globe the layer's globe image is drawn instead (refreshGlobe)
+        if (!this._datasetVisible || !this.tileMode || !this._vp || this._disposed || this._onGlobe()) return;
 
         if (this._refreshTimer) {
             clearTimeout(this._refreshTimer);
@@ -596,7 +617,7 @@ export class WMSOverlayRenderer {
      * @private
      */
     _settleComposite(fallbackBounds) {
-        if (!this._datasetVisible || !this.tileMode || this._disposed) return;
+        if (!this._datasetVisible || !this.tileMode || this._disposed || this._onGlobe()) return;
         const liveBounds = (this._getDrapeGeoBounds && this._getDrapeGeoBounds()) || fallbackBounds;
         if (!liveBounds) return;
 
@@ -636,8 +657,125 @@ export class WMSOverlayRenderer {
         this._fetchMissingTiles(z, tiles, presentBounds);
     }
 
+    /** Draped and on the globe: drawn as the terrain's globe image, not on its plane composite. @private */
+    _onGlobe() {
+        return this.isDrapeMode && this.projection === 'spherical';
+    }
+
+    /**
+     * The globe image of a draped layer: its whole box at the terrain's
+     * globe level (GEBCO's globe rule, at most GLOBE_IMAGE_MAX a side), from
+     * that level's tiles, the missing ones fetched; a picture at its own
+     * pixels. Drawn again when the level changes, or when forced (a style,
+     * time or elevation change).
+     * @param {boolean} [force=false]
+     */
+    refreshGlobe(force = false) {
+        if (this._disposed || !this._datasetVisible || !this._onGlobe()) return;
+        if (this.picture) {
+            if (force || !this._globeTexture) {
+                this._globeBox = { ...this.picture.bounds };
+                this._compositeGlobe();
+            }
+            return;
+        }
+        // Tiled layers drape, as on the plane
+        const level = this.tileMode ? this._getGlobeLevel?.() : null;
+        if (level == null) return;
+        const z = Math.max(TILE_MIN_ZOOM, Math.min(TILE_MAX_ZOOM, level));
+        const box = {
+            west: Math.max(-180, this.bbox.west),
+            east: Math.min(180, this.bbox.east),
+            south: Math.max(-90, this.bbox.south),
+            north: Math.min(90, this.bbox.north),
+        };
+        const tiles = this._tilesForBounds(z, box.west, box.east, box.south, box.north);
+        if (tiles.length === 0) return;
+        // The plane's tiles in flight are not this level's
+        if (z !== this._lastTileZoom) this._abortTileFetches();
+        this._lastTileZoom = z;
+        if (force || z !== this._globeLevel || !this._globeTexture) {
+            this._globeLevel = z;
+            this._globeBox = box;
+            this._compositeGlobe();
+        }
+        this._fetchMissingTiles(z, tiles, box);
+    }
+
+    /**
+     * Draw the globe image, north up, and publish it (onGlobeComposite): the
+     * box's tiles at the globe level, a cached coarser or finer tile where
+     * one is missing, black where none (as the plane's composite); a picture
+     * its own pixels. With nothing to draw over a shown image, it stays.
+     * @private
+     */
+    _compositeGlobe() {
+        const box = this._globeBox;
+        if (this._disposed || !box) return;
+        let canvas = this._pictureCanvas;
+        if (!this.picture) {
+            const z = this._globeLevel;
+            const draws = [];
+            for (const tile of this._tilesForBounds(z, box.west, box.east, box.south, box.north)) {
+                const key = this._tileKey(tile.z, tile.x, tile.y);
+                const img = this._tileCache.get(key);
+                if (img) {
+                    // LRU touch: move to end of Map iteration order.
+                    this._tileCache.delete(key);
+                    this._tileCache.set(key, img);
+                    draws.push({ img, bbox: tile.bbox });
+                    continue;
+                }
+                const ancestor = this._findCachedAncestor(tile.z, tile.x, tile.y, tile.bbox);
+                if (ancestor) draws.push({ img: ancestor.img, src: ancestor, bbox: tile.bbox });
+                // Finer cached tiles over the coarser one
+                for (const d of this._findCachedDescendants(tile.z, tile.x, tile.y, tile.bbox)) draws.push(d);
+            }
+            if (draws.length === 0 && this._globeTexture) return;
+
+            const pxPerDeg = (TILE_SIZE_PX * (1 << z)) / 360;
+            const side = (deg) => Math.max(1, Math.min(GLOBE_IMAGE_MAX, Math.round(deg * pxPerDeg)));
+            const w = side(box.east - box.west);
+            const h = side(box.north - box.south);
+            canvas = this._globeCanvas;
+            if (!canvas || canvas.width !== w || canvas.height !== h) {
+                canvas = document.createElement('canvas');
+                canvas.width = w;
+                canvas.height = h;
+                this._globeCanvas = canvas;
+            }
+            const ctx = canvas.getContext('2d');
+            ctx.fillStyle = '#000000';
+            ctx.fillRect(0, 0, w, h);
+            const sx = w / (box.east - box.west);
+            const sy = h / (box.north - box.south);
+            for (const { img, src, bbox } of draws) {
+                const at = [(bbox.west - box.west) * sx, (box.north - bbox.north) * sy];
+                const size = [(bbox.east - bbox.west) * sx, (bbox.north - bbox.south) * sy];
+                if (src) ctx.drawImage(img, src.sx, src.sy, src.sw, src.sh, ...at, ...size);
+                else ctx.drawImage(img, ...at, ...size);
+            }
+        }
+        // One texture per canvas: a new size, a new texture
+        if (this._globeTexture?.image !== canvas) {
+            this._globeTexture?.dispose();
+            this._globeTexture = new THREE.CanvasTexture(canvas);
+            this._globeTexture.minFilter = THREE.LinearFilter;
+            this._globeTexture.magFilter = THREE.LinearFilter;
+            this._globeTexture.generateMipmaps = false;
+            // The terrain's shader takes the bytes as drawn, as the plane's composite
+            this._globeTexture.colorSpace = THREE.NoColorSpace;
+        }
+        this._globeTexture.needsUpdate = true;
+        this.onGlobeComposite?.(this._globeTexture, { ...box });
+        this.onDrawn?.();
+    }
+
     async _refresh() {
         if (!this._datasetVisible) return;
+
+        // Draped on the globe: its globe image again (a style, time or elevation change)
+        if (this._onGlobe()) return this.refreshGlobe(true);
 
         // Tile mode: tiled viewport-tracking with per-tile cache (a draped picture: its composite).
         if (this.tileMode && this.projection === 'planar' && this._vp) {
@@ -1255,7 +1393,13 @@ export class WMSOverlayRenderer {
             this._failedTiles.delete(key);
             this._evictTileCache();
             // Re-composite with LIVE bounds if still at this zoom.
-            if (tile.z === this._lastTileZoom) {
+            if (tile.z === this._lastTileZoom && this._onGlobe()) {
+                // The globe image again, arrivals gathered
+                this._globeRedrawTimer ??= setTimeout(() => {
+                    this._globeRedrawTimer = null;
+                    if (this._onGlobe()) this._compositeGlobe();
+                }, GLOBE_REDRAW_MS);
+            } else if (tile.z === this._lastTileZoom) {
                 const liveBounds = (this._getDrapeGeoBounds && this._getDrapeGeoBounds()) || this._fetchQueueBounds;
                 if (liveBounds) {
                     const liveClips = this._clipWithLatWrap(liveBounds.west, liveBounds.east, liveBounds.south, liveBounds.north);
@@ -1307,6 +1451,11 @@ export class WMSOverlayRenderer {
         }
     }
 
+    /** Where tiles are wanted: the globe image's box on the globe, else the terrain's plane (draped). @private */
+    _demandBounds() {
+        return this._onGlobe() ? this._globeBox : this._getDrapeGeoBounds?.() || null;
+    }
+
     /**
      * Schedule a recovery wakeup for the earliest cooling-down tile
      * in the current view.  Uses live drape bounds where available;
@@ -1318,7 +1467,7 @@ export class WMSOverlayRenderer {
         if (this._disposed) return;
 
         // Determine current regional demand to scope wakeups.
-        const rb = this._getDrapeGeoBounds && this._getDrapeGeoBounds();
+        const rb = this._demandBounds();
         const vp = this._vp;
         let rc;
         if (rb) {
@@ -1360,7 +1509,7 @@ export class WMSOverlayRenderer {
             this._recoveryTarget = null;
             if (this._disposed) return;
             // Re-derive regional demand at fire time (view may have moved).
-            const rb2 = this._getDrapeGeoBounds && this._getDrapeGeoBounds();
+            const rb2 = this._demandBounds();
             const vp2 = this._vp;
             let rc2;
             if (rb2) {
@@ -1488,7 +1637,8 @@ export class WMSOverlayRenderer {
             // All visible tiles cached or cooling down: composite from
             // cache (pan to fully-cached area should show those tiles
             // immediately), then cull stale prefetch/margin work.
-            this._compositeTiles(tiles, compositeBounds);
+            // The globe image was drawn from the cache just before.
+            if (!this._onGlobe()) this._compositeTiles(tiles, compositeBounds);
             this._fetchQueue = [];
             // Schedule recovery for any cooling-down tiles in the new
             // demand — a prefetch failure followed by a pan-to-stop
@@ -1832,7 +1982,9 @@ export class WMSOverlayRenderer {
      */
     setDataResolution(zoom) {
         this._userZoom = zoom;
-        this.forceRefresh();
+        // Draped on the globe: at the terrain's globe level, drawn again if it changed
+        if (this._onGlobe()) this.refreshGlobe();
+        else this.forceRefresh();
     }
 
     setOpacity(opacity) {
@@ -1872,9 +2024,17 @@ export class WMSOverlayRenderer {
     }
 
     setProjection(projection) {
+        const wasOnGlobe = this._onGlobe();
         this.projection = projection === 'spherical' ? 'spherical' : 'planar';
         this.planarMesh.visible = this.projection === 'planar' && this._datasetVisible;
         this.sphereMesh.visible = this.projection === 'spherical' && this._datasetVisible;
+        // Draped: the tiles one projection asked for are not the other's
+        if (wasOnGlobe !== this._onGlobe()) {
+            this._abortTileFetches();
+            clearTimeout(this._driftFlushTimer);
+            clearTimeout(this._globeRedrawTimer);
+            this._globeRedrawTimer = null;
+        }
     }
 
     setVisible(visible) {
@@ -1902,6 +2062,8 @@ export class WMSOverlayRenderer {
             this._recoveryTimer = null;
             this._recoveryTarget = null;
         }
+        clearTimeout(this._globeRedrawTimer);
+        this._globeRedrawTimer = null;
         if (this._abortController) {
             try {
                 this._abortController.abort();
@@ -1928,6 +2090,9 @@ export class WMSOverlayRenderer {
         }
         this._tileCanvas = null;
         this._tileCtx = null;
+        this._globeTexture?.dispose();
+        this._globeTexture = null;
+        this._globeCanvas = null;
         if (this.planarMesh) this.scene.remove(this.planarMesh);
         if (this.sphereMesh) this.scene.remove(this.sphereMesh);
         const disposeMap = (mat) => {

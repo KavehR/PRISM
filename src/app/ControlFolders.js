@@ -332,6 +332,8 @@ function addProjectionFolder(app, panel) {
         if (dem) {
             if (value === 'auto') {
                 dem._userZoom = null; // re-enable auto-zoom
+                // The globe back to its best level
+                if (dem.projection === 'spherical') dem.setZoomForProjection(dem.globeLevel());
             } else {
                 const zoom = Math.max(dem.minZoom, Math.min(dem.maxZoom, parseInt(value)));
                 dem._userZoom = zoom;

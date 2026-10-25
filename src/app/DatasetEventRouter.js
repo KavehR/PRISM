@@ -435,7 +435,7 @@ export class DatasetEventRouter {
             for (const [wmsId, layer] of terrain ? APP.layers : []) {
                 if (layer.drapeTerrain === terrain && layer.paintsTerrain) {
                     const opacity = projectManager.getDataset(wmsId)?.visualization?.opacity ?? 1.0;
-                    terrain.setOverlayTexture(terrain.planeMaterial?.uniforms?.overlayTexture?.value, opacity);
+                    terrain.setOverlayOpacity(opacity);
                     break;
                 }
             }

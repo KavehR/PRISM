@@ -58,7 +58,7 @@ export function createDEMBridge(app, datasetId) {
                     // The WMS overlay painting this DEM fades with it
                     for (const other of app.layers.values()) {
                         if (other.drapeTerrain === dem && other.paintsTerrain) {
-                            dem.setOverlayTexture(dem.planeMaterial?.uniforms?.overlayTexture?.value, value);
+                            dem.setOverlayOpacity(value);
                             break;
                         }
                     }

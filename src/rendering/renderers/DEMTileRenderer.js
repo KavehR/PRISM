@@ -1935,6 +1935,12 @@ export class DEMTileRenderer extends BaseRenderer {
                 uAoIntensity: { value: this.settings.aoIntensity },
                 uLightAzimuth: { value: this.settings.lightAzimuth },
                 uLightElevation: { value: this.settings.lightElevation },
+                // Draped overlay (set by setGlobeOverlay): its image over a lon/lat box (west, south, east, north)
+                overlayTexture: { value: null },
+                overlayOpacity: { value: 0.0 },
+                overlayBounds: { value: new THREE.Vector4(-180, -90, 180, 90) },
+                // 1: the terrain keeps its colours under the overlay's clear pixels (a picture)
+                overlayKeepsGround: { value: 0.0 },
             },
             vertexShader: this._getSphericalVertexShader(),
             fragmentShader: this._getSphericalFragmentShader(),
@@ -2129,6 +2135,11 @@ export class DEMTileRenderer extends BaseRenderer {
             uniform float uAoIntensity;
             uniform float uLightAzimuth;
             uniform float uLightElevation;
+            // Draped overlay: its image over a lon/lat box (west, south, east, north)
+            uniform sampler2D overlayTexture;
+            uniform float overlayOpacity;
+            uniform vec4 overlayBounds;
+            uniform float overlayKeepsGround;
 
             varying vec2 vUv;
             varying float vElevation;
@@ -2171,6 +2182,27 @@ export class DEMTileRenderer extends BaseRenderer {
                 float fragNorm = (fragClamped - minZ) / (maxZ - minZ);
 
                 vec4 color = texture2D(rampTexture, vec2(fragNorm, 0.5));
+
+                // Draped overlay, as on the plane: placed by this fragment's longitude
+                // (clipX, from 180°W) and latitude (clipY, from the south pole).
+                vec4 overlayColor = vec4(0.0);
+                if (overlayOpacity > 0.0) {
+                    float lon = clipX * 360.0 - 180.0;
+                    if (lon < overlayBounds.x) lon += 360.0; // a box past 180°E
+                    vec2 olUv = (vec2(lon, clipY * 180.0 - 90.0) - overlayBounds.xy) / (overlayBounds.zw - overlayBounds.xy);
+                    if (olUv.x >= 0.0 && olUv.x <= 1.0 && olUv.y >= 0.0 && olUv.y <= 1.0) {
+                        overlayColor = texture2D(overlayTexture, olUv);
+                    }
+                }
+                // Under an overlay the gradient goes black; a picture keeps the
+                // terrain's colours around it and under its clear pixels.
+                if (overlayOpacity > 0.0 && overlayKeepsGround < 0.5) {
+                    color.rgb = vec3(0.0);
+                }
+                if (overlayColor.a > 0.01) {
+                    float oa = overlayColor.a * overlayOpacity;
+                    color = vec4(mix(color.rgb, overlayColor.rgb, oa), 1.0);
+                }
 
                 // Lighting — 0=unlit skips entirely
                 if (shadingModel > 0) {
@@ -2223,8 +2255,8 @@ export class DEMTileRenderer extends BaseRenderer {
                     color.rgb = color.rgb * clamp(diffLight, 0.0, 1.5) + specTerm * ao;
                 }
 
-                // Contour lines using per-fragment elevation
-                if (contourEnabled > 0.5) {
+                // Contour lines using per-fragment elevation — skipped under an overlay, as on the plane
+                if (contourEnabled > 0.5 && overlayColor.a <= 0.01) {
                     float elev = fragElevation;
                     vec2 texelSize = 1.0 / displacementMapSize;
                     float elevL = texture2D(displacementMap, vUv - vec2(texelSize.x, 0.0)).r;
@@ -3309,6 +3341,31 @@ export class DEMTileRenderer extends BaseRenderer {
     }
 
     /**
+     * A draped overlay on the globe: its image over a longitude / latitude
+     * box, drawn on the displaced globe as the plane draws its composite.
+     * @param {THREE.Texture|null} texture - North up
+     * @param {number} [opacity=1.0]
+     * @param {{ west, south, east, north }|null} [bounds] - The image's box (degrees)
+     * @param {boolean} [keepGround] - The terrain keeps its colours around the
+     *     image and under its clear pixels (a picture); unchanged when not
+     *     given, off without a texture.
+     */
+    setGlobeOverlay(texture, opacity = 1.0, bounds = null, keepGround = undefined) {
+        const u = this.sphereMaterial?.uniforms;
+        if (!u) return;
+        u.overlayTexture.value = texture;
+        u.overlayOpacity.value = texture ? opacity : 0.0;
+        if (keepGround !== undefined || !texture) u.overlayKeepsGround.value = texture && keepGround ? 1.0 : 0.0;
+        if (bounds) u.overlayBounds.value.set(bounds.west, bounds.south, bounds.east, bounds.north);
+    }
+
+    /** The draped overlay's opacity, on the plane and the globe, its images kept. */
+    setOverlayOpacity(opacity) {
+        this.setOverlayTexture(this.planeMaterial?.uniforms?.overlayTexture?.value ?? null, opacity);
+        this.setGlobeOverlay(this.sphereMaterial?.uniforms?.overlayTexture?.value ?? null, opacity);
+    }
+
+    /**
      * Update the mesh's geographic bounds uniform. Called on every DEM
      * render complete so the overlay shader can remap a stale overlay
      * texture to the current mesh extent.
@@ -3439,7 +3496,10 @@ export class DEMTileRenderer extends BaseRenderer {
         if (this.sphereMesh) {
             this.sphereMesh.visible = visible && this.projection === 'spherical';
         }
-        if (visible && this.projection === 'spherical') this._globeDetail();
+        if (visible && this.projection === 'spherical') {
+            this._globeDetail();
+            this._globeAtLevel();
+        }
         // If becoming visible in spherical mode, ensure globe texture is loaded
         if (visible && this.projection === 'spherical' && !this._globeDisplacementTexture) {
             this._loadGlobeTiles();
@@ -3449,6 +3509,26 @@ export class DEMTileRenderer extends BaseRenderer {
     /** The globe shown: GLOBE_TESSELLATION the first time, unless a level was set (planar boots stay light) */
     _globeDetail() {
         if (!this._sphereDetailChosen) this.setSphereTessellation(DEMTileRenderer.GLOBE_TESSELLATION);
+    }
+
+    /**
+     * The globe's level: the Data Resolution level (one picked in planar too),
+     * at most the best whole-world level; Auto: that one (Level 4 for GEBCO).
+     * @returns {number}
+     */
+    globeLevel() {
+        const best = this.getBestGlobeZoom();
+        return this._userZoom != null ? Math.min(this._userZoom, best) : best;
+    }
+
+    /** The globe shown at its level: a cached globe texture of another level goes (a load follows). */
+    _globeAtLevel() {
+        const level = this.globeLevel();
+        if (this._globeDisplacementTexture && (this._globeZoom ?? this.getBestGlobeZoom()) !== level) {
+            this._globeDisplacementTexture.dispose();
+            this._globeDisplacementTexture = null;
+        }
+        this._globeZoom = level;
     }
 
     setProjection(mode) {
@@ -3466,6 +3546,7 @@ export class DEMTileRenderer extends BaseRenderer {
 
         if (mode === 'spherical' && this._datasetVisible) {
             this._globeDetail();
+            this._globeAtLevel();
             // Use cached globe texture if available, otherwise load
             if (this._globeDisplacementTexture && this.sphereMaterial) {
                 const gps = this._globePlaneSize || DEFAULT_PLANE_SIZE;

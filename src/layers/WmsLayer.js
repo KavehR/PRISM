@@ -1,13 +1,14 @@
 /**
  * WmsLayer.js - Layer of an OGC WMS overlay dataset. Server-rendered map
  * tiles go on the renderer's own plane / sphere segment or, draped, into the
- * reference terrain's overlay texture (no plane of its own), following the
- * role to whichever DEM holds it; on the globe, which takes no drape, a
- * draped layer shows on its own sphere segment (Kaveh, GeoTIFF step 6
- * [7/8]). The terrain takes one draped overlay: the shown draped layer
- * highest in the Outliner paints it ([6/8]). A picture imported from a file
- * (the dataset's local data) takes the server's place; draped, the terrain
- * keeps its colours around it and under its clear pixels ([5/8]).
+ * reference terrain's overlay (no mesh of its own), following the role to
+ * whichever DEM holds it: on the plane its tile composite, on the globe one
+ * image of its box at the terrain's globe level, raised with the relief
+ * (Kaveh, globe-drape pass). The terrain takes one draped overlay: the shown
+ * draped layer highest in the Outliner paints it, the others show nowhere
+ * (GeoTIFF step 6 [6/8]). A picture imported from a file (the dataset's local
+ * data) takes the server's place; draped, the terrain keeps its colours
+ * around it and under its clear pixels ([5/8]).
  */
 import * as THREE from 'three';
 import { WMSOverlayRenderer } from '../rendering/renderers/WMSOverlayRenderer.js';
@@ -30,12 +31,16 @@ function painterOf(dem) {
     return top;
 }
 
-/** Give a terrain renderer's overlay to its painter, or none. */
+/** Give a terrain renderer's overlays (plane and globe) to its painter, or none. */
 function repaint(dem) {
     if (!dem) return;
     const painter = painterOf(dem);
-    if (painter) painter._publish();
-    else dem.setOverlayTexture(null);
+    if (painter) {
+        painter._publish();
+    } else {
+        dem.setOverlayTexture(null);
+        dem.setGlobeOverlay(null);
+    }
 }
 
 /**
@@ -86,13 +91,17 @@ class WmsLayer {
         this._view = null;
         if (this.draped) {
             const r = this.renderer;
-            // Planar: painted on the terrain; spherical: its own sphere segment
+            // Painted on the terrain, plane and globe: no plane or sphere segment of its own
             r.planarMesh.visible = false;
+            r.sphereMesh.visible = false;
             this.root.remove(r.planarMesh);
+            this.root.remove(r.sphereMesh);
             r.isDrapeMode = true;
             this.terrain = host.terrain ?? null;
             // Live: the terrain's plane under the view at composite time.
             r._getDrapeGeoBounds = () => this.terrain?.bounds() ?? null;
+            // On the globe: the terrain's globe level (its Data Resolution level, at most its best)
+            r._getGlobeLevel = () => this._dem?.globeLevel() ?? null;
             this._offTerrain = this.terrain?.onChange((what) => this._terrainChanged(what));
             draped.add(this);
             this._paintOn(this.terrain?.layer()?.renderer ?? null);
@@ -115,12 +124,17 @@ class WmsLayer {
         const before = this._dem;
         this._dem = dem;
         this._composited = false;
-        // A composite reaches the terrain while this layer paints it; a picture keeps the ground's colours
+        // Its images reach the terrain while this layer paints it, the plane's
+        // composite and the globe's image; a picture keeps the ground's colours
+        const keepGround = !!this.renderer.picture;
         this.renderer.onTileComposite = dem
             ? (tex, bounds) => {
-                  if (this.paintsTerrain) {
-                      dem.setOverlayTexture(tex, this._drapeOpacity(), bounds, !!this.renderer.picture);
-                  }
+                  if (this.paintsTerrain) dem.setOverlayTexture(tex, this._drapeOpacity(), bounds, keepGround);
+              }
+            : null;
+        this.renderer.onGlobeComposite = dem
+            ? (tex, bounds) => {
+                  if (this.paintsTerrain) dem.setGlobeOverlay(tex, this._drapeOpacity(), bounds, keepGround);
               }
             : null;
         repaint(before);
@@ -128,27 +142,44 @@ class WmsLayer {
     }
 
     /**
-     * This layer paints its terrain now: its last composite at once (no
-     * flash of an empty terrain; none yet: the terrain bare), then one of
-     * the current view.
+     * This layer paints its terrain now: its last images at once, the
+     * plane's composite and the globe's image (no flash of an empty terrain;
+     * none yet: the terrain bare), then ones of the current view.
      */
     _publish() {
         const r = this.renderer;
+        const keepGround = !!r.picture;
         if (r._compositeTexture && r._compositeBounds) {
-            this._dem.setOverlayTexture(r._compositeTexture, this._drapeOpacity(), r._compositeBounds, !!r.picture);
+            this._dem.setOverlayTexture(r._compositeTexture, this._drapeOpacity(), r._compositeBounds, keepGround);
         } else {
             this._dem.setOverlayTexture(null);
         }
+        if (r._globeTexture && r._globeBox) {
+            this._dem.setGlobeOverlay(r._globeTexture, this._drapeOpacity(), r._globeBox, keepGround);
+        } else {
+            this._dem.setGlobeOverlay(null);
+        }
         if (this._view) this._firstComposite();
+        // On the globe: its image at the terrain's globe level
+        r.refreshGlobe();
     }
 
-    /** The role moved: paint on the new holder. The holder drew tiles: composite on its new plane. */
+    /**
+     * The role moved: paint on the new holder. The holder drew tiles: on the
+     * plane, composite on its new plane; on the globe, its image again if the
+     * globe's level changed.
+     */
     _terrainChanged(what) {
         if (what === 'holder') {
             this._paintOn(this.terrain.layer()?.renderer ?? null);
             return;
         }
-        const bounds = this.paintsTerrain && this.terrain.bounds();
+        if (!this.paintsTerrain) return;
+        if (this.renderer.projection === 'spherical') {
+            this.renderer.refreshGlobe();
+            return;
+        }
+        const bounds = this.terrain.bounds();
         if (bounds) this.renderer.refreshFromDEM(bounds, !!this._dem._isSettled);
     }
 
@@ -165,31 +196,28 @@ class WmsLayer {
         return this.shown ? datasetOpacity(this.dataset, 1.0) : 0;
     }
 
-    /** Re-apply the drape opacity, keeping the cached texture (no tile-fetch flash). */
+    /** Re-apply the drape opacity, plane and globe, keeping the cached textures (no tile-fetch flash). */
     _applyDrapeOpacity(opacity) {
         const dem = this.drapeTerrain;
-        if (dem && this.paintsTerrain) {
-            dem.setOverlayTexture(dem.planeMaterial?.uniforms?.overlayTexture?.value, opacity);
-        }
+        if (dem && this.paintsTerrain) dem.setOverlayOpacity(opacity);
     }
 
     setVisible(visible) {
         this.shown = !!visible;
-        // The own plane, or a draped layer's sphere segment (its plane is not in the scene)
+        // Its own plane and segment (a draped layer has none in the scene)
         this.renderer.setVisible(visible);
         if (!this.draped) {
             this._reclip();
             return;
         }
         repaint(this._dem);
-        // On the globe its own segment's image
-        if (this.shown && this.renderer.projection === 'spherical') this.renderer.forceRefresh();
     }
 
     setProjection(mode) {
         this.renderer.setProjection(mode);
         this._reclip();
-        if (this.draped && this.shown && mode === 'spherical') this.renderer.forceRefresh();
+        // Draped, on the globe: its image at the terrain's globe level
+        if (this.draped && this.paintsTerrain) this.renderer.refreshGlobe();
     }
 
     /** setVisible / setProjection re-show the plane; re-clip so one out of view stays hidden. */
