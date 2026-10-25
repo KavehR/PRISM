@@ -94,12 +94,13 @@ create_clean_optimized.py
 assets/data/*.nc
 assets/data/*.netcdf
 assets/data/*.hdf5
-Giuseppe/**/*.zip
-Giuseppe/**/*.tar.gz
+# d'Auria research data (MetaCube): on this disk and the server
+Giuseppe/
 
 # ============================================================================
 # Large binary data — tile pyramids, raw datasets, archives
-# Already on server via tar/scp; managed outside git.
+# Not in git: on this disk and on prism.ciesm.org (tar/scp). A fork reads the
+# paths data/home.json names from there (src/utils/appUrls.js).
 # ============================================================================
 data/GEBCO_2024_tile_lz4/
 data/GEBCO_2024_tile_lz4.zip
@@ -113,6 +114,17 @@ data/MEDSEA/
 data/IHO/
 data/TS/
 data/Mascle/
+data/Malo_Rio/
+data/coastlines.json
+data/sat_world.bin
+data/all-datasets-yelkouans_latest.csv
+# UU-P07 sources sat_world.bin was baked from; no app code reads them
+data/UU-P07_lon_lat_depth_dTemp
+data/sat_world.json
+# Read by no code, kept on this disk
+data/s102_brittany.*
+data/all-datasets-yelkouans_latest_correct.xlsx
+data/examples/USGS_Earthquakes__38677_events_.geojson
 
 # Generated test files
 test-*.html
