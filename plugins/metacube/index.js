@@ -1,9 +1,9 @@
 /**
- * Metacube module (frozen): metabolic network and metagenome views, loaded
- * by MGS.2a.html only.
+ * MetaCube's types for PRISM: metabolic network and metagenome views,
+ * loaded by MetaCube's page (index.html) only.
  */
-import { typeRegistry } from '../../types/TypeRegistry.js';
-import { eventBus } from '../../utils/EventBus.js';
+import { typeRegistry } from '../../src/types/TypeRegistry.js';
+import { eventBus } from '../../src/utils/EventBus.js';
 
 typeRegistry.register({
     id: 'kegg-network',

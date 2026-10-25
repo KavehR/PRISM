@@ -1,0 +1,8 @@
+# As src/.htaccess: browsers re-check plugin code, styles and pages on every
+# visit; an unchanged file answers 304 Not Modified. Ignored where
+# mod_headers is off.
+<IfModule mod_headers.c>
+    <FilesMatch "\.(js|mjs|css|glsl|html)$">
+        Header set Cache-Control "no-cache"
+    </FilesMatch>
+</IfModule>

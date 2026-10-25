@@ -1,0 +1,228 @@
+<!DOCTYPE html>
+<html lang="en">
+
+<head>
+    <title>MetaGenomic Sampler 0.1b</title>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, user-scalable=no, minimum-scale=1.0, maximum-scale=1.0">
+    <link type="text/css" rel="stylesheet" href="css/MGS.2.css?v=2">
+    <link type="text/css" rel="stylesheet" href="../../src/ui/styles/main.css">
+    <style>
+
+    </style>
+
+    <script type="importmap">
+    {
+        "imports": {
+            "three": "../../libs/three.js-master/build/three.module.min.js",
+            "three/addons/": "../../libs/three.js-master/examples/jsm/",
+            "xlsx": "../../libs/sheetjs/xlsx.mjs",
+            "fflate": "../../libs/fflate/browser.js"
+        }
+    }
+    </script>
+
+    <link type="text/css" rel="stylesheet" href="../../libs/jquery/jquery-ui-1.12.1.custom/jquery-ui.min.css" />
+
+    <script src="../../libs/jquery/jquery-3.6.0.min.js"></script>
+    <script src="../../libs/jquery/jquery-ui-1.12.1.custom/jquery-ui.min.js"></script>
+    <script type="module" src="MGS.2.js"></script>
+    <script type="module" src="MGS.2.GUI.js"></script>
+    <script type="module" src="MGS.2.geometry.js"></script>
+
+    <link type="text/css" rel="stylesheet" href="css/main.css?v=2">
+
+
+    <link href="../../libs/fancytree-master/dist/skin-xp/ui.fancytree.css" rel="stylesheet" type="text/css">
+    <link rel="stylesheet" type="text/css" href="css/ui.css">
+
+    <script src="//cdn.jsdelivr.net/npm/ui-contextmenu/jquery.ui-contextmenu.min.js"></script>
+
+    <script src="../../libs/fancytree-master/src/jquery.fancytree.js"></script>
+    <script src="../../libs/fancytree-master/src/jquery.fancytree.dnd.js"></script>
+    <script src="../../libs/fancytree-master/src/jquery.fancytree.dnd5.js"></script>
+    <script src="../../libs/fancytree-master/src/jquery.fancytree.edit.js"></script>
+    <script src="../../libs/fancytree-master/src/jquery.fancytree.themeroller.js" type="text/javascript"></script>
+    <script src="../../libs/fancytree-master/dist/modules/jquery.fancytree.filter.js" type="text/javascript"></script>
+
+</head>
+
+<body>
+    <!-- jQuery FancyTree dialogs replaced by PRISM OutlinerPanel -->
+    <div id="sceneGraphDialog" title="outliner" style="display:none">
+        <div id="sceneGraphTree"></div>
+    </div>
+    <div id="TaxonomyGraphDialog" title="select taxon" style="display:none">
+        <div id="TaxonomyGraphTree"></div>
+    </div>
+    <div id="settingsPanel" style="display:none"></div>
+
+
+
+    <div id="sceneContainer"></div>
+    <script src="libs/jszip.min.js"></script>
+    <script src="libs/sha3.min.js"></script>
+    <script type="module">
+        import * as THREE from 'three';
+
+        import { ImprovedNoise } from 'three/addons/math/ImprovedNoise.js';
+        import { CSS2DRenderer, CSS2DObject } from 'three/addons/renderers/CSS2DRenderer.js';
+
+        import WebGL from 'three/addons/capabilities/WebGL.js';
+
+        import { Line2 } from 'three/addons/lines/Line2.js';
+        import { LineMaterial } from 'three/addons/lines/LineMaterial.js';
+        import { LineGeometry } from 'three/addons/lines/LineGeometry.js';
+        import { RoundedBoxGeometry } from 'three/addons/geometries/RoundedBoxGeometry.js';
+        import { setupScenes, metadagPanel } from './MGS.2.geometry.js';
+        import { createFileGUI, createMenuBar, createSettingsGUI, initUI, getKeggPanel } from './MGS.2.GUI.js';
+        import { RenderPanelManager } from './mc-render-panel.js';
+
+        import { renderCube, selectElement, toggleElementVisibility, renderer, camera, labelRenderer } from './MGS.2.geometry.js';
+
+        // ── PRISM UI integration ──────────────────────────────────────────
+        import { OutlinerPanel } from '../../src/ui/panels/OutlinerPanel.js';
+        import { ControlPanel } from '../../src/ui/components/ControlPanel.js';
+        import { ControlFactory } from '../../src/ui/components/ControlFactory.js';
+        import { DockManager } from '../../src/ui/DockManager.js';
+        import { applyDockableBehavior } from '../../src/ui/mixins/DockablePanelMixin.js';
+        import { createBridgeForDataset } from '../../src/ui/bridges/ControlBridges.js';
+        import { projectManager, ProjectEvents } from '../../src/project/ProjectManager.js';
+        import { DataSpec } from '../../src/project/Dataset.js';
+        import { eventBus } from '../../src/utils/EventBus.js';
+        import { RawDataPanel } from '../../src/ui/panels/RawDataPanel.js';
+        import './index.js';
+
+        // APP shim: OutlinerPanel has 4 optional APP.* refs (volumeRenderer,
+        // trackingRenderer, setTSActivePeriod) — none fire for KEGG data.
+        window.APP = window.APP || {
+            projectManager,
+            controlPanel: null,
+            controlFactory: null,
+            keggRenderer: null,
+            trackingRenderer: null,
+            volumeRenderer: { unregisterDataset() {} },
+        };
+
+        if (WebGL.isWebGL2Available() === false) { document.body.appendChild(WebGL.getWebGL2ErrorMessage()); }
+
+        function docReady(fn) {
+            // see if DOM is already available
+            if (document.readyState === "complete" || document.readyState === "interactive") {
+                // call on next available tick
+                setTimeout(fn, 1);
+            } else {
+                document.addEventListener("DOMContentLoaded", fn);
+            }
+        }
+        docReady(function () { console.info("Document ready"); init(); });
+
+
+        function init() {
+
+            initUI();
+
+            // ── PRISM OutlinerPanel ──────────────────────────────────────
+            const outlinerPanel = new OutlinerPanel(document.body);
+            outlinerPanel.show();
+            window.APP.outlinerPanel = outlinerPanel;
+
+            // ── PRISM ControlPanel (schema-driven per-dataset controls) ──
+            const controlPanel = new ControlPanel({
+                title: 'Visualization Controls',
+                width: 280,
+                position: 'right'
+            });
+            controlPanel.mount(document.body);
+            window.APP.controlPanel = controlPanel;
+            window.APP.controlFactory = new ControlFactory(controlPanel);
+
+            // ── Data Analysis Panel (sort + boolean operations) ──
+            const analysisPanel = new ControlPanel({
+                title: 'Data analysis',
+                width: 280,
+                position: 'right'
+            });
+            analysisPanel.panelId = 'analysis-panel';
+            analysisPanel.mount(document.body);
+            analysisPanel.hide();
+            window.APP.analysisPanel = analysisPanel;
+
+            // ── DockManager (drag/resize/dock for panels) ──
+            const dockManager = new DockManager('sceneContainer', () => {
+                // Re-tile render panels when docked UI panels change
+                RenderPanelManager.tile();
+            });
+            window.APP.dockManager = dockManager;
+            dockManager.registerPanel(outlinerPanel);
+            applyDockableBehavior(outlinerPanel, dockManager);
+            dockManager.registerPanel(controlPanel);
+            applyDockableBehavior(controlPanel, dockManager);
+            dockManager.registerPanel(analysisPanel);
+            applyDockableBehavior(analysisPanel, dockManager);
+
+            // ── Raw Data Panel (shared PRISM implementation) ──
+            const rawDataPanel = new RawDataPanel(document.body, { APP: window.APP });
+            window.APP.rawDataPanel = rawDataPanel;
+            dockManager.registerPanel(rawDataPanel);
+            applyDockableBehavior(rawDataPanel, dockManager);
+
+            // Default dock layout: outliner left, controls right
+            dockManager.dockPanel(outlinerPanel, 'left');
+            dockManager.dockPanel(controlPanel, 'right');
+
+            // Rebuild controls when active dataset changes
+            eventBus.on(ProjectEvents.ACTIVE_DATASET_CHANGED, ({ datasetId }) => {
+                const dataset = projectManager.getDataset(datasetId);
+                if (!dataset || !window.APP.controlFactory) return;
+                const bridge = createBridgeForDataset(window.APP, dataset);
+                window.APP.controlFactory.clearSchemaFolders();
+                const schema = dataset.getControlSchema();
+                window.APP.controlFactory.buildFromSchema(schema, dataset, bridge);
+
+                // Build analysis controls (sort + boolean ops) into the
+                // Visualization Controls panel so everything is in one place.
+                const analysisEntries = schema.filter(e => e.panel === 'analysis');
+                if (analysisEntries.length > 0) {
+                    const folder = controlPanel.addDatasetFolder('Sort', true);
+                    window.APP.controlFactory.buildIntoFolder(analysisEntries, dataset, bridge, folder);
+                }
+                const boolOps = window.APP.mcState?.ui?._booleanOpsElement;
+                if (boolOps && dataset.dataSpec === DataSpec.METAGENOME) {
+                    controlPanel.datasetContentElement.appendChild(boolOps);
+                }
+            });
+
+            // Wire MetaDAG Outliner events to 3D scene
+            eventBus.on('metadag:node:selected', ({ nodeKey, nodeType }) => {
+                selectElement(nodeKey, nodeType, null, true);
+            });
+            eventBus.on('metadag:visibility:changed', ({ nodeKey, nodeType, visible }) => {
+                toggleElementVisibility(nodeKey, nodeType, !visible);
+            });
+
+            window.addEventListener('MC_UI:ready', () => {
+                setupScenes();
+
+                // Wire MetaDAG panel with DockManager
+                import('./MGS.2.geometry.js').then(geomMod => {
+                    const mdPanel = geomMod.metadagPanel;
+                    if (mdPanel) {
+                        dockManager.registerPanel(mdPanel);
+                        applyDockableBehavior(mdPanel, dockManager);
+                    }
+                });
+            });
+
+            createFileGUI();      // file I/O handlers (hidden inputs)
+            createMenuBar();      // PRISM MenuBar (File, Create, Examples, Windows)
+            createSettingsGUI();  // settings panel (sliders, dropdowns, operations)
+
+            renderCube();
+
+        }
+
+    </script>
+</body>
+
+</html>

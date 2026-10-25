@@ -1,6 +1,6 @@
 import * as THREE from 'three';
 import { RoundedBoxGeometry } from 'three/addons/geometries/RoundedBoxGeometry.js';
-import { MenuBar } from '../src/ui/components/MenuBar.js';
+import { MenuBar } from '../../src/ui/components/MenuBar.js';
 
 import * as updateRender from './MGS.2.geometry.js';
 import * as bioModels from './MGS.2.js';
@@ -16,8 +16,9 @@ import { MegaGraphBuilder } from './kegg/MegaGraphBuilder.js';
 import { entityRegistry } from './mc-entity-registry.js';
 import { mcInteraction } from './mc-interaction.js';
 import { RenderPanel, RenderPanelManager } from './mc-render-panel.js';
-import { projectManager } from '../src/project/ProjectManager.js';
-import { Dataset, DataSpec } from '../src/project/Dataset.js';
+import { projectManager } from '../../src/project/ProjectManager.js';
+import { Dataset, DataSpec } from '../../src/project/Dataset.js';
+import { codeUrl } from '../../src/utils/appUrls.js';
 MC.entityRegistry = entityRegistry; // expose on MC for cross-module access
 
 // Pre-populate EntityRegistry with all ~12K KEGG reactions so cross-view
@@ -30,7 +31,7 @@ if (MC.data.reactionsDescription) {
 (async () => {
     try {
         const mg = new MegaGraph();
-        await mg.loadFromURL('/prism/data/kegg_mega_graph.json');
+        await mg.loadFromURL(new URL('data/kegg_mega_graph.json', import.meta.url));
         await mg.loadBriteCategories();
         MC.megaGraph = mg;
         console.info(`[MegaGraph] Loaded: ${mg.reactionCount} reactions, ${mg.compoundCount} compounds` +
@@ -1997,7 +1998,7 @@ async function _ensureKeggPanel() {
 
     // Wire with DockManager if available
     if (window.APP?.dockManager) {
-        const { applyDockableBehavior } = await import('../src/ui/mixins/DockablePanelMixin.js');
+        const { applyDockableBehavior } = await import('../../src/ui/mixins/DockablePanelMixin.js');
         window.APP.dockManager.registerPanel(_keggPanel);
         applyDockableBehavior(_keggPanel, window.APP.dockManager);
     }
@@ -3282,7 +3283,7 @@ async function _loadLegionellaVenn(label) {
         console.info('[Examples] Loading Legionella Venn:', label);
         _resetVennState();
 
-        const resp = await fetch('/prism/data/metacube/legionella_venn.json');
+        const resp = await fetch(new URL('data/legionella_venn.json', import.meta.url));
         if (!resp.ok) throw new Error(`HTTP ${resp.status}`);
         const vennData = await resp.json();
 
@@ -3603,6 +3604,7 @@ const MC_MENUS = {
 
 export function createMenuBar() {
     const menuBar = new MenuBar({
+        logoUrl: codeUrl('logo/prism_logo_64x64.png'),
         menus: MC_MENUS
     });
 

@@ -12,7 +12,7 @@
 import * as THREE from 'three';
 import { mcInteraction } from '../mc-interaction.js';
 import { MC } from '../MGS.2.state.js';
-import { projectManager } from '../../src/project/ProjectManager.js';
+import { projectManager } from '../../../src/project/ProjectManager.js';
 
 const DEFAULT_NODE_COLOR = 0xB0C4DE;
 

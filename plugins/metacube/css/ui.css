@@ -103,7 +103,7 @@
 @font-face
 {
     font-family: mainFont;
-    src: url(../fonts/Play-Regular.ttf) format('truetype');
+    src: url(../../../fonts/Play-Regular.ttf) format('truetype');
     font-weight: normal;
     font-style: normal;
 }

@@ -13,6 +13,7 @@
 
 import { KEGGLoader } from './KEGGLoader.js';
 import { MegaGraph } from './MegaGraph.js';
+import { dataUrl } from '../../../src/utils/appUrls.js';
 
 // Metabolic maps: 00xxx and 01xxx up to 01320 (overview/module maps).
 // Signaling (04xxx), disease (05xxx), drug (07xxx) maps don't have
@@ -52,7 +53,7 @@ export class MegaGraphBuilder {
         try {
             // 1. Get the pathway index
             if (!pathwayIndex) {
-                const resp = await fetch('/prism/libs/kegg_pathways.json');
+                const resp = await fetch(new URL('../data/kegg_pathways.json', import.meta.url));
                 pathwayIndex = await resp.json();
             }
 
@@ -136,7 +137,7 @@ export class MegaGraphBuilder {
                 } catch { /* ignore */ }
             }
             // Re-fetch conf text for rect parsing (cheap: usually cached by browser)
-            const resp = await fetch(`api/cors-proxy.php/rest.kegg.jp/get/${mapId}/conf`);
+            const resp = await fetch(dataUrl(`api/cors-proxy.php/rest.kegg.jp/get/${mapId}/conf`));
             if (resp.ok) {
                 const text = await resp.text();
                 _extractRectEdges(text, graph);

@@ -40,7 +40,7 @@ import * as MC_UI from './MGS.2.GUI.js';
 import * as UI from './ui.js';
 import { MC } from './MGS.2.state.js';
 import { mcInteraction } from './mc-interaction.js';
-import { eventBus } from '../src/utils/EventBus.js';
+import { eventBus } from '../../src/utils/EventBus.js';
 import { RenderPanel, RenderPanelManager } from './mc-render-panel.js';
 
 export let mainScene, labelsScene, pathwaysScene;
@@ -128,8 +128,8 @@ let materials = {};
 
 async function loadPathwaysFromServer() {
     try {
-        // Fetch the file. The path is relative to your HTML file.
-        const response = await fetch('libs/kegg_pathways.json');
+        // Fetch the file from the plugin's data/ folder, next to this module.
+        const response = await fetch(new URL('data/kegg_pathways.json', import.meta.url));
 
         // Check if the request was successful.
         if (!response.ok) {
@@ -158,8 +158,8 @@ MC.data.pathwaysDescription = await loadPathwaysFromServer();
 
 async function loadReactionsFromServer() {
     try {
-        // Fetch the file. The path is relative to your HTML file.
-        const response = await fetch('libs/kegg_reactions.json');
+        // Fetch the file from the plugin's data/ folder, next to this module.
+        const response = await fetch(new URL('data/kegg_reactions.json', import.meta.url));
 
         // Check if the request was successful.
         if (!response.ok) {

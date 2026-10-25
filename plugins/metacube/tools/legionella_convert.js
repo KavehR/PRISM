@@ -11,13 +11,14 @@
  *   6. One reaction appearing via multiple KOs in the same strain still counts once for membership
  *   7. One reaction in multiple pathways = one membership, multiple pathway annotations
  *
- * Output: data/metacube/legionella_venn.json
+ * Output: plugins/metacube/data/legionella_venn.json
  *
  * Provenance: derived from read-only originals at C:\xampp\htdocs\three.js\Giuseppe\Venn\
  */
 
 import { readFileSync, writeFileSync } from 'fs';
 import { resolve } from 'path';
+import { fileURLToPath } from 'url';
 
 const STRAIN_FILES = [
     { file: 'lpa00001.json', name: 'Alcoy',        code: 'lpa' },
@@ -28,7 +29,7 @@ const STRAIN_FILES = [
 ];
 
 const SRC_DIR = resolve('C:/xampp/htdocs/three.js/Giuseppe/Venn');
-const OUT_FILE = resolve('C:/xampp/htdocs/prism/data/metacube/legionella_venn.json');
+const OUT_FILE = fileURLToPath(new URL('../data/legionella_venn.json', import.meta.url));
 const KEGG_KO_REACTION_URL = 'https://rest.kegg.jp/link/reaction/ko';
 
 // ── Parse BRITE JSON ────────────────────────────────────────────────────────
@@ -106,11 +107,11 @@ async function main() {
     const koReactionMap = await fetchKOReactionMap();
 
     // Load kegg_reactions.json for reaction descriptions
-    const reactionsPath = resolve('C:/xampp/htdocs/prism/libs/kegg_reactions.json');
+    const reactionsPath = fileURLToPath(new URL('../data/kegg_reactions.json', import.meta.url));
     const reactionDescs = JSON.parse(readFileSync(reactionsPath, 'utf8'));
 
     // Load kegg_pathways.json for pathway descriptions
-    const pathwaysPath = resolve('C:/xampp/htdocs/prism/libs/kegg_pathways.json');
+    const pathwaysPath = fileURLToPath(new URL('../data/kegg_pathways.json', import.meta.url));
     const pathwayDescs = JSON.parse(readFileSync(pathwaysPath, 'utf8'));
 
     const allPathwayIds = new Set();

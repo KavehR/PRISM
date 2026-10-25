@@ -242,7 +242,7 @@ test('every type that creates layers has conformance fixtures', async ({ page })
     const ids = await page.evaluate(async () => {
         await import('../../src/project/Dataset.js');
         await import('../../src/modules/tropical-signals/index.js');
-        await import('../../src/modules/metacube/index.js');
+        await import('../../plugins/metacube/index.js');
         const { typeRegistry } = await import('../../src/types/TypeRegistry.js');
         return typeRegistry
             .all()

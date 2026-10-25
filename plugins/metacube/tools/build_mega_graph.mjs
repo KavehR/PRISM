@@ -1,8 +1,8 @@
 #!/usr/bin/env node
 /**
  * Build kegg_mega_graph.json by fetching all metabolic KEGG pathway confs.
- * Run:    node tools/build_mega_graph.mjs
- * Output: data/kegg_mega_graph.json
+ * Run:    node plugins/metacube/tools/build_mega_graph.mjs
+ * Output: plugins/metacube/data/kegg_mega_graph.json
  *
  * Same logic as MegaGraphBuilder (browser) but fetches directly from
  * rest.kegg.jp (no CORS proxy needed in Node).
@@ -20,7 +20,7 @@ const BATCH_DELAY = 200;
 const KEGG_REST = 'https://rest.kegg.jp';
 
 // ── Load pathway index ──────────────────────────────────────────────────────
-const pathways = JSON.parse(readFileSync(join(ROOT, 'libs/kegg_pathways.json'), 'utf-8'));
+const pathways = JSON.parse(readFileSync(join(ROOT, 'data/kegg_pathways.json'), 'utf-8'));
 const mapIds = Object.keys(pathways)
     .filter(id => METABOLIC_PREFIX_RE.test(id))
     .map(id => 'map' + id);

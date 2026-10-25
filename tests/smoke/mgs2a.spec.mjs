@@ -1,16 +1,17 @@
 /**
- * Metacube smoke: MGS.2a.html boots against the shared PRISM modules it
- * imports (Outliner, ControlPanel, ControlFactory, DockManager, bridges,
- * ProjectManager, Dataset, RawDataPanel) and its bundled example registers
- * a Metagenome dataset with controls.
+ * Metacube smoke: its page (plugins/metacube/index.html) boots against the
+ * shared PRISM modules it imports (Outliner, ControlPanel, ControlFactory,
+ * DockManager, bridges, ProjectManager, Dataset, RawDataPanel) and its
+ * bundled example registers a Metagenome dataset with controls. The old
+ * address, MGS.2a.html, forwards to it.
  */
 import { test, expect } from '@playwright/test';
 import { APP_BASE } from '../helpers/app-base.mjs';
 import { filterKnownErrors } from '../helpers/known-errors.mjs';
 
-const PAGE_URL = `${APP_BASE}/MGS.2a.html`;
+const PAGE_URL = `${APP_BASE}/plugins/metacube/index.html`;
 
-async function boot(page) {
+async function boot(page, url = PAGE_URL) {
     // The page loads a jQuery plugin from cdn.jsdelivr.net over plain http,
     // which the CDN often resets; keep the smoke test off the network.
     await page.route('**/cdn.jsdelivr.net/npm/ui-contextmenu/**', (route) =>
@@ -21,7 +22,7 @@ async function boot(page) {
         if (msg.type() === 'error') errors.push(msg.text());
     });
     page.on('pageerror', (err) => errors.push(`PAGE: ${err.message}`));
-    await page.goto(PAGE_URL);
+    await page.goto(url);
     await page.waitForFunction(() => !!window.APP?.outlinerPanel && !!window.APP?.mcSettings, null, {
         timeout: 30000,
     });
@@ -36,6 +37,12 @@ test('MGS.2a loads without errors and shows the Outliner', async ({ page }) => {
     expect(filterKnownErrors(errors)).toEqual([]);
 });
 
+test('MGS.2a.html forwards to the plugin page, query kept', async ({ page }) => {
+    const errors = await boot(page, `${APP_BASE}/MGS.2a.html?from=old-link`);
+    expect(page.url()).toMatch(/\/plugins\/metacube\/index\.html\?from=old-link$/);
+    expect(filterKnownErrors(errors)).toEqual([]);
+});
+
 test('MGS.2a example registers a Metagenome dataset with controls', async ({ page }) => {
     const errors = await boot(page);
     await page.evaluate(() => {
@@ -47,9 +54,9 @@ test('MGS.2a example registers a Metagenome dataset with controls', async ({ pag
         .toBe(1);
 
     const state = await page.evaluate(async () => {
-        const { DataSpec } = await import('./src/project/Dataset.js');
-        const { createBridgeForDataset } = await import('./src/ui/bridges/ControlBridges.js');
-        const { eventBus } = await import('./src/utils/EventBus.js');
+        const { DataSpec } = await import('../../src/project/Dataset.js');
+        const { createBridgeForDataset } = await import('../../src/ui/bridges/ControlBridges.js');
+        const { eventBus } = await import('../../src/utils/EventBus.js');
         const ds = window.APP.projectManager.getActiveDataset();
         createBridgeForDataset(window.APP, ds).applyValue('links_opacity', 0.33);
         // Clicking a MetaDAG sample in the Outliner selects it in the 3-D view

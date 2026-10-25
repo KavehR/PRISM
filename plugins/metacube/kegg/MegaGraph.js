@@ -13,6 +13,8 @@
  *   // { compounds: Map, reactions: Map, edges: [] }
  */
 
+import { dataUrl } from '../../../src/utils/appUrls.js';
+
 export class MegaGraph {
     constructor() {
         this.compounds = null; // { cId: { name, pathways } }
@@ -196,7 +198,7 @@ export class MegaGraph {
      */
     async loadBriteCategories() {
         try {
-            const resp = await fetch('api/cors-proxy.php/rest.kegg.jp/get/br:br08901');
+            const resp = await fetch(dataUrl('api/cors-proxy.php/rest.kegg.jp/get/br:br08901'));
             if (!resp.ok) return;
             const text = await resp.text();
             this.pathwayCategories = {};

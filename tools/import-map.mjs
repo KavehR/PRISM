@@ -19,7 +19,7 @@ const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 /** The pages and the way from each to the code */
 export const PAGES = Object.freeze([
     { file: 'prism-app.html', prefix: './' },
-    { file: 'MGS.2a.html', prefix: './' },
+    { file: 'plugins/metacube/index.html', prefix: '../../' },
     { file: 'programs/bathymetric-flight/index.html', prefix: '../../' },
     { file: 'programs/HMS/Yelkouan_Shearwater/Yelkouan_Tracking.html', prefix: '../../../' },
     { file: 'src/ui/generators/spinoff.html', prefix: '{{CODE}}' },

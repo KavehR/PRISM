@@ -151,9 +151,9 @@ test('spin-offs carry every type that draws a layer, vector features, WMS and SO
     ];
     const r = await page.evaluate(async (all) => {
         const { carried } = await import('../../src/ui/generators/SpinoffGenerator.js');
-        // Module types and their aliases come with their module (as in the app and MGS.2a.html)
+        // Module types and their aliases come with their module (as in the app and MetaCube's page)
         await import('../../src/modules/tropical-signals/index.js');
-        await import('../../src/modules/metacube/index.js');
+        await import('../../plugins/metacube/index.js');
         const types = (list) => list.filter((dataSpec) => carried({ dataSpec }));
         return {
             types: types(all),

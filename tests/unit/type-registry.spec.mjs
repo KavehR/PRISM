@@ -48,7 +48,7 @@ test('every type id has one registration; old strings are aliases', async ({ pag
     const r = await page.evaluate(async (oldToId) => {
         const { DataSpec } = await import('../../src/project/Dataset.js');
         await import('../../src/modules/tropical-signals/index.js');
-        await import('../../src/modules/metacube/index.js');
+        await import('../../plugins/metacube/index.js');
         const { typeRegistry } = await import('../../src/types/TypeRegistry.js');
         let duplicate = null;
         try {
@@ -82,7 +82,7 @@ test('old saved strings load as ids and saving writes ids', async ({ page }) => 
     const r = await page.evaluate(async (oldToId) => {
         const { Dataset, DataSpec } = await import('../../src/project/Dataset.js');
         await import('../../src/modules/tropical-signals/index.js');
-        await import('../../src/modules/metacube/index.js');
+        await import('../../plugins/metacube/index.js');
         const loaded = {};
         const saved = {};
         for (const old of Object.keys(oldToId)) {
@@ -130,7 +130,7 @@ test('aptitudes come from the registrations', async ({ page }) => {
     const r = await page.evaluate(async () => {
         const { Dataset } = await import('../../src/project/Dataset.js');
         await import('../../src/modules/tropical-signals/index.js');
-        await import('../../src/modules/metacube/index.js');
+        await import('../../plugins/metacube/index.js');
         const { typeRegistry } = await import('../../src/types/TypeRegistry.js');
         const opt = (list) => list.map((o) => `${o.value}:${o.label}`);
         const table = {};
@@ -237,7 +237,7 @@ test('control schemas come from the registrations', async ({ page }) => {
     const r = await page.evaluate(async () => {
         const { Dataset } = await import('../../src/project/Dataset.js');
         await import('../../src/modules/tropical-signals/index.js');
-        await import('../../src/modules/metacube/index.js');
+        await import('../../plugins/metacube/index.js');
         const { typeRegistry } = await import('../../src/types/TypeRegistry.js');
         const schema = (opts) => new Dataset({ name: 'x', ...opts }).getControlSchema();
         const ids = (s) => s.map((c) => c.id);
@@ -318,7 +318,7 @@ test('bridges dispatch through the registrations', async ({ page }) => {
     const r = await page.evaluate(async () => {
         const { Dataset } = await import('../../src/project/Dataset.js');
         await import('../../src/modules/tropical-signals/index.js');
-        await import('../../src/modules/metacube/index.js');
+        await import('../../plugins/metacube/index.js');
         const { typeRegistry } = await import('../../src/types/TypeRegistry.js');
         const { createBridgeForDataset, createMergedBridge } = await import('../../src/ui/bridges/ControlBridges.js');
         const calls = [];
@@ -431,7 +431,7 @@ test('Outliner order, icons, child trees and rows come from the registrations', 
     const r = await page.evaluate(async () => {
         const { Dataset } = await import('../../src/project/Dataset.js');
         await import('../../src/modules/tropical-signals/index.js');
-        await import('../../src/modules/metacube/index.js');
+        await import('../../plugins/metacube/index.js');
         const { typeRegistry } = await import('../../src/types/TypeRegistry.js');
         const { projectManager } = await import('../../src/project/ProjectManager.js');
         const { OutlinerPanel } = await import('../../src/ui/panels/OutlinerPanel.js');
@@ -557,7 +557,7 @@ test('Data Info rows, Raw Data tables and probe support come from the registrati
     const r = await page.evaluate(async () => {
         const { Dataset } = await import('../../src/project/Dataset.js');
         await import('../../src/modules/tropical-signals/index.js');
-        await import('../../src/modules/metacube/index.js');
+        await import('../../plugins/metacube/index.js');
         const { typeRegistry } = await import('../../src/types/TypeRegistry.js');
         const { NavigationHelpers } = await import('../../src/app/NavigationHelpers.js');
         const { createTrackLayer } = await import('../../src/layers/TrackLayer.js');
@@ -746,7 +746,7 @@ test("PRISM's own volume files import through Import Data; other .bin and .json 
 test('Metacube nodes select through the module registration', async ({ page }) => {
     const seen = await page.evaluate(async () => {
         await import('../../src/project/Dataset.js');
-        await import('../../src/modules/metacube/index.js');
+        await import('../../plugins/metacube/index.js');
         const { typeRegistry } = await import('../../src/types/TypeRegistry.js');
         const { eventBus } = await import('../../src/utils/EventBus.js');
         const out = [];

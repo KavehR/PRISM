@@ -13,7 +13,9 @@
  *   // { nodes, edges, subPathways, meta }
  */
 
-// Route through local CORS proxy to avoid browser CORS blocks
+import { dataUrl } from '../../../src/utils/appUrls.js';
+
+// Route through PRISM's CORS proxy (resolved by dataUrl) to avoid browser CORS blocks
 const KEGG_REST = 'api/cors-proxy.php/rest.kegg.jp';
 const CACHE_PREFIX = 'kegg_cache_';
 const CACHE_TTL = 7 * 24 * 60 * 60 * 1000; // 7 days
@@ -187,7 +189,7 @@ export class KEGGLoader {
     // ── Fetch ─────────────────────────────────────────────────────────────
     async _fetch(endpoint) {
         try {
-            const resp = await fetch(`${KEGG_REST}${endpoint}`);
+            const resp = await fetch(dataUrl(`${KEGG_REST}${endpoint}`));
             if (!resp.ok) return null;
             return await resp.text();
         } catch (e) {

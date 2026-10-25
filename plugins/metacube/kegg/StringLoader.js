@@ -7,6 +7,8 @@
  * Output: normalized graph compatible with NetworkRenderer.
  */
 
+import { dataUrl } from '../../../src/utils/appUrls.js';
+
 const STRING_API = 'api/cors-proxy.php/string-db.org/api/json';
 
 // Functional category colors (STRING evidence channels)
@@ -33,7 +35,7 @@ export class StringLoader {
         const url = `${STRING_API}/network?identifiers=${ids}&species=${this.species}&limit=${this.limit}&caller_identity=prism_ciesm`;
 
         try {
-            const resp = await fetch(url);
+            const resp = await fetch(dataUrl(url));
             if (!resp.ok) return null;
             const data = await resp.json();
             if (!Array.isArray(data) || !data.length) return null;
