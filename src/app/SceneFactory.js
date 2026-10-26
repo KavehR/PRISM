@@ -81,9 +81,13 @@ export function createScene(APP, containerId = 'canvas-container', opts = {}) {
 
     // ── WebGL Context Loss / Restore ────────────────────────────────
     const canvas = APP.renderer.domElement;
+    // Whether the page was drawing when its context went: a loss during
+    // boot leaves the start to the boot (drawing once, after its panels)
+    let runningAtLoss = false;
 
     const _onContextLost = (e) => {
         e.preventDefault(); // allow restore attempt
+        runningAtLoss = !!APP.running;
         APP.running = false;
         log.warn('WebGL context lost — rendering paused');
 
@@ -111,13 +115,14 @@ export function createScene(APP, containerId = 'canvas-container', opts = {}) {
     canvas.addEventListener('webglcontextlost', _onContextLost);
 
     const _onContextRestored = () => {
-        log.info('WebGL context restored — resuming rendering');
+        log.info(runningAtLoss ? 'WebGL context restored — resuming rendering' : 'WebGL context restored');
 
         // Hide overlay
         const overlay = document.getElementById('webgl-context-lost-overlay');
         if (overlay) overlay.style.display = 'none';
 
-        // Resume render loop
+        // Resume render loop, if it ran when the context went
+        if (!runningAtLoss) return;
         APP.running = true;
         if (typeof APP.startRenderLoop === 'function') {
             APP.startRenderLoop();
