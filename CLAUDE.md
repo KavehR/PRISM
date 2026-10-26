@@ -51,6 +51,7 @@ npm run test:camera       # 104 camera tests (camera transitions, bathymetric fl
 npm run test:projection   # 11 projection tests
 npm run test:import       # 37 import tests
 npx playwright test tests/unit   # 526 unit tests (no npm script)
+npx playwright test tests/visual # screenshot tests of panels and dialogs (references beside the file, ≤ 0.1% of pixels may differ; an intended look change: add --update-snapshots, renew in the same commit)
 npm run test:stress       # 6 stress tests (separate config, not part of npm test)
 npm run test:report       # Open HTML test report
 ```
