@@ -6,6 +6,7 @@ import { test as base, expect } from '@playwright/test';
 import { filterKnownErrors } from '../helpers/known-errors.mjs';
 import { APP_BASE } from '../helpers/app-base.mjs';
 import { installBundledIds } from '../helpers/bundled.mjs';
+import { standInNcbi } from '../helpers/ncbi.mjs';
 
 // S8.1: append ?autoload=full so tests see the complete dataset set
 // (tracking, VGG, IHO, TS). Local browsing defaults to 'minimal' —
@@ -31,6 +32,8 @@ export const test = base.extend({
             page.on('pageerror', (err) => consoleErrors.push(`PAGE: ${err.message}`));
 
             await installBundledIds(page);
+            // MetaCube's Geo markers never reach NCBI
+            await standInNcbi(page);
 
             // Navigate
             try {

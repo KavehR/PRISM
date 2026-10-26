@@ -11,7 +11,8 @@
       "lpf00001.json"
     ],
     "koReactionSource": "https://rest.kegg.jp/link/reaction/ko",
-    "mappingRule": "KO (primary) → KEGG Reaction via link/reaction/ko. 1:N KO→R retained. EC from BRITE as annotation. Membership = unique R per strain."
+    "mappingRule": "KO (primary) → KEGG Reaction via link/reaction/ko. 1:N KO→R retained. EC from BRITE as annotation. Membership = unique R per strain.",
+    "organismSource": "KEGG genome TAXONOMY (https://rest.kegg.jp/get/gn:<code>) → NCBI taxonomy species (https://api.ncbi.nlm.nih.gov/datasets/v2/taxonomy/taxon/<id>/dataset_report)"
   },
   "pathwayOracle": {
     "totalPathways": 96,
@@ -985,6 +986,17 @@
     {
       "name": "Alcoy",
       "code": "lpa",
+      "organism": {
+        "kegg": "lpa",
+        "ncbiTaxon": {
+          "id": 423212,
+          "name": "Legionella pneumophila 2300/99 Alcoy"
+        },
+        "ncbiSpecies": {
+          "id": 446,
+          "name": "Legionella pneumophila"
+        }
+      },
       "sourceFile": "lpa00001.json",
       "pathwayCount": 96,
       "reactionCount": 927,
@@ -13858,6 +13870,17 @@
     {
       "name": "Corby",
       "code": "lpc",
+      "organism": {
+        "kegg": "lpc",
+        "ncbiTaxon": {
+          "id": 400673,
+          "name": "Legionella pneumophila str. Corby"
+        },
+        "ncbiSpecies": {
+          "id": 446,
+          "name": "Legionella pneumophila"
+        }
+      },
       "sourceFile": "lpc00001.json",
       "pathwayCount": 96,
       "reactionCount": 920,
@@ -26694,6 +26717,17 @@
     {
       "name": "Philadelphia",
       "code": "lpn",
+      "organism": {
+        "kegg": "lpn",
+        "ncbiTaxon": {
+          "id": 272624,
+          "name": "Legionella pneumophila subsp. pneumophila str. Philadelphia 1"
+        },
+        "ncbiSpecies": {
+          "id": 446,
+          "name": "Legionella pneumophila"
+        }
+      },
       "sourceFile": "lpn00001.json",
       "pathwayCount": 96,
       "reactionCount": 923,
@@ -39543,6 +39577,17 @@
     {
       "name": "Paris",
       "code": "lpp",
+      "organism": {
+        "kegg": "lpp",
+        "ncbiTaxon": {
+          "id": 297246,
+          "name": "Legionella pneumophila str. Paris"
+        },
+        "ncbiSpecies": {
+          "id": 446,
+          "name": "Legionella pneumophila"
+        }
+      },
       "sourceFile": "lpp00001.json",
       "pathwayCount": 96,
       "reactionCount": 924,
@@ -52403,6 +52448,17 @@
     {
       "name": "Lens",
       "code": "lpf",
+      "organism": {
+        "kegg": "lpf",
+        "ncbiTaxon": {
+          "id": 297245,
+          "name": "Legionella pneumophila str. Lens"
+        },
+        "ncbiSpecies": {
+          "id": 446,
+          "name": "Legionella pneumophila"
+        }
+      },
       "sourceFile": "lpf00001.json",
       "pathwayCount": 94,
       "reactionCount": 905,

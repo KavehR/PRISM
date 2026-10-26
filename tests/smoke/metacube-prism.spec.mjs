@@ -6,16 +6,19 @@
  * Visualization Controls under its type's (its group row's too; none in the
  * Data Analysis panel), PRISM's look as it was. Logo >
  * Plugin Manager… unloads it in use (what it follows through its scope comes
- * off); its next use brings it back. Tracked data only, off the network.
+ * off); its next use brings it back. Tracked data only, off the network
+ * (NCBI, which its samples' sampling sites come from, stood in).
  */
 import { test, expect } from '@playwright/test';
 import { APP_BASE } from '../helpers/app-base.mjs';
 import { filterKnownErrors } from '../helpers/known-errors.mjs';
+import { standInNcbi } from '../helpers/ncbi.mjs';
 
 /** prism-app booted, off the network: its console errors */
 async function boot(page) {
     // The mega-graph's KEGG categories go through the CORS proxy
     await page.route('**/api/cors-proxy.php/**', (route) => route.fulfill({ contentType: 'text/plain', body: '' }));
+    await standInNcbi(page);
     const errors = [];
     page.on('console', (msg) => msg.type() === 'error' && errors.push(msg.text()));
     page.on('pageerror', (err) => errors.push(`PAGE: ${err.message}`));
@@ -144,7 +147,9 @@ test('MetaCube > Examples > Legionella opens MetaCube beside the map', async ({ 
         };
     });
     expect(group).toEqual({ group: 'Metacube', sort: 1, operations: true });
-    expect([...hosts].filter((h) => !['localhost', '127.0.0.1'].includes(h))).toEqual([]);
+    // NCBI asked (stood in) for the sampling sites of Legionella's species
+    const allowed = ['localhost', '127.0.0.1', 'eutils.ncbi.nlm.nih.gov'];
+    expect([...hosts].filter((h) => !allowed.includes(h))).toEqual([]);
     expect(filterKnownErrors(errors)).toEqual([]);
 });
 

@@ -16,6 +16,7 @@ import { ReactomeLoader, REACTOME_COLORS } from './kegg/ReactomeLoader.js';
 import { MegaGraph } from './kegg/MegaGraph.js';
 import { MegaGraphBuilder } from './kegg/MegaGraphBuilder.js';
 import { entityRegistry } from './mc-entity-registry.js';
+import { followSamples } from './mc-geo-markers.js';
 import { mcInteraction } from './mc-interaction.js';
 import { RenderPanel, RenderPanelManager, makeDockable } from './mc-render-panel.js';
 import { projectManager } from '../../src/project/ProjectManager.js';
@@ -1057,6 +1058,8 @@ export function createFileGUI() {
             icon: false
         };
         tree.reload([rootNode]);
+        // No sample left: their sampling sites leave the map
+        followSamples(MC.data.currentProject);
     });
 
 
@@ -1606,6 +1609,9 @@ function _registerMetaDAGDataset(projectTitle, restored = null) {
 
     // Auto-overlay if a KEGG map is already loaded
     _computeOverlay();
+
+    // The samples' species and their sampling sites on PRISM's map (a project file brings its own)
+    followSamples(MC.data.currentProject, { restored: !!restored });
 }
 
 /**
@@ -3044,25 +3050,35 @@ function _resetVennState() {
     MC.ui.__wasVennTreeOnce = false;
 }
 
-// ── Legionella example loader ───────────────────────────────────────────────
+// ── Venn example loader (Legionella, Prochlorococcus) ───────────────────────
 
-async function _loadLegionellaVenn(label) {
+/**
+ * A Venn example (index.js EXAMPLES, type 'venn'): its asset's strains as the
+ * project's samples, each with its organism (KEGG code, NCBI taxon and
+ * species: its sampling sites follow it, mc-geo-markers.js), the Venn's
+ * samples picked.
+ * @param {{label: string, asset: string, title: string}} item - asset: its
+ *   file beside this module; title: the project's
+ */
+async function _loadVennExample({ label, asset, title }) {
     try {
-        console.info('[Examples] Loading Legionella Venn:', label);
+        console.info('[Examples] Loading Venn example:', label);
         _resetVennState();
 
-        const resp = await fetch(new URL('data/legionella_venn.json', import.meta.url));
+        const resp = await fetch(new URL(asset, import.meta.url));
         if (!resp.ok) throw new Error(`HTTP ${resp.status}`);
         const vennData = await resp.json();
 
-        // Build MCProject with 5 samples
-        const project = new bioModels.MCProject('Legionella pneumophila');
+        // Build MCProject with one sample per strain
+        const project = new bioModels.MCProject(title);
         for (const strain of vennData.strains) {
             const metagenome = new bioModels.Metagenome(strain.name);
             metagenome.key = metagenome.id; // A7: geometry uses parent.key
             const sample = new bioModels.Sample(strain.name, strain.sourceFile);
             sample.name = strain.name;
             sample.data = strain.rows;
+            // Kept in the project's files (docs/metacube-model-contract.md §8)
+            if (strain.organism) sample.organism = strain.organism;
             metagenome.children.push(sample);
             project.children.push(metagenome);
         }
@@ -3118,11 +3134,11 @@ async function _loadLegionellaVenn(label) {
             MC.functions._refreshVennSampleCheckboxes();
         }
 
-        console.info('[Examples] Legionella Venn loaded:', vennData.strains.length, 'strains');
+        console.info('[Examples] Venn example loaded:', vennData.strains.length, 'strains');
 
     } catch (err) {
-        console.error('[Examples] Legionella Venn error:', err);
-        alert('Failed to load Legionella Venn example. See console.');
+        console.error('[Examples] Venn example error:', err);
+        alert(`Failed to load the ${label} example. See console.`);
     }
 }
 
@@ -3358,8 +3374,8 @@ const MENU_ACTIONS = {
 /** A MetaCube menu action: from its page's menu bar or PRISM's MetaCube menu */
 export function runMenuAction(action, item) {
     if (action === 'mc:example:load') {
-        if (item?.type === 'legionella-venn') {
-            _loadLegionellaVenn(item.label);
+        if (item?.type === 'venn') {
+            _loadVennExample(item);
         } else if (item?.type === 'kegg') {
             loadNetwork({ source: 'kegg', id: item.mapId }, item.label);
         } else if (item?.type === 'reactome') {

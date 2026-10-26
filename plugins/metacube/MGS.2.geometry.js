@@ -39,6 +39,7 @@ import * as bioModels from './MGS.2.js';
 import * as MC_UI from './MGS.2.GUI.js';
 import * as UI from './ui.js';
 import { MC, mcRoot } from './MGS.2.state.js';
+import { sampleClicked } from './mc-geo-markers.js';
 import { mcInteraction } from './mc-interaction.js';
 import { eventBus } from '../../src/utils/EventBus.js';
 import { RenderPanel, RenderPanelManager } from './mc-render-panel.js';
@@ -5910,6 +5911,9 @@ function _installClickSelection() {
             if (mcInteraction.isLocked) mcInteraction.unlockCrossView();
             return;
         }
+
+        // <pathway>|<sample's group>|<reaction>: the sampling sites of the sample's species blink on PRISM's map
+        sampleClicked(MC.hover._lastRayUuid.split("|")[1]);
 
         // ═══ FIX: Find the EXACT node using the full composite key ═══
         const exactNode = tree.getNodeByKey(MC.hover._lastRayUuid);

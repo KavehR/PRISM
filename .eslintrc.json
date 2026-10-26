@@ -38,6 +38,6 @@
         "plugins/metacube/mc-render-panel.js",
         "plugins/metacube/kegg/*.js",
         "plugins/metacube/tools/build_mega_graph.mjs",
-        "plugins/metacube/tools/legionella_convert.js"
+        "plugins/metacube/tools/venn_convert.js"
     ]
 }

@@ -1,6 +1,13 @@
 #!/usr/bin/env node
 /**
- * legionella_convert.js — Preprocessing: 5 Legionella BRITE JSONs → deterministic MetaCube asset
+ * venn_convert.js — Preprocessing: the KEGG BRITE hierarchies (ko00001) of an
+ * example's strains → a deterministic MetaCube Venn asset (metacube-venn/v1),
+ * each strain with its organism (KEGG code, NCBI taxon and species).
+ *
+ *   node plugins/metacube/tools/venn_convert.js legionella              (Giuseppe's BRITE files)
+ *   node plugins/metacube/tools/venn_convert.js prochlorococcus         (BRITE from KEGG REST)
+ *   node plugins/metacube/tools/venn_convert.js legionella --organisms  (adds each strain's organism
+ *                                                                        to the existing asset, nothing else)
  *
  * Mapping rule:
  *   1. Parse each BRITE JSON under "09100 Metabolism"
@@ -11,26 +18,50 @@
  *   6. One reaction appearing via multiple KOs in the same strain still counts once for membership
  *   7. One reaction in multiple pathways = one membership, multiple pathway annotations
  *
- * Output: plugins/metacube/data/legionella_venn.json
+ * Organism: the strain's KEGG genome entry (TAXONOMY TAX:n) → NCBI's taxonomy
+ * report of that taxon (its species).
  *
- * Provenance: derived from read-only originals at C:\xampp\htdocs\three.js\Giuseppe\Venn\
+ * Output: plugins/metacube/data/<preset>_venn.json
  */
 
 import { readFileSync, writeFileSync } from 'fs';
 import { resolve } from 'path';
 import { fileURLToPath } from 'url';
 
-const STRAIN_FILES = [
-    { file: 'lpa00001.json', name: 'Alcoy',        code: 'lpa' },
-    { file: 'lpc00001.json', name: 'Corby',        code: 'lpc' },
-    { file: 'lpn00001.json', name: 'Philadelphia',  code: 'lpn' },
-    { file: 'lpp00001.json', name: 'Paris',         code: 'lpp' },
-    { file: 'lpf00001.json', name: 'Lens',          code: 'lpf' },
-];
+const KEGG_REST = 'https://rest.kegg.jp';
+const KEGG_KO_REACTION_URL = `${KEGG_REST}/link/reaction/ko`;
+const NCBI_TAXONOMY = 'https://api.ncbi.nlm.nih.gov/datasets/v2/taxonomy/taxon';
 
-const SRC_DIR = resolve('C:/xampp/htdocs/three.js/Giuseppe/Venn');
-const OUT_FILE = fileURLToPath(new URL('../data/legionella_venn.json', import.meta.url));
-const KEGG_KO_REACTION_URL = 'https://rest.kegg.jp/link/reaction/ko';
+const PRESETS = {
+    // Read-only originals of Prof. Giuseppe d'Auria's Legionella Venn
+    legionella: {
+        out: '../data/legionella_venn.json',
+        dir: 'C:/xampp/htdocs/three.js/Giuseppe/Venn',
+        provenanceSource: 'C:\\xampp\\htdocs\\three.js\\Giuseppe\\Venn\\',
+        strains: [
+            { name: 'Alcoy', code: 'lpa' },
+            { name: 'Corby', code: 'lpc' },
+            { name: 'Philadelphia', code: 'lpn' },
+            { name: 'Paris', code: 'lpp' },
+            { name: 'Lens', code: 'lpf' },
+        ],
+    },
+    // Five ecotypes: high-light MED4 (Mediterranean) and MIT 9312, low-light NATL2A, SS120 and MIT 9313
+    prochlorococcus: {
+        out: '../data/prochlorococcus_venn.json',
+        dir: null,
+        provenanceSource: `${KEGG_REST}/get/br:<code>00001/json`,
+        strains: [
+            { name: 'MED4', code: 'pmm' },
+            { name: 'MIT 9312', code: 'pmi' },
+            { name: 'NATL2A', code: 'pmn' },
+            { name: 'SS120', code: 'pma' },
+            { name: 'MIT 9313', code: 'pmt' },
+        ],
+    },
+};
+
+const ORGANISM_SOURCE = `KEGG genome TAXONOMY (${KEGG_REST}/get/gn:<code>) → NCBI taxonomy species (${NCBI_TAXONOMY}/<id>/dataset_report)`;
 
 // ── Parse BRITE JSON ────────────────────────────────────────────────────────
 function parseMetabolismPathways(root) {
@@ -102,8 +133,69 @@ async function fetchKOReactionMap() {
     return map;
 }
 
+// ── A strain's BRITE hierarchy: from the preset's folder, else KEGG REST ────
+async function readBrite(preset, code) {
+    if (preset.dir) return JSON.parse(readFileSync(resolve(preset.dir, `${code}00001.json`), 'utf8'));
+    const resp = await fetch(`${KEGG_REST}/get/br:${code}00001/json`);
+    if (!resp.ok) throw new Error(`KEGG BRITE ${code}00001: HTTP ${resp.status}`);
+    return resp.json();
+}
+
+// ── Each strain's organism: KEGG code, NCBI taxon, NCBI species ─────────────
+async function fetchOrganisms(codes) {
+    const taxa = new Map(); // code → NCBI taxon id
+    for (const code of codes) {
+        const resp = await fetch(`${KEGG_REST}/get/gn:${code}`);
+        if (!resp.ok) throw new Error(`KEGG genome ${code}: HTTP ${resp.status}`);
+        const m = (await resp.text()).match(/^TAXONOMY\s+TAX:(\d+)/m);
+        if (!m) throw new Error(`KEGG genome ${code}: no TAXONOMY line`);
+        taxa.set(code, Number(m[1]));
+    }
+    const resp = await fetch(`${NCBI_TAXONOMY}/${[...new Set(taxa.values())].join(',')}/dataset_report`);
+    if (!resp.ok) throw new Error(`NCBI taxonomy: HTTP ${resp.status}`);
+    const byId = new Map(((await resp.json()).reports || []).map(r => [r.taxonomy?.tax_id, r.taxonomy]));
+    const organisms = new Map();
+    for (const code of codes) {
+        const t = byId.get(taxa.get(code));
+        const species = t?.classification?.species;
+        if (!species) throw new Error(`NCBI taxon ${taxa.get(code)} (${code}): no species`);
+        organisms.set(code, {
+            kegg: code,
+            ncbiTaxon: { id: t.tax_id, name: t.current_scientific_name?.name },
+            ncbiSpecies: { id: species.id, name: species.name },
+        });
+        console.log(`  ${code}: ${t.current_scientific_name?.name} (${t.tax_id}) → ${species.name} (${species.id})`);
+    }
+    return organisms;
+}
+
+/** A strain's entry with its organism after its code (the asset's field order) */
+function withOrganism(strain, organism) {
+    const { name, code, ...rest } = strain;
+    return { name, code, organism, ...rest };
+}
+
 // ── Main ────────────────────────────────────────────────────────────────────
 async function main() {
+    const [presetName, flag] = process.argv.slice(2);
+    const preset = PRESETS[presetName];
+    if (!preset) throw new Error(`Preset: ${Object.keys(PRESETS).join(' | ')}`);
+    const outFile = fileURLToPath(new URL(preset.out, import.meta.url));
+    const STRAIN_FILES = preset.strains.map(s => ({ ...s, file: `${s.code}00001.json` }));
+
+    console.log('Fetching each strain\'s organism...');
+    const organisms = await fetchOrganisms(STRAIN_FILES.map(s => s.code));
+
+    // Only the organisms added to the existing asset: nothing else changes
+    if (flag === '--organisms') {
+        const asset = JSON.parse(readFileSync(outFile, 'utf8'));
+        asset.provenance.organismSource = ORGANISM_SOURCE;
+        asset.strains = asset.strains.map(s => withOrganism(s, organisms.get(s.code)));
+        writeFileSync(outFile, JSON.stringify(asset, null, 2));
+        console.log(`\nAdded ${asset.strains.length} organisms to ${outFile}`);
+        return;
+    }
+
     const koReactionMap = await fetchKOReactionMap();
 
     // Load kegg_reactions.json for reaction descriptions
@@ -118,8 +210,7 @@ async function main() {
     const strainData = [];
 
     for (const strain of STRAIN_FILES) {
-        const filePath = resolve(SRC_DIR, strain.file);
-        const json = JSON.parse(readFileSync(filePath, 'utf8'));
+        const json = await readBrite(preset, strain.code);
         const pathways = parseMetabolismPathways(json);
 
         // Map genes → reactions per pathway
@@ -182,20 +273,21 @@ async function main() {
         }
     }
 
+    // In every strain (the format's field says five: both presets have five)
     let allFive = 0;
     const nonUniversal = [];
     for (const [pwId, count] of pwPresence) {
-        if (count === 5) allFive++;
+        if (count === strainData.length) allFive++;
         else {
             const present = strainData.filter(s => s.pathwayIds.includes(pwId)).map(s => s.name);
             const absent = strainData.filter(s => !s.pathwayIds.includes(pwId)).map(s => s.name);
             nonUniversal.push({ pwId, count, present, absent, name: pathwayDescs[pwId] || '?' });
         }
     }
-    console.log(`Present in all 5: ${allFive}`);
+    console.log(`Present in all ${strainData.length}: ${allFive}`);
     console.log('Non-universal pathways:');
     for (const nup of nonUniversal) {
-        console.log(`  ${nup.pwId} "${nup.name}" — in ${nup.count}/5: [${nup.present.join(', ')}], absent: [${nup.absent.join(', ')}]`);
+        console.log(`  ${nup.pwId} "${nup.name}" — in ${nup.count}/${strainData.length}: [${nup.present.join(', ')}], absent: [${nup.absent.join(', ')}]`);
     }
 
     // ── Build output ─────────────────────────────────────────────────────
@@ -203,10 +295,11 @@ async function main() {
         format: 'metacube-venn/v1',
         generatedAt: new Date().toISOString(),
         provenance: {
-            source: 'C:\\xampp\\htdocs\\three.js\\Giuseppe\\Venn\\',
+            source: preset.provenanceSource,
             files: STRAIN_FILES.map(s => s.file),
             koReactionSource: KEGG_KO_REACTION_URL,
             mappingRule: 'KO (primary) → KEGG Reaction via link/reaction/ko. 1:N KO→R retained. EC from BRITE as annotation. Membership = unique R per strain.',
+            organismSource: ORGANISM_SOURCE,
         },
         pathwayOracle: {
             totalPathways: allPathwayIds.size,
@@ -220,7 +313,7 @@ async function main() {
             })),
         },
         reactionDescriptions: {},
-        strains: strainData.map(sd => ({
+        strains: strainData.map(sd => withOrganism({
             name: sd.name,
             code: sd.code,
             sourceFile: sd.file,
@@ -228,7 +321,7 @@ async function main() {
             reactionCount: sd.reactionCount,
             uniqueReactions: sd.uniqueReactions,
             rows: sd.rows,
-        })),
+        }, organisms.get(sd.code))),
     };
 
     // Include descriptions for all reactions that appear
@@ -238,8 +331,8 @@ async function main() {
         if (reactionDescs[rx]) output.reactionDescriptions[rx] = reactionDescs[rx];
     }
 
-    writeFileSync(OUT_FILE, JSON.stringify(output, null, 2));
-    console.log(`\nWrote ${OUT_FILE} (${(JSON.stringify(output).length / 1024).toFixed(1)} KB)`);
+    writeFileSync(outFile, JSON.stringify(output, null, 2));
+    console.log(`\nWrote ${outFile} (${(JSON.stringify(output).length / 1024).toFixed(1)} KB)`);
 }
 
 main().catch(err => { console.error(err); process.exit(1); });

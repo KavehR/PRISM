@@ -46,7 +46,7 @@ test('the light entry brings the types and menu items, nothing else of MetaCube'
     }, NAMES);
     expect(r.types).toEqual([true, true]);
     expect(r.menus).toEqual(['project', 'create', 'examples', 'megaGraph']);
-    expect(r.examples).toBe(5);
+    expect(r.examples).toBe(6);
     expect(r.names).toEqual([]);
     expect(r.sheets).toBe(0);
     expect(requested).toEqual(['index.js']);

@@ -569,7 +569,21 @@ function createKEGGBridge(app, _datasetId) {
 
 const EXAMPLES = [
     { label: 'Korean vs Western diet', url: 'data/metacube/LastKoreanWestern.mgp' },
-    { label: 'Legionella \u2014 5-Strain Venn Analysis', type: 'legionella-venn', action: 'mc:example:load' },
+    // Venn examples: one sample per strain, with its organism (its species' sampling sites on the map)
+    {
+        label: 'Legionella \u2014 5-Strain Venn Analysis',
+        type: 'venn',
+        asset: 'data/legionella_venn.json',
+        title: 'Legionella pneumophila',
+        action: 'mc:example:load',
+    },
+    {
+        label: 'Prochlorococcus \u2014 5 Ecotypes Venn',
+        type: 'venn',
+        asset: 'data/prochlorococcus_venn.json',
+        title: 'Prochlorococcus marinus',
+        action: 'mc:example:load',
+    },
     { type: 'separator' },
     {
         label: 'KEGG Reference Maps',

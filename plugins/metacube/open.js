@@ -8,6 +8,7 @@ import { eventBus } from '../../src/utils/EventBus.js';
 import { start } from './start.js';
 import { metadagPanel, renderCube, selectElement, setupScenes, toggleElementVisibility } from './MGS.2.geometry.js';
 import { createFileGUI, createMenuBar, createSettingsGUI, initUI } from './MGS.2.GUI.js';
+import { sampleClicked } from './mc-geo-markers.js';
 import { makeDockable } from './mc-render-panel.js';
 
 let opened = null;
@@ -39,13 +40,15 @@ export function open(host) {
 }
 
 /**
- * MetaDAG Outliner nodes drive the 3-D view
+ * MetaDAG Outliner nodes drive the 3-D view (a sample's row, in PRISM, its
+ * species' sampling sites too: mc-geo-markers.js)
  * @returns {Function} Takes the Outliner's hold off
  */
 export function followOutliner() {
     const offs = [
         eventBus.on('metadag:node:selected', ({ nodeKey, nodeType }) => {
             selectElement(nodeKey, nodeType, null, true);
+            if (nodeType === 'sample') sampleClicked(nodeKey);
         }),
         eventBus.on('metadag:visibility:changed', ({ nodeKey, nodeType, visible }) => {
             toggleElementVisibility(nodeKey, nodeType, !visible);

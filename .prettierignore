@@ -22,4 +22,4 @@ plugins/metacube/kegg/*.js
 plugins/metacube/css/*.css
 plugins/metacube/index.html
 plugins/metacube/tools/build_mega_graph.mjs
-plugins/metacube/tools/legionella_convert.js
+plugins/metacube/tools/venn_convert.js

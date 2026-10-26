@@ -1,10 +1,10 @@
 # MetaCube — Model, Identity and Representation Contract
 
-**Document version:** 1.2 — 2026-10-26
+**Document version:** 1.3 — 2026-10-26
 **Intended canonical location:** `docs/metacube-model-contract.md`
 **Status:** recorded design intent; implementation conformance not established.
 **Product and scientific authority:** Kaveh.
-**History:** 2026-09-11 — Canonical language normalized to English; semantics unchanged. 2026-10-26 — §8: MetaCube in PRISM project files decided.
+**History:** 2026-09-11 — Canonical language normalized to English; semantics unchanged. 2026-10-26 — §8: MetaCube in PRISM project files decided; then Geo markers and the sample's organism.
 **Repository language convention:** Newly authored canonical technical documentation, architecture/contracts, agent instructions, new code comments, commit messages, and new public/internal API names use English. This convention does NOT authorize opportunistic renaming of existing APIs, symbols, UI strings, scientific source material, datasets, or historical files. Scientific source material, proper names, external labels, and user-facing content may retain their original language where appropriate.
 
 > MetaCube owns identity. Three.js owns its rendering objects. The Outliner owns its view nodes. Adapters and registries establish their correspondences.
@@ -169,6 +169,9 @@ Do not turn a hypothesis proposed by an agent into an established product decisi
 **Approved decisions (2026-10-26, Kaveh) — MetaCube in PRISM project files (.prism):**
 A `.prism` keeps MetaCube's two PRISM rows as saved-project entries. The project row embeds the `.mgp` that MetaCube's own writer produces (*Project > Save project as…*: one writer for both files). That `.mgp` holds the project, the selection and the settings: Rendering, Layout, Sort, Boolean operations and, since this decision, Venn / Multi-sample (`ui.venn`: on/off, samples, mode, k, combination, display; older files have none and open with Venn off). The entry also keeps each control value of the row (PRISM's rule), replayed after the `.mgp`. The network row keeps only where it comes from (KEGG map id, Reactome pathway id, STRING protein list), in both save modes: opening fetches it again, so it needs the network and shows the source's current map, and a shared file carries no KEGG data. One project and one network per `.prism`, as MetaCube holds them; *File > Merge…* replaces the open ones. Opening restores the rows with their saved ids; *File > New Project* and *File > Open* empty MetaCube first.
 The `.mgp` writer no longer flattens a wrapper whose single sample holds its own rows (Legionella's shape): read back, those rows were one level short and the reader failed. Other projects are written as before; Legionella `.mgp` files written by the earlier writer still do not open.
+
+**Approved decisions (2026-10-26, Kaveh) — Geo markers and the sample's organism:**
+A sample may keep its organism, an external reference with its sources named: `organism: {kegg, ncbiTaxon: {id, name}, ncbiSpecies: {id, name}}` on the sample holding its rows, written by MetaCube's one writer and read back unchanged in `.mgp` and `.prism` files; older files have none, hence no markers. The Venn examples give it (the strain's KEGG genome entry, its NCBI taxonomy species: `plugins/metacube/tools/venn_convert.js`). Inside PRISM, each species a sample has brings one PRISM row of its NCBI sample records (BioSample) holding a latitude/longitude: a point each, at its sampling depth below the sea surface (Placement *Data*, never under the ground; no depth: the surface); records naming a place without coordinates get no point; the browser keeps a species' records a week. The rows come with the samples, automatically, and leave with them; a project file keeps a row's records and brings it back without fetching. Links: a sample clicked (one of its cubes, its Outliner row) makes its species' points blink; a point clicked lights its species' samples. A second Venn example, Prochlorococcus (five ecotypes: MED4, MIT 9312, NATL2A, SS120, MIT 9313), shows them at sea.
 
 ## 9. Migration discipline and acceptance criteria
 

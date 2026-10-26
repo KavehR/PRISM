@@ -15,6 +15,7 @@ import { codeUrl } from '../../src/utils/appUrls.js';
 import { eventBus } from '../../src/utils/EventBus.js';
 import { loadNetwork, openProjectFile, projectPayload, runMenuAction } from './MGS.2.GUI.js';
 import { MC, setMcRoot } from './MGS.2.state.js';
+import { attach, isMarkerRow, rowAdded } from './mc-geo-markers.js';
 import { makeDockable, RenderPanelManager } from './mc-render-panel.js';
 import { followOutliner, open } from './open.js';
 
@@ -62,6 +63,7 @@ function follow(app, scope) {
     // (Remote Data, Examples); once the add is through
     scope.dispose(
         eventBus.on(ProjectEvents.DATASET_ADDED, ({ dataset }) => {
+            if (isMarkerRow(dataset)) return rowAdded(app, dataset);
             if (!TYPES.has(dataset.dataSpec)) return;
             if (dataset.dataSpec === 'metagenome' && reshow) {
                 reshow = false;
@@ -79,6 +81,8 @@ function follow(app, scope) {
     // A new project (File > New Project, one opened): MetaCube empties with it
     scope.dispose(eventBus.on(ProjectEvents.NEW_PROJECT, () => empty(app)));
     scope.dispose(followOutliner());
+    // Its samples' sampling sites on the map, linked to its views
+    attach(app, scope);
     // Its windows' frame loop runs while it is on
     RenderPanelManager.resume();
     scope.dispose(() => RenderPanelManager.pause());
@@ -129,7 +133,7 @@ export async function reopenRow(dataset) {
  * @returns {Promise<boolean>} false when the user keeps MetaCube
  */
 export async function closeInPrism(app) {
-    const datasets = app.projectManager.getAllDatasets().filter((d) => TYPES.has(d.dataSpec));
+    const datasets = app.projectManager.getAllDatasets().filter((d) => TYPES.has(d.dataSpec) || isMarkerRow(d));
     if (datasets.length) {
         const unload = await PrismDialog.show({
             title: 'Unload MetaCube',
@@ -148,12 +152,14 @@ export async function closeInPrism(app) {
 /**
  * MetaCube emptied: no project, no network, its windows closed (the MetaDAG
  * window shows the next project; the SON window is made anew for the next
- * network).
+ * network); its samples' sampling sites leave with them.
  * @param {Object[]} [rows] - Its datasets, when the project still holds them
  */
 function empty(app, rows = []) {
     runMenuAction('mc:file:new');
-    for (const dataset of rows) app.projectManager.removeDataset(dataset.id);
+    for (const dataset of rows) {
+        if (app.projectManager.getDataset(dataset.id)) app.projectManager.removeDataset(dataset.id);
+    }
     MC.data._metadagDatasetId = null;
     MC.data._keggDatasetId = null;
     RenderPanelManager.get('metadag')?.hide();

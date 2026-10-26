@@ -14,6 +14,7 @@ import { test, expect } from '@playwright/test';
 import { APP_BASE } from '../helpers/app-base.mjs';
 import { startupOver } from '../helpers/app-helpers.mjs';
 import { filterKnownErrors } from '../helpers/known-errors.mjs';
+import { standInNcbi } from '../helpers/ncbi.mjs';
 
 test.setTimeout(240000);
 
@@ -39,6 +40,8 @@ async function boot(page) {
         const body = url.includes('/get/map01200/conf') ? KEGG_CONF : url.includes('br:br08901') ? KEGG_BRITE : '';
         return route.fulfill({ contentType: 'text/plain', body });
     });
+    // Legionella's species without sampling sites: no row of them
+    await standInNcbi(page);
     const errors = [];
     page.on('console', (msg) => msg.type() === 'error' && errors.push(msg.text()));
     page.on('pageerror', (err) => errors.push(`PAGE: ${err.message}`));
