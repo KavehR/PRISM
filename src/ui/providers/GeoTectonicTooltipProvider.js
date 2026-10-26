@@ -267,10 +267,16 @@ function _buildTooltipHTML(renderer, layer, feature, style) {
     html += `<div style="font-weight:bold;color:${colorHex};margin-bottom:3px;">${title}</div>`;
 
     if (g && g.type === 'Point' && g.coordinates) {
-        const [lon, lat] = g.coordinates;
+        const [lon, lat, z] = g.coordinates;
         html += `<div style="color:#aaa;font-size:11px;">${lat.toFixed(4)}\u00b0N, ${lon.toFixed(4)}\u00b0E</div>`;
-        if (g.coordinates.length > 2) {
-            html += `<div style="color:#aaa;font-size:11px;">Depth: ${g.coordinates[2].toFixed(1)} km</div>`;
+        if (Number.isFinite(z)) {
+            // Points with their own altitude (style.ownHeights) give it in metres; earthquakes their depth in km
+            const height = !style.ownHeights
+                ? `Depth: ${z.toFixed(1)} km`
+                : z < 0
+                  ? `Depth: ${+(-z).toFixed(1)} m`
+                  : `Altitude: ${+z.toFixed(1)} m`;
+            html += `<div style="color:#aaa;font-size:11px;">${height}</div>`;
         }
     }
 

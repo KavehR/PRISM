@@ -2,7 +2,8 @@
  * Placement (H06.a): vector features and SOS stations stand at sea level, on
  * the surface (land relief over land, the sea surface over water), on the
  * seabed (the terrain, sea floor included) or at the data's own depth
- * (earthquakes) — on the plane and on the globe, on the shared vertical rule
+ * (earthquakes; points with their own altitude, never under the ground) — on
+ * the plane and on the globe, on the shared vertical rule
  * (metres × frame factor × surface / depth exaggeration), following the
  * reference terrain when it changes.
  */
@@ -60,6 +61,31 @@ const QUAKES = {
         ],
     },
     visualization: { visible: true, projection: 'planar' },
+};
+
+const POINTS = {
+    name: 'Placed sampling sites',
+    dataSpec: 'vector-features',
+    // Their own altitudes (metres, GeoJSON's third coordinate): a sample taken 50 m deep, one without depth
+    dataMetadata: { ownHeights: true },
+    localData: {
+        geomType: 'Point',
+        features: [
+            { type: 'Feature', properties: {}, geometry: { type: 'Point', coordinates: [6, 43, -50] } },
+            { type: 'Feature', properties: {}, geometry: { type: 'Point', coordinates: [7, 44] } },
+        ],
+    },
+    visualization: { visible: true, projection: 'planar' },
+};
+
+// The same kind of layer where no point gives an altitude
+const NO_DEPTH = {
+    ...POINTS,
+    name: 'Placed sites without depth',
+    localData: {
+        geomType: 'Point',
+        features: [{ type: 'Feature', properties: {}, geometry: { type: 'Point', coordinates: [7, 44] } }],
+    },
 };
 
 test('the placement rule', async ({ page }) => {
@@ -235,6 +261,45 @@ test.describe('placed layers', () => {
         // Back to their depth, as first placed
         expect(r.back.ys.map((v) => +v.toFixed(9))).toEqual(r.atDepth.ys.map((v) => +v.toFixed(9)));
         expect(r.back.rs.map((v) => +v.toFixed(9))).toEqual(r.atDepth.rs.map((v) => +v.toFixed(9)));
+    });
+
+    test('points with their own altitude stand at it, never under the ground; without one, on the surface', async ({
+        page,
+    }) => {
+        const r = await page.evaluate(
+            async ({ high, deep, points, noDepth }) => {
+                const { list, until, add, y, r: radius } = window.T;
+                const e1 = { surface: 1, depth: 1 };
+                const p = await add(points);
+                const q = await add(noDepth);
+                // Each point's planar Y and globe radius against the heights expected, in metres
+                const at = (layer, metres) => {
+                    const l = layer.renderer.layers.values().next().value;
+                    const ys = l.meshPoints.geometry.attributes.position.array;
+                    const s = l.spherePoints.geometry.attributes.position.array;
+                    return metres.every(
+                        (m, k) =>
+                            Math.abs(ys[k * 3 + 1] - (y(m, e1) + 0.0001)) < 1e-7 &&
+                            Math.abs(Math.hypot(s[k * 3], s[k * 3 + 1], s[k * 3 + 2]) - (radius(m, e1) + 0.002)) < 1e-7
+                    );
+                };
+                const out = { placement: [p._placement, q._placement] };
+                // The terrain 2000 m deep: the sample in the water, 50 m down; the others on the sea surface
+                const b = await add(deep);
+                await until(() => b.renderer._renderedZoom != null);
+                list.terrain.use(b.dataset.id);
+                out.atSea = await until(() => at(p, [-50, 0]) && at(q, [0]));
+                // 2000 m high land: all on the land, a depth below the sea surface not under the ground
+                const a = await add(high);
+                await until(() => a.renderer._renderedZoom != null);
+                list.terrain.use(a.dataset.id);
+                out.onLand = await until(() => at(p, [2000, 2000]) && at(q, [2000]));
+                list.clear();
+                return out;
+            },
+            { high: DEM_DATASETS.dem.a, deep: DEM_DATASETS.dem.b, points: POINTS, noDepth: NO_DEPTH }
+        );
+        expect(r).toEqual({ placement: ['data', 'data'], atSea: true, onLand: true });
     });
 
     test('SOS stations stand on the ground; the timeline recolours them', async ({ page }) => {

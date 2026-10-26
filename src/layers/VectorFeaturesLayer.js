@@ -8,10 +8,13 @@
  * (host.localGeoJson), a bundled GeoPackage layer or shapefile. WFS feature
  * types keep their own look: thin lines, square points, drawn on top. The
  * features stand where the dataset's Placement says (default: the surface;
- * earthquakes at their depth), on the reference terrain (host.terrain),
- * following its changes. Colour-quantified layers (earthquakes) reveal their
- * points with the timeline and colour them by the dataset's own magnitude
- * ramp (dataMetadata.gradientStops).
+ * earthquakes at their depth; points with their own altitude, metres as
+ * GeoJSON's third coordinate (dataMetadata.ownHeights), at it), on the
+ * reference terrain (host.terrain), following its changes. Colour-quantified
+ * layers (earthquakes) reveal their points with the timeline and colour them
+ * by the dataset's own magnitude ramp (dataMetadata.gradientStops). A click
+ * on a feature (its tooltip pinned) is told on the event bus
+ * (VECTOR_FEATURES_CLICKED); blink() makes the points pulse a moment.
  */
 import { loadWfsFeatures } from '../data/loaders/WFSFeatureLoader.js';
 import { createGeoTectonicTooltipProvider } from '../ui/providers/GeoTectonicTooltipProvider.js';
@@ -25,6 +28,10 @@ import { datasetBBox, datasetOpacity, followTerrain, progressIn, shownDate } fro
 const log = createLogger('VectorFeaturesLayer');
 
 const WFS_RENDER_ORDER = 1000; // above WMS planes (999)
+const BLINK_MS = 1200; // two beats
+
+/** Event of a feature clicked: {datasetId, key} (key: `${layerName}:${featureIndex}`) */
+export const VECTOR_FEATURES_CLICKED = 'vector-features:clicked';
 
 /**
  * @param {Object} dataset
@@ -39,7 +46,13 @@ export function createVectorFeaturesLayer(dataset, host) {
 
 /** @returns {string} Where a dataset's features stand (Placement control; placement.js) */
 export function featuresPlacement(dataset) {
-    return dataset.visualization?.placement ?? (dataset.dataMetadata?.colorQuantified ? 'data' : 'surface');
+    return dataset.visualization?.placement ?? (ownHeights(dataset) ? 'data' : 'surface');
+}
+
+/** @returns {boolean} Whether a dataset's features carry their own heights: earthquakes, points with altitudes */
+export function ownHeights(dataset) {
+    const md = dataset.dataMetadata;
+    return !!(md?.colorQuantified || md?.ownHeights);
 }
 
 /**
@@ -184,7 +197,16 @@ class VectorFeaturesLayer {
         const data = await this._readData();
         if (this._disposed || !data?.features?.length) return null;
         const geomType = data.geomType || geomTypeOf(data.features);
-        return r.loadLayerFromData(name, { ...data, geomType }, this._wfs ? this._wfsStyle() : null);
+        return r.loadLayerFromData(name, { ...data, geomType }, this._wfs ? this._wfsStyle() : this._ownStyle());
+    }
+
+    /** The look a dataset sets itself: its points' own altitudes (ownHeights), their size (pointSize, px). */
+    _ownStyle() {
+        const md = this.dataset.dataMetadata;
+        const style = {};
+        if (md.ownHeights) style.ownHeights = true;
+        if (Number.isFinite(md.pointSize)) style.pointSize = md.pointSize;
+        return Object.keys(style).length ? style : null;
     }
 
     /** The look a WFS feature type keeps: flat at sea level, on top, outlines; its colour and point size. */
@@ -265,6 +287,24 @@ class VectorFeaturesLayer {
         this.host.hovered?.({ datasetId: this.dataset.id, key: null });
     }
 
+    // Its answer was clicked: who follows the features hears which one
+    hoverClicked() {
+        eventBus.emit(VECTOR_FEATURES_CLICKED, { datasetId: this.dataset.id, key: this._hover.key() });
+    }
+
+    /** The points pulse a moment (two beats, up to three times their size). */
+    blink() {
+        cancelAnimationFrame(this._blinkFrame);
+        const start = performance.now();
+        const beat = (now) => {
+            const t = (now - start) / BLINK_MS;
+            this.renderer?.setLayerPulse(this.layerName, t < 1 ? 1 + 2 * Math.abs(Math.sin(t * 2 * Math.PI)) : 1);
+            this.host.requestRender?.(2);
+            if (t < 1 && !this._disposed) this._blinkFrame = requestAnimationFrame(beat);
+        };
+        this._blinkFrame = requestAnimationFrame(beat);
+    }
+
     /** Where the features stand (Placement control): 'sea-level' | 'surface' | 'seabed' | 'data'. */
     setPlacement(placement) {
         this._placement = placement;
@@ -336,6 +376,7 @@ class VectorFeaturesLayer {
 
     dispose() {
         this._disposed = true;
+        cancelAnimationFrame(this._blinkFrame);
         this._abort.abort();
         this._follow.dispose();
         if (this.setProgress) this.host.timeline?.unregister(this);

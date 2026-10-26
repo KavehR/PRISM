@@ -32,7 +32,8 @@ export const LAYER_METHODS = Object.freeze([
  * null. A layer may add hoverPick(event, camera, rect) → {html, distance}
  * (screen-space picking, asked first), hoverRefresh() → HTML (live values),
  * hoverShown() (its last answer is the one shown: it reports the item,
- * host.hovered) and hoverEnd() (the pointer left it).
+ * host.hovered), hoverClicked() (its last answer was clicked, its tooltip
+ * pinned) and hoverEnd() (the pointer left it).
  */
 export const LAYER_CAPABILITIES = Object.freeze({
     timeline: { declaredBy: 'supportsTimeline', methods: ['setProgress'] },

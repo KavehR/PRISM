@@ -16,7 +16,8 @@
  *     onMiss:        () => void,
  *     onScreenPick?: (event, camera, rect) => string | {html, distance} | null,
  *     onRefresh?:    () => string | null,
- *     onShown?:      () => void          // its last answer is the one shown
+ *     onShown?:      () => void,         // its last answer is the one shown
+ *     onClicked?:    () => void          // its last answer was clicked (pinned)
  *   }
  * Sources of one priority answer together: the nearest screen pick, else
  * the nearest raycast hit among all their targets.
@@ -195,6 +196,7 @@ export class TooltipDispatcher {
         // Replace any existing pin, then pin the new one
         this._unpin();
         this._pin(html, e.clientX, e.clientY);
+        provider.onClicked?.();
     }
 
     _pin(html, cx, cy) {
@@ -312,6 +314,7 @@ export class TooltipDispatcher {
                 onScreenPick: layer.hoverPick ? (event, camera, rect) => layer.hoverPick(event, camera, rect) : null,
                 onRefresh: layer.hoverRefresh ? () => layer.hoverRefresh() : null,
                 onShown: layer.hoverShown ? () => layer.hoverShown() : null,
+                onClicked: layer.hoverClicked ? () => layer.hoverClicked() : null,
             };
             this._layerSources.set(layer, source);
         }

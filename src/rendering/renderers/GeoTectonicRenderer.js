@@ -509,17 +509,25 @@ export class GeoTectonicRenderer {
     /**
      * Altitude (metres) a placement stands at over (lon, lat), point k of a
      * mesh: the finest reference-terrain ground read there for surface /
-     * seabed, else sea level (placement.js).
+     * seabed; for 'data', a point's own altitude, never under the ground (a
+     * depth below the sea surface recorded on land stands on the land), none:
+     * the surface; else sea level (placement.js).
      */
     _placedMetres(mesh, k, lon, lat, placement) {
-        if (placement !== 'surface' && placement !== 'seabed') return placementMetres(placement, NaN);
-        const ground = (mesh.userData.ground ??= new FinestGround());
-        return placementMetres(placement, ground.at(this.terrain, k, lon, lat));
+        const own = mesh.userData.ownMetres;
+        if (placement !== 'surface' && placement !== 'seabed' && !(placement === 'data' && own)) {
+            return placementMetres(placement, NaN);
+        }
+        const ground = (mesh.userData.ground ??= new FinestGround()).at(this.terrain, k, lon, lat);
+        if (placement !== 'data') return placementMetres(placement, ground);
+        if (!Number.isFinite(own[k])) return placementMetres('surface', ground);
+        return Number.isFinite(ground) ? Math.max(own[k], ground) : own[k];
     }
 
     /**
      * Where a layer's features stand: 'sea-level', 'surface', 'seabed' or
-     * 'data' (earthquakes at their own depth). Placed at once.
+     * 'data' (earthquakes at their own depth, other points at their own
+     * altitude). Placed at once.
      */
     setLayerPlacement(name, placement) {
         const layer = this.layers.get(name);
@@ -769,6 +777,16 @@ export class GeoTectonicRenderer {
         const layer = this.layers.get(name);
         if (!layer) return;
         layer.style.pointSize = px;
+        this._sizePoints(layer, px);
+    }
+
+    /** A layer's points drawn `factor` times their size, a blink's frame (1: their own size). */
+    setLayerPulse(name, factor) {
+        const layer = this.layers.get(name);
+        if (layer) this._sizePoints(layer, (layer.style.pointSize || DEFAULT_POINT_STYLE.pointSize) * factor);
+    }
+
+    _sizePoints(layer, px) {
         for (const k of ['meshPoints', 'spherePoints']) {
             const mat = layer[k]?.material;
             if (mat?.uniforms?.uSize) mat.uniforms.uSize.value = px;
@@ -893,6 +911,9 @@ export class GeoTectonicRenderer {
         }
         const seismicGeo = []; // per-layer catalog for volume ripple
         const seismicDepthKm = []; // per point, to place the dots again (refreshSeismicDepths)
+        // Points with their own altitudes (style.ownHeights): each one's, NaN where none (Placement 'data')
+        const ownHeights = !!style.ownHeights;
+        const ownMetres = [];
         const overlay = style.overlay; // flat overlay (see loadLayerFromData)
         const baseY = overlay ? overlay.y : PLANAR_Y;
         const hasFill = style.fill != null;
@@ -924,6 +945,7 @@ export class GeoTectonicRenderer {
                         pointTimes.push(f.properties?.[fields.time] || 0);
                     } else {
                         pointVerts.push(lonToX(coord[0]), baseY, latToZ(coord[1]));
+                        if (ownHeights) ownMetres.push(altitudeOf(coord));
                     }
                     pointData.push(fi);
                 }
@@ -1245,6 +1267,8 @@ export class GeoTectonicRenderer {
             if (isSeismicity) {
                 mesh.userData.magnitudes = new Float32Array(pointMags);
                 mesh.userData.depthKm = new Float32Array(seismicDepthKm);
+            } else if (ownHeights) {
+                mesh.userData.ownMetres = new Float32Array(ownMetres);
             }
             mesh.frustumCulled = false;
             mesh.visible = layer.visible;
@@ -1321,6 +1345,9 @@ export class GeoTectonicRenderer {
             lineData = [],
             decorVerts = [];
         const quakeDepthKm = []; // per seismicity point, to place it at its depth again
+        // Points with their own altitudes (style.ownHeights): each one's, NaN where none (Placement 'data')
+        const ownHeights = !!style.ownHeights;
+        const ownMetres = [];
 
         const toSphere = (lon, lat, R) => lonLatToSphere(lon, lat, R);
 
@@ -1348,6 +1375,7 @@ export class GeoTectonicRenderer {
                     } else {
                         const [x, y, z] = toSphere(coord[0], coord[1], R);
                         pointVerts.push(x, y, z);
+                        if (ownHeights) ownMetres.push(altitudeOf(coord));
                     }
                     pointData.push(fi);
                 }
@@ -1488,6 +1516,8 @@ export class GeoTectonicRenderer {
             if (isSeismicity) {
                 mesh.userData.magnitudes = new Float32Array(pointMags);
                 mesh.userData.depthKm = new Float32Array(quakeDepthKm);
+            } else if (ownHeights) {
+                mesh.userData.ownMetres = new Float32Array(ownMetres);
             }
             mesh.frustumCulled = false;
             mesh.visible = layer.visible;
@@ -1558,6 +1588,11 @@ export class GeoTectonicRenderer {
 // ============================================================================
 // Helpers
 // ============================================================================
+
+/** A point's own altitude in metres (GeoJSON's third coordinate), NaN when it has none. */
+function altitudeOf(coord) {
+    return Number.isFinite(coord[2]) ? coord[2] : NaN;
+}
 
 /** Placement of a layer whose own layer sets none: quakes at their depth, overlays at sea level, others on the seabed. */
 function defaultPlacement(style) {

@@ -5,6 +5,7 @@ import {
     createVectorFeaturesLayer,
     featuresPlacement,
     onUserDisk,
+    ownHeights,
     vectorFeaturesLayerOf,
 } from '../layers/VectorFeaturesLayer.js';
 import { createLogger } from '../utils/Logger.js';
@@ -93,6 +94,9 @@ function saveVectorFeatures(ds, embed, { portable } = {}) {
             'geoTectonicLayer',
             'timeRange',
             'remoteQuery',
+            'ownHeights',
+            'pointSize',
+            'taxon',
         ]),
     };
 }
@@ -114,8 +118,8 @@ function restoreVectorFeatures({ id, name, type, source, assets }) {
 }
 
 function vectorFeaturesControls(ds) {
-    // Earthquakes carry their own depths
-    const placement = placementControl(featuresPlacement(ds), !!ds.dataMetadata?.colorQuantified);
+    // Earthquakes carry their own depths, points with altitudes their own heights
+    const placement = placementControl(featuresPlacement(ds), ownHeights(ds));
     if (isWfs(ds)) return wfsControls(placement);
     const meta = ds.dataMetadata;
     // Color-quantified layers (seismicity) use per-vertex
