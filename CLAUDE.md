@@ -41,7 +41,7 @@ Do NOT run tests after edits to: `memory/**`, `docs/**`, any `.md` file, `.claud
 Never run two `npm test` invocations concurrently.
 
 ```bash
-npm test                  # Run all 1,019 tests in 197 files (every folder below except stress; ~1.1 h at 3 workers; counts 2026-10-21)
+npm test                  # Run all 1,128 tests in 221 files (every folder below except stress; ~19 min at 3 workers on the GPU, ~1.1 h on SwiftShader; counts 2026-10-26)
 npm run test:fast         # Fast lane: every file but the heavy ones (HEAVY in playwright.config.mjs)
 npm run test:heavy        # Heavy lane: the HEAVY files only (flight page, spin-off page, boots, layers, camera)
 npm run test:smoke        # 33 smoke tests (app loads, globals, example recipes)
@@ -62,7 +62,8 @@ npm run test:report       # Open HTML test report
 - **DEFAULT: multi-worker** — `npm test` runs parallel chrome-headless-shell workers. `--workers=1` is NO LONGER the default — only add it as an emergency fallback if a specific run actually misbehaves. Orphans of a killed run are cleaned at the next session start (hooks below).
 - **STILL BANNED:** never launch **multiple `npm test` invocations concurrently** — the ban is on parallel *commands*, not parallel workers within one command. In-flight concurrent commands pin CPU/RAM and can destabilize the system.
 - Always wait for one test run to complete before starting another. Use `run_in_background: true` + Monitor for long runs; don't issue multiple foreground invocations.
-- **Low priority (not on CI):** `tests/global-setup.mjs` (both configs) drops the runner to BelowNormal before its workers start; workers and browsers inherit it. Chrome raises its own GPU process (headless WebGL draws there, on the CPU) to AboveNormal at launch, so every 5 s any chrome-headless-shell above BelowNormal is moved down.
+- **Low priority (not on CI):** `tests/global-setup.mjs` (both configs) drops the runner to BelowNormal before its workers start; workers and browsers inherit it. Chrome raises its own GPU process (headless WebGL draws there) to AboveNormal at launch, so every 5 s any chrome-headless-shell above BelowNormal is moved down.
+- **GPU (since 2026-10-26):** on Windows off CI, headless Chromium draws WebGL on the graphics card (`GPU` flags in `playwright.config.mjs`: ANGLE / Direct3D 11); CI and other systems keep SwiftShader (the CPU). A test that passes on SwiftShader but fails on the GPU likely leaned on slow frames: report it, don't paper over it.
 - **No Playwright-MCP browser checks while a test run is going:** the MCP browser competes for the CPU and pushes tests into load timeouts; wait for the run to end.
 - If the system becomes sluggish mid-run: let it finish if possible; else `powershell -Command "Get-Process -Name 'chrome-headless-shell','node' -ErrorAction SilentlyContinue | Stop-Process -Force"` (note: also kills MCP servers, which relaunch automatically).
 - The 2 persistent Node.js processes that relaunch after kill are MCP servers managed by the Claude Code harness — they are expected and harmless.

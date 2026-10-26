@@ -2,6 +2,11 @@ import { defineConfig } from '@playwright/test';
 import { existsSync } from 'node:fs';
 
 const isCI = !!process.env.CI;
+// Off CI on Windows, headless Chromium draws WebGL on the graphics card
+// (ANGLE / Direct3D 11) instead of SwiftShader on the CPU: 4 heavy files
+// ran 2.2× faster (Oct 2026). CI and other systems keep SwiftShader.
+const GPU =
+    !isCI && process.platform === 'win32' ? ['--use-angle=d3d11', '--enable-gpu', '--ignore-gpu-blocklist'] : [];
 
 // The heavy lane: the slowest files, about 58% of the suite's test time
 // (4 full runs, Oct 2026). `npm run test:fast` runs every other file,
@@ -50,9 +55,9 @@ export default defineConfig({
     fullyParallel: true,
     forbidOnly: isCI,
     retries: isCI ? 1 : 0,
-    // Local default: 3 workers, as every run of Oct 2026: headless WebGL
-    // renders on the CPU (SwiftShader), and at 6 boots and heavy tests timed
-    // out under load. Parallel *commands* remain banned.
+    // Local default: 3 workers, as every run of Oct 2026: with WebGL on
+    // SwiftShader (the CPU), at 6 boots and heavy tests timed out under load
+    // (on the GPU, not measured again). Parallel *commands* remain banned.
     workers: isCI ? 2 : 3,
     // Test runs yield the CPU to other work on this machine (not on CI).
     globalSetup: './tests/global-setup.mjs',
@@ -71,6 +76,7 @@ export default defineConfig({
         trace: 'retain-on-failure',
         viewport: { width: 1280, height: 720 },
         headless: true,
+        launchOptions: { args: GPU },
     },
 
     projects: [

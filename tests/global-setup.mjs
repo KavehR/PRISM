@@ -1,8 +1,8 @@
 // Test runs yield the CPU to other work on this machine (not on CI). The
 // runner drops to BelowNormal before it starts its workers, which hand it on
 // to their browsers. Chrome raises its own GPU process to AboveNormal, and
-// headless WebGL draws there, on the CPU: every 5 s any chrome-headless-shell
-// process above BelowNormal is moved down.
+// headless WebGL draws there (on the CPU where SwiftShader draws it): every
+// 5 s any chrome-headless-shell process above BelowNormal is moved down.
 import { execFile } from 'node:child_process';
 import { constants, getPriority, setPriority } from 'node:os';
 
