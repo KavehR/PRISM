@@ -21,6 +21,8 @@ export const GBIF_LIMIT = 10000;
 const OBIS_PAGE = 10000; // OBIS's most per request
 const GBIF_PAGE = 300; // GBIF's most per request
 const GBIF_PACE_MS = 500; // between GBIF's pages (it answers 429 to a rush)
+// GBIF's records drawn: with a position, no geospatial issue, present (not absences)
+const GBIF_DRAWN = '&hasCoordinate=true&hasGeospatialIssue=false&occurrenceStatus=PRESENT';
 // GBIF's key of the OBIS network (datasets OBIS publishes through GBIF)
 const OBIS_NETWORK = '2b7c7b4f-4d4f-40d3-94de-c28b6fa054a6';
 const OBIS_FIELDS = [
@@ -105,8 +107,7 @@ export async function gbifRecords(taxon, { signal, progress, limit = GBIF_LIMIT,
         if (offset) await pause(GBIF_PACE_MS, signal);
         const size = Math.min(GBIF_PAGE, limit - offset);
         const page = await getJson(
-            `${GBIF}/occurrence/search?taxonKey=${taxon.key}&hasCoordinate=true&hasGeospatialIssue=false` +
-                `&occurrenceStatus=PRESENT&limit=${size}&offset=${offset}`,
+            `${GBIF}/occurrence/search?taxonKey=${taxon.key}${GBIF_DRAWN}&limit=${size}&offset=${offset}`,
             signal,
             'GBIF'
         );
@@ -121,6 +122,26 @@ export async function gbifRecords(taxon, { signal, progress, limit = GBIF_LIMIT,
         if (page.endOfRecords || results.length < size) break;
     }
     return features;
+}
+
+/**
+ * How many records OBIS has of a species (absences among them); none fetched.
+ * @param {{id: number}} taxon
+ * @returns {Promise<number>}
+ */
+export async function obisCount(taxon, signal) {
+    const page = await getJson(`${OBIS}/occurrence?taxonid=${taxon.id}&size=1&fields=id`, signal, 'OBIS');
+    return Number(page.total) || 0;
+}
+
+/**
+ * How many records GBIF has of a species to draw (OBIS's among them); none fetched.
+ * @param {{key: number}} taxon
+ * @returns {Promise<number>}
+ */
+export async function gbifCount(taxon, signal) {
+    const page = await getJson(`${GBIF}/occurrence/search?taxonKey=${taxon.key}${GBIF_DRAWN}&limit=0`, signal, 'GBIF');
+    return Number(page.count) || 0;
 }
 
 /**

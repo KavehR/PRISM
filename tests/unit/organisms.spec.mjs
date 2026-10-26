@@ -8,7 +8,8 @@
  */
 import { test, expect } from '@playwright/test';
 import { APP_BASE } from '../helpers/app-base.mjs';
-import { gbifRecord, obisRecord, PROCHLOROCOCCUS, standInOrganismSources } from '../helpers/organisms.mjs';
+import { biosample, standInNcbi } from '../helpers/ncbi.mjs';
+import { gbifRecord, obisRecord, WORLD, standInOrganismSources } from '../helpers/organisms.mjs';
 import { importsFor } from '../../tools/import-map.mjs';
 
 const HARNESS_URL = `${APP_BASE}/tests/unit/__organisms-harness.html`;
@@ -35,7 +36,7 @@ test("a KEGG genome's metabolism: a row per pathway and reaction, its KO's react
             ...m.metabolismRows(pathways, m.parseKOReactions(world.koReactions)),
             taxon: [m.genomeTaxon('ENTRY       T00142\nTAXONOMY    TAX:59919\n'), m.genomeTaxon('ENTRY x')],
         };
-    }, PROCHLOROCOCCUS);
+    }, WORLD);
     expect(r).toEqual({
         pathways: [
             [
@@ -117,11 +118,11 @@ test("GBIF's points leave out OBIS's; records read page after page up to the lim
     // 301 GBIF records past the four of the world: two pages of 300
     const many = Array.from({ length: 301 }, (_, i) => gbifRecord(100 + i, -30 + i * 0.01, 10, { depth: 1 }));
     const world = {
-        ...PROCHLOROCOCCUS,
+        ...WORLD,
         gbif: {
             'Prochlorococcus marinus': {
                 key: 3215941,
-                records: [...PROCHLOROCOCCUS.gbif['Prochlorococcus marinus'].records, ...many],
+                records: [...WORLD.gbif['Prochlorococcus marinus'].records, ...many],
             },
         },
     };
@@ -169,7 +170,7 @@ test("GBIF's points leave out OBIS's; records read page after page up to the lim
 test('one search over KEGG, NCBI, OBIS and GBIF; a pick resolved across them, with its metabolism', async ({
     page,
 }) => {
-    const asked = await standInOrganismSources(page, PROCHLOROCOCCUS);
+    const asked = await standInOrganismSources(page, WORLD);
     await page.goto(HARNESS_URL);
     const r = await page.evaluate(async () => {
         const s = await import('../../plugins/metacube/mc-organism-sources.js');
@@ -230,4 +231,62 @@ test('one search over KEGG, NCBI, OBIS and GBIF; a pick resolved across them, wi
     // KEGG's genome list and KO table read once (kept a week)
     expect(asked.filter((a) => a.endsWith('rest.kegg.jp/list/genome'))).toHaveLength(1);
     expect(asked.filter((a) => a.endsWith('rest.kegg.jp/link/reaction/ko'))).toHaveLength(1);
+});
+
+test('a species KEGG has no genome of: its nearest relatives up its lineage; what each source holds of one', async ({
+    page,
+}) => {
+    await standInNcbi(page, { 1219: [biosample(1, { lat_lon: '43.12 N 6.52 E' })] });
+    await standInOrganismSources(page, WORLD);
+    await page.goto(HARNESS_URL);
+    const r = await page.evaluate(async () => {
+        const s = await import('../../plugins/metacube/mc-organism-sources.js');
+        const benthobacter = await s.ncbiOrganism(3350161);
+        const marinus = await s.ncbiOrganism(1219);
+        return {
+            classification: Object.fromEntries(
+                Object.entries(benthobacter.classification).map(([rank, t]) => [rank, t.name])
+            ),
+            benthobacter: await s.nearestRelatives(benthobacter.classification),
+            marinus: await s.nearestRelatives(marinus.classification),
+            none: await s.nearestRelatives({ genus: { name: 'Nothing here' } }),
+            counts: [
+                await s.recordCounts({ ncbiSpeciesId: 1219, name: 'Prochlorococcus marinus' }),
+                await s.recordCounts({ ncbiSpeciesId: 3350161, name: 'Candidatus Benthobacter isfjordensis' }),
+            ],
+            // Without "Candidatus": NCBI's higher taxa found too
+            byGenus: (await s.suggest('Benthobacter')).map((h) => [h.name, h.rank]),
+        };
+    });
+    expect(r.classification).toEqual({
+        domain: 'Bacteria',
+        phylum: 'Actinomycetota',
+        class: 'Acidimicrobiia',
+        order: 'Candidatus Benthobacterales',
+        family: 'Candidatus Benthobacteraceae',
+        genus: 'Candidatus Benthobacter',
+        species: 'Candidatus Benthobacter isfjordensis',
+    });
+    expect(r.benthobacter).toEqual({
+        rank: 'class',
+        name: 'Acidimicrobiia',
+        genomes: [{ code: 'afo', name: 'Acidimicrobium ferrooxidans' }],
+    });
+    expect(r.marinus).toEqual({
+        rank: 'genus',
+        name: 'Prochlorococcus',
+        genomes: [{ code: 'pmm', name: 'Prochlorococcus marinus subsp. pastoris CCMP1986' }],
+    });
+    expect(r.none).toBeNull();
+    // OBIS's absence and GBIF's records of the OBIS network counted too: counts, not points
+    expect(r.counts).toEqual([
+        { ncbi: 1, obis: 3, gbif: 4 },
+        { ncbi: 0, obis: 0, gbif: 0 },
+    ]);
+    expect(r.byGenus).toEqual([
+        ['Candidatus Benthobacterales', 'order'],
+        ['Candidatus Benthobacteraceae', 'family'],
+        ['Candidatus Benthobacter', 'genus'],
+        ['Candidatus Benthobacter isfjordensis', 'species'],
+    ]);
 });

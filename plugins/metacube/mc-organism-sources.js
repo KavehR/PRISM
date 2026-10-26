@@ -5,15 +5,18 @@
  * tree level by level), OBIS's and GBIF's taxa (their records hold
  * positions); an organism's record across them (sample.organism,
  * docs/metacube-model-contract.md §8); a KEGG genome's metabolism as sample
- * rows (mc-kegg-metabolism.js). NCBI, OBIS and GBIF answer browsers
- * directly; KEGG through PRISM's proxy (api/cors-proxy.php). KEGG's genome
- * list and KO → reaction table are kept a week (mc-kept.js).
+ * rows (mc-kegg-metabolism.js); a species' nearest relatives with a KEGG
+ * genome (KEGG's organisms in NCBI's taxonomy) and what each source holds of
+ * it. NCBI, OBIS and GBIF answer browsers directly; KEGG through PRISM's
+ * proxy (api/cors-proxy.php). KEGG's genome list, its taxonomy and its KO →
+ * reaction table are kept a week (mc-kept.js).
  */
 import { dataUrl } from '../../src/utils/appUrls.js';
 import { getJson, getText } from './mc-fetch.js';
 import { keptOr } from './mc-kept.js';
 import { genomeTaxon, metabolismRows, parseKOReactions, parseMetabolismPathways } from './mc-kegg-metabolism.js';
-import { gbifTaxon, obisTaxon } from './mc-occurrences.js';
+import { siteCount } from './mc-ncbi-sites.js';
+import { gbifCount, gbifTaxon, obisCount, obisTaxon } from './mc-occurrences.js';
 
 const NCBI = 'https://api.ncbi.nlm.nih.gov/datasets/v2/taxonomy';
 const OBIS = 'https://api.obis.org/v3';
@@ -23,6 +26,8 @@ const KEPT_KEGG = 'metacube-kegg';
 const SUGGESTIONS = 10; // per source
 const BATCH = 200; // NCBI taxa per request
 const CHILDREN_MAX = 1000; // a level of the tree shown at most (the search finds the others)
+// A species' relatives looked for in KEGG, nearest first (not past its class)
+const RELATIVE_RANKS = ['genus', 'family', 'order', 'class'];
 
 /** The tree's first level: NCBI's domains (and the viruses) */
 export const ROOTS = [
@@ -64,12 +69,24 @@ export async function suggest(term, { signal } = {}) {
 }
 
 async function suggestNcbi(q, signal) {
-    const data = await getJson(`${NCBI}/taxon_suggest/${encodeURIComponent(q)}?limit=${SUGGESTIONS}`, signal, 'NCBI');
-    return (data.sci_name_and_ids || []).map((s) => ({
-        source: 'ncbi',
+    const url = (filter) => `${NCBI}/taxon_suggest/${encodeURIComponent(q)}?limit=${SUGGESTIONS}${filter}`;
+    // Species (NCBI's default), higher taxa (a genus, an order...), the exact name typed (a "Candidatus ..." one)
+    const [species, higher, exact] = await Promise.all([
+        getJson(url(''), signal, 'NCBI'),
+        getJson(url('&tax_rank_filter=higher_taxon'), signal, 'NCBI').catch(() => ({})),
+        ncbiByName(q, signal).catch(() => null),
+    ]);
+    const hits = [...(species.sci_name_and_ids || []), ...(higher.sci_name_and_ids || [])].map((s) => ({
         name: s.sci_name,
-        rank: (s.rank || '').toLowerCase(),
-        ref: { id: Number(s.tax_id) },
+        rank: s.rank,
+        id: s.tax_id,
+    }));
+    if (exact) hits.unshift(exact);
+    return hits.map((s) => ({
+        source: 'ncbi',
+        name: s.name,
+        rank: (s.rank || '').toLowerCase().replace(/_/g, ' '),
+        ref: { id: Number(s.id) },
     }));
 }
 
@@ -166,9 +183,10 @@ export async function ncbiChildren(taxon, signal) {
 }
 
 /**
- * An NCBI taxon's report: its name, rank, lineage and species (none above
- * species: it is not an organism to add).
- * @returns {Promise<{taxon: {id, name, rank}, species: {id, name}|null, lineage: number[]}>}
+ * An NCBI taxon's report: its name, rank, lineage, classification (the
+ * names of its genus, family, order, …) and species (none above species: it
+ * is not an organism to add).
+ * @returns {Promise<{taxon: {id, name, rank}, species: {id, name}|null, lineage: number[], classification: Object}>}
  */
 export async function ncbiOrganism(id, signal) {
     const data = await getJson(`${NCBI}/taxon/${id}/dataset_report`, signal, 'NCBI');
@@ -179,18 +197,86 @@ export async function ncbiOrganism(id, signal) {
         taxon: { id: t.tax_id, name: t.current_scientific_name?.name, rank: (t.rank || '').toLowerCase() },
         species: species?.id ? { id: species.id, name: species.name } : null,
         lineage: t.parents || [],
+        classification: t.classification || {},
     };
 }
 
 /**
+ * The KEGG genomes nearest a species, up its NCBI lineage to its class:
+ * those of the first of its genus, family, order and class KEGG has any of.
+ * @param {Object} classification - NCBI's names by rank (ncbiOrganism)
+ * @returns {Promise<{rank: string, name: string, genomes: {code, name}[]}|null>} null: none within its class
+ */
+export async function nearestRelatives(classification) {
+    const index = await keggTaxonomy();
+    for (const rank of RELATIVE_RANKS) {
+        const name = classification?.[rank]?.name;
+        const genomes = name ? index.get(name.toLowerCase()) : null;
+        if (genomes?.length) return { rank, name, genomes };
+    }
+    return null;
+}
+
+let taxonomy = null;
+
+/**
+ * KEGG's organisms in NCBI's taxonomy (br:br08610, by NCBI's names), kept a
+ * week: each taxon's name → the KEGG genomes below it.
+ * @returns {Promise<Map<string, {code: string, name: string}[]>>}
+ */
+export function keggTaxonomy() {
+    taxonomy ??= keptOr(KEPT_KEGG, 'br08610', () => getJson(dataUrl(`${KEGG}/get/br:br08610/json`), null, 'KEGG'))
+        .then(indexTaxonomy)
+        .catch((err) => {
+            taxonomy = null;
+            throw err;
+        });
+    return taxonomy;
+}
+
+/** br08610's tree → each taxon's name (lower case) → its genomes ("pmm  Prochlorococcus marinus …" leaves) */
+function indexTaxonomy(root) {
+    const index = new Map();
+    const walk = (node, above) => {
+        if (!node.children) {
+            const m = (node.name || '').match(/^([a-z0-9]+)\s{2}(.+)$/);
+            if (m) for (const list of above) list.push({ code: m[1], name: m[2].trim() });
+            return;
+        }
+        const key = (node.name || '').toLowerCase();
+        // Homonyms (a genus of plants and one of animals): their genomes together
+        if (!index.has(key)) index.set(key, []);
+        for (const child of node.children) walk(child, [...above, index.get(key)]);
+    };
+    for (const child of root.children || []) walk(child, []);
+    return index;
+}
+
+/**
+ * What NCBI, OBIS and GBIF hold of a species: its sample records with a
+ * position field, its records; none fetched.
+ * @param {{ncbiSpeciesId?: number, name: string}} species
+ * @returns {Promise<{ncbi: number|null, obis: number|null, gbif: number|null}>} null: no answer
+ */
+export async function recordCounts({ ncbiSpeciesId, name }, signal) {
+    const answer = (promise) => promise.catch(() => null);
+    const [ncbi, obis, gbif] = await Promise.all([
+        answer(ncbiSpeciesId ? siteCount({ id: ncbiSpeciesId }, signal) : Promise.resolve(0)),
+        answer(obisTaxon(name, signal).then((t) => (t ? obisCount(t, signal) : 0))),
+        answer(gbifTaxon(name, signal).then((t) => (t ? gbifCount(t, signal) : 0))),
+    ]);
+    return { ncbi, obis, gbif };
+}
+
+/**
  * An NCBI taxon by its scientific name (that exact name only).
- * @returns {Promise<{id: number, name: string}|null>}
+ * @returns {Promise<{id: number, name: string, rank: string}|null>}
  */
 export async function ncbiByName(name, signal) {
     const data = await getJson(`${NCBI}/taxon/${encodeURIComponent(name)}`, signal, 'NCBI');
     const t = data.taxonomy_nodes?.[0]?.taxonomy;
     return t?.tax_id && t.organism_name?.toLowerCase() === name.toLowerCase()
-        ? { id: t.tax_id, name: t.organism_name }
+        ? { id: t.tax_id, name: t.organism_name, rank: t.rank }
         : null;
 }
 

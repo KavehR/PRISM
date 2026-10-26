@@ -31,9 +31,8 @@ export function sitesOf(species, options) {
  * @returns {Promise<Object[]>} GeoJSON point features
  */
 export async function samplingSites(species, { signal, progress } = {}) {
-    const term = `txid${species.id}[Organism:exp] AND lat_lon[Attribute Name]`;
     const search = await getJson(
-        `${EUTILS}/esearch.fcgi?db=biosample&retmode=json&usehistory=y&retmax=0&term=${encodeURIComponent(term)}`,
+        `${EUTILS}/esearch.fcgi?db=biosample&retmode=json&usehistory=y&retmax=0&term=${siteTerm(species)}`,
         signal,
         'NCBI'
     );
@@ -56,6 +55,26 @@ export async function samplingSites(species, { signal, progress } = {}) {
         progress?.(Math.min(start + PAGE, total), total);
     }
     return features;
+}
+
+/**
+ * How many of a species' NCBI sample records have a latitude/longitude field
+ * (some say it is missing: they give no point); none fetched.
+ * @param {{id: number}} species - Its NCBI taxon id
+ * @returns {Promise<number>}
+ */
+export async function siteCount(species, signal) {
+    const search = await getJson(
+        `${EUTILS}/esearch.fcgi?db=biosample&retmode=json&retmax=0&term=${siteTerm(species)}`,
+        signal,
+        'NCBI'
+    );
+    return Number(search.esearchresult?.count) || 0;
+}
+
+/** The search of a species' sample records with a latitude/longitude field, its taxon's below it too */
+function siteTerm(species) {
+    return encodeURIComponent(`txid${species.id}[Organism:exp] AND lat_lon[Attribute Name]`);
 }
 
 /**

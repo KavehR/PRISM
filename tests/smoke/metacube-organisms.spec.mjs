@@ -14,7 +14,7 @@ import { APP_BASE } from '../helpers/app-base.mjs';
 import { startupOver } from '../helpers/app-helpers.mjs';
 import { filterKnownErrors } from '../helpers/known-errors.mjs';
 import { biosample, standInNcbi } from '../helpers/ncbi.mjs';
-import { PROCHLOROCOCCUS, standInOrganismSources } from '../helpers/organisms.mjs';
+import { WORLD, standInOrganismSources } from '../helpers/organisms.mjs';
 
 test.setTimeout(240000);
 
@@ -32,7 +32,7 @@ async function boot(page) {
     // The mega-graph's KEGG categories go through the CORS proxy (the organisms' KEGG stood in after)
     await page.route('**/api/cors-proxy.php/**', (route) => route.fulfill({ contentType: 'text/plain', body: '' }));
     await standInNcbi(page, { 1219: [biosample(37883979, { lat_lon: '43.12 N 6.52 E', depth: '5m' })] });
-    await standInOrganismSources(page, PROCHLOROCOCCUS);
+    await standInOrganismSources(page, WORLD);
     const errors = [];
     page.on('console', (msg) => msg.type() === 'error' && errors.push(msg.text()));
     page.on('pageerror', (err) => errors.push(`PAGE: ${err.message}`));
@@ -186,6 +186,25 @@ test('MetaCube > Create > Organism: found in the four sources, added with its me
     await row(1219).click();
     await expect(add).toHaveText('Add Prochlorococcus marinus');
     await expect(panel.locator('.mc-organism-genomes input:checked')).toHaveValue('');
+    // What each source holds of it
+    await expect(panel.locator('.mc-organism-sources')).toHaveText(
+        'KEGG: 1 genome · NCBI: 1 sample · OBIS: 3 records · GBIF: 4 records'
+    );
+
+    // A species KEGG has no genome of: nothing anywhere, its nearest relatives in KEGG offered (its class's)
+    await panel.locator('input[type=search]').fill('Candidatus Benthobacter isfjordensis');
+    await expect(suggestions).toHaveCount(1);
+    await suggestions.first().click();
+    await expect(panel.locator('.mc-organism-sources')).toHaveText(
+        'KEGG: no genome · NCBI: none · OBIS: none · GBIF: none'
+    );
+    const relatives = panel.locator('.mc-organism-relatives');
+    await expect(relatives).toContainText('Nearest in KEGG, its class Acidimicrobiia: each added as its own organism.');
+    await expect(relatives).toContainText('afo — Acidimicrobium ferrooxidans');
+    await expect(add).toHaveText('Add Candidatus Benthobacter isfjordensis');
+    // A relative added: its own organism, with its metabolism
+    await relatives.locator('.mc-organism-add-relative').first().click();
+    await expect(panel.locator('.mc-organism-status')).toHaveText('Added Acidimicrobium ferrooxidans: 1 reaction.');
 
     // A blank organism: a sample without rows, no points; its name once only
     await panel.locator('input[value=blank]').check();
@@ -200,9 +219,10 @@ test('MetaCube > Create > Organism: found in the four sources, added with its me
     expect(await project(page)).toEqual({
         samples: [
             [STRAIN, 3, ORGANISM],
+            ['Acidimicrobium ferrooxidans', 1, { kegg: 'afo' }],
             ['My strain', 0, null],
         ],
-        outliner: [STRAIN, 'My strain'],
+        outliner: [STRAIN, 'Acidimicrobium ferrooxidans', 'My strain'],
     });
     expect(Object.keys(await pointRows(page))).toHaveLength(3);
 

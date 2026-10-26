@@ -10,11 +10,15 @@
  * @param {Object<number, {name: string, rank: string, children?: number[], parents?: number[], species?: number}>} [world.ncbi]
  *   NCBI taxa by id (species: the id of its species, its own for a species)
  * @param {Object<string, {name: string, taxon: number, brite: Object}>} [world.kegg] - KEGG genomes by code
+ * @param {Object} [world.keggTaxonomy] - KEGG's organisms in NCBI's taxonomy (br:br08610's tree)
  * @param {string} [world.koReactions] - KEGG's link/reaction/ko table
  * @param {Object<string, {id: number, records: Object[]}>} [world.obis] - OBIS species by name
  * @param {Object<string, {key: number, records: Object[]}>} [world.gbif] - GBIF species by name
  * @returns {Promise<string[]>} The requests answered (host, path and query), filled as they come
  */
+// The ranks of an NCBI classification
+const RANKS = ['domain', 'kingdom', 'phylum', 'class', 'order', 'family', 'genus', 'species'];
+
 export async function standInOrganismSources(page, world = {}) {
     const asked = [];
     const ncbi = world.ncbi || {};
@@ -47,7 +51,13 @@ export async function standInOrganismSources(page, world = {}) {
         if (m[2]) {
             const t = ncbi[ids[0]];
             if (!t) return json(route, { reports: [] });
-            const species = t.species && ncbi[t.species] ? { id: t.species, name: ncbi[t.species].name } : undefined;
+            // Its classification: the names of its lineage's ranks, its species
+            const classification = {};
+            for (const id of [...(t.parents || []), Number(ids[0])]) {
+                const u = ncbi[id];
+                if (u && RANKS.includes(u.rank)) classification[u.rank] = { id: Number(id), name: u.name };
+            }
+            if (t.species && ncbi[t.species]) classification.species = { id: t.species, name: ncbi[t.species].name };
             return json(route, {
                 reports: [
                     {
@@ -55,7 +65,7 @@ export async function standInOrganismSources(page, world = {}) {
                             tax_id: Number(ids[0]),
                             rank: t.rank.toUpperCase(),
                             current_scientific_name: { name: t.name },
-                            classification: species ? { species } : {},
+                            classification,
                             parents: t.parents || [],
                         },
                     },
@@ -152,6 +162,10 @@ export async function standInOrganismSources(page, world = {}) {
             note(route);
             return text(world.koReactions || '');
         }
+        if (path === 'get/br:br08610/json') {
+            note(route);
+            return route.fulfill({ json: world.keggTaxonomy || { name: 'br08610', children: [] } });
+        }
         let m = path.match(/^get\/br:([a-z0-9]+)00001\/json$/);
         if (m) {
             note(route);
@@ -208,11 +222,14 @@ export function gbifRecord(key, lon, lat, { depth, elevation, date = '2021-06-02
 
 /**
  * A small world: Prochlorococcus marinus MED4 in NCBI's tree, KEGG's genome
- * pmm (two genes, three reactions), OBIS and GBIF records of its species.
+ * pmm (two genes, three reactions), OBIS and GBIF records of its species;
+ * Candidatus Benthobacter isfjordensis, of which KEGG has no genome, its
+ * class's genome afo (Acidimicrobium ferrooxidans) the nearest; KEGG's
+ * taxonomy of the two.
  */
-export const PROCHLOROCOCCUS = {
+export const WORLD = {
     ncbi: {
-        2: { name: 'Bacteria', rank: 'domain', children: [1117], parents: [1, 131567] },
+        2: { name: 'Bacteria', rank: 'domain', children: [1117, 201174], parents: [1, 131567] },
         1117: { name: 'Cyanobacteriota', rank: 'phylum', children: [1218], parents: [1, 131567, 2] },
         1218: { name: 'Prochlorococcus', rank: 'genus', children: [1219], parents: [1, 131567, 2, 1117] },
         1219: {
@@ -229,8 +246,61 @@ export const PROCHLOROCOCCUS = {
             parents: [1, 131567, 2, 1117, 1218, 1219],
             species: 1219,
         },
+        201174: { name: 'Actinomycetota', rank: 'phylum', children: [84992], parents: [1, 131567, 2] },
+        84992: { name: 'Acidimicrobiia', rank: 'class', children: [3350157], parents: [1, 131567, 2, 201174] },
+        3350157: {
+            name: 'Candidatus Benthobacterales',
+            rank: 'order',
+            children: [3350158],
+            parents: [1, 131567, 2, 201174, 84992],
+        },
+        3350158: {
+            name: 'Candidatus Benthobacteraceae',
+            rank: 'family',
+            children: [3350159],
+            parents: [1, 131567, 2, 201174, 84992, 3350157],
+        },
+        3350159: {
+            name: 'Candidatus Benthobacter',
+            rank: 'genus',
+            children: [3350161],
+            parents: [1, 131567, 2, 201174, 84992, 3350157, 3350158],
+        },
+        3350161: {
+            name: 'Candidatus Benthobacter isfjordensis',
+            rank: 'species',
+            children: [],
+            parents: [1, 131567, 2, 201174, 84992, 3350157, 3350158, 3350159],
+        },
     },
     kegg: {
+        afo: {
+            name: 'Acidimicrobium ferrooxidans',
+            taxon: 525909,
+            brite: {
+                name: 'ko00001',
+                children: [
+                    {
+                        name: '09100 Metabolism',
+                        children: [
+                            {
+                                name: '09101 Carbohydrate metabolism',
+                                children: [
+                                    {
+                                        name: '00010 Glycolysis / Gluconeogenesis [PATH:afo00010]',
+                                        children: [
+                                            {
+                                                name: 'Afer_0001 pgi; isomerase\tK01810 GPI; glucose-6-phosphate isomerase [EC:5.3.1.9]',
+                                            },
+                                        ],
+                                    },
+                                ],
+                            },
+                        ],
+                    },
+                ],
+            },
+        },
         pmm: {
             name: 'Prochlorococcus marinus subsp. pastoris CCMP1986',
             taxon: 59919,
@@ -261,6 +331,44 @@ export const PROCHLOROCOCCUS = {
         },
     },
     koReactions: 'ko:K00845\trn:R00299\nko:K00845\trn:R01600\nko:K01810\trn:R02740\n',
+    keggTaxonomy: {
+        name: 'br08610',
+        children: [
+            {
+                name: 'Bacteria',
+                children: [
+                    {
+                        name: 'Bacillati',
+                        children: [
+                            {
+                                name: 'Cyanobacteriota',
+                                children: [
+                                    {
+                                        name: 'Prochlorococcus',
+                                        children: [{ name: 'pmm  Prochlorococcus marinus subsp. pastoris CCMP1986' }],
+                                    },
+                                ],
+                            },
+                            {
+                                name: 'Actinomycetota',
+                                children: [
+                                    {
+                                        name: 'Acidimicrobiia',
+                                        children: [
+                                            {
+                                                name: 'Acidimicrobium',
+                                                children: [{ name: 'afo  Acidimicrobium ferrooxidans' }],
+                                            },
+                                        ],
+                                    },
+                                ],
+                            },
+                        ],
+                    },
+                ],
+            },
+        ],
+    },
     obis: {
         'Prochlorococcus marinus': {
             id: 345516,

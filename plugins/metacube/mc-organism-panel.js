@@ -21,6 +21,8 @@ import {
     ncbiChildren,
     ncbiOrganism,
     ncbiTaxa,
+    nearestRelatives,
+    recordCounts,
     resolveOrganism,
     suggest,
 } from './mc-organism-sources.js';
@@ -47,6 +49,7 @@ const ORGANISM_RANKS = new Set([
 ]);
 const ACCENT = '#80cbc4';
 const INDENT = 12; // px per level of the tree
+const RELATIVES_SHOWN = 30; // a species' nearest KEGG relatives listed at most
 
 let panel = null;
 
@@ -327,7 +330,7 @@ class OrganismPanel {
             return this._pickNcbi(id, hit);
         }
         const genome = hit.kegg ?? null;
-        this._showPick({
+        const pick = {
             name: hit.name,
             rank: hit.rank,
             kegg: genome,
@@ -335,7 +338,12 @@ class OrganismPanel {
             gbif: hit.gbif,
             addable: !!genome || ORGANISM_RANKS.has(hit.rank),
             genomes: genome ? [genome] : [],
-        });
+        };
+        this._showPick(pick);
+        // What OBIS and GBIF hold of it (NCBI: nothing under that name)
+        if (!pick.addable) return;
+        pick.counts = await recordCounts({ name: hit.name });
+        if (this._picking === token) this._sourcesEl.textContent = holdings(pick);
     }
 
     /** An NCBI taxon picked (the tree or a suggestion): its report, its species' KEGG genomes */
@@ -356,13 +364,21 @@ class OrganismPanel {
                 genomes: own,
                 genome: hit?.kegg ?? null,
             };
-            // Above species: said at once; a species: its KEGG genomes (KEGG's list read once, then kept)
+            // Above species: said at once; a species: its KEGG genomes (KEGG's list read once, then kept),
+            // none of its own: its nearest relatives in KEGG; what each source holds of it, as it comes
             if (!pick.addable || !report.species) return this._showPick(pick);
             this._showPick({ ...pick, loadingGenomes: true });
+            const species = report.species;
+            const counts = recordCounts({ ncbiSpeciesId: species.id, name: species.name });
             const genomes = await keggGenomes().catch(() => []);
             if (this._picking !== token) return;
-            const ofSpecies = genomesOfSpecies(genomes, report.species.name);
-            this._showPick({ ...pick, genomes: [...own, ...ofSpecies.filter((g) => g.code !== hit?.kegg?.code)] });
+            const ofSpecies = genomesOfSpecies(genomes, species.name);
+            pick.genomes = [...own, ...ofSpecies.filter((g) => g.code !== hit?.kegg?.code)];
+            if (!pick.genomes.length) pick.relatives = await nearestRelatives(report.classification).catch(() => null);
+            if (this._picking !== token) return;
+            this._showPick(pick);
+            pick.counts = await counts;
+            if (this._picking === token) this._sourcesEl.textContent = holdings(pick);
         } catch (err) {
             if (this._picking !== token) return;
             this._showPick(null);
@@ -406,6 +422,13 @@ class OrganismPanel {
             );
             return;
         }
+        // What each source holds of it (filled in once they answer)
+        this._sourcesEl = el('div', {
+            className: 'mc-organism-sources',
+            textContent: holdings(pick),
+            style: 'color: #999; font-size: 12px;',
+        });
+        this._pickEl.append(this._sourcesEl);
         const genomes = pick.genomes || [];
         const list = el('div', {
             className: 'mc-organism-genomes',
@@ -434,7 +457,52 @@ class OrganismPanel {
         pick.genome = chosen;
         (inputs.find(([g]) => g === chosen)?.[1] ?? none).checked = true;
         this._pickEl.append(list);
+        if (!genomes.length && pick.relatives !== undefined) this._pickEl.append(this._relatives(pick.relatives));
         this._offerAdd();
+        // The tree shorter now: its picked row kept in view
+        this._tree.querySelector('[data-selected]')?.scrollIntoView({ block: 'nearest' });
+    }
+
+    /** A species' nearest relatives with a KEGG genome, each added as its own organism */
+    _relatives(relatives) {
+        const box = el('div', {
+            className: 'mc-organism-relatives',
+            style: 'display: flex; flex-direction: column; gap: 3px; max-height: 130px; overflow-y: auto;',
+        });
+        if (!relatives) {
+            box.append(
+                el('div', { textContent: 'No KEGG genome within its class.', style: 'color: #999; font-size: 12px;' })
+            );
+            return box;
+        }
+        const { rank, name, genomes } = relatives;
+        box.append(
+            el('div', {
+                textContent: `Nearest in KEGG, its ${rank} ${name}: each added as its own organism.`,
+                style: `color: ${ACCENT}; font-size: 12px;`,
+            })
+        );
+        for (const genome of genomes.slice(0, RELATIVES_SHOWN)) {
+            const line = el('div', { style: 'display: flex; align-items: center; gap: 6px;' });
+            const add = el('button', {
+                className: 'mc-organism-add-relative',
+                textContent: 'Add',
+                title: `Add ${genome.name}, with its metabolism, as its own organism`,
+                style: `${buttonStyle} padding: 1px 8px; font-size: 12px; flex: none;`,
+            });
+            add.addEventListener('click', () => this._addTarget({ name: genome.name, kegg: genome }));
+            line.append(add, el('span', { textContent: `${genome.code} — ${genome.name}` }));
+            box.append(line);
+        }
+        if (genomes.length > RELATIVES_SHOWN) {
+            box.append(
+                el('div', {
+                    textContent: `… and ${genomes.length - RELATIVES_SHOWN} more: search them by name`,
+                    style: 'color: #777; font-size: 12px;',
+                })
+            );
+        }
+        return box;
     }
 
     /** The Add button for the pick: what it adds, else greyed with the reason (its tooltip) */
@@ -456,15 +524,22 @@ class OrganismPanel {
         button.style.cursor = label ? 'pointer' : 'not-allowed';
     }
 
-    async _addPicked() {
+    _addPicked() {
         const pick = this.pick;
         if (!pick?.addable) return;
         const genome = pick.genome;
         // A KEGG genome picked: the organism is that genome (its own taxon), else the taxon picked
-        const target = genome
-            ? { name: genome.name, kegg: genome, obis: pick.obis, gbif: pick.gbif }
-            : { name: pick.name, ncbi: pick.ncbi, obis: pick.obis, gbif: pick.gbif };
-        if (inProject({ name: target.name, kegg: genome?.code, ncbi: genome ? null : pick.ncbi?.id })) {
+        return this._addTarget(
+            genome
+                ? { name: genome.name, kegg: genome, obis: pick.obis, gbif: pick.gbif }
+                : { name: pick.name, ncbi: pick.ncbi, obis: pick.obis, gbif: pick.gbif }
+        );
+    }
+
+    /** An organism into the project: a KEGG genome (with its metabolism) or a taxon, once */
+    async _addTarget(target) {
+        const genome = target.kegg ?? null;
+        if (inProject({ name: target.name, kegg: genome?.code, ncbi: genome ? null : target.ncbi?.id })) {
             return say(this._status, `${target.name} is already in the project.`, true);
         }
         this._setAdd(null, 'Adding…');
@@ -473,7 +548,8 @@ class OrganismPanel {
             const { name, organism, rows } = await resolveOrganism(target);
             this.add({ name, organism, rows });
             const reactions = new Set(rows.map((r) => r[2])).size;
-            say(this._status, rows.length ? `Added ${name}: ${reactions} reactions.` : `Added ${name}.`);
+            const words = `${reactions} reaction${reactions > 1 ? 's' : ''}`;
+            say(this._status, rows.length ? `Added ${name}: ${words}.` : `Added ${name}.`);
         } catch (err) {
             say(this._status, `Not added: ${err.message}`, true);
         } finally {
@@ -617,6 +693,23 @@ class OrganismPanel {
             if (!walk.signal.aborted) console.warn(`[Organisms] NCBI tree: ${err.message}`);
         }
     }
+}
+
+/** "KEGG: 12 genomes · NCBI: 184 samples · OBIS: 2,939 records · GBIF: 2,611 records" (the last three once they answer) */
+function holdings(pick) {
+    const n = (count, unit) =>
+        count === null
+            ? 'no answer'
+            : count
+              ? `${count.toLocaleString('en-US')} ${unit}${count > 1 ? 's' : ''}`
+              : 'none';
+    const genomes = pick.genomes?.length || 0;
+    const kegg = `KEGG: ${genomes ? n(genomes, 'genome') : 'no genome'}`;
+    const c = pick.counts;
+    if (!c) return `${kegg} · NCBI, OBIS, GBIF: reading…`;
+    return [kegg, `NCBI: ${n(c.ncbi, 'sample')}`, `OBIS: ${n(c.obis, 'record')}`, `GBIF: ${n(c.gbif, 'record')}`].join(
+        ' · '
+    );
 }
 
 /** Whether the open project has this organism already: the same KEGG genome, NCBI taxon or name */
