@@ -2,10 +2,13 @@
  * Test: Global controls are always present regardless of dataset.
  */
 import { test, expect } from '../fixtures/prism-app.fixture.mjs';
-import { getVisibleFolders, getControlLabelsInFolder } from '../helpers/app-helpers.mjs';
+import { activateDataset, getVisibleFolders, getControlLabelsInFolder, startupOver } from '../helpers/app-helpers.mjs';
 
 test.describe('Global Controls', () => {
     test('all global folders present on load', async ({ prismPage: page }) => {
+        // Lasso Tool shows for a volume: UU-P07 selected once start-up's own selection is made
+        await startupOver(page);
+        await activateDataset(page, 'uup07');
         const folders = await getVisibleFolders(page);
         for (const f of ['View', 'Projection', 'Geographic Clipping', 'Lasso Tool', 'Data Info']) {
             expect(folders, `folder "${f}" should be visible`).toContain(f);

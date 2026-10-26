@@ -41,7 +41,8 @@ export const PRISM = Object.freeze({ boot });
  *   controls, labelRenderer, viewportManager, projectManager, loading, …);
  *   the boot adds layers, bundles, manifest (as read), requestRender and
  *   startRenderLoop, and the manifest's profile when it names one (every
- *   field); a spin-off's tab shows its title
+ *   field); a spin-off's tab shows its title; `booted` once start-up is
+ *   over (its selection made, the page's ready step run)
  * @param {Function} [page.progress] - (percent, text) of the start-up
  * @param {Object} [page.steps] - The page's start-up parts, awaited in turn:
  *   begin (before any data), scene (the scene's datasets in), terrain (DEMs
@@ -127,6 +128,7 @@ async function boot(manifest, page) {
 
         if (!page.selects) select(app, mode.select);
         await steps.ready?.();
+        app.booted = true;
     } catch (error) {
         log.error('Initialization failed:', error);
         page.failed?.(error);

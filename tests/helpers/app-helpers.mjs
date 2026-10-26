@@ -3,6 +3,16 @@
  */
 
 /**
+ * Start-up over (APP.booted): its final selection made. prismPage hands a
+ * test over once the bundled datasets are in, while start-up still runs; a
+ * test that selects something and checks later waits for this first, else
+ * start-up's own selection may replace its.
+ */
+export async function startupOver(page) {
+    await page.waitForFunction(() => APP.booted === true, null, { timeout: 120000 });
+}
+
+/**
  * Activate a bundled dataset by its source key (e.g. 'uup07'; see
  * tests/helpers/bundled.mjs).
  */

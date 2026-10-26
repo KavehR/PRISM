@@ -5,8 +5,12 @@
  * selects its track.
  */
 import { test, expect } from '../fixtures/prism-app.fixture.mjs';
+import { startupOver } from '../helpers/app-helpers.mjs';
 
 test.setTimeout(180000);
+
+// Each test selects, then checks later: start-up's own selection made first
+test.beforeEach(async ({ prismPage }) => startupOver(prismPage));
 
 test('the table fills once the selected DEM’s tiles land', async ({ prismPage: page }) => {
     const initial = await page.evaluate(() => {
