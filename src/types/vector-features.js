@@ -4,6 +4,7 @@ import { createGeoTectonicBridge } from '../ui/bridges/ControlBridges.js';
 import {
     createVectorFeaturesLayer,
     featuresPlacement,
+    hasPoints,
     onUserDisk,
     ownHeights,
     vectorFeaturesLayerOf,
@@ -137,6 +138,21 @@ function vectorFeaturesControls(ds) {
             lockable: false,
             default: meta.layerColor || '#888888',
         },
+        ...(hasPoints(ds)
+            ? [
+                  {
+                      id: 'point_size',
+                      label: 'Point Size',
+                      type: 'slider',
+                      group: 'Visualization',
+                      valueKey: 'dataMetadata.pointSize',
+                      options: { min: 1, max: 30, step: 1, unit: 'px' },
+                      lockable: false,
+                      // The renderer's own size when the dataset sets none
+                      default: meta.pointSize ?? 3,
+                  },
+              ]
+            : []),
     ];
 }
 

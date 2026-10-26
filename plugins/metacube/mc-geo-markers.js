@@ -24,7 +24,7 @@ import { RenderPanelManager } from './mc-render-panel.js';
 
 const FORMAT = 'ncbi-biosample'; // a marker row's dataSource.format
 const COLOR = '#00e5ff';
-const POINT_PX = 6;
+const POINT_PX = 10;
 const LIGHT_MS = 2000;
 
 // PRISM's app while MetaCube runs in it (attach)

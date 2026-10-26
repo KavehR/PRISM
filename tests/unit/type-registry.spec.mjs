@@ -290,6 +290,7 @@ test('control schemas come from the registrations', async ({ page }) => {
                 'wms_time'
             ).options.choices.map((c) => c.value),
             quantified: ids(schema({ dataSpec: 'vector-features', dataMetadata: { colorQuantified: true } })),
+            points: ids(schema({ dataSpec: 'vector-features', localData: { geomType: 'Point', features: [] } })),
             wfsFeatures: ids(schema({ dataSpec: 'wfs', wfsMetadata: { serverUrl: 'https://s', typeName: 't' } })),
             opacity: ['volume', 'wcs', 'sos'].map((t) => byId(schema({ dataSpec: t }), 'opacity').default),
             unknown: schema({ dataSpec: 'No Such Type' }),
@@ -309,6 +310,8 @@ test('control schemas come from the registrations', async ({ page }) => {
     ]);
     expect(r.wmsSavedTime).toEqual(['2026-10-19T00:00:00.000Z', '2026-10-20']);
     expect(r.quantified).toEqual(['placement']);
+    // Point layers size their points
+    expect(r.points).toEqual(['placement', 'layer_color', 'point_size']);
     expect(r.wfsFeatures).toEqual([...EXAG, 'placement', 'opacity', 'wfs_color', 'wfs_point_size']);
     expect(r.opacity).toEqual([0.8, 1, 0.92]);
     expect(r.unknown).toEqual([]);

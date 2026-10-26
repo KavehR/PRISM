@@ -55,6 +55,16 @@ export function ownHeights(dataset) {
     return !!(md?.colorQuantified || md?.ownHeights);
 }
 
+/** @returns {boolean} Whether a dataset's features hold points: its own data's, else its layer's once read */
+export function hasPoints(dataset) {
+    const features = dataset._localData?.features ?? dataset._geoJsonFeatures;
+    const kind =
+        dataset.dataMetadata?.geomType ??
+        dataset._localData?.geomType ??
+        (features?.length ? geomTypeOf(features) : '');
+    return /point/i.test(kind);
+}
+
 /**
  * @returns {boolean} Whether a dataset's features are a GeoJSON saved to the
  *   user's disk (Convert to Static › Download), which only the app reads
@@ -159,6 +169,7 @@ class VectorFeaturesLayer {
         if (color != null) this.setColor(color);
         // Metadata read from the data itself
         md.geoTectonicLayer = this.layerName;
+        md.geomType = layer.data.geomType;
         if (!this._wfs) md.description ||= featuresDescription(layer.data, md.remoteQuery);
         md.bounds ||= layer.data.bbox || featureBounds(layer.data.features);
         md.layerColor ||= '#' + (layer.style.color || 0x888888).toString(16).padStart(6, '0');

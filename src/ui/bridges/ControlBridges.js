@@ -407,11 +407,16 @@ export function mergeGroupSchemas(childDatasets) {
 }
 
 /**
- * Create a bridge for vector-features datasets: colour (and, for a WFS
- * feature type, opacity and point size) reach the dataset's layer.
+ * Create a bridge for vector-features datasets: colour, point size (and,
+ * for a WFS feature type, opacity) reach the dataset's layer.
  */
 export function createGeoTectonicBridge(app, datasetId) {
     return {
+        // The points' drawn size (a style file's or the renderer's own)
+        getInitialValue(controlId) {
+            if (controlId !== 'point_size') return undefined;
+            return app.layers?.get(datasetId)?.style?.pointSize ?? undefined;
+        },
         applyValue(controlId, value) {
             const layer = app.layers?.get(datasetId);
             if (!layer) return;
@@ -426,6 +431,7 @@ export function createGeoTectonicBridge(app, datasetId) {
                 case 'opacity':
                     layer.setOpacity(value);
                     break;
+                case 'point_size':
                 case 'wfs_point_size':
                     layer.setPointSize(value);
                     break;

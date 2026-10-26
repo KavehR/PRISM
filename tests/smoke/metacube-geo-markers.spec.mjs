@@ -136,7 +136,7 @@ test("Prochlorococcus brings its species' sampling sites, linked both ways; the 
         taxon: { source: 'ncbi', id: 1219, name: 'Prochlorococcus marinus' },
         placement: 'data',
         ownHeights: true,
-        size: 6,
+        size: 10,
         coordinates: [
             [6.52, 43.12, -5],
             [-158, 22.75, -150],
@@ -167,8 +167,8 @@ test("Prochlorococcus brings its species' sampling sites, linked both ways; the 
     await page.evaluate(() =>
         window.APP.outlinerPanel.fancytree.findFirst((n) => n.data?.metadagType === 'sample').setActive()
     );
-    expect((await sizes(page, PRO, 700)).max).toBeGreaterThan(12);
-    expect((await sizes(page, PRO, 800)).last).toBe(6);
+    expect((await sizes(page, PRO, 700)).max).toBeGreaterThan(20);
+    expect((await sizes(page, PRO, 800)).last).toBe(10);
 
     // One of its cubes clicked in MetaCube's MetaDAG view: the same
     await page.evaluate(async () => {
@@ -179,7 +179,7 @@ test("Prochlorococcus brings its species' sampling sites, linked both ways; the 
         canvas.dispatchEvent(new MouseEvent('mousedown', { bubbles: true, button: 0 }));
         canvas.dispatchEvent(new MouseEvent('click', { bubbles: true, button: 0 }));
     });
-    expect((await sizes(page, PRO, 700)).max).toBeGreaterThan(12);
+    expect((await sizes(page, PRO, 700)).max).toBeGreaterThan(20);
 
     // A point clicked on the map: its record pinned, the samples lit in MetaCube's view
     const at = await page.evaluate((name) => {
@@ -250,8 +250,25 @@ test('a project file keeps the row of sampling sites; opened, it comes back with
     );
     const before = asked.length;
 
+    // Its Point Size (Visualization Controls) set: the points drawn so, the file keeps it
+    const resized = await page.evaluate(async (name) => {
+        const APP = window.APP;
+        const { createBridgeForDataset } = await import('./src/ui/bridges/ControlBridges.js');
+        const ds = APP.projectManager.getAllDatasets().find((d) => d.name === name);
+        const bridge = createBridgeForDataset(APP, ds);
+        const shown = bridge.getInitialValue('point_size');
+        bridge.applyValue('point_size', 14);
+        const l = APP.layers.get(ds.id).renderer.layers.values().next().value;
+        return {
+            listed: ds.getControlSchema().some((c) => c.id === 'point_size'),
+            shown,
+            size: l.meshPoints.material.uniforms.uSize.value,
+        };
+    }, PRO);
+    expect(resized).toEqual({ listed: true, shown: 10, size: 14 });
+
     const file = await saveProject(page, 'geo-markers');
-    // In the file: the row, its points embedded, its species and its own heights
+    // In the file: the row, its points embedded, its species, its own heights and size
     const zip = unzipSync(new Uint8Array(file));
     const manifest = JSON.parse(strFromU8(zip['manifest.json']));
     const entry = manifest.entries.find((e) => e.name === PRO);
@@ -260,7 +277,7 @@ test('a project file keeps the row of sampling sites; opened, it comes back with
         type: 'vector-features',
         source: {
             dataSource: { type: 'file', format: 'ncbi-biosample' },
-            dataMetadata: { group: 'Metacube', taxon: { id: 1219 }, ownHeights: true, pointSize: 6 },
+            dataMetadata: { group: 'Metacube', taxon: { id: 1219 }, ownHeights: true, pointSize: 14 },
         },
     });
     expect(JSON.parse(strFromU8(zip[entry.assets['features.json']])).features).toHaveLength(2);
@@ -275,9 +292,10 @@ test('a project file keeps the row of sampling sites; opened, it comes back with
         const ds = APP.projectManager.getAllDatasets().find((d) => d.name === name);
         const layer = APP.layers.get(ds.id);
         await layer.ready;
-        return { id: ds.id, placement: layer._placement };
+        const l = layer.renderer.layers.values().next().value;
+        return { id: ds.id, placement: layer._placement, size: l.meshPoints.material.uniforms.uSize.value };
     }, PRO);
-    expect(back).toEqual({ id, placement: 'data' });
+    expect(back).toEqual({ id, placement: 'data', size: 14 });
     expect(asked.length).toBe(before);
     expect(filterKnownErrors(errors)).toEqual([]);
 });
