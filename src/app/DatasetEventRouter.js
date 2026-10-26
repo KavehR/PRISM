@@ -5,6 +5,7 @@
  *   - ACTIVE_DATASET_CHANGED  → texture swap, controls rebuild, timeline sync
  *   - ACTIVE_GROUP_CHANGED    → merged controls, composite timeline
  *   - VISIBILITY_CHANGED      → per-renderer show/hide dispatch
+ *   - DATASET_REMOVED         → the control sections for what the selection keeps
  *
  * All state accessed through the constructor-injected APP reference.
  *
@@ -79,6 +80,16 @@ export class DatasetEventRouter {
         eventBus.on(DatasetEvents.VISIBILITY_CHANGED, ({ datasetId, visible }) =>
             this._onVisibilityChanged(datasetId, visible)
         );
+
+        // A dataset of the selection removed: the sections that no longer apply leave
+        eventBus.on(ProjectEvents.DATASET_REMOVED, () =>
+            this._showSections(this.APP.projectManager.getSelectedDatasets())
+        );
+    }
+
+    /** The registered control sections under the selection's folders */
+    _showSections(datasets) {
+        this.APP.controlFactory?.showSections(datasets, this.APP);
     }
 
     // ================================================================
@@ -355,6 +366,7 @@ export class DatasetEventRouter {
             const schema = this._schema(dataset._inferredSchema || dataset.getControlSchema(), [dataset]);
             APP.controlFactory.buildFromSchema(schema, dataset, bridge);
             APP.navigationHelpers?.attachElevationSyncCheckbox();
+            this._showSections([dataset]);
         }
 
         this._syncGlobalControls(APP, dataset);
@@ -384,6 +396,7 @@ export class DatasetEventRouter {
                 const bridge = this._createBridgeForDataset(APP, child);
                 APP.controlFactory.buildFromSchema(schema, child, bridge);
                 APP.navigationHelpers?.attachElevationSyncCheckbox();
+                this._showSections([child]);
             }
             this._syncGlobalControls(APP, child);
             this._exclusions?.clipping(APP.controlPanel, [child]);
@@ -401,10 +414,12 @@ export class DatasetEventRouter {
             APP.controlFactory.buildFromSchema(schema, firstChild, mergedBridge);
             APP.navigationHelpers?.attachElevationSyncCheckbox();
             APP.navigationHelpers?.showGroupHeader(groupKey, childDatasets.length);
+            this._showSections(childDatasets);
             this._syncGlobalControls(APP, firstChild);
             this._exclusions?.clipping(APP.controlPanel, childDatasets);
         } else {
             APP.navigationHelpers?.showGroupPlaceholder(groupKey, childIds);
+            this._showSections([]);
         }
 
         APP.navigationHelpers?.updateGoToBar();

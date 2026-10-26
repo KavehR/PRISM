@@ -5,7 +5,7 @@
  * versions hold the old type strings, which resolve through each type's
  * aliases. Core types register in src/types/; modules register their own,
  * and what else they add: importers, file formats, volume effects, analysis
- * sections.
+ * sections, control sections.
  */
 
 export class TypeRegistry {
@@ -16,6 +16,7 @@ export class TypeRegistry {
         this._formats = new Map(); // dataSource.format → format knowledge
         this._volumeEffects = new Map(); // id → volume effect
         this._analysisSections = new Map(); // id → analysis section
+        this._controlSections = new Map(); // id → control section
     }
 
     /**
@@ -161,6 +162,30 @@ export class TypeRegistry {
     /** @returns {Object[]} All analysis sections, in registration order */
     analysisSections() {
         return [...this._analysisSections.values()];
+    }
+
+    /**
+     * A control section (a module's or a plugin's) of Visualization Controls,
+     * placed under the selection's folders at each selection it applies to
+     * (ControlFactory.showSections): `applies(datasets, app)` is asked with
+     * the selection's datasets (one, or a group's children); `build(app)` →
+     * the section, its `element` placed, made once and kept; `refresh(section,
+     * datasets, app)` at each selection it applies to.
+     * @param {{id: string, applies: Function, build: Function, refresh?: Function}} def
+     * @returns {Object} The section's registration
+     */
+    registerControlSection(def) {
+        if (!def?.id || typeof def.build !== 'function' || typeof def.applies !== 'function') {
+            throw new Error('Control section needs an id, build() and applies()');
+        }
+        if (this._controlSections.has(def.id)) throw new Error(`Control section already registered: ${def.id}`);
+        this._controlSections.set(def.id, def);
+        return def;
+    }
+
+    /** @returns {Object[]} All control sections, in registration order */
+    controlSections() {
+        return [...this._controlSections.values()];
     }
 }
 

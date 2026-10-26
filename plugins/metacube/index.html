@@ -75,7 +75,7 @@
         import { RawDataPanel } from '../../src/ui/panels/RawDataPanel.js';
         import { readDataHome } from '../../src/utils/appUrls.js';
         import { start } from './start.js';
-        import { open, updateSortAndOperations } from './open.js';
+        import { open } from './open.js';
         import './index.js';
 
         // APP shim: OutlinerPanel has 4 optional APP.* refs (volumeRenderer,
@@ -153,10 +153,8 @@
                 const bridge = createBridgeForDataset(window.APP, dataset);
                 window.APP.controlFactory.clearSchemaFolders();
                 window.APP.controlFactory.buildFromSchema(dataset.getControlSchema(), dataset, bridge);
-
-                // Build analysis controls (sort + boolean ops) into the
-                // Visualization Controls panel so everything is in one place.
-                updateSortAndOperations(window.APP, dataset, bridge);
+                // The registered sections under them (MetaCube's operations: index.js)
+                window.APP.controlFactory.showSections([dataset], window.APP);
             });
 
             // MetaCube itself (open.js, shared with PRISM), with its own menu bar

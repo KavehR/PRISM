@@ -3684,8 +3684,8 @@ export function createSettingsGUI() {
         return el;
     }
 
-    // ── Boolean operations + Venn / Multi-sample: two PRISM folders, mounted
-    //    in Visualization Controls under Sort (open.js updateSortAndOperations)
+    // ── Boolean operations + Venn / Multi-sample: two PRISM folders, placed
+    //    in Visualization Controls under Sort (index.js control section)
     const opsFolder = new ControlFolder(window.APP?.controlPanel, 'Boolean operations', true);
     const vennFolder = new ControlFolder(window.APP?.controlPanel, 'Venn / Multi-sample', true);
     const guiRoot = document.createElement('div');
@@ -3940,8 +3940,8 @@ export function createSettingsGUI() {
     // Store for ControlPanel mounting (Phase D: no longer uses #settingsPanel)
     MC.ui._booleanOpsElement = guiRoot;
 
-    // Boolean ops stay detached until a METAGENOME selection mounts them
-    // into Visualization Controls (open.js updateSortAndOperations).
+    // Boolean ops stay detached until a METAGENOME selection places them
+    // in Visualization Controls (index.js control section).
     // Fall back to settingsPanel only if no PRISM panels exist.
     if (!window.APP?.controlPanel) {
         const panel = document.getElementById("settingsPanel");

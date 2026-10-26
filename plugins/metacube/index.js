@@ -1,6 +1,7 @@
 /**
  * MetaCube's light entry: its types for PRISM (metabolic network and
- * metagenome views), its menu items and their actions, and its unload.
+ * metagenome views), its Visualization Controls section, its menu items and
+ * their actions, and its unload.
  * Imports nothing of MetaCube itself: the rest loads when MetaCube opens
  * (start.js).
  */
@@ -193,7 +194,7 @@ typeRegistry.register({
             label: 'Sort reactions by',
             type: 'dropdown',
             group: 'Sort',
-            panel: 'analysis',
+            folderOpen: true,
             valueKey: 'visualization.sortReactions',
             options: {
                 choices: [
@@ -212,7 +213,7 @@ typeRegistry.register({
             label: 'Sort pathways by',
             type: 'dropdown',
             group: 'Sort',
-            panel: 'analysis',
+            folderOpen: true,
             valueKey: 'visualization.sortPathways',
             options: {
                 choices: [
@@ -227,6 +228,18 @@ typeRegistry.register({
             default: 'pathway',
         },
     ],
+});
+
+// Boolean operations + Venn / Multi-sample (made by MGS.2.GUI.js createSettingsGUI once
+// MetaCube runs) under a selected metagenome's folders in Visualization Controls
+typeRegistry.registerControlSection({
+    id: 'metacube-operations',
+    applies: (datasets) => datasets.length === 1 && datasets[0].dataSpec === 'metagenome',
+    build: () => ({ element: document.createElement('div') }),
+    refresh(section, _datasets, app) {
+        const operations = app.mcState?.ui?._booleanOpsElement;
+        if (operations && operations.parentNode !== section.element) section.element.appendChild(operations);
+    },
 });
 
 /** Raw Data table: one row per sample reaction of the loaded MetaDAG project. */

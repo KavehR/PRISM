@@ -296,6 +296,15 @@ class ProjectManager {
     }
 
     /**
+     * The selection's datasets still in the project: the active dataset, or the active group's children
+     * @returns {Dataset[]}
+     */
+    getSelectedDatasets() {
+        const ids = this.activeGroupId ? this.activeGroupChildren : [this.activeDatasetId];
+        return ids.map((id) => this.datasets.get(id)).filter(Boolean);
+    }
+
+    /**
      * Set the active dataset
      * @param {string} datasetId - ID of the dataset to activate
      * @returns {boolean} Whether activation was successful

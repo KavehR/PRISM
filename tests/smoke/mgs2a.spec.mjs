@@ -67,6 +67,10 @@ test('MGS.2a example registers a Metagenome dataset with controls', async ({ pag
             inOutliner: document.querySelector('#outliner-panel').textContent.includes(ds.name),
             outlinerNodes: document.querySelectorAll('#outliner-panel .fancytree-node').length,
             hasControl: window.APP.controlPanel.element.textContent.includes('Reactions opacity'),
+            // Its type's folders, then its operations (a registered section)
+            zone: [...window.APP.controlPanel.datasetContentElement.querySelectorAll('.prism-folder-title')].map(
+                (e) => e.textContent
+            ),
             linksOpacity: window.APP.mcSettings.links_opacity,
             selected,
         };
@@ -75,6 +79,7 @@ test('MGS.2a example registers a Metagenome dataset with controls', async ({ pag
     expect(state.inOutliner).toBe(true);
     expect(state.outlinerNodes).toBeGreaterThan(1);
     expect(state.hasControl).toBe(true);
+    expect(state.zone).toEqual(['Rendering', 'Layout', 'Sort', 'Boolean operations', 'Venn / Multi-sample']);
     expect(state.linksOpacity).toBe(0.33);
     expect(state.selected).toEqual([['sample', 'Korean_pan_pathways']]);
     expect(filterKnownErrors(errors)).toEqual([]);

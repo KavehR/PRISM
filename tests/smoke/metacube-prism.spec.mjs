@@ -3,7 +3,8 @@
  * Legionella opens it on first use, its MetaDAG window docked right of the
  * map (the map keeps half the width), the dataset listed in the Outliner and
  * selected, its Sort, Boolean operations and Venn / Multi-sample folders in
- * Visualization Controls (its group row's too), PRISM's look as it was. Logo >
+ * Visualization Controls under its type's (its group row's too; none in the
+ * Data Analysis panel), PRISM's look as it was. Logo >
  * Plugin Manager… unloads it in use; its next use brings it back. Tracked data
  * only, off the network.
  */
@@ -94,6 +95,13 @@ test('MetaCube > Examples > Legionella opens MetaCube beside the map', async ({ 
             dropdowns: [...document.querySelectorAll('#settingsGUI select')].every((s) =>
                 s.classList.contains('prism-dropdown')
             ),
+            // PRISM's folders, then the operations section; Sort open
+            zone: [...window.APP.controlPanel.datasetContentElement.querySelectorAll('.prism-folder-title')].map(
+                (e) => e.textContent
+            ),
+            sortOpen: window.APP.controlPanel.getFolder('Sort').isOpen,
+            // No Sort copy in the Data Analysis panel (its 'Threshold' folder)
+            threshold: !!window.APP.dataAnalysisPanel._thresholdFolder,
         };
     });
     const placed = await placement(page);
@@ -106,6 +114,9 @@ test('MetaCube > Examples > Legionella opens MetaCube beside the map', async ({ 
         sort: 1,
         folders: ['Boolean operations', 'Venn / Multi-sample'],
         dropdowns: true,
+        zone: ['Rendering', 'Layout', 'Sort', 'Boolean operations', 'Venn / Multi-sample'],
+        sortOpen: true,
+        threshold: false,
     });
     expect(await look()).toEqual(before);
 

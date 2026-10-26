@@ -3,11 +3,13 @@
  *
  * Reads a control schema (from Dataset.getControlSchema()) and auto-generates
  * ControlPanel folders/widgets. Bridges connect control value changes to
- * app-specific logic (renderers, uniforms, etc.).
+ * app-specific logic (renderers, uniforms, etc.). Places the registered
+ * control sections under them (showSections).
  *
  * @license MIT
  */
 
+import { typeRegistry } from '../../types/TypeRegistry.js';
 import { createLogger } from '../../utils/Logger.js';
 import { FORMATTERS, resolveFormatter, resolveDisplayParser } from '../Formatters.js';
 
@@ -25,6 +27,8 @@ export class ControlFactory {
         this._schemaControls = new Map();
         /** @type {Array<{id: string, row: HTMLElement, rules: Object}>} */
         this._visibilityRules = [];
+        /** @type {Map<string, Object>} control section id → the section as built */
+        this._sections = new Map();
     }
 
     /**
@@ -54,8 +58,11 @@ export class ControlFactory {
         const fragment = document.createDocumentFragment();
 
         for (const [groupName, entries] of groups) {
-            // Create folder in the dataset content zone
-            const folder = this.panel.addDatasetFolder(groupName);
+            // Create folder in the dataset content zone, open when an entry asks (folderOpen)
+            const folder = this.panel.addDatasetFolder(
+                groupName,
+                entries.some((e) => e.folderOpen)
+            );
             this._schemaFolders.add(groupName);
 
             for (const entry of entries) {
@@ -137,6 +144,30 @@ export class ControlFactory {
         this._schemaControls.clear();
         this._visibilityRules = [];
         log.info('Schema folders cleared');
+    }
+
+    /**
+     * The registered control sections (typeRegistry.registerControlSection)
+     * under the selection's folders: each built at the first selection it
+     * applies to and kept, taken out while it does not apply, put back and
+     * refreshed when it does.
+     * @param {Object[]} datasets - The selection: one dataset, a group's children, or none
+     * @param {Object} app - Handed to the sections
+     */
+    showSections(datasets, app) {
+        for (const def of typeRegistry.controlSections()) {
+            let section = this._sections.get(def.id);
+            if (!def.applies(datasets, app)) {
+                section?.element.remove();
+                continue;
+            }
+            if (!section) {
+                section = def.build(app);
+                this._sections.set(def.id, section);
+            }
+            this.panel.datasetContentElement.appendChild(section.element);
+            def.refresh?.(section, datasets, app);
+        }
     }
 
     /**

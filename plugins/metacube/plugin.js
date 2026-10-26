@@ -1,20 +1,19 @@
 /**
  * MetaCube inside PRISM, opened on first use from PRISM's MetaCube menu
  * (index.js onAction): its styles and its page's scripts load, its elements
- * live in one .metacube root, its 3-D windows dock beside the map (the map
- * keeps half the 3-D view, the windows share the other half), and its Sort
- * folder and boolean operations join PRISM's Visualization Controls. PRISM's
- * Plugin Manager unloads it (closeInPrism); its next use shows it again.
+ * live in one .metacube root, and its 3-D windows dock beside the map (the
+ * map keeps half the 3-D view, the windows share the other half); PRISM
+ * places its controls (index.js). PRISM's Plugin Manager unloads it
+ * (closeInPrism); its next use shows it again.
  */
 import { ProjectEvents } from '../../src/project/ProjectManager.js';
-import { createBridgeForDataset } from '../../src/ui/bridges/ControlBridges.js';
 import { PrismDialog } from '../../src/ui/components/PrismDialog.js';
 import { codeUrl } from '../../src/utils/appUrls.js';
 import { eventBus } from '../../src/utils/EventBus.js';
 import { runMenuAction } from './MGS.2.GUI.js';
 import { setMcRoot } from './MGS.2.state.js';
 import { makeDockable, RenderPanelManager } from './mc-render-panel.js';
-import { open, updateSortAndOperations } from './open.js';
+import { open } from './open.js';
 
 const STYLES = ['css/MGS.2.css', 'css/main.css', 'css/ui.css'].map((p) => new URL(p, import.meta.url).href);
 // What MetaCube's page loads and PRISM does not: its context menu, zip and
@@ -50,20 +49,6 @@ export function openInPrism(app) {
                 if (app.projectManager.getDataset(dataset.id)) app.projectManager.setActiveDataset(dataset.id);
             });
         });
-        // PRISM builds the selected dataset's controls, a one-dataset group's as that
-        // dataset's (DatasetEventRouter, bound at boot, runs first); MetaCube's Sort
-        // folder and operations follow for its own datasets, and leave with any other
-        const follow = (dataset) => {
-            const mine = !!dataset && TYPES.has(dataset.dataSpec);
-            updateSortAndOperations(app, mine ? dataset : null, mine ? createBridgeForDataset(app, dataset) : null);
-        };
-        eventBus.on(ProjectEvents.ACTIVE_DATASET_CHANGED, ({ datasetId }) =>
-            follow(app.projectManager.getDataset(datasetId))
-        );
-        eventBus.on(ProjectEvents.ACTIVE_GROUP_CHANGED, ({ childIds }) => {
-            const children = childIds.map((id) => app.projectManager.getDataset(id)).filter(Boolean);
-            follow(children.length === 1 ? children[0] : null);
-        });
         await open({ app });
     })();
     return opened;
@@ -97,7 +82,6 @@ export async function closeInPrism(app) {
         app.mcState.data._metadagDatasetId = null;
         app.mcState.data._keggDatasetId = null;
     }
-    updateSortAndOperations(app, null);
     RenderPanelManager.get('metadag')?.hide();
     const son = RenderPanelManager.get('kegg-network');
     if (son && !son._disposed) {

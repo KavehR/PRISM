@@ -3,7 +3,6 @@
  * Both give it the Outliner, Visualization Controls, Raw Data and the dock
  * (host.app); its page also shows MetaCube's own menu bar (host.menuBar).
  */
-import { DataSpec } from '../../src/project/Dataset.js';
 import { eventBus } from '../../src/utils/EventBus.js';
 import { start } from './start.js';
 import { metadagPanel, renderCube, selectElement, setupScenes, toggleElementVisibility } from './MGS.2.geometry.js';
@@ -44,33 +43,4 @@ export function open(host) {
         renderCube();
     })();
     return opened;
-}
-
-let sortFolder = null;
-
-/**
- * MetaCube's part of the selected dataset's Visualization Controls, after the
- * controls its type builds: the Sort folder (the schema's analysis entries)
- * and, for a metagenome, its boolean operations. The controls' rebuild clears
- * only its own folders, so these are replaced at each selection and leave
- * with a dataset that has none (no dataset: they leave).
- */
-export function updateSortAndOperations(app, dataset, bridge) {
-    if (sortFolder) {
-        sortFolder.element.remove();
-        if (app.controlPanel.folders.get('Sort') === sortFolder) app.controlPanel.folders.delete('Sort');
-        sortFolder = null;
-    }
-    const boolOps = app.mcState?.ui?._booleanOpsElement;
-    boolOps?.remove();
-    if (!dataset) return;
-
-    const entries = dataset.getControlSchema().filter((e) => e.panel === 'analysis');
-    if (entries.length > 0) {
-        sortFolder = app.controlPanel.addDatasetFolder('Sort', true);
-        app.controlFactory.buildIntoFolder(entries, dataset, bridge, sortFolder);
-    }
-    if (boolOps && dataset.dataSpec === DataSpec.METAGENOME) {
-        app.controlPanel.datasetContentElement.appendChild(boolOps);
-    }
 }
