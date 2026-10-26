@@ -2,8 +2,8 @@
  * MetaCube inside prism-app (plugins/metacube/plugin.js): MetaCube > Examples >
  * Legionella opens it on first use, its MetaDAG window docked right of the
  * map (the map keeps half the width), the dataset listed in the Outliner and
- * selected, its Sort folder in Visualization Controls, PRISM's look as it
- * was. Tracked data only, off the network.
+ * selected, its Sort folder in Visualization Controls (its group row's too),
+ * PRISM's look as it was. Tracked data only, off the network.
  */
 import { test, expect } from '@playwright/test';
 import { APP_BASE } from '../helpers/app-base.mjs';
@@ -75,6 +75,19 @@ test('MetaCube > Examples > Legionella opens MetaCube beside the map', async ({ 
     expect(Math.abs(opened.map - map / 2)).toBeLessThanOrEqual(1);
     expect(opened).toMatchObject({ inRoot: true, listed: true, sort: 1 });
     expect(await look()).toEqual(before);
+
+    // Its one-dataset "Metacube" group row shows the same Sort folder and operations
+    const group = await page.evaluate(() => {
+        window.APP.outlinerPanel.fancytree.getNodeByKey('_group_Metacube').setActive();
+        const panel = window.APP.controlPanel.element;
+        const leaves = [...panel.querySelectorAll('*')].filter((e) => !e.children.length);
+        return {
+            group: window.APP.projectManager.activeGroupId,
+            sort: leaves.filter((e) => e.textContent.trim() === 'Sort').length,
+            operations: !!panel.querySelector('#settingsGUI'),
+        };
+    });
+    expect(group).toEqual({ group: 'Metacube', sort: 1, operations: true });
     expect([...hosts].filter((h) => !['localhost', '127.0.0.1'].includes(h))).toEqual([]);
     expect(filterKnownErrors(errors)).toEqual([]);
 });

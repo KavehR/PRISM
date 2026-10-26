@@ -42,14 +42,20 @@ export function openInPrism(app) {
                 if (app.projectManager.getDataset(dataset.id)) app.projectManager.setActiveDataset(dataset.id);
             });
         });
-        // PRISM builds the selected dataset's controls; MetaCube's Sort folder and
-        // operations follow for its own datasets, and leave with any other or a group
-        eventBus.on(ProjectEvents.ACTIVE_DATASET_CHANGED, ({ datasetId }) => {
-            const dataset = app.projectManager.getDataset(datasetId);
+        // PRISM builds the selected dataset's controls, a one-dataset group's as that
+        // dataset's (DatasetEventRouter, bound at boot, runs first); MetaCube's Sort
+        // folder and operations follow for its own datasets, and leave with any other
+        const follow = (dataset) => {
             const mine = !!dataset && TYPES.has(dataset.dataSpec);
             updateSortAndOperations(app, mine ? dataset : null, mine ? createBridgeForDataset(app, dataset) : null);
+        };
+        eventBus.on(ProjectEvents.ACTIVE_DATASET_CHANGED, ({ datasetId }) =>
+            follow(app.projectManager.getDataset(datasetId))
+        );
+        eventBus.on(ProjectEvents.ACTIVE_GROUP_CHANGED, ({ childIds }) => {
+            const children = childIds.map((id) => app.projectManager.getDataset(id)).filter(Boolean);
+            follow(children.length === 1 ? children[0] : null);
         });
-        eventBus.on(ProjectEvents.ACTIVE_GROUP_CHANGED, () => updateSortAndOperations(app, null));
         await open({ app });
     })();
     return opened;

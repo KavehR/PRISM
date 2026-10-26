@@ -605,12 +605,13 @@ export const menuItems = {
         { id: 'mc-import', label: 'Import (MetaDAG) zip...', action: 'mc:file:import' },
         { id: 'mc-export', label: 'Export (MetaDAG) zip...', action: 'mc:file:export' },
     ],
+    // All greyed: Metagenome and Reaction failed at OK, Organism only browsed NCBI's taxonomy
     create: [
-        { id: 'mc-metagenome', label: 'Metagenome', action: 'mc:create:metagenome' },
-        { id: 'mc-organism', label: 'Organism', action: 'mc:create:organism' },
+        { id: 'mc-metagenome', label: 'Metagenome', action: 'mc:create:metagenome', disabled: true },
+        { id: 'mc-organism', label: 'Organism', action: 'mc:create:organism', disabled: true },
         { id: 'mc-metabolism', label: 'Metabolism', action: 'mc:create:metabolism', disabled: true },
         { id: 'mc-pathway', label: 'Pathway', action: 'mc:create:pathway', disabled: true },
-        { id: 'mc-reaction', label: 'Reaction', action: 'mc:create:reaction' },
+        { id: 'mc-reaction', label: 'Reaction', action: 'mc:create:reaction', disabled: true },
         { id: 'mc-enzyme', label: 'Enzyme', action: 'mc:create:enzyme', disabled: true },
         { id: 'mc-enzyme-sub', label: 'Custom Enzyme SubType', action: 'mc:create:enzyme-sub', disabled: true },
     ],
