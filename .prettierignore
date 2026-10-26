@@ -8,3 +8,18 @@ data/
 *.bin
 *.png
 *.jpg
+# MetaCube's older files, not reformatted (docs/metacube-model-contract.md, section 9)
+plugins/metacube/MGS.2.GUI.js
+plugins/metacube/MGS.2.geometry.js
+plugins/metacube/MGS.2.js
+plugins/metacube/MGS.2.state.js
+plugins/metacube/ui.js
+plugins/metacube/mc-dialog.js
+plugins/metacube/mc-entity-registry.js
+plugins/metacube/mc-interaction.js
+plugins/metacube/mc-render-panel.js
+plugins/metacube/kegg/*.js
+plugins/metacube/css/*.css
+plugins/metacube/index.html
+plugins/metacube/tools/build_mega_graph.mjs
+plugins/metacube/tools/legionella_convert.js

@@ -26,6 +26,18 @@
         "three.js-master/",
         "test-results/",
         "test-report/",
-        "dist/"
+        "dist/",
+        "plugins/metacube/MGS.2.GUI.js",
+        "plugins/metacube/MGS.2.geometry.js",
+        "plugins/metacube/MGS.2.js",
+        "plugins/metacube/MGS.2.state.js",
+        "plugins/metacube/ui.js",
+        "plugins/metacube/mc-dialog.js",
+        "plugins/metacube/mc-entity-registry.js",
+        "plugins/metacube/mc-interaction.js",
+        "plugins/metacube/mc-render-panel.js",
+        "plugins/metacube/kegg/*.js",
+        "plugins/metacube/tools/build_mega_graph.mjs",
+        "plugins/metacube/tools/legionella_convert.js"
     ]
 }

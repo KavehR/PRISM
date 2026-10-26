@@ -373,7 +373,7 @@ function metaDAGChildren(dataset) {
  * Create a bridge for METAGENOME datasets (Metacube MetaDAG pathway view).
  * Reads/writes APP.mcSettings (settingsGUIParameters) and calls APP.mcUpdateRender.
  */
-function createMetaDAGBridge(app, datasetId) {
+function createMetaDAGBridge(app, _datasetId) {
     return {
         applyValue(controlId, value) {
             const s = app.mcSettings;
@@ -460,7 +460,7 @@ function createMetaDAGBridge(app, datasetId) {
 /**
  * Create a bridge for KEGG_NETWORK datasets (Metacube metabolic map).
  */
-function createKEGGBridge(app, datasetId) {
+function createKEGGBridge(app, _datasetId) {
     return {
         applyValue(controlId, value) {
             const kr = app.keggRenderer;
