@@ -27,6 +27,7 @@
 import { readFileSync, writeFileSync } from 'fs';
 import { resolve } from 'path';
 import { fileURLToPath } from 'url';
+import { genomeTaxon, metabolismRows, parseKOReactions, parseMetabolismPathways } from '../mc-kegg-metabolism.js';
 
 const KEGG_REST = 'https://rest.kegg.jp';
 const KEGG_KO_REACTION_URL = `${KEGG_REST}/link/reaction/ko`;
@@ -63,72 +64,12 @@ const PRESETS = {
 
 const ORGANISM_SOURCE = `KEGG genome TAXONOMY (${KEGG_REST}/get/gn:<code>) → NCBI taxonomy species (${NCBI_TAXONOMY}/<id>/dataset_report)`;
 
-// ── Parse BRITE JSON ────────────────────────────────────────────────────────
-function parseMetabolismPathways(root) {
-    const metabolism = root.children?.find(c => c.name?.startsWith('09100'));
-    if (!metabolism) return [];
-
-    const pathways = [];
-    // Iterate metabolism sub-categories (09101, 09102, ...)
-    for (const subCat of (metabolism.children || [])) {
-        const subCatName = subCat.name || '';
-        for (const pw of (subCat.children || [])) {
-            const pwName = pw.name || '';
-            // Extract pathway ID: "00010 Glycolysis / Gluconeogenesis [PATH:lpa00010]"
-            const idMatch = pwName.match(/^(\d{5})\s/);
-            if (!idMatch) continue;
-            const pathwayId = idMatch[1];
-            // Extract clean name (without [PATH:...])
-            const cleanName = pwName.replace(/\s*\[PATH:[^\]]+\]/, '').trim();
-
-            // Parse leaf nodes (genes) — skip empty pathways (listed but no genes)
-            const leafChildren = pw.children || [];
-            if (leafChildren.length === 0) continue;
-
-            const genes = [];
-            for (const leaf of leafChildren) {
-                const text = leaf.name || '';
-                // Format: "lpa_00654 glk; glucokinase\tK00845 glk; glucokinase [EC:2.7.1.2]"
-                const koMatch = text.match(/\t(K\d{5})/);
-                const ecMatches = [...text.matchAll(/EC:([\d.]+(?:\s+[\d.]+)*)/g)];
-                const ecNumbers = ecMatches.flatMap(m => m[1].split(/\s+/));
-                const locusMatch = text.match(/^(\S+)/);
-
-                if (koMatch) {
-                    genes.push({
-                        locus: locusMatch ? locusMatch[1] : null,
-                        ko: koMatch[1],
-                        ec: ecNumbers,
-                    });
-                }
-            }
-
-            pathways.push({
-                pathwayId,
-                pathwayName: cleanName,
-                subCategory: subCatName,
-                genes,
-            });
-        }
-    }
-    return pathways;
-}
-
 // ── Download KO→Reaction mapping ────────────────────────────────────────────
 async function fetchKOReactionMap() {
     console.log('Fetching KEGG KO→Reaction mapping...');
     const resp = await fetch(KEGG_KO_REACTION_URL);
     if (!resp.ok) throw new Error(`KEGG API error: ${resp.status}`);
-    const text = await resp.text();
-    const map = new Map(); // KO → Set<R-number>
-    for (const line of text.trim().split('\n')) {
-        const [koRaw, rnRaw] = line.split('\t');
-        if (!koRaw || !rnRaw) continue;
-        const ko = koRaw.replace('ko:', '');
-        const rn = rnRaw.replace('rn:', '');
-        if (!map.has(ko)) map.set(ko, new Set());
-        map.get(ko).add(rn);
-    }
+    const map = parseKOReactions(await resp.text()); // KO → Set<R-number>
     console.log(`  ${map.size} KOs → reactions loaded`);
     return map;
 }
@@ -147,9 +88,9 @@ async function fetchOrganisms(codes) {
     for (const code of codes) {
         const resp = await fetch(`${KEGG_REST}/get/gn:${code}`);
         if (!resp.ok) throw new Error(`KEGG genome ${code}: HTTP ${resp.status}`);
-        const m = (await resp.text()).match(/^TAXONOMY\s+TAX:(\d+)/m);
-        if (!m) throw new Error(`KEGG genome ${code}: no TAXONOMY line`);
-        taxa.set(code, Number(m[1]));
+        const taxon = genomeTaxon(await resp.text());
+        if (!taxon) throw new Error(`KEGG genome ${code}: no TAXONOMY line`);
+        taxa.set(code, taxon);
     }
     const resp = await fetch(`${NCBI_TAXONOMY}/${[...new Set(taxa.values())].join(',')}/dataset_report`);
     if (!resp.ok) throw new Error(`NCBI taxonomy: HTTP ${resp.status}`);
@@ -213,50 +154,20 @@ async function main() {
         const json = await readBrite(preset, strain.code);
         const pathways = parseMetabolismPathways(json);
 
-        // Map genes → reactions per pathway
-        const reactionRows = []; // [pathwayName, ecString, reactionId]
-        const reactionSet = new Set(); // unique reactions in this strain
-        const pathwaySet = new Set();
-        const koSet = new Set();
+        // Map genes → reactions per pathway (mc-kegg-metabolism.js)
+        const { rows: dedupedRows, pathwayIds, uniqueReactions, koCount } = metabolismRows(pathways, koReactionMap);
+        for (const id of pathwayIds) allPathwayIds.add(id);
 
-        for (const pw of pathways) {
-            pathwaySet.add(pw.pathwayId);
-            allPathwayIds.add(pw.pathwayId);
-
-            for (const gene of pw.genes) {
-                koSet.add(gene.ko);
-                const reactions = koReactionMap.get(gene.ko);
-                if (!reactions) continue;
-
-                for (const rxId of reactions) {
-                    reactionSet.add(rxId);
-                    const ecStr = gene.ec.length > 0 ? gene.ec.join(' ') : '';
-                    reactionRows.push([pw.pathwayName, ecStr, rxId]);
-                }
-            }
-        }
-
-        // Deduplicate rows: same [pathway, reaction] = keep first occurrence
-        const seen = new Set();
-        const dedupedRows = [];
-        for (const row of reactionRows) {
-            const key = `${row[0]}|${row[2]}`;
-            if (!seen.has(key)) {
-                seen.add(key);
-                dedupedRows.push(row);
-            }
-        }
-
-        console.log(`${strain.name}: ${pathwaySet.size} pathways, ${koSet.size} KOs, ${reactionSet.size} unique reactions, ${dedupedRows.length} rows`);
+        console.log(`${strain.name}: ${pathwayIds.length} pathways, ${koCount} KOs, ${uniqueReactions.length} unique reactions, ${dedupedRows.length} rows`);
 
         strainData.push({
             name: strain.name,
             code: strain.code,
             file: strain.file,
-            pathwayCount: pathwaySet.size,
-            pathwayIds: [...pathwaySet].sort(),
-            reactionCount: reactionSet.size,
-            uniqueReactions: [...reactionSet].sort(),
+            pathwayCount: pathwayIds.length,
+            pathwayIds,
+            reactionCount: uniqueReactions.length,
+            uniqueReactions,
             rows: dedupedRows,
         });
     }

@@ -18,6 +18,7 @@ import { MegaGraphBuilder } from './kegg/MegaGraphBuilder.js';
 import { entityRegistry } from './mc-entity-registry.js';
 import { followSamples } from './mc-geo-markers.js';
 import { mcInteraction } from './mc-interaction.js';
+import { openOrganismPanel } from './mc-organism-panel.js';
 import { RenderPanel, RenderPanelManager, makeDockable } from './mc-render-panel.js';
 import { projectManager } from '../../src/project/ProjectManager.js';
 import { Dataset, DataSpec } from '../../src/project/Dataset.js';
@@ -1093,7 +1094,7 @@ const _createActions = {
             Cancel: (close) => close()
         });
     },
-    organism: () => { updateRender.openTaxonomyGraph(); },
+    organism: () => openOrganismPanel(window.APP, { add: addOrganism }),
     metabolism: () => { /* … */ },
     pathway: () => { /* … */ },
     reaction: () => {
@@ -1548,6 +1549,24 @@ function _buildMetaDAGSubtree(children) {
     }));
 }
 
+/** MetaCube's project as the Outliner's tree: each sample, then its own children (a MetaDAG import's pathways → reactions) */
+function _metaDAGHierarchy(project) {
+    const hierarchy = [];
+    for (const parent of project?.children || []) {
+        if (!parent.children) continue;
+        for (const child of parent.children) {
+            hierarchy.push({
+                id: child.key || child.id || `${parent.key || parent.id}|${child.name}`,
+                name: child.name || child.title || 'Sample',
+                type: child.type || 'sample',
+                visible: true,
+                children: _buildMetaDAGSubtree(child.children),
+            });
+        }
+    }
+    return hierarchy;
+}
+
 /**
  * Register MetaDAG project data as a PRISM Dataset (METAGENOME DataSpec).
  * Exposes mcSettings + mcUpdateRender on APP so the bridge can reach them.
@@ -1562,31 +1581,12 @@ function _registerMetaDAGDataset(projectTitle, restored = null) {
         MC.data._metadagDatasetId = null;
     }
 
-    // Build hierarchy from MC.data.currentProject for OutlinerPanel
-    const hierarchy = [];
-    const proj = MC.data.currentProject;
-    if (proj && proj.children) {
-        for (const parent of proj.children) {
-            if (!parent.children) continue;
-            for (const child of parent.children) {
-                const sampleNode = {
-                    id: child.key || child.id || `${parent.key || parent.id}|${child.name}`,
-                    name: child.name || child.title || 'Sample',
-                    type: child.type || 'sample',
-                    visible: true,
-                    children: _buildMetaDAGSubtree(child.children),
-                };
-                hierarchy.push(sampleNode);
-            }
-        }
-    }
-
     const dataset = restored ?? new Dataset({
         name: projectTitle || 'MetaDAG Project',
         dataSpec: DataSpec.METAGENOME,
         dataMetadata: { group: 'Metacube' },
     });
-    dataset.metadagMetadata = { hierarchy };
+    dataset.metadagMetadata = { hierarchy: _metaDAGHierarchy(MC.data.currentProject) };
 
     if (!restored) projectManager.addDataset(dataset);
     MC.data._metadagDatasetId = dataset.id;
@@ -3331,6 +3331,74 @@ const _windowActions = {
         }
     }
 };
+
+// ── MetaCube > Create > Organism (mc-organism-panel.js) ─────────────────────
+
+/**
+ * An organism added to the open project (MetaCube > Create > Organism): a
+ * sample of its own holding its rows (none: a blank organism, its
+ * metabolisms to come) and its organism (docs/metacube-model-contract.md §8),
+ * shown in the MetaDAG view, the Outliner, the Boolean operands and the
+ * Venn's samples; its species' points follow (mc-geo-markers.js).
+ * @param {{name: string, organism?: Object, rows?: string[][]}} added
+ * @returns {Object} The sample
+ */
+export function addOrganism({ name, organism = null, rows = [] }) {
+    const project = MC.data.currentProject;
+    const metagenome = new bioModels.Metagenome(name);
+    metagenome.key = metagenome.id; // A7: geometry uses parent.key
+    const sample = new bioModels.Sample(name, '');
+    sample.name = name;
+    sample.data = rows;
+    if (organism) sample.organism = organism;
+    metagenome.children.push(sample);
+    project.children.push(metagenome);
+    entityRegistry.populateFromProject(project);
+
+    // The selection store's tree (the hidden scene graph)
+    const tree = $('#sceneGraphTree').fancytree('getTree');
+    if (!tree.getNodeByKey('mcproject')) {
+        tree.reload([{
+            title: `scene graph [${project.title || 'new project'}]`,
+            key: 'mcproject',
+            folder: true, expanded: true, children: [],
+            type: 'sceneRoot', icon: false,
+        }]);
+    }
+    const node = new bioModels.Sample(name, '');
+    node.title = `${name} (${node.type})`;
+    node.key = sample.key;
+    tree.getNodeByKey('mcproject').addChildren([node]);
+
+    // The Boolean operands: the new sample offered, the first two picked as the examples do
+    for (const select of [MC.ui.operand_A, MC.ui.operand_B]) {
+        const kept = select.value;
+        select.replaceChildren(...project.children.map((c) => new Option(c.children[0].name, c.id)));
+        if (kept) select.value = kept;
+    }
+    const values = project.children.map((c) => c.id);
+    if (values.length <= 2) {
+        onA(values[0] || '');
+        onB(values[1] || values[0] || '');
+    }
+    if (!updateRender.rebuildGeometry()) updateRender.buildGeometry();
+
+    // Its PRISM row: the project's own, its tree grown (made with the first sample)
+    const row = MC.data._metadagDatasetId && projectManager.getDataset(MC.data._metadagDatasetId);
+    if (row) {
+        row.metadagMetadata = { hierarchy: _metaDAGHierarchy(project) };
+        window.APP?.outlinerPanel?.refresh();
+        _computeOverlay();
+        followSamples(project);
+    } else {
+        _registerMetaDAGDataset(project.title);
+    }
+
+    // The Venn's samples: all of them while it is off (as the examples), the user's while on
+    if (!MC.ui.venn.enabled) MC.ui.venn.selectedSamples = project.children.map((c) => c.id || c.key);
+    MC.functions._refreshVennSampleCheckboxes?.();
+    return sample;
+}
 
 // ============================================================================
 // PRISM MenuBar — replaces 4 lil-gui menus (File, Create, Examples, Windows)

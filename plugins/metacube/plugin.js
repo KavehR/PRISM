@@ -16,6 +16,7 @@ import { eventBus } from '../../src/utils/EventBus.js';
 import { loadNetwork, openProjectFile, projectPayload, runMenuAction } from './MGS.2.GUI.js';
 import { MC, setMcRoot } from './MGS.2.state.js';
 import { attach, isMarkerRow, rowAdded } from './mc-geo-markers.js';
+import { closeOrganismPanel } from './mc-organism-panel.js';
 import { makeDockable, RenderPanelManager } from './mc-render-panel.js';
 import { followOutliner, open } from './open.js';
 
@@ -128,8 +129,9 @@ export async function reopenRow(dataset) {
 
 /**
  * MetaCube unloaded in the page (PRISM's Plugin Manager): its windows close
- * and its datasets leave the project, asked first when it has some; it waits
- * with an empty project, its SON window made anew on its next map.
+ * (its Organism window gone) and its datasets leave the project, asked first
+ * when it has some; it waits with an empty project, its SON window made anew
+ * on its next map.
  * @returns {Promise<boolean>} false when the user keeps MetaCube
  */
 export async function closeInPrism(app) {
@@ -146,6 +148,7 @@ export async function closeInPrism(app) {
         if (!unload) return false;
     }
     empty(app, datasets);
+    closeOrganismPanel();
     return true;
 }
 

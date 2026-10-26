@@ -7,6 +7,7 @@ import { filterKnownErrors } from '../helpers/known-errors.mjs';
 import { APP_BASE } from '../helpers/app-base.mjs';
 import { installBundledIds } from '../helpers/bundled.mjs';
 import { standInNcbi } from '../helpers/ncbi.mjs';
+import { standInOrganismSources } from '../helpers/organisms.mjs';
 
 // S8.1: append ?autoload=full so tests see the complete dataset set
 // (tracking, VGG, IHO, TS). Local browsing defaults to 'minimal' —
@@ -32,8 +33,9 @@ export const test = base.extend({
             page.on('pageerror', (err) => consoleErrors.push(`PAGE: ${err.message}`));
 
             await installBundledIds(page);
-            // MetaCube's Geo markers never reach NCBI
+            // MetaCube's Geo markers never reach NCBI, OBIS or GBIF
             await standInNcbi(page);
+            await standInOrganismSources(page);
 
             // Navigate
             try {

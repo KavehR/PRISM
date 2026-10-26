@@ -10,6 +10,7 @@ import { test, expect } from '@playwright/test';
 import { APP_BASE } from '../helpers/app-base.mjs';
 import { filterKnownErrors } from '../helpers/known-errors.mjs';
 import { standInNcbi } from '../helpers/ncbi.mjs';
+import { standInOrganismSources } from '../helpers/organisms.mjs';
 
 // Up to 0.1% of an image's pixels may differ (edge smoothing): a dialog
 // title's colour change is caught. Headless WebGL draws on the CPU: with
@@ -24,8 +25,9 @@ test('the plugin views look as their references', async ({ page }) => {
     test.setTimeout(120000);
     // The mega-graph's KEGG categories go through the CORS proxy
     await page.route('**/api/cors-proxy.php/**', (route) => route.fulfill({ contentType: 'text/plain', body: '' }));
-    // Legionella's species without sampling sites: no row of them in the shots
+    // Legionella's species without sampling sites or records: no row of them in the shots
     await standInNcbi(page);
+    await standInOrganismSources(page);
     const errors = [];
     page.on('console', (msg) => msg.type() === 'error' && errors.push(msg.text()));
     page.on('pageerror', (err) => errors.push(`PAGE: ${err.message}`));

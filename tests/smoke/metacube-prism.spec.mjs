@@ -13,12 +13,14 @@ import { test, expect } from '@playwright/test';
 import { APP_BASE } from '../helpers/app-base.mjs';
 import { filterKnownErrors } from '../helpers/known-errors.mjs';
 import { standInNcbi } from '../helpers/ncbi.mjs';
+import { standInOrganismSources } from '../helpers/organisms.mjs';
 
 /** prism-app booted, off the network: its console errors */
 async function boot(page) {
     // The mega-graph's KEGG categories go through the CORS proxy
     await page.route('**/api/cors-proxy.php/**', (route) => route.fulfill({ contentType: 'text/plain', body: '' }));
     await standInNcbi(page);
+    await standInOrganismSources(page);
     const errors = [];
     page.on('console', (msg) => msg.type() === 'error' && errors.push(msg.text()));
     page.on('pageerror', (err) => errors.push(`PAGE: ${err.message}`));
@@ -147,8 +149,8 @@ test('MetaCube > Examples > Legionella opens MetaCube beside the map', async ({ 
         };
     });
     expect(group).toEqual({ group: 'Metacube', sort: 1, operations: true });
-    // NCBI asked (stood in) for the sampling sites of Legionella's species
-    const allowed = ['localhost', '127.0.0.1', 'eutils.ncbi.nlm.nih.gov'];
+    // NCBI, OBIS and GBIF asked (stood in) for the records of Legionella's species
+    const allowed = ['localhost', '127.0.0.1', 'eutils.ncbi.nlm.nih.gov', 'api.obis.org', 'api.gbif.org'];
     expect([...hosts].filter((h) => !allowed.includes(h))).toEqual([]);
     expect(filterKnownErrors(errors)).toEqual([]);
 });

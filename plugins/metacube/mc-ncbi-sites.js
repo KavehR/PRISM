@@ -4,14 +4,15 @@
  * hold a latitude/longitude, as GeoJSON points — at the record's depth below
  * the sea surface when it gives one, with its fields for the tooltip. A
  * record naming a place without coordinates gives no point. The browser
- * keeps a species' points a week (IndexedDB; without it they are fetched each
- * time).
+ * keeps a species' points a week (mc-kept.js).
  */
+import { getJson, pause } from './mc-fetch.js';
+import { keptOr } from './mc-kept.js';
 
 const EUTILS = 'https://eutils.ncbi.nlm.nih.gov/entrez/eutils';
 const PAGE = 500; // records per summary request (NCBI's most in JSON)
 const PACE_MS = 350; // NCBI asks for at most 3 requests a second without a key
-const KEEP_MS = 7 * 24 * 3600 * 1000; // a week, like KEGG maps
+const KEPT = 'metacube-ncbi'; // the points kept, by species id
 
 /**
  * A species' points: those kept from the last week, else fetched (and kept).
@@ -19,12 +20,8 @@ const KEEP_MS = 7 * 24 * 3600 * 1000; // a week, like KEGG maps
  * @param {{signal?: AbortSignal, progress?: Function}} [options] - progress(done, total) while fetching
  * @returns {Promise<Object[]>} GeoJSON point features
  */
-export async function sitesOf(species, options) {
-    const kept = await readKept(species.id);
-    if (kept) return kept;
-    const features = await samplingSites(species, options);
-    await keep(species.id, features);
-    return features;
+export function sitesOf(species, options) {
+    return keptOr(KEPT, species.id, () => samplingSites(species, options));
 }
 
 /**
@@ -37,7 +34,8 @@ export async function samplingSites(species, { signal, progress } = {}) {
     const term = `txid${species.id}[Organism:exp] AND lat_lon[Attribute Name]`;
     const search = await getJson(
         `${EUTILS}/esearch.fcgi?db=biosample&retmode=json&usehistory=y&retmax=0&term=${encodeURIComponent(term)}`,
-        signal
+        signal,
+        'NCBI'
     );
     const { count, webenv, querykey } = search.esearchresult || {};
     const total = Number(count) || 0;
@@ -47,7 +45,8 @@ export async function samplingSites(species, { signal, progress } = {}) {
         await pause(PACE_MS, signal);
         const page = await getJson(
             `${EUTILS}/esummary.fcgi?db=biosample&retmode=json&query_key=${querykey}&WebEnv=${webenv}&retstart=${start}&retmax=${PAGE}`,
-            signal
+            signal,
+            'NCBI'
         );
         const result = page.result || {};
         for (const uid of result.uids || []) {
@@ -140,71 +139,4 @@ const MISSING =
 function usable(value) {
     const v = (value || '').trim();
     return v && !MISSING.test(v) ? v : '';
-}
-
-async function getJson(url, signal) {
-    const res = await fetch(url, { signal });
-    if (!res.ok) throw new Error(`NCBI: HTTP ${res.status}`);
-    return res.json();
-}
-
-function pause(ms, signal) {
-    return new Promise((resolve, reject) => {
-        if (signal?.aborted) return reject(signal.reason);
-        const timer = setTimeout(resolve, ms);
-        signal?.addEventListener(
-            'abort',
-            () => {
-                clearTimeout(timer);
-                reject(signal.reason);
-            },
-            { once: true }
-        );
-    });
-}
-
-// ── Kept a week in the browser ───────────────────────────────────────────────
-
-const DB = 'metacube-ncbi-sites';
-const STORE = 'species';
-
-function openKept() {
-    return new Promise((resolve) => {
-        try {
-            const req = indexedDB.open(DB, 1);
-            req.onupgradeneeded = () => req.result.createObjectStore(STORE);
-            req.onsuccess = () => resolve(req.result);
-            req.onerror = () => resolve(null);
-        } catch {
-            resolve(null);
-        }
-    });
-}
-
-async function readKept(id) {
-    const db = await openKept();
-    if (!db) return null;
-    return new Promise((resolve) => {
-        const req = db.transaction(STORE).objectStore(STORE).get(id);
-        req.onsuccess = () => {
-            const kept = req.result;
-            resolve(kept && Date.now() - kept.at < KEEP_MS ? kept.features : null);
-            db.close();
-        };
-        req.onerror = () => {
-            resolve(null);
-            db.close();
-        };
-    });
-}
-
-async function keep(id, features) {
-    const db = await openKept();
-    if (!db) return;
-    await new Promise((resolve) => {
-        const tx = db.transaction(STORE, 'readwrite');
-        tx.objectStore(STORE).put({ at: Date.now(), features }, id);
-        tx.oncomplete = tx.onerror = tx.onabort = resolve;
-    });
-    db.close();
 }

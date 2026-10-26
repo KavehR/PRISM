@@ -1,0 +1,187 @@
+/**
+ * MetaCube > Create > Organism in prism-app (plugins/metacube/mc-organism-panel.js),
+ * the sources stood in: its window searches KEGG, NCBI, OBIS and GBIF at
+ * once, opens NCBI's tree down to a pick and offers the species' KEGG
+ * genomes; a genome added brings its metabolism as a new sample of the open
+ * project, its organism kept in MetaCube's .mgp, and its species' points from
+ * NCBI, OBIS and GBIF (GBIF's without OBIS's) on the map; a blank organism is
+ * a sample without rows; an organism already there is not added twice; the
+ * window closes.
+ */
+import { strFromU8, unzipSync } from 'fflate';
+import { test, expect } from '@playwright/test';
+import { APP_BASE } from '../helpers/app-base.mjs';
+import { startupOver } from '../helpers/app-helpers.mjs';
+import { filterKnownErrors } from '../helpers/known-errors.mjs';
+import { biosample, standInNcbi } from '../helpers/ncbi.mjs';
+import { PROCHLOROCOCCUS, standInOrganismSources } from '../helpers/organisms.mjs';
+
+test.setTimeout(240000);
+
+const STRAIN = 'Prochlorococcus marinus subsp. pastoris CCMP1986';
+const ORGANISM = {
+    kegg: 'pmm',
+    ncbiTaxon: { id: 59919, name: 'Prochlorococcus marinus subsp. pastoris str. CCMP1986' },
+    ncbiSpecies: { id: 1219, name: 'Prochlorococcus marinus' },
+    gbif: { key: 3215941, name: 'Prochlorococcus marinus' },
+    obis: { id: 345516, name: 'Prochlorococcus marinus' },
+};
+
+/** prism-app booted, start-up over, off the network: its console errors */
+async function boot(page) {
+    // The mega-graph's KEGG categories go through the CORS proxy (the organisms' KEGG stood in after)
+    await page.route('**/api/cors-proxy.php/**', (route) => route.fulfill({ contentType: 'text/plain', body: '' }));
+    await standInNcbi(page, { 1219: [biosample(37883979, { lat_lon: '43.12 N 6.52 E', depth: '5m' })] });
+    await standInOrganismSources(page, PROCHLOROCOCCUS);
+    const errors = [];
+    page.on('console', (msg) => msg.type() === 'error' && errors.push(msg.text()));
+    page.on('pageerror', (err) => errors.push(`PAGE: ${err.message}`));
+    await page.goto(`${APP_BASE}/prism-app.html`);
+    await page.waitForFunction(
+        () =>
+            !!window.APP?.menuBar &&
+            !!window.APP?.controlFactory &&
+            !!document.querySelector('#outliner-panel .fancytree-title'),
+        null,
+        { timeout: 90000 }
+    );
+    await startupOver(page);
+    return errors;
+}
+
+/** A MetaCube menu item, by its label */
+function menu(page, label) {
+    return page.evaluate((text) => {
+        const item = [...document.querySelectorAll('[data-menu-id="metacube"] .prism-menu-dropdown-item')].find(
+            (el) => el.firstChild?.textContent === text
+        );
+        item.click();
+    }, label);
+}
+
+/** The rows of species' records: name → their points */
+const pointRows = (page) =>
+    page.evaluate(() =>
+        Object.fromEntries(
+            window.APP.projectManager
+                .getAllDatasets()
+                .filter((d) => ['ncbi-biosample', 'obis', 'gbif'].includes(d.dataSource?.format))
+                .map((d) => [d.name, d._localData.features.map((f) => f.geometry.coordinates)])
+        )
+    );
+
+/** MetaCube's project: its samples (name, rows, organism) and its row's tree in the Outliner */
+const project = (page) =>
+    page.evaluate(() => {
+        const row = window.APP.projectManager.getAllDatasets().find((d) => d.dataSpec === 'metagenome');
+        return {
+            samples: window.APP.mcState.data.currentProject.children.map(({ children: [s] }) => [
+                s.name,
+                s.data.length,
+                s.organism ?? null,
+            ]),
+            outliner: row?.metadagMetadata.hierarchy.map((n) => n.name),
+        };
+    });
+
+test('MetaCube > Create > Organism: found in the four sources, added with its metabolism and its points', async ({
+    page,
+}) => {
+    const errors = await boot(page);
+    await menu(page, 'Organism');
+    const panel = page.locator('#mc-organism-panel');
+    await expect(panel).toBeVisible();
+
+    // One search: each organism once, its sources marked
+    await panel.locator('input[type=search]').fill('Prochlorococcus marinus');
+    const suggestions = panel.locator('.mc-organism-suggestion');
+    await expect(suggestions).toHaveCount(3);
+    const hits = await suggestions.evaluateAll((items) =>
+        items.map((i) => [
+            i.firstChild.textContent,
+            [...i.querySelectorAll('.mc-organism-badge')].map((b) => b.textContent),
+        ])
+    );
+    expect(hits).toEqual([
+        ['Prochlorococcus marinus', ['NCBI', 'OBIS', 'GBIF']],
+        ['Prochlorococcus marinus subsp. pastoris str. CCMP1986', ['NCBI']],
+        [STRAIN, ['KEGG']],
+    ]);
+
+    // The KEGG genome picked: NCBI's tree open down to its strain, its genome offered and chosen
+    await suggestions.nth(2).click();
+    await expect(panel.locator('[data-selected]')).toContainText('str. CCMP1986');
+    const line = await panel.evaluate((p) => {
+        const names = [];
+        for (let n = p.querySelector('[data-selected]').closest('.mc-organism-node'); n; ) {
+            names.unshift(n.firstChild.children[1].textContent);
+            n = n.parentElement.closest('.mc-organism-node');
+        }
+        return names;
+    });
+    expect(line).toEqual([
+        'Bacteria',
+        'Cyanobacteriota',
+        'Prochlorococcus',
+        'Prochlorococcus marinus',
+        'Prochlorococcus marinus subsp. pastoris str. CCMP1986',
+    ]);
+    await expect(panel.locator('.mc-organism-genomes input:checked')).toHaveValue('pmm');
+
+    // Added: a sample with its metabolism and its organism, in the Outliner
+    const add = panel.locator('button:visible', { hasText: 'Add organism' });
+    await add.click();
+    await expect(panel.locator('.mc-organism-status')).toHaveText(`Added ${STRAIN}: 3 reactions.`);
+    expect(await project(page)).toEqual({ samples: [[STRAIN, 3, ORGANISM]], outliner: [STRAIN] });
+
+    // Its species' points: NCBI's sampling site, OBIS's records (the absence none), GBIF's without OBIS's
+    await expect
+        .poll(() => pointRows(page), { timeout: 60000 })
+        .toEqual({
+            'Prochlorococcus marinus — NCBI sampling sites': [[6.52, 43.12, -5]],
+            'Prochlorococcus marinus — OBIS records': [
+                [6.52, 43.12, -5],
+                [-158, 22.75, -150],
+            ],
+            'Prochlorococcus marinus — GBIF records': [
+                [6.6, 45.9, 342],
+                [4, 41, -30],
+            ],
+        });
+
+    // MetaCube's .mgp keeps its organism, its GBIF and OBIS ids with it
+    const mgp = await page.evaluate(async () => {
+        const { projectFile } = await import('./plugins/metacube/plugin.js');
+        const row = window.APP.projectManager.getAllDatasets().find((d) => d.dataSpec === 'metagenome');
+        return [...projectFile(row)];
+    });
+    const envelope = JSON.parse(strFromU8(unzipSync(new Uint8Array(mgp))['project.json']));
+    expect(envelope.project.children.map(({ children: [s] }) => s.organism)).toEqual([ORGANISM]);
+
+    // The same genome again: not added twice
+    await add.click();
+    await expect(panel.locator('.mc-organism-status')).toHaveText(`${STRAIN} is already in the project.`);
+
+    // A blank organism: a sample without rows, no points; its name once only
+    await panel.locator('input[value=blank]').check();
+    const name = panel.locator('input[aria-label="Organism name"]');
+    await name.fill('My strain');
+    await panel.locator('button:visible', { hasText: 'Add organism' }).click();
+    await expect(panel.getByText('Added My strain.')).toBeVisible();
+    await name.fill('My strain');
+    await panel.locator('button:visible', { hasText: 'Add organism' }).click();
+    await expect(panel.getByText('My strain is already in the project.')).toBeVisible();
+    expect(await project(page)).toEqual({
+        samples: [
+            [STRAIN, 3, ORGANISM],
+            ['My strain', 0, null],
+        ],
+        outliner: [STRAIN, 'My strain'],
+    });
+    expect(Object.keys(await pointRows(page))).toHaveLength(3);
+
+    // Closed
+    await panel.locator('.outliner-close-btn').click();
+    await expect(panel).toBeHidden();
+    expect(filterKnownErrors(errors)).toEqual([]);
+});

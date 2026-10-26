@@ -14,6 +14,7 @@ import { APP_BASE } from '../helpers/app-base.mjs';
 import { startupOver } from '../helpers/app-helpers.mjs';
 import { filterKnownErrors } from '../helpers/known-errors.mjs';
 import { biosample, standInNcbi } from '../helpers/ncbi.mjs';
+import { standInOrganismSources } from '../helpers/organisms.mjs';
 
 test.setTimeout(240000);
 
@@ -40,6 +41,8 @@ async function boot(page) {
     // The mega-graph's KEGG categories go through the CORS proxy
     await page.route('**/api/cors-proxy.php/**', (route) => route.fulfill({ contentType: 'text/plain', body: '' }));
     const asked = await standInNcbi(page, RECORDS);
+    // OBIS and GBIF without the species: no row of theirs
+    await standInOrganismSources(page);
     const errors = [];
     page.on('console', (msg) => msg.type() === 'error' && errors.push(msg.text()));
     page.on('pageerror', (err) => errors.push(`PAGE: ${err.message}`));
