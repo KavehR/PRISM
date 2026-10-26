@@ -11,20 +11,19 @@
 <html lang="en">
 <head>
     <title>PRISM</title>
-    <!-- Spector.js — WebGL frame debugger (enable via console: _spector.displayUI()) -->
-    <script src="libs/spectorjs/spector.bundle.js"></script>
+    <!-- Spector.js — WebGL frame debugger, loaded when the address carries ?spector (console: _spector.displayUI()) -->
     <script>
-        window.addEventListener('DOMContentLoaded', () => {
-            if (typeof SPECTOR !== 'undefined') {
-                window._spector = new SPECTOR.Spector();
-            }
-        });
+        if (new URLSearchParams(location.search).has('spector')) {
+            const spector = Object.assign(document.createElement('script'), { src: 'libs/spectorjs/spector.bundle.js' });
+            spector.onload = () => (window._spector = new SPECTOR.Spector());
+            document.head.appendChild(spector);
+        }
     </script>
     <meta charset="utf-8">
     <meta name="viewport" content="width=device-width, user-scalable=no, minimum-scale=1.0, maximum-scale=1.0">
     <link rel="stylesheet" href="src/ui/styles/main.css">
     <link rel="stylesheet" href="./libs/grapick-master/dist/grapick.min.css">
-    <link rel="stylesheet" href="./src/ui/styles/gradient-editor.css?v=3">
+    <link rel="stylesheet" href="./src/ui/styles/gradient-editor.css">
     <link rel="stylesheet" href="./src/ui/styles/spinoff-layout.css">
     <!-- jQuery UI CSS for draggable/resizable panels -->
     <link rel="stylesheet" href="./libs/jquery/jquery-ui-1.12.1.custom/jquery-ui.min.css">

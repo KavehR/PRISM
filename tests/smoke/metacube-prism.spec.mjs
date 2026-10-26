@@ -13,8 +13,7 @@ test('MetaCube > Examples > Legionella opens MetaCube beside the map', async ({ 
     // The mega-graph's KEGG categories go through the CORS proxy
     await page.route('**/api/cors-proxy.php/**', (route) => route.fulfill({ contentType: 'text/plain', body: '' }));
     const errors = [];
-    // The hosts MetaCube's opening reaches (PRISM's boot is not its business:
-    // Spector's UI font comes from Google)
+    // The hosts MetaCube's opening reaches (PRISM's boot is not its business)
     const hosts = new Set();
     let opening = false;
     page.on('console', (msg) => msg.type() === 'error' && errors.push(msg.text()));

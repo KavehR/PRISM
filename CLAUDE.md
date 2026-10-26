@@ -172,7 +172,7 @@ Scope: source files, bundled builds, addons, internal hooks, disguised overrides
 
 1. **Spector.js is available** at `libs/spectorjs/spector.bundle.js`
 
-2. **prism-app.html loads it on every boot** and exposes `window._spector`; open the capture UI from the console with `_spector.displayUI()`. Other pages (MetaCube's plugins/metacube/index.html, spin-offs) don't load it — add this there temporarily:
+2. **prism-app.html loads it when its address carries `?spector`** (e.g. `http://localhost/prism/prism-app.html?spector`) and exposes `window._spector`; open the capture UI from the console with `_spector.displayUI()`. Other pages (MetaCube's plugins/metacube/index.html, spin-offs) don't load it — add this there temporarily:
    ```html
    <script src="libs/spectorjs/spector.bundle.js"></script>
    <script>
