@@ -1,7 +1,7 @@
 /**
  * MetaCube's light entry: its types for PRISM (metabolic network and
  * metagenome views), its Visualization Controls section, its menu items and
- * their actions, and its unload.
+ * their actions, its load (PRISM's scope) and its unload.
  * Imports nothing of MetaCube itself: the rest loads when MetaCube opens
  * (start.js).
  */
@@ -653,12 +653,19 @@ export const menu = {
 
 // MetaCube opened in this page (on its first menu action)
 let opened = false;
+// PRISM's scope for this load: what MetaCube follows there comes off at switch-off
+let pluginScope = null;
+
+/** Loaded in PRISM (src/app/Plugins.js), its scope handed over */
+export function load(scope) {
+    pluginScope = scope;
+}
 
 /** PRISM's MetaCube menu actions: MetaCube opens on the first one (plugin.js) */
 export async function onAction(action, item, app) {
     opened = true;
     const { openInPrism, runMenuAction } = await import('./plugin.js');
-    await openInPrism(app);
+    await openInPrism(app, pluginScope);
     runMenuAction(action, item);
 }
 

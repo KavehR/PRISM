@@ -2,6 +2,7 @@
  * MetaCube opened on a host: its own page (index.html) or PRISM (plugin.js).
  * Both give it the Outliner, Visualization Controls, Raw Data and the dock
  * (host.app); its page also shows MetaCube's own menu bar (host.menuBar).
+ * Each host makes its Outliner drive MetaCube (followOutliner).
  */
 import { eventBus } from '../../src/utils/EventBus.js';
 import { start } from './start.js';
@@ -22,14 +23,6 @@ export function open(host) {
         await start();
         initUI();
 
-        // MetaDAG Outliner nodes drive the 3-D view
-        eventBus.on('metadag:node:selected', ({ nodeKey, nodeType }) => {
-            selectElement(nodeKey, nodeType, null, true);
-        });
-        eventBus.on('metadag:visibility:changed', ({ nodeKey, nodeType, visible }) => {
-            toggleElementVisibility(nodeKey, nodeType, !visible);
-        });
-
         // The MetaDAG window, once the settings exist (createSettingsGUI)
         window.addEventListener('MC_UI:ready', () => {
             setupScenes();
@@ -43,4 +36,20 @@ export function open(host) {
         renderCube();
     })();
     return opened;
+}
+
+/**
+ * MetaDAG Outliner nodes drive the 3-D view
+ * @returns {Function} Takes the Outliner's hold off
+ */
+export function followOutliner() {
+    const offs = [
+        eventBus.on('metadag:node:selected', ({ nodeKey, nodeType }) => {
+            selectElement(nodeKey, nodeType, null, true);
+        }),
+        eventBus.on('metadag:visibility:changed', ({ nodeKey, nodeType, visible }) => {
+            toggleElementVisibility(nodeKey, nodeType, !visible);
+        }),
+    ];
+    return () => offs.forEach((off) => off());
 }

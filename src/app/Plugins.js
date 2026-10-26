@@ -3,11 +3,12 @@
  * a plugins/<id>/ folder, its plugin.json naming it). At start the app
  * imports each plugin's light entry, plugins/<id>/index.js, but those this
  * browser switched off (logo > Plugin Manager…): it registers its types as
- * it loads and may export menu (a top-level menu, shown before About),
- * onAction(action, item, app) for that menu's actions, and unload(app) (it is
- * switched off in the page: it undoes there what it did; false keeps it on).
- * PRISM's core never imports a plugin; only prism-app loads them (spin-offs
- * and the other pages do not).
+ * it loads and may export load(scope) (its scope for this load, below), menu
+ * (a top-level menu, shown before About), onAction(action, item, app) for
+ * that menu's actions, and unload(app) (it is switched off in the page: it
+ * undoes there what it did; false keeps it on), after which PRISM closes its
+ * scope. PRISM's core never imports a plugin; only prism-app loads them
+ * (spin-offs and the other pages do not).
  */
 import { PrismDialog } from '../ui/components/PrismDialog.js';
 import { createLogger } from '../utils/Logger.js';
@@ -56,11 +57,47 @@ function setPluginOff(id, off) {
     }
 }
 
-/** @returns {Promise<Object|null>} A plugin's light entry, {id, ...its exports}; null when it does not load */
+/**
+ * What a plugin sets up in the page, undone when it is switched off:
+ * dispose(fn) keeps a cleanup, listen(target, type, fn, options) adds an
+ * event listener and keeps its removal; close() runs the cleanups, newest
+ * first (PRISM, after the plugin's unload).
+ */
+export function createPluginScope() {
+    const cleanups = [];
+    return {
+        dispose(fn) {
+            cleanups.push(fn);
+        },
+        listen(target, type, fn, options) {
+            target.addEventListener(type, fn, options);
+            cleanups.push(() => target.removeEventListener(type, fn, options));
+        },
+        close() {
+            while (cleanups.length) {
+                try {
+                    cleanups.pop()();
+                } catch (err) {
+                    log.warn(`A plugin cleanup failed: ${err.message}`);
+                }
+            }
+        },
+    };
+}
+
+// The loaded plugins' scopes, by id
+const scopes = new Map();
+
+/** @returns {Promise<Object|null>} A plugin's light entry, {id, ...its exports}, handed its scope; null when it does not load */
 export async function loadPlugin(id) {
+    const scope = createPluginScope();
     try {
-        return { id, ...(await import(codeUrl(`plugins/${id}/index.js`))) };
+        const plugin = { id, ...(await import(codeUrl(`plugins/${id}/index.js`))) };
+        plugin.load?.(scope);
+        scopes.set(id, scope);
+        return plugin;
     } catch (err) {
+        scope.close();
         log.warn(`Plugin ${id} not loaded: ${err.message}`);
         return null;
     }
@@ -123,6 +160,8 @@ export async function switchPlugin(app, id, on) {
     } else if (!on && at >= 0) {
         const plugin = app.plugins[at];
         if ((await plugin.unload?.(app)) === false) return false;
+        scopes.get(id)?.close();
+        scopes.delete(id);
         app.plugins.splice(at, 1);
         if (plugin.menu) app.menuBar.removeMenu(plugin.menu.id);
         for (const action of Object.keys(pluginActions([plugin], app))) delete app.menuActions[action];

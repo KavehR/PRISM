@@ -4,7 +4,8 @@
  * live in one .metacube root, and its 3-D windows dock beside the map (the
  * map keeps half the 3-D view, the windows share the other half); PRISM
  * places its controls (index.js). PRISM's Plugin Manager unloads it
- * (closeInPrism); its next use shows it again.
+ * (closeInPrism, then PRISM's scope: what it follows comes off); its next use
+ * shows it again.
  */
 import { ProjectEvents } from '../../src/project/ProjectManager.js';
 import { PrismDialog } from '../../src/ui/components/PrismDialog.js';
@@ -13,7 +14,7 @@ import { eventBus } from '../../src/utils/EventBus.js';
 import { runMenuAction } from './MGS.2.GUI.js';
 import { setMcRoot } from './MGS.2.state.js';
 import { makeDockable, RenderPanelManager } from './mc-render-panel.js';
-import { open } from './open.js';
+import { followOutliner, open } from './open.js';
 
 const STYLES = ['css/MGS.2.css', 'css/main.css', 'css/ui.css'].map((p) => new URL(p, import.meta.url).href);
 // What MetaCube's page loads and PRISM does not: its context menu, zip and
@@ -27,31 +28,46 @@ const SCRIPTS = [
 const TYPES = new Set(['kegg-network', 'metagenome']);
 
 let opened = null;
-// Unloaded in the page (Plugin Manager): its windows show again on its next use
-let closed = false;
+// The scope MetaCube follows PRISM through (PRISM hands one per load)
+let following = null;
 
-/** @returns {Promise<void>} Resolves once MetaCube runs inside PRISM (once) */
-export function openInPrism(app) {
-    if (closed) {
-        closed = false;
-        runMenuAction('mc:windows:show');
-    }
+/**
+ * @param {Object} scope - PRISM's scope for this load (index.js load)
+ * @returns {Promise<void>} Resolves once MetaCube runs inside PRISM (opened once), following it
+ */
+export function openInPrism(app, scope) {
     opened ??= (async () => {
         await Promise.all(STYLES.map(loadStyle));
         for (const src of SCRIPTS) await loadScript(src);
         setMcRoot(makeRoot());
         RenderPanelManager.setPlacement((panels) => placeBeside(app, panels));
-        // A dataset MetaCube adds is selected, as PRISM selects one a user action adds
-        // (Remote Data, Examples); once the add is through
+        await open({ app });
+    })();
+    return opened.then(() => follow(app, scope));
+}
+
+/**
+ * What MetaCube follows in PRISM, through the scope of this load: off when
+ * it is switched off, back at its next use (its windows shown again).
+ */
+function follow(app, scope) {
+    if (scope === following) return;
+    if (following) runMenuAction('mc:windows:show');
+    following = scope;
+    // A dataset MetaCube adds is selected, as PRISM selects one a user action adds
+    // (Remote Data, Examples); once the add is through
+    scope.dispose(
         eventBus.on(ProjectEvents.DATASET_ADDED, ({ dataset }) => {
             if (!TYPES.has(dataset.dataSpec)) return;
             queueMicrotask(() => {
                 if (app.projectManager.getDataset(dataset.id)) app.projectManager.setActiveDataset(dataset.id);
             });
-        });
-        await open({ app });
-    })();
-    return opened;
+        })
+    );
+    scope.dispose(followOutliner());
+    // Its windows' frame loop runs while it is on
+    RenderPanelManager.resume();
+    scope.dispose(() => RenderPanelManager.pause());
 }
 
 /** A MetaCube menu action from PRISM's MetaCube menu */
@@ -90,7 +106,6 @@ export async function closeInPrism(app) {
         placed.delete(son.panelId);
     }
     app.dockManager.recalculateLayout();
-    closed = true;
     return true;
 }
 

@@ -310,6 +310,16 @@ class _RenderPanelManager {
         if (!this._panels.size) this._stop();
     }
 
+    /** The frame loop stops (MetaCube switched off in PRISM) */
+    pause() {
+        this._stop();
+    }
+
+    /** The frame loop runs again, while panels are registered */
+    resume() {
+        if (this._panels.size && !this._running) this._start();
+    }
+
     get(id) {
         return this._panels.get(id) || null;
     }

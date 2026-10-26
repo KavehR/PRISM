@@ -75,7 +75,7 @@
         import { RawDataPanel } from '../../src/ui/panels/RawDataPanel.js';
         import { readDataHome } from '../../src/utils/appUrls.js';
         import { start } from './start.js';
-        import { open } from './open.js';
+        import { followOutliner, open } from './open.js';
         import './index.js';
 
         // APP shim: OutlinerPanel has 4 optional APP.* refs (volumeRenderer,
@@ -157,7 +157,9 @@
                 window.APP.controlFactory.showSections([dataset], window.APP);
             });
 
-            // MetaCube itself (open.js, shared with PRISM), with its own menu bar
+            // MetaCube itself (open.js, shared with PRISM), with its own menu bar;
+            // its Outliner drives the 3-D view
+            followOutliner();
             await open({ app: window.APP, menuBar: true });
 
         }

@@ -5,8 +5,8 @@
  * selected, its Sort, Boolean operations and Venn / Multi-sample folders in
  * Visualization Controls under its type's (its group row's too; none in the
  * Data Analysis panel), PRISM's look as it was. Logo >
- * Plugin Manager… unloads it in use; its next use brings it back. Tracked data
- * only, off the network.
+ * Plugin Manager… unloads it in use (what it follows through its scope comes
+ * off); its next use brings it back. Tracked data only, off the network.
  */
 import { test, expect } from '@playwright/test';
 import { APP_BASE } from '../helpers/app-base.mjs';
@@ -45,6 +45,18 @@ async function openLegionella(page) {
         { timeout: 60000 }
     );
 }
+
+/** What MetaCube follows in PRISM through its scope: its Outliner and dataset listeners, its windows' frame loop */
+const following = (page) =>
+    page.evaluate(async () => {
+        const { RenderPanelManager } = await import('./plugins/metacube/mc-render-panel.js');
+        const events = window.APP.eventBus.events;
+        return {
+            outliner: (events['metadag:node:selected'] ?? []).length,
+            added: (events['project:dataset:added'] ?? []).length,
+            loop: RenderPanelManager._running,
+        };
+    });
 
 /** The MetaDAG window's place, and the map's width */
 const placement = (page) =>
@@ -141,6 +153,8 @@ test('logo > Plugin Manager… unloads MetaCube in use, asked first; its next us
     const errors = await boot(page);
     const map = await page.evaluate(() => window.APP.dockManager.container.getBoundingClientRect().width);
     await openLegionella(page);
+    const on = await following(page);
+    expect(on).toMatchObject({ outliner: 1, loop: true });
 
     // Unticked: its dataset named first, then it, its window, its operations and its menu go
     await page.evaluate(() =>
@@ -159,6 +173,8 @@ test('logo > Plugin Manager… unloads MetaCube in use, asked first; its next us
         off: JSON.parse(localStorage.getItem('prism.plugins.off')),
     }));
     expect(unloaded).toEqual({ menu: false, datasets: 0, operations: false, off: ['metacube'] });
+    // What it followed through its scope comes off
+    expect(await following(page)).toEqual({ outliner: 0, added: on.added - 1, loop: false });
     const gone = await placement(page);
     expect(gone.shown).toBe(false);
     expect(Math.abs(gone.map - map)).toBeLessThanOrEqual(1);
@@ -168,6 +184,8 @@ test('logo > Plugin Manager… unloads MetaCube in use, asked first; its next us
     await expect(page.locator('[data-menu-id="metacube"]')).toHaveCount(1);
     await page.locator('.prism-dialog-btn', { hasText: 'Close' }).click();
     await openLegionella(page);
+    // ...and comes back once, through its new scope
+    expect(await following(page)).toEqual(on);
     const back = await placement(page);
     expect(back).toMatchObject({ shown: true, edge: 'right' });
     expect(Math.abs(back.width - map / 2)).toBeLessThanOrEqual(1);
