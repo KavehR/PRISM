@@ -183,7 +183,6 @@ function makeRoot() {
     root.className = 'metacube';
     root.innerHTML =
         '<div id="sceneGraphDialog" title="outliner" style="display:none"><div id="sceneGraphTree"></div></div>' +
-        '<div id="TaxonomyGraphDialog" title="select taxon" style="display:none"><div id="TaxonomyGraphTree"></div></div>' +
         '<div id="settingsPanel" style="display:none"></div>';
     document.body.appendChild(root);
     return root;

@@ -268,35 +268,10 @@
     font-weight: normal;
 }
 
-:where(.metacube) #TaxonomyGraphTree
-{
-    /*height: 400px;   */
-    /* or 100%, or flex:1 if you’re using a flex layout */
-
-    margin-top: -10px;
-    overflow: auto;
-}
-
 :where(.metacube) .ui-autocomplete
 {
     z-index: 100000 !important;
     background-color: rgba(0, 0, 0, 0.85);
-}
-
-:where(.metacube) #taxonomy-search
-{
-    position: fixed;
-    max-width: 250px;
-    z-index: 10000;
-}
-
-:where(.metacube) #show-siblings-checkbox{
-
-    position: fixed;
-        max-width: 250px;
-        margin-top: 6px;
-        margin-left: 270px;
-        z-index: 10000;
 }
 
 /* Example CSS to help position the button */

@@ -400,10 +400,6 @@ export function clearGroup(group) {
         group.remove(child);
     }
 }
-export function openTaxonomyGraph() {
-
-    ui.initTaxonomyGraphDialog();
-}
 
 export function setupScenes() {
 
@@ -550,7 +546,6 @@ export function setupScenes() {
     }
 
     ui.initSceneGraphDialog();
-    //ui.initTaxonomyGraphDialog();
 
 
     //tree.reload(MC_UI.allProjects);

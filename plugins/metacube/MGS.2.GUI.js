@@ -3321,14 +3321,6 @@ const _windowActions = {
     sceneGraph() {
         const dlg = MC.ui.ui._dialog;
         if (dlg && !dlg.isOpen()) dlg.open();
-    },
-    taxonomyGraph() {
-        const dlg = MC.ui.ui._taxDialog;
-        if (dlg) {
-            if (!dlg.isOpen()) dlg.open();
-        } else {
-            MC.ui.ui.initTaxonomyGraphDialog();
-        }
     }
 };
 
