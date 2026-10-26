@@ -5,7 +5,7 @@
     <title>MetaGenomic Sampler 0.1b</title>
     <meta charset="utf-8">
     <meta name="viewport" content="width=device-width, user-scalable=no, minimum-scale=1.0, maximum-scale=1.0">
-    <link type="text/css" rel="stylesheet" href="css/MGS.2.css?v=2">
+    <link type="text/css" rel="stylesheet" href="css/MGS.2.css">
     <link type="text/css" rel="stylesheet" href="../../src/ui/styles/main.css">
     <style>
 
@@ -27,7 +27,7 @@
     <script src="../../libs/jquery/jquery-3.6.0.min.js"></script>
     <script src="../../libs/jquery/jquery-ui-1.12.1.custom/jquery-ui.min.js"></script>
 
-    <link type="text/css" rel="stylesheet" href="css/main.css?v=2">
+    <link type="text/css" rel="stylesheet" href="css/main.css">
 
 
     <link href="../../libs/fancytree-master/dist/skin-xp/ui.fancytree.css" rel="stylesheet" type="text/css">
@@ -60,17 +60,7 @@
     <script src="libs/jszip.min.js"></script>
     <script src="libs/sha3.min.js"></script>
     <script type="module">
-        import * as THREE from 'three';
-
-        import { ImprovedNoise } from 'three/addons/math/ImprovedNoise.js';
-        import { CSS2DRenderer, CSS2DObject } from 'three/addons/renderers/CSS2DRenderer.js';
-
         import WebGL from 'three/addons/capabilities/WebGL.js';
-
-        import { Line2 } from 'three/addons/lines/Line2.js';
-        import { LineMaterial } from 'three/addons/lines/LineMaterial.js';
-        import { LineGeometry } from 'three/addons/lines/LineGeometry.js';
-        import { RoundedBoxGeometry } from 'three/addons/geometries/RoundedBoxGeometry.js';
         import { RenderPanelManager } from './mc-render-panel.js';
 
         // ── PRISM UI integration ──────────────────────────────────────────
@@ -135,17 +125,6 @@
             window.APP.controlPanel = controlPanel;
             window.APP.controlFactory = new ControlFactory(controlPanel);
 
-            // ── Data Analysis Panel (sort + boolean operations) ──
-            const analysisPanel = new ControlPanel({
-                title: 'Data analysis',
-                width: 280,
-                position: 'right'
-            });
-            analysisPanel.panelId = 'analysis-panel';
-            analysisPanel.mount(document.body);
-            analysisPanel.hide();
-            window.APP.analysisPanel = analysisPanel;
-
             // ── DockManager (drag/resize/dock for panels) ──
             const dockManager = new DockManager('sceneContainer', () => {
                 // Re-tile render panels when docked UI panels change
@@ -156,8 +135,6 @@
             applyDockableBehavior(outlinerPanel, dockManager);
             dockManager.registerPanel(controlPanel);
             applyDockableBehavior(controlPanel, dockManager);
-            dockManager.registerPanel(analysisPanel);
-            applyDockableBehavior(analysisPanel, dockManager);
 
             // ── Raw Data Panel (shared PRISM implementation) ──
             const rawDataPanel = new RawDataPanel(document.body, { APP: window.APP });

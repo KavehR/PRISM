@@ -2,7 +2,6 @@ import * as MC_UI from './MGS.2.GUI.js';
 import * as updateRender from './MGS.2.geometry.js';
 import { MC, mcRoot } from './MGS.2.state.js';
 import { McDialog } from './mc-dialog.js';
-import { codeUrl } from '../../src/utils/appUrls.js';
 
 const NODE_ICONS = {
     sceneRoot: "🧊",
@@ -885,9 +884,6 @@ export class UI {
                     dragDrop: (node, data) => data.otherNode.moveTo(node, data.hitMode)
                 },
                 activate: function (event, data) { /* existing code */ },
-                lazyLoad: function (event, data) {
-                    data.result = { url: codeUrl("libs/fancytree-master/demo/ajax-sub2.json") };
-                }
             });
 
             // === DEDUPED + COALESCED HOVER PIPELINE =======================================

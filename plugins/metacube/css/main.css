@@ -47,22 +47,6 @@ body:where(.metacube) {
 	pointer-events: auto;
 }
 
-:where(.metacube) .lil-gui {
-	z-index: 2 !important; /* TODO Solve this in HTML */
-}
-
-
-@media all and ( max-width: 640px ) {
-	:where(.metacube) .lil-gui.root { 
-		right: auto;
-		top: auto;
-		max-height: 50%;
-		max-width: 80%;
-		bottom: 0;
-		left: 0;
-	}
-}
-
 :where(.metacube) #overlay {
 	position: absolute;
 	font-size: 16px;

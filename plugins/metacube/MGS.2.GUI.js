@@ -3526,7 +3526,6 @@ const MC_MENUS = {
         items: [
             { id: 'mc-outliner', label: 'Outliner', action: 'mc:window:outliner' },
             { id: 'mc-controls', label: 'Visualization controls', action: 'mc:window:controls' },
-            { id: 'mc-analysis', label: 'Data analysis', action: 'mc:window:analysis' },
             { id: 'mc-rawdata', label: 'Raw Data', action: 'mc:window:rawdata' },
             { type: 'separator' },
             ...menuItems.megaGraph,
@@ -3546,7 +3545,6 @@ const MENU_ACTIONS = {
     'mc:create:reaction':   () => _createActions.reaction(),
     'mc:window:outliner':    () => window.APP?.outlinerPanel?.toggle(),
     'mc:window:controls':    () => window.APP?.controlPanel?.toggle(),
-    'mc:window:analysis':    () => window.APP?.analysisPanel?.toggle(),
     'mc:window:rawdata':     () => window.APP?.rawDataPanel?.toggle(),
     'mc:windows:show':       () => _showWindows(),
     'mc:megagraph:update':   () => _buildMegaGraph(),
@@ -3973,10 +3971,10 @@ export function createSettingsGUI() {
     // Store for ControlPanel mounting (Phase D: no longer uses #settingsPanel)
     MC.ui._booleanOpsElement = guiRoot;
 
-    // Boolean ops stay detached until ACTIVE_DATASET_CHANGED mounts them
-    // into the analysis panel for METAGENOME datasets.
+    // Boolean ops stay detached until a METAGENOME selection mounts them
+    // into Visualization Controls (open.js updateSortAndOperations).
     // Fall back to settingsPanel only if no PRISM panels exist.
-    if (!window.APP?.analysisPanel) {
+    if (!window.APP?.controlPanel) {
         const panel = document.getElementById("settingsPanel");
         if (panel) panel.appendChild(guiRoot);
     }

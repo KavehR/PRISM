@@ -6,40 +6,6 @@
     font-style: normal;
 }
 
-:where(.metacube) .lil-gui
-{
-    z-index: 10000000 !important;
-    font-family: 'mainFont' !important;
-    color: #bbf;
-}
-
-
-
-
-:where(.metacube) .lil-gui.root>.title
-{
-    background: var(--title-background-color);
-    color: #bbf;
-}
-
-/* 3) Tweak the controller/button text */
-:where(.metacube) .lil-gui .button
-{
-    font-family: 'mainFont' !important;
-    /*font-size: 0.95em !important;*/
-    text-transform: none !important;
-    color: #bbf;
-}
-
-/* 4) (Optional) Tweak other controller labels */
-:where(.metacube) .lil-gui .name
-{
-    font-family: 'mainFont' !important;
-    font-size: 0.9em !important;
-    /*font-style: italic !important;*/
-    color: #bbf;
-}
-
 :where(.metacube) .reactionLabelDiv
 {
     position: relative;
@@ -180,89 +146,11 @@
 
 }
 
-:where(.metacube) #settingsGUI.lil-gui
-{
-    position: absolute !important;
-    top: 2px !important;
-    right: 2px !important;
-    left: auto !important;
-}
-
-
 :where(.metacube) .name
 {
     text-align: left;
     padding-left: 5px;
 }
-
-:where(.metacube) .lil-gui
-{
-    position: relative;
-    left: 0 !important;
-    right: auto !important;
-    min-width: 180px;
-    max-width: 100%;
-    overflow: hidden;
-    margin-bottom: 10px;
-    font-family: 'mainFont';
-}
-
-:where(.metacube) .lil-gui .resize-handle
-{
-    position: absolute;
-    top: 0;
-    right: 0;
-    width: 10px;
-    height: 100%;
-    cursor: ew-resize;
-    background: transparent;
-    z-index: 999;
-}
-
-/* 1) Make the input a positioning context & size it */
-:where(.metacube) .lil-gui input[type="checkbox"].datasetVisible
-{
-    position: relative;
-    width: var(--checkbox-size);
-    height: var(--checkbox-size);
-    /* remove native UI so pseudo-elements work predictably */
-    -webkit-appearance: none;
-    appearance: none;
-    border: 2px solid #444;
-    border-radius: 0.2em;
-    padding: 0;
-    cursor: pointer;
-}
-
-:where(.metacube) .lil-gui input[type="checkbox"].datasetVisible::before
-{
-    content: "";
-    position: absolute;
-    inset: 0;
-    /* top:0; right:0; bottom:0; left:0 */
-    display: flex;
-    /* make it a flex container */
-    align-items: center;
-    /* vertical centering */
-    justify-content: center;
-    /* horizontal centering */
-    font-size: calc(var(--checkbox-size) * 0.75);
-    pointer-events: none;
-}
-
-:where(.metacube) .lil-gui input[type="checkbox"].datasetVisible:checked::before
-{
-    content: "👁️";
-    top: -3px;
-}
-
-:where(.metacube) .lil-gui input[type="checkbox"].datasetVisible:not(:checked)::before
-{
-    content: '';
-    background: url('icons/closed_eye.png') center/contain no-repeat;
-    top: -3px;
-}
-
 
 :where(.metacube) #sceneContainer
 {
@@ -402,18 +290,6 @@
     cursor: ns-resize;
 }
 
-/* Target the GUI inside your floating panel */
-:where(.metacube) #settingsPanel>.lil-gui
-{
-    /* override its inline width */
-    width: 100% !important;
-    /* allow it to shrink below 300px if the user drags narrower */
-    min-width: 0 !important;
-    /* let its content scroll vertically if it overflows */
-    max-height: 100% !important;
-    overflow-y: auto !important;
-}
-
 :where(.metacube) #settingsPanel
 {
     overflow: visible;
@@ -441,58 +317,6 @@ body:where(.metacube)
     width: 100%;
 }
 
-/* 1. Define your 3-column layout with a true 10px fixed value column */
-:where(.metacube) #settingsPanel .lil-gui .controller
-{
-    display: grid !important;
-    grid-template-columns:
-        /* label   */
-        150px
-        /* control */
-        minmax(100px, 1fr)
-        /* value   */
-        10px !important;
-    column-gap: 8px;
-    align-items: center;
-
-    /* allow children to shrink below their content’s min-width */
-    /* without this, many elements refuse to go below their min-content size */
-    min-width: 0;
-}
-
-/* 2. Let every child in the controller shrink if needed */
-:where(.metacube) #settingsPanel .lil-gui .controller>*
-{
-    min-width: 0;
-}
-
-/* 3. Constrain the value cell and its input */
-:where(.metacube) #settingsPanel .lil-gui .controller .value
-{
-    /* keep the cell itself from ever growing */
-    width: 10px !important;
-    max-width: 10px !important;
-    overflow: hidden;
-    /* hide any overflow text */
-    text-overflow: ellipsis;
-    /* show “…” if it does overflow */
-    white-space: nowrap;
-}
-
-:where(.metacube) #settingsPanel .lil-gui .controller .value input
-{
-    /* force the input itself to obey the 10px width */
-    width: 10px !important;
-    min-width: 0 !important;
-    max-width: 10px !important;
-    box-sizing: border-box;
-    /* include padding/border in that width */
-}
-
-:where(.metacube) .lil-gui .title
-{
-    text-transform: none !important;
-}
 :where(.metacube) .ui-menu .ui-menu-item-wrapper{
     font-size:11px;
     padding: 0px 0em 0px .5em;
