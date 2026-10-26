@@ -165,3 +165,51 @@ test('an entry saved as a WFS layer restores as vector features', async ({ page 
     });
     expect(r).toEqual({ type: 'vector-features', typeName: 'a', color: 0x33cc66, opacity: 0.5, added: ['w1'] });
 });
+
+test('a type without map layers reopens its saved datasets itself (Bundles)', async ({ page }) => {
+    const r = await page.evaluate(async () => {
+        const { typeRegistry } = await import('../../src/types/TypeRegistry.js');
+        const { Bundles } = await import('../../src/app/Bundles.js');
+        const reopened = [];
+        // A plugin's type that shows its datasets in its own windows (as MetaCube)
+        typeRegistry.register({
+            id: 'own-views',
+            label: 'Own views',
+            controls: () => [{ id: 'size', type: 'slider', valueKey: 'visualization.size' }],
+            save: (ds) => ({ dataSource: { ...ds.dataSource } }),
+            restore: ({ id, name, type, source }) => ({ id, name, dataSpec: type, ...source }),
+            reopen: async (ds) => {
+                reopened.push(ds.id);
+                return ds.dataSource.reads;
+            },
+        });
+        const added = [];
+        const replayed = [];
+        const named = [];
+        const bundles = new Bundles({
+            projectManager: { getDataset: () => null, addDataset: (ds) => added.push(ds.id) },
+            layers: { create: () => null, remove: () => false },
+            bridgeFor: (ds) => ({ applyValue: (id, value) => replayed.push([ds.id, id, value]) }),
+            notLoaded: async (label, entries) => {
+                named.push(...entries.map((e) => e.id));
+                return false;
+            },
+        });
+        const entry = (id, reads) => ({
+            type: 'own-views',
+            id,
+            name: id,
+            source: { dataSource: { type: 'own', reads } },
+            state: { visible: true, size: 3 },
+        });
+        const { failed } = await bundles.restore('a file', [entry('a', true), entry('b', false)]);
+        return { reopened, added, replayed, failed: failed.map((e) => e.id), named };
+    });
+    expect(r).toEqual({
+        reopened: ['a', 'b'],
+        added: ['a'],
+        replayed: [['a', 'size', 3]],
+        failed: ['b'],
+        named: ['b'],
+    });
+});

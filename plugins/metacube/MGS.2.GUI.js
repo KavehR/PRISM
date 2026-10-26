@@ -195,6 +195,87 @@ export function initUI() {
     document.addEventListener('mouseup', onMouseUp, true);
 }
 
+/**
+ * The open project as a .mgp's JSON (MetaCube's one writer: Project > Save
+ * project as… and the .mgp a PRISM project file carries): the project, its
+ * selection and its settings — Rendering, Layout, Sort, Boolean operations,
+ * Venn / Multi-sample.
+ * @param {string} name - The file's name, without .mgp
+ * @returns {string}
+ */
+export function projectPayload(name) {
+    const uuid = bioModels.generateUUID();
+    const date = new Date().toUTCString();
+
+    // flatten any one‐deep Sample wrappers, but not one whose sample holds its
+    // rows itself (Legionella's): read back, its rows would be one level short
+    const flattenedChildren = MC.data.currentProject.children.map(s => {
+        if (s.children.length === 1 && s.children[0].type === 'sample' && !Array.isArray(s.children[0].data)) {
+            return s.children[0];
+        }
+        return s;
+    });
+
+    const projectToSave = {
+        ...MC.data.currentProject,
+        children: flattenedChildren
+    };
+
+    // ----- NEW: capture GUI + jQuery-UI state (all gated; no breakage if absent) -----
+    // settingsGUI (your lil-gui backing object)
+    const savedSettings = (typeof settingsGUIParameters === 'object' && settingsGUIParameters)
+        ? { ...settingsGUIParameters }
+        : null;
+
+    // Select state + boolean toggle
+    const jqState = {
+        operand_A:
+            (MC.ui.ctrlA && MC.ui.ctrlA.selectEl && MC.ui.ctrlA.selectEl.value) || null,
+        operand_B:
+            (MC.ui.ctrlB && MC.ui.ctrlB.selectEl && MC.ui.ctrlB.selectEl.value) || null,
+
+        // boolean operator (union, intersection, …)
+        operator:
+            (MC.ui.booleanOperator && MC.ui.booleanOperator.selectEl && MC.ui.booleanOperator.selectEl.value) || "",
+
+        // sort dropdowns (created with addJQueryUISelectToController)
+        sortReactionsBy: (typeof MC.settings.sortReactionsBy !== 'undefined') ? MC.settings.sortReactionsBy : null,
+        sortPathwaysBy: (typeof MC.settings.sortPathwaysBy !== 'undefined') ? MC.settings.sortPathwaysBy : null,
+
+        // boolean enabler (the checkbox in the "operations" folder)
+        booleans: !!(MC.ui.booleans && typeof MC.ui.booleans.booleans === 'boolean'
+            ? MC.ui.booleans.booleans
+            : false)
+    };
+
+    // Venn / Multi-sample (older files have none: their Venn opens off)
+    const venn = MC.ui.venn;
+    const vennState = {
+        enabled: venn.enabled === true,
+        selectedSamples: [...venn.selectedSamples],
+        mode: venn.mode,
+        k: venn.k,
+        exactCombo: venn.exactCombo,
+        displayMode: venn.displayMode
+    };
+
+    const payload = {
+        id: `${uuid}_${name}`,
+        date: date,
+        project: projectToSave,
+        // already present in your file (kept intact)
+        selection: Array.isArray(MC.selection.selection) ? [...MC.selection.selection] : [],
+        // NEW
+        ui: {
+            settings: savedSettings,
+            jquery: jqState,
+            venn: vennState
+        }
+    };
+
+    return JSON.stringify(payload);
+}
+
 export function createFileGUI() {
 
     let newMCProject = document.createElement('button');
@@ -498,68 +579,6 @@ export function createFileGUI() {
 
     saveMGPFileAs.addEventListener('click', async () => {
 
-
-        function buildProjectPayload(name) {
-            const uuid = bioModels.generateUUID();
-            const date = new Date().toUTCString();
-
-            // flatten any one‐deep Sample wrappers (unchanged)
-            const flattenedChildren = MC.data.currentProject.children.map(s => {
-                if (s.children.length === 1 && s.children[0].type === 'sample') {
-                    return s.children[0];
-                }
-                return s;
-            });
-
-            const projectToSave = {
-                ...MC.data.currentProject,
-                children: flattenedChildren
-            };
-
-            // ----- NEW: capture GUI + jQuery-UI state (all gated; no breakage if absent) -----
-            // settingsGUI (your lil-gui backing object)
-            const savedSettings = (typeof settingsGUIParameters === 'object' && settingsGUIParameters)
-                ? { ...settingsGUIParameters }
-                : null;
-
-            // Select state + boolean toggle
-            const jqState = {
-                operand_A:
-                    (MC.ui.ctrlA && MC.ui.ctrlA.selectEl && MC.ui.ctrlA.selectEl.value) || null,
-                operand_B:
-                    (MC.ui.ctrlB && MC.ui.ctrlB.selectEl && MC.ui.ctrlB.selectEl.value) || null,
-
-                // boolean operator (union, intersection, …)
-                operator:
-                    (MC.ui.booleanOperator && MC.ui.booleanOperator.selectEl && MC.ui.booleanOperator.selectEl.value) || "",
-
-                // sort dropdowns (created with addJQueryUISelectToController)
-                sortReactionsBy: (typeof MC.settings.sortReactionsBy !== 'undefined') ? MC.settings.sortReactionsBy : null,
-                sortPathwaysBy: (typeof MC.settings.sortPathwaysBy !== 'undefined') ? MC.settings.sortPathwaysBy : null,
-
-                // boolean enabler (the checkbox in the "operations" folder)
-                booleans: !!(MC.ui.booleans && typeof MC.ui.booleans.booleans === 'boolean'
-                    ? MC.ui.booleans.booleans
-                    : false)
-            };
-
-            const payload = {
-                id: `${uuid}_${name}`,
-                date: date,
-                project: projectToSave,
-                // already present in your file (kept intact)
-                selection: Array.isArray(MC.selection.selection) ? [...MC.selection.selection] : [],
-                // NEW
-                ui: {
-                    settings: savedSettings,
-                    jquery: jqState
-                }
-            };
-
-            return JSON.stringify(payload);
-        }
-
-
         // 1) modern FileSystem API branch
         if (window.showSaveFilePicker) {
             const options = {
@@ -575,7 +594,7 @@ export function createFileGUI() {
                 const writable = await fileHandle.createWritable();
                 // extract base name without extension
                 let baseName = fileHandle.name.replace(/\.mgp$/i, '') || 'NewProject';
-                const jsonPayload = buildProjectPayload(baseName);
+                const jsonPayload = projectPayload(baseName);
                 const zip = new JSZip();
 
                 zip.file(`${baseName}.json`, jsonPayload);
@@ -599,7 +618,7 @@ export function createFileGUI() {
             const baseName = prompt('Enter file name:', 'NewProject');
             if (!baseName) return;
 
-            const jsonPayload = buildProjectPayload(baseName);
+            const jsonPayload = projectPayload(baseName);
 
             console.log("jsonPayload", jsonPayload);
 
@@ -1011,319 +1030,7 @@ export function createFileGUI() {
         const reader = new FileReader();
         reader.onload = async function (e) {
             try {
-                _resetVennState();
-                let __savedBoolean = null;
-                const arrayBuffer = e.target.result;
-                const zip = await JSZip.loadAsync(arrayBuffer);
-
-                // 1) Read all entries into {relativePath, content} promises
-                const entryPromises = [];
-                zip.forEach((relativePath, zipEntry) => {
-                    entryPromises.push(
-                        zipEntry.async("string")
-                            .then(content => ({ relativePath, content }))
-                    );
-                });
-                const entries = await Promise.all(entryPromises);
-
-                // 2) Locate the JSON payload (your project envelope)
-                const jsonEntry = entries.find(ent =>
-                    ent.relativePath.toLowerCase().endsWith(".json")
-                );
-                if (!jsonEntry) {
-                    throw new Error("No .json entry found in the archive");
-                }
-
-                // 3) Parse envelope and rehydrate
-                const envelope = JSON.parse(jsonEntry.content);
-                // envelope has shape { id, date, project }
-                MC.data.currentProject = bioModels.MCProject.fromJSON(envelope.project);
-
-                // 4) Rebuild your FancyTree UI
-                const tree = $("#sceneGraphTree").fancytree("getTree");
-                const root = tree.getRootNode();
-                root.removeChildren();
-
-                const rootNode = {
-                    title: `scene graph [${MC.data.currentProject.title}]`,
-                    key: "mcproject",
-                    folder: true,
-                    expanded: true,
-                    children: [],
-                    type: "sceneRoot",
-                    icon: false
-                };
-                tree.reload([rootNode]);
-
-                // 5) Populate children exactly as before, but from the rehydrated instance
-
-                //console.log("MC.data.currentProject", MC.data.currentProject);
-
-
-                let datasetsOptions = [];
-                MC.data.currentProject.children.forEach(child => {
-                    datasetsOptions.push([child.id, child.children[0].name]);
-                });
-                let optionsMarkup = '';
-                datasetsOptions.forEach(option => {
-                    optionsMarkup += `<option value="${option[0]}">${option[1]}</option>`;
-                });
-
-                // 2) Replace operand A’s <select>
-                MC.ui.operand_A.innerHTML = optionsMarkup;
-                // 3) Replace operand B’s <select>
-                MC.ui.operand_B.innerHTML = optionsMarkup;
-
-                // ----- RESTORE UI / JQUERY STATE (safe order: set params → restore booleans/op/operands → cosmetic updates) -----
-                const savedUI = envelope && envelope.ui ? envelope.ui : null;
-                const savedSettings = savedUI && savedUI.settings ? savedUI.settings : null;
-                const savedJQ = savedUI && savedUI.jquery ? savedUI.jquery : null;
-
-                // (A) Copy settings into settingsGUIParameters ONLY (no geometry-dependent calls yet)
-                if (savedSettings) {
-                    Object.assign(settingsGUIParameters, savedSettings);
-                    // Reflect saved values in the lil-gui without firing onChange handlers
-                    if (MC.ui._settingsCtrls) {
-                        const ctrls = MC.ui._settingsCtrls;
-                        for (const k in ctrls) {
-                            const c = ctrls[k];
-                            if (c && typeof c.updateDisplay === 'function') c.updateDisplay();
-                        }
-                    }
-
-                }
-
-                // Values present in the current operand <select>s
-                const allValues = Array.from(MC.ui.operand_A.options).map(o => o.value);
-                const pickFirst = () => allValues[0] || "";
-
-                // (B) Restore boolean enable and operator BEFORE operands/operator cause rebuilds
-                if (savedJQ) {
-
-                    // boolean enabler (DEFERRED)
-                    if (typeof savedJQ.booleans === 'boolean' && MC.ui.booleans) {
-                        // 1) Remember the intended state
-                        __savedBoolean = savedJQ.booleans;
-
-                        // 2) Force it OFF during load so intermediate rebuilds don't run boolean path
-                        MC.ui.booleans.booleans = false;
-
-                        // Keep operand rows visually consistent while loading
-                        if (typeof MC.ui.updateOperandsEnabled === 'function') {
-                            MC.ui.updateOperandsEnabled(false);
-                        }
-
-                        // Make the lil-gui reflect the temporary OFF state
-                        if (MC.ui.booleansCtrl && typeof MC.ui.booleansCtrl.updateDisplay === 'function') {
-                            MC.ui.booleansCtrl.updateDisplay();
-                        }
-                    }
-
-
-                    // Mirror restored value into the lil-gui checkbox WITHOUT firing onChange:
-                    if (MC.ui.booleansCtrl && typeof MC.ui.booleansCtrl.updateDisplay === 'function') {
-                        MC.ui.booleansCtrl.updateDisplay();
-                    }
-
-
-                    // operator
-                    if (savedJQ.operator && MC.ui.booleanOperator && MC.ui.booleanOperator.selectEl) {
-                        MC.ui.booleanOperator.selectEl.value = savedJQ.operator;
-
-                    }
-
-                    // operands via canonical handlers (these call rebuildGeometry() themselves)
-                    const savedA = (savedJQ.operand_A && allValues.includes(savedJQ.operand_A)) ? savedJQ.operand_A : pickFirst();
-                    const savedB =
-                        (savedJQ.operand_B && allValues.includes(savedJQ.operand_B) && savedJQ.operand_B !== savedA)
-                            ? savedJQ.operand_B
-                            : (allValues.find(v => v !== savedA) || savedA);
-
-                    onA(savedA); // rebuildGeometry() happens inside
-                    onB(savedB); // ditto
-
-                    // sort dropdowns (set both value and UI)
-                    if (savedJQ.sortReactionsBy) {
-                        MC.settings.sortReactionsBy = savedJQ.sortReactionsBy;
-                        const rxRow = Array.from(document.querySelectorAll('.controller')).find(r =>
-                            r.querySelector('.name') && r.querySelector('.name').textContent.trim() === 'reactions by'
-                        );
-                        const rxSel = rxRow ? rxRow.querySelector('select') : null;
-                        if (rxSel) {
-                            rxSel.value = savedJQ.sortReactionsBy;
-
-                        }
-                    }
-                    if (savedJQ.sortPathwaysBy) {
-                        MC.settings.sortPathwaysBy = savedJQ.sortPathwaysBy;
-                        const pwRow = Array.from(document.querySelectorAll('.controller')).find(r =>
-                            r.querySelector('.name') && r.querySelector('.name').textContent.trim() === 'pathways by'
-                        );
-                        const pwSel = pwRow ? pwRow.querySelector('select') : null;
-                        if (pwSel) {
-                            pwSel.value = savedJQ.sortPathwaysBy;
-
-                        }
-                    }
-
-                } else {
-                    // Backward-compat fallback (no UI state): your former default A/B init
-                    const a0 = pickFirst();
-                    onA(a0);
-                    const b0 = allValues.find(v => v !== a0) || a0;
-                    onB(b0);
-                }
-
-                // (C) Now that geometry exists (onA/onB rebuilt), apply cosmetic updates from settings
-                //    (avoid updateReactionsScale() here; it touches pathwaysTransforms early)
-                if (savedSettings) {
-                    if (typeof updateRender.updateReactionsOpacity === 'function')
-                        updateRender.updateReactionsOpacity(settingsGUIParameters.reactions_opacity);
-                    if (typeof updateRender.updateLinksOpacity === 'function')
-                        updateRender.updateLinksOpacity(settingsGUIParameters.links_opacity);
-                    if (typeof updateRender.updatePathwaysOpacity === 'function')
-                        updateRender.updatePathwaysOpacity(settingsGUIParameters.pathways_opacity);
-                    if (typeof updateRender.updateGridOpacity === 'function')
-                        updateRender.updateGridOpacity(settingsGUIParameters.grid_opacity);
-
-                    if (typeof settingsGUIParameters.display_all_reactions_labels === 'boolean') {
-                        MC.animation.MC_LABELS_OFF = !settingsGUIParameters.display_all_reactions_labels;
-                        if (typeof updateRender.refreshLabels === 'function') {
-                            updateRender.refreshLabels();
-                        }
-                    }
-                }
-
-                // Final pass: re-assert grid scale (now safe even if called earlier)
-                if (typeof updateRender.updateReactionsScale === 'function') {
-                    updateRender.updateReactionsScale();
-                }
-
-
-
-                // ----- END RESTORE -----
-
-
-
-                //console.log("MC.ui.booleanOperator",MC.ui.booleanOperator);
-
-                MC.data.currentProject.children.forEach(parent => {
-
-                    parent.children.forEach(child => {
-
-                        const sample = new bioModels.Sample(child.name, "");
-
-                        sample.title = `${child.name} (${sample.type})`;
-
-                        sample.key = child.key || `${parent.key}|${child.name}`;
-
-                        //console.log("parent", parent);
-
-                        // Add node under the “mcproject” root
-                        const node = tree.getNodeByKey("mcproject");
-                        node.addChildren([sample]);
-
-                    });
-
-                });
-
-
-                updateRender.buildGeometry();
-                updateRender.rebuildGeometry();
-
-                // Register MetaDAG data as PRISM Dataset
-                _registerMetaDAGDataset(MC.data.currentProject?.title || 'MetaDAG Project');
-
-                // Restore persisted selection state (if present)
-                if (typeof envelope !== 'undefined' && Array.isArray(envelope.selection)) {
-                    // Reset existing selection data structures
-                    MC.selection.selection = [];
-                    if (MC.selection._selectionIndex) {
-                        MC.selection._selectionIndex.clear();
-                    } else {
-                        MC.selection._selectionIndex = new Map();
-                    }
-                    if (MC.selection._selectionExclusions) {
-                        MC.selection._selectionExclusions.clear();
-                    }
-                    // Re‑apply each saved selection entry
-                    const treeRef = $("#sceneGraphTree").fancytree("getTree");
-                    envelope.selection.forEach(entry => {
-                        if (!treeRef) return;
-                        // Object‑based entries (preferred format)
-                        if (entry && typeof entry === 'object') {
-                            const { type, pathwayUUID, reactionId } = entry;
-                            if (type === 'pathway' && pathwayUUID) {
-                                const ftNode = treeRef.getNodeByKey(pathwayUUID);
-                                if (ftNode) ftNode.setSelected(true);
-                            } else if (type === 'reaction' && reactionId) {
-                                const nodes = treeRef.findAll(reactionId);
-                                nodes.forEach(n => n.setSelected(true));
-                            }
-                        }
-                        // String‑based entries (for backward compatibility)
-                        else if (typeof entry === 'string') {
-                            const str = entry;
-                            if (str.startsWith('pathway|')) {
-                                const parts = str.split('|');
-                                const uuid = parts[1];
-                                if (uuid) {
-                                    const ftNode = treeRef.getNodeByKey(uuid);
-                                    if (ftNode) ftNode.setSelected(true);
-                                }
-                            } else if (str.startsWith('reaction|')) {
-                                // Format: reaction|<pathwayUUID>|<reactionId>
-                                const parts = str.split('|');
-                                const reactionId = parts[2];
-                                if (reactionId) {
-                                    const nodes = treeRef.findAll(reactionId);
-                                    nodes.forEach(n => n.setSelected(true));
-                                }
-                            } else if (str.includes('|')) {
-                                // Composite key: <pathwayUUID>|<sampleKey>|<reactionId>
-                                const parts = str.split('|');
-                                const reactionId = parts[parts.length - 1];
-                                if (reactionId) {
-                                    const nodes = treeRef.findAll(reactionId);
-                                    nodes.forEach(n => n.setSelected(true));
-                                }
-                            } else {
-                                // Plain pathway UUID
-                                const ftNode = treeRef.getNodeByKey(str);
-                                if (ftNode) ftNode.setSelected(true);
-                            }
-                        }
-                    });
-                }
-
-                // === APPLY DEFERRED BOOLEAN (B) ===
-                // Only after: tree root reloaded, children added, geometry built/rebuilt,
-                // and selection states restored.
-                if (__savedBoolean === true) {
-                    // Flip the checkbox ON visually
-                    if (MC.ui.booleans) {
-                        MC.ui.booleans.booleans = true;
-                    }
-                    if (typeof MC.ui.updateOperandsEnabled === 'function') {
-                        MC.ui.updateOperandsEnabled(true);
-                    }
-                    if (MC.ui.booleansCtrl && typeof MC.ui.booleansCtrl.updateDisplay === 'function') {
-                        MC.ui.booleansCtrl.updateDisplay();
-                    }
-
-                    // Now the scene is fully populated; recompute boolean result safely
-                    if (typeof updateRender?.rebuildGeometry === 'function') {
-                        updateRender.rebuildGeometry();
-                    }
-                }
-
-                // === BOOLEAN TREE SYNC ON LOAD (INSERT THIS AT THE VERY END OF THE try {} BLOCK) ===
-                // If boolean mode is currently enabled, switch the fancytree to the single "AUB" sample view.
-                // If disabled, ensure we’re back to the normal per-sample view.
-                if (typeof MC.functions.ensureSceneGraphMatchesBooleanMode === 'function') {
-                    MC.functions.ensureSceneGraphMatchesBooleanMode();
-                }
-
+                await openProjectFile(e.target.result, 'MetaDAG Project');
             } catch (err) {
                 console.error("Error loading project:", err);
             }
@@ -1471,297 +1178,355 @@ function onB(val) {
 }
 
 // ────────────────────────────────────────────────────────────────────────────────
-// Examples menu (next to Create) — loads a .mgp from a URL just like loadMGPFile
+// MetaCube's one .mgp reader: Project > Load project…, the Examples menu and the
+// .mgp a PRISM project file carries
 // ────────────────────────────────────────────────────────────────────────────────
+/**
+ * Open a .mgp (its bytes) as MetaCube's project.
+ * @param {ArrayBuffer|Uint8Array} bytes
+ * @param {string} label - The row's name when the project has no title
+ * @param {Object} [restored] - A PRISM project file's saved row, which MetaCube
+ *   takes as its own instead of adding one
+ * @returns {Promise<boolean>} true once the project is open
+ */
+export async function openProjectFile(bytes, label, restored = null) {
+    const zip = await JSZip.loadAsync(bytes);
+
+    // 1) Read all entries into {relativePath, content} promises
+    const entryPromises = [];
+    zip.forEach((relativePath, zipEntry) => {
+        entryPromises.push(
+            zipEntry.async("string")
+                .then(content => ({ relativePath, content }))
+        );
+    });
+    const entries = await Promise.all(entryPromises);
+
+    // 2) Locate the JSON payload (your project envelope)
+    const jsonEntry = entries.find(ent =>
+        ent.relativePath.toLowerCase().endsWith(".json")
+    );
+    if (!jsonEntry) {
+        throw new Error("No .json entry found in the archive");
+    }
+
+    // 3) Parse envelope and rehydrate
+    _openProject(JSON.parse(jsonEntry.content), label, restored);
+    return true;
+}
+
+/** A .mgp's envelope ({id, date, project, selection, ui}) open as the project */
+function _openProject(envelope, label, restored) {
+    _resetVennState();
+    let __savedBoolean = null;
+    // envelope has shape { id, date, project }
+    MC.data.currentProject = bioModels.MCProject.fromJSON(envelope.project);
+    entityRegistry.populateFromProject(MC.data.currentProject);
+
+    // 4) Rebuild your FancyTree UI
+    const tree = $("#sceneGraphTree").fancytree("getTree");
+    const root = tree.getRootNode();
+    root.removeChildren();
+
+    const rootNode = {
+        title: `scene graph [${MC.data.currentProject.title}]`,
+        key: "mcproject",
+        folder: true,
+        expanded: true,
+        children: [],
+        type: "sceneRoot",
+        icon: false
+    };
+    tree.reload([rootNode]);
+
+    // 5) Populate children exactly as before, but from the rehydrated instance
+
+    //console.log("MC.data.currentProject", MC.data.currentProject);
+
+
+    let datasetsOptions = [];
+    MC.data.currentProject.children.forEach(child => {
+        datasetsOptions.push([child.id, child.children[0].name]);
+    });
+    let optionsMarkup = '';
+    datasetsOptions.forEach(option => {
+        optionsMarkup += `<option value="${option[0]}">${option[1]}</option>`;
+    });
+
+    // 2) Replace operand A’s <select>
+    MC.ui.operand_A.innerHTML = optionsMarkup;
+    // 3) Replace operand B’s <select>
+    MC.ui.operand_B.innerHTML = optionsMarkup;
+
+    // ----- RESTORE UI / JQUERY STATE (safe order: set params → restore booleans/op/operands → cosmetic updates) -----
+    const savedUI = envelope && envelope.ui ? envelope.ui : null;
+    const savedSettings = savedUI && savedUI.settings ? savedUI.settings : null;
+    const savedJQ = savedUI && savedUI.jquery ? savedUI.jquery : null;
+
+    // (A) Copy settings into settingsGUIParameters ONLY (no geometry-dependent calls yet)
+    if (savedSettings) {
+        Object.assign(settingsGUIParameters, savedSettings);
+        // Reflect saved values in the lil-gui without firing onChange handlers
+        if (MC.ui._settingsCtrls) {
+            const ctrls = MC.ui._settingsCtrls;
+            for (const k in ctrls) {
+                const c = ctrls[k];
+                if (c && typeof c.updateDisplay === 'function') c.updateDisplay();
+            }
+        }
+
+    }
+
+    // Values present in the current operand <select>s
+    const allValues = Array.from(MC.ui.operand_A.options).map(o => o.value);
+    const pickFirst = () => allValues[0] || "";
+
+    // (B) Restore boolean enable and operator BEFORE operands/operator cause rebuilds
+    if (savedJQ) {
+
+        // boolean enabler (DEFERRED)
+        if (typeof savedJQ.booleans === 'boolean' && MC.ui.booleans) {
+            // 1) Remember the intended state
+            __savedBoolean = savedJQ.booleans;
+
+            // 2) Force it OFF during load so intermediate rebuilds don't run boolean path
+            MC.ui.booleans.booleans = false;
+
+            // Keep operand rows visually consistent while loading
+            if (typeof MC.ui.updateOperandsEnabled === 'function') {
+                MC.ui.updateOperandsEnabled(false);
+            }
+
+            // Make the lil-gui reflect the temporary OFF state
+            if (MC.ui.booleansCtrl && typeof MC.ui.booleansCtrl.updateDisplay === 'function') {
+                MC.ui.booleansCtrl.updateDisplay();
+            }
+        }
+
+
+        // Mirror restored value into the lil-gui checkbox WITHOUT firing onChange:
+        if (MC.ui.booleansCtrl && typeof MC.ui.booleansCtrl.updateDisplay === 'function') {
+            MC.ui.booleansCtrl.updateDisplay();
+        }
+
+
+        // operator
+        if (savedJQ.operator && MC.ui.booleanOperator && MC.ui.booleanOperator.selectEl) {
+            MC.ui.booleanOperator.selectEl.value = savedJQ.operator;
+
+        }
+
+        // operands via canonical handlers (these call rebuildGeometry() themselves)
+        const savedA = (savedJQ.operand_A && allValues.includes(savedJQ.operand_A)) ? savedJQ.operand_A : pickFirst();
+        const savedB =
+            (savedJQ.operand_B && allValues.includes(savedJQ.operand_B) && savedJQ.operand_B !== savedA)
+                ? savedJQ.operand_B
+                : (allValues.find(v => v !== savedA) || savedA);
+
+        onA(savedA); // rebuildGeometry() happens inside
+        onB(savedB); // ditto
+
+        // sort dropdowns (set both value and UI)
+        if (savedJQ.sortReactionsBy) {
+            MC.settings.sortReactionsBy = savedJQ.sortReactionsBy;
+            const rxRow = Array.from(document.querySelectorAll('.controller')).find(r =>
+                r.querySelector('.name') && r.querySelector('.name').textContent.trim() === 'reactions by'
+            );
+            const rxSel = rxRow ? rxRow.querySelector('select') : null;
+            if (rxSel) {
+                rxSel.value = savedJQ.sortReactionsBy;
+
+            }
+        }
+        if (savedJQ.sortPathwaysBy) {
+            MC.settings.sortPathwaysBy = savedJQ.sortPathwaysBy;
+            const pwRow = Array.from(document.querySelectorAll('.controller')).find(r =>
+                r.querySelector('.name') && r.querySelector('.name').textContent.trim() === 'pathways by'
+            );
+            const pwSel = pwRow ? pwRow.querySelector('select') : null;
+            if (pwSel) {
+                pwSel.value = savedJQ.sortPathwaysBy;
+
+            }
+        }
+
+    } else {
+        // Backward-compat fallback (no UI state): your former default A/B init
+        const a0 = pickFirst();
+        onA(a0);
+        const b0 = allValues.find(v => v !== a0) || a0;
+        onB(b0);
+    }
+
+    // (C) Now that geometry exists (onA/onB rebuilt), apply cosmetic updates from settings
+    //    (avoid updateReactionsScale() here; it touches pathwaysTransforms early)
+    if (savedSettings) {
+        if (typeof updateRender.updateReactionsOpacity === 'function')
+            updateRender.updateReactionsOpacity(settingsGUIParameters.reactions_opacity);
+        if (typeof updateRender.updateLinksOpacity === 'function')
+            updateRender.updateLinksOpacity(settingsGUIParameters.links_opacity);
+        if (typeof updateRender.updatePathwaysOpacity === 'function')
+            updateRender.updatePathwaysOpacity(settingsGUIParameters.pathways_opacity);
+        if (typeof updateRender.updateGridOpacity === 'function')
+            updateRender.updateGridOpacity(settingsGUIParameters.grid_opacity);
+
+        if (typeof settingsGUIParameters.display_all_reactions_labels === 'boolean') {
+            MC.animation.MC_LABELS_OFF = !settingsGUIParameters.display_all_reactions_labels;
+            if (typeof updateRender.refreshLabels === 'function') {
+                updateRender.refreshLabels();
+            }
+        }
+    }
+
+    // Final pass: re-assert grid scale (now safe even if called earlier)
+    if (typeof updateRender.updateReactionsScale === 'function') {
+        updateRender.updateReactionsScale();
+    }
+
+
+
+    // ----- END RESTORE -----
+
+
+
+    //console.log("MC.ui.booleanOperator",MC.ui.booleanOperator);
+
+    MC.data.currentProject.children.forEach(parent => {
+
+        parent.children.forEach(child => {
+
+            const sample = new bioModels.Sample(child.name, "");
+
+            sample.title = `${child.name} (${sample.type})`;
+
+            sample.key = child.key || `${parent.key}|${child.name}`;
+
+            //console.log("parent", parent);
+
+            // Add node under the “mcproject” root
+            const node = tree.getNodeByKey("mcproject");
+            node.addChildren([sample]);
+
+        });
+
+    });
+
+
+    updateRender.buildGeometry();
+    updateRender.rebuildGeometry();
+
+    // Register MetaDAG data as PRISM Dataset
+    _registerMetaDAGDataset(MC.data.currentProject?.title || label, restored);
+
+    // Restore persisted selection state (if present)
+    if (typeof envelope !== 'undefined' && Array.isArray(envelope.selection)) {
+        // Reset existing selection data structures
+        MC.selection.selection = [];
+        if (MC.selection._selectionIndex) {
+            MC.selection._selectionIndex.clear();
+        } else {
+            MC.selection._selectionIndex = new Map();
+        }
+        if (MC.selection._selectionExclusions) {
+            MC.selection._selectionExclusions.clear();
+        }
+        // Re‑apply each saved selection entry
+        const treeRef = $("#sceneGraphTree").fancytree("getTree");
+        envelope.selection.forEach(entry => {
+            if (!treeRef) return;
+            // Object‑based entries (preferred format)
+            if (entry && typeof entry === 'object') {
+                const { type, pathwayUUID, reactionId } = entry;
+                if (type === 'pathway' && pathwayUUID) {
+                    const ftNode = treeRef.getNodeByKey(pathwayUUID);
+                    if (ftNode) ftNode.setSelected(true);
+                } else if (type === 'reaction' && reactionId) {
+                    const nodes = treeRef.findAll(reactionId);
+                    nodes.forEach(n => n.setSelected(true));
+                }
+            }
+            // String‑based entries (for backward compatibility)
+            else if (typeof entry === 'string') {
+                const str = entry;
+                if (str.startsWith('pathway|')) {
+                    const parts = str.split('|');
+                    const uuid = parts[1];
+                    if (uuid) {
+                        const ftNode = treeRef.getNodeByKey(uuid);
+                        if (ftNode) ftNode.setSelected(true);
+                    }
+                } else if (str.startsWith('reaction|')) {
+                    // Format: reaction|<pathwayUUID>|<reactionId>
+                    const parts = str.split('|');
+                    const reactionId = parts[2];
+                    if (reactionId) {
+                        const nodes = treeRef.findAll(reactionId);
+                        nodes.forEach(n => n.setSelected(true));
+                    }
+                } else if (str.includes('|')) {
+                    // Composite key: <pathwayUUID>|<sampleKey>|<reactionId>
+                    const parts = str.split('|');
+                    const reactionId = parts[parts.length - 1];
+                    if (reactionId) {
+                        const nodes = treeRef.findAll(reactionId);
+                        nodes.forEach(n => n.setSelected(true));
+                    }
+                } else {
+                    // Plain pathway UUID
+                    const ftNode = treeRef.getNodeByKey(str);
+                    if (ftNode) ftNode.setSelected(true);
+                }
+            }
+        });
+    }
+
+    // === APPLY DEFERRED BOOLEAN (B) ===
+    // Only after: tree root reloaded, children added, geometry built/rebuilt,
+    // and selection states restored.
+    if (__savedBoolean === true) {
+        // Flip the checkbox ON visually
+        if (MC.ui.booleans) {
+            MC.ui.booleans.booleans = true;
+        }
+        if (typeof MC.ui.updateOperandsEnabled === 'function') {
+            MC.ui.updateOperandsEnabled(true);
+        }
+        if (MC.ui.booleansCtrl && typeof MC.ui.booleansCtrl.updateDisplay === 'function') {
+            MC.ui.booleansCtrl.updateDisplay();
+        }
+
+        // Now the scene is fully populated; recompute boolean result safely
+        if (typeof updateRender?.rebuildGeometry === 'function') {
+            updateRender.rebuildGeometry();
+        }
+    }
+
+    // === BOOLEAN TREE SYNC ON LOAD ===
+    // If boolean mode is currently enabled, switch the fancytree to the single "AUB" sample view.
+    // If disabled, ensure we’re back to the normal per-sample view.
+    if (typeof MC.functions.ensureSceneGraphMatchesBooleanMode === 'function') {
+        MC.functions.ensureSceneGraphMatchesBooleanMode();
+    }
+
+    // Venn / Multi-sample last: on, it shows its own tree view
+    MC.functions._showVennSettings(savedUI?.venn);
+}
+
 // Example loader (items: index.js menuItems.examples; menu UI created in createMenuBar)
 async function _loadExampleFromURL(url, label) {
-            _resetVennState();
-            let __savedBoolean = null;
-            try {
-                console.info("[Examples] Loading example:", label);
+    try {
+        console.info("[Examples] Loading example:", label);
 
-                // Fetch the remote .mgp file
-                const resp = await fetch(dataUrl(url), { mode: "cors" });
-                if (!resp.ok) throw new Error(`HTTP ${resp.status} ${resp.statusText}`);
-                const arrayBuffer = await resp.arrayBuffer();
+        // Fetch the remote .mgp file
+        const resp = await fetch(dataUrl(url), { mode: "cors" });
+        if (!resp.ok) throw new Error(`HTTP ${resp.status} ${resp.statusText}`);
+        await openProjectFile(await resp.arrayBuffer(), label);
 
-                // Process exactly like the loadMGPFile handler does
-                const zip = await JSZip.loadAsync(arrayBuffer);
-
-                const entryPromises = [];
-                zip.forEach((relativePath, zipEntry) => {
-                    entryPromises.push(
-                        zipEntry.async("string").then(content => ({ relativePath, content }))
-                    );
-                });
-                const entries = await Promise.all(entryPromises);
-
-                const jsonEntry = entries.find(ent =>
-                    ent.relativePath.toLowerCase().endsWith(".json")
-                );
-                if (!jsonEntry) {
-                    throw new Error("No .json entry found in the archive");
-                }
-
-                // Parse and rehydrate project
-                const envelope = JSON.parse(jsonEntry.content);
-                MC.data.currentProject = bioModels.MCProject.fromJSON(envelope.project);
-
-                // Populate entity registry from project data
-                entityRegistry.populateFromProject(MC.data.currentProject);
-
-                // Rebuild FancyTree UI
-                const tree = $("#sceneGraphTree").fancytree("getTree");
-                const root = tree.getRootNode();
-                root.removeChildren();
-
-                const rootNode = {
-                    title: `scene graph [${MC.data.currentProject.title}]`,
-                    key: "mcproject",
-                    folder: true,
-                    expanded: true,
-                    children: [],
-                    type: "sceneRoot",
-                    icon: false
-                };
-                tree.reload([rootNode]);
-
-                // Populate operand dropdowns
-                let datasetsOptions = [];
-                MC.data.currentProject.children.forEach(child => {
-                    datasetsOptions.push([child.id, child.children[0].name]);
-                });
-                let optionsMarkup = '';
-                datasetsOptions.forEach(option => {
-                    optionsMarkup += `<option value="${option[0]}">${option[1]}</option>`;
-                });
-
-                // 2) Replace operand A’s <select>
-                MC.ui.operand_A.innerHTML = optionsMarkup;
-                // 3) Replace operand B’s <select>
-                MC.ui.operand_B.innerHTML = optionsMarkup;
-
-                // ----- RESTORE UI / JQUERY STATE (safe order: set params → restore booleans/op/operands → cosmetic updates) -----
-                const savedUI = envelope && envelope.ui ? envelope.ui : null;
-                const savedSettings = savedUI && savedUI.settings ? savedUI.settings : null;
-                const savedJQ = savedUI && savedUI.jquery ? savedUI.jquery : null;
-
-                // (A) Copy settings into settingsGUIParameters ONLY (no geometry-dependent calls yet)
-                if (savedSettings) {
-                    Object.assign(settingsGUIParameters, savedSettings);
-                    // Reflect saved values in the lil-gui without firing onChange handlers
-                    if (MC.ui._settingsCtrls) {
-                        const ctrls = MC.ui._settingsCtrls;
-                        for (const k in ctrls) {
-                            const c = ctrls[k];
-                            if (c && typeof c.updateDisplay === 'function') c.updateDisplay();
-                        }
-                    }
-                }
-
-                // Values present in the current operand <select>s
-                const allValues = Array.from(MC.ui.operand_A.options).map(o => o.value);
-                const pickFirst = () => allValues[0] || "";
-
-                // (B) Restore boolean enable and operator BEFORE operands/operator cause rebuilds
-                if (savedJQ) {
-                    // boolean enabler
-                    if (typeof savedJQ.booleans === 'boolean' && MC.ui.booleans) {
-                        MC.ui.booleans.booleans = savedJQ.booleans;
-                        if (typeof MC.ui.updateOperandsEnabled === 'function') {
-                            MC.ui.updateOperandsEnabled(savedJQ.booleans);
-                        }
-                    }
-
-                    // Mirror restored value into the lil-gui checkbox WITHOUT firing onChange:
-                    if (MC.ui.booleansCtrl && typeof MC.ui.booleansCtrl.updateDisplay === 'function') {
-                        MC.ui.booleansCtrl.updateDisplay();
-                    }
-
-
-                    // operator
-                    if (savedJQ.operator && MC.ui.booleanOperator && MC.ui.booleanOperator.selectEl) {
-                        MC.ui.booleanOperator.selectEl.value = savedJQ.operator;
-
-                    }
-
-                    // operands via canonical handlers (these call rebuildGeometry() themselves)
-                    const savedA = (savedJQ.operand_A && allValues.includes(savedJQ.operand_A)) ? savedJQ.operand_A : pickFirst();
-                    const savedB =
-                        (savedJQ.operand_B && allValues.includes(savedJQ.operand_B) && savedJQ.operand_B !== savedA)
-                            ? savedJQ.operand_B
-                            : (allValues.find(v => v !== savedA) || savedA);
-
-                    onA(savedA); // rebuildGeometry() happens inside
-                    onB(savedB); // ditto
-
-                    // sort dropdowns (set both value and UI)
-                    if (savedJQ.sortReactionsBy) {
-                        MC.settings.sortReactionsBy = savedJQ.sortReactionsBy;
-                        const rxRow = Array.from(document.querySelectorAll('.controller')).find(r =>
-                            r.querySelector('.name') && r.querySelector('.name').textContent.trim() === 'reactions by'
-                        );
-                        const rxSel = rxRow ? rxRow.querySelector('select') : null;
-                        if (rxSel) {
-                            rxSel.value = savedJQ.sortReactionsBy;
-
-                        }
-                    }
-                    if (savedJQ.sortPathwaysBy) {
-                        MC.settings.sortPathwaysBy = savedJQ.sortPathwaysBy;
-                        const pwRow = Array.from(document.querySelectorAll('.controller')).find(r =>
-                            r.querySelector('.name') && r.querySelector('.name').textContent.trim() === 'pathways by'
-                        );
-                        const pwSel = pwRow ? pwRow.querySelector('select') : null;
-                        if (pwSel) {
-                            pwSel.value = savedJQ.sortPathwaysBy;
-
-                        }
-                    }
-
-                } else {
-                    // Backward-compat fallback (no UI state): your former default A/B init
-                    const a0 = pickFirst();
-                    onA(a0);
-                    const b0 = allValues.find(v => v !== a0) || a0;
-                    onB(b0);
-                }
-
-                // (C) Now that geometry exists (onA/onB rebuilt), apply cosmetic updates from settings
-                //    (avoid updateReactionsScale() here; it touches pathwaysTransforms early)
-                if (savedSettings) {
-                    if (typeof updateRender.updateReactionsOpacity === 'function')
-                        updateRender.updateReactionsOpacity(settingsGUIParameters.reactions_opacity);
-                    if (typeof updateRender.updateLinksOpacity === 'function')
-                        updateRender.updateLinksOpacity(settingsGUIParameters.links_opacity);
-                    if (typeof updateRender.updatePathwaysOpacity === 'function')
-                        updateRender.updatePathwaysOpacity(settingsGUIParameters.pathways_opacity);
-                    if (typeof updateRender.updateGridOpacity === 'function')
-                        updateRender.updateGridOpacity(settingsGUIParameters.grid_opacity);
-
-                    if (typeof settingsGUIParameters.display_all_reactions_labels === 'boolean') {
-                        MC.animation.MC_LABELS_OFF = !settingsGUIParameters.display_all_reactions_labels;
-                        if (typeof updateRender.refreshLabels === 'function') {
-                            updateRender.refreshLabels();
-                        }
-                    }
-                }
-
-                // Final pass: re-assert grid scale (now safe even if called earlier)
-                if (typeof updateRender.updateReactionsScale === 'function') {
-                    updateRender.updateReactionsScale();
-                }
-
-                // ----- END RESTORE -----
-
-
-                // Add samples to tree
-                MC.data.currentProject.children.forEach(parent => {
-                    parent.children.forEach(child => {
-                        const sample = new bioModels.Sample(child.name, "");
-                        sample.title = `${child.name} (${sample.type})`;
-                        sample.key = child.key || `${parent.key}|${child.name}`;
-                        const node = tree.getNodeByKey("mcproject");
-                        node.addChildren([sample]);
-                    });
-                });
-
-                updateRender.buildGeometry();
-
-                // Register MetaDAG data as PRISM Dataset
-                _registerMetaDAGDataset(MC.data.currentProject?.title || label);
-
-                // Restore persisted selection state (if present)
-                if (typeof envelope !== 'undefined' && Array.isArray(envelope.selection)) {
-                    // Reset existing selection data structures
-                    MC.selection.selection = [];
-                    if (MC.selection._selectionIndex) {
-                        MC.selection._selectionIndex.clear();
-                    } else {
-                        MC.selection._selectionIndex = new Map();
-                    }
-                    if (MC.selection._selectionExclusions) {
-                        MC.selection._selectionExclusions.clear();
-                    }
-                    // Re‑apply each saved selection entry
-                    const treeRef = $("#sceneGraphTree").fancytree("getTree");
-                    envelope.selection.forEach(entry => {
-                        if (!treeRef) return;
-                        // Object‑based entries (preferred format)
-                        if (entry && typeof entry === 'object') {
-                            const { type, pathwayUUID, reactionId } = entry;
-                            if (type === 'pathway' && pathwayUUID) {
-                                const ftNode = treeRef.getNodeByKey(pathwayUUID);
-                                if (ftNode) ftNode.setSelected(true);
-                            } else if (type === 'reaction' && reactionId) {
-                                const nodes = treeRef.findAll(reactionId);
-                                nodes.forEach(n => n.setSelected(true));
-                            }
-                        }
-                        // String‑based entries (for backward compatibility)
-                        else if (typeof entry === 'string') {
-                            const str = entry;
-                            if (str.startsWith('pathway|')) {
-                                const parts = str.split('|');
-                                const uuid = parts[1];
-                                if (uuid) {
-                                    const ftNode = treeRef.getNodeByKey(uuid);
-                                    if (ftNode) ftNode.setSelected(true);
-                                }
-                            } else if (str.startsWith('reaction|')) {
-                                // Format: reaction|<pathwayUUID>|<reactionId>
-                                const parts = str.split('|');
-                                const reactionId = parts[2];
-                                if (reactionId) {
-                                    const nodes = treeRef.findAll(reactionId);
-                                    nodes.forEach(n => n.setSelected(true));
-                                }
-                            } else if (str.includes('|')) {
-                                // Composite key: <pathwayUUID>|<sampleKey>|<reactionId>
-                                const parts = str.split('|');
-                                const reactionId = parts[parts.length - 1];
-                                if (reactionId) {
-                                    const nodes = treeRef.findAll(reactionId);
-                                    nodes.forEach(n => n.setSelected(true));
-                                }
-                            } else {
-                                // Plain pathway UUID
-                                const ftNode = treeRef.getNodeByKey(str);
-                                if (ftNode) ftNode.setSelected(true);
-                            }
-                        }
-                    });
-                }
-
-                // === APPLY DEFERRED BOOLEAN (B) ===
-                // Only after: tree root reloaded, children added, geometry built/rebuilt,
-                // and selection states restored.
-                if (__savedBoolean === true) {
-                    // Flip the checkbox ON visually
-                    if (MC.ui.booleans) {
-                        MC.ui.booleans.booleans = true;
-                    }
-                    if (typeof MC.ui.updateOperandsEnabled === 'function') {
-                        MC.ui.updateOperandsEnabled(true);
-                    }
-                    if (MC.ui.booleansCtrl && typeof MC.ui.booleansCtrl.updateDisplay === 'function') {
-                        MC.ui.booleansCtrl.updateDisplay();
-                    }
-
-                    // Now the scene is fully populated; recompute boolean result safely
-                    if (typeof updateRender?.rebuildGeometry === 'function') {
-                        updateRender.rebuildGeometry();
-                    }
-                }
-
-
-
-                console.info("[Examples] Successfully loaded example");
-
-            } catch (err) {
-                console.error("[Examples] Error loading example:", err);
-                alert("Failed to load the example project. See console for details.");
-            }
+        console.info("[Examples] Successfully loaded example");
+    } catch (err) {
+        console.error("[Examples] Error loading example:", err);
+        alert("Failed to load the example project. See console for details.");
+    }
 }
 
 /**
@@ -1783,11 +1548,14 @@ function _buildMetaDAGSubtree(children) {
 /**
  * Register MetaDAG project data as a PRISM Dataset (METAGENOME DataSpec).
  * Exposes mcSettings + mcUpdateRender on APP so the bridge can reach them.
+ * @param {string} projectTitle
+ * @param {Object} [restored] - A PRISM project file's saved row: the project's
+ *   row (same id) instead of a new one; PRISM adds it once the project is open
  */
-function _registerMetaDAGDataset(projectTitle) {
+function _registerMetaDAGDataset(projectTitle, restored = null) {
     // Remove previous MetaDAG dataset if reloading
     if (MC.data._metadagDatasetId) {
-        projectManager.removeDataset(MC.data._metadagDatasetId);
+        if (MC.data._metadagDatasetId !== restored?.id) projectManager.removeDataset(MC.data._metadagDatasetId);
         MC.data._metadagDatasetId = null;
     }
 
@@ -1810,14 +1578,14 @@ function _registerMetaDAGDataset(projectTitle) {
         }
     }
 
-    const dataset = new Dataset({
+    const dataset = restored ?? new Dataset({
         name: projectTitle || 'MetaDAG Project',
         dataSpec: DataSpec.METAGENOME,
         dataMetadata: { group: 'Metacube' },
     });
     dataset.metadagMetadata = { hierarchy };
 
-    projectManager.addDataset(dataset);
+    if (!restored) projectManager.addDataset(dataset);
     MC.data._metadagDatasetId = dataset.id;
 
     // Expose settings + MC state + update functions for the PRISM bridge
@@ -1840,10 +1608,20 @@ function _registerMetaDAGDataset(projectTitle) {
     _computeOverlay();
 }
 
-function _registerKEGGDataset(graph, label) {
+/**
+ * Register a network (KEGG map, Reactome pathway, STRING proteins) as a PRISM
+ * Dataset (KEGG_NETWORK DataSpec).
+ * @param {Object} graph
+ * @param {string} label
+ * @param {{source: string, id: string|string[]}} network - Where it comes from:
+ *   'kegg' and a map id, 'reactome' and a pathway id, 'string' and protein
+ *   names; a PRISM project file keeps it and fetches the network again
+ * @param {Object} [restored] - A PRISM project file's saved row (_registerMetaDAGDataset)
+ */
+function _registerKEGGDataset(graph, label, network, restored = null) {
     // Remove previous KEGG dataset if reloading
     if (MC.data._keggDatasetId) {
-        projectManager.removeDataset(MC.data._keggDatasetId);
+        if (MC.data._keggDatasetId !== restored?.id) projectManager.removeDataset(MC.data._keggDatasetId);
         MC.data._keggDatasetId = null;
     }
 
@@ -1886,14 +1664,17 @@ function _registerKEGGDataset(graph, label) {
         });
     }
 
-    const dataset = new Dataset({
+    const dataset = restored ?? new Dataset({
         name: label,
         dataSpec: DataSpec.KEGG_NETWORK,
         dataMetadata: { group: 'KEGG Metabolic Network' },
+        // Node opacity is the row's opacity: the network's, not a dataset's 0.8
+        visualization: { opacity: MC.scene.keggRenderer?.getCompoundOpacity() ?? 1 },
     });
+    dataset.dataSource = { type: 'network', ...network };
     dataset.keggMetadata = { hierarchy };
 
-    projectManager.addDataset(dataset);
+    if (!restored) projectManager.addDataset(dataset);
     MC.data._keggDatasetId = dataset.id;
 
     console.info(`[KEGGDataset] ${hierarchy.length} categories, ${graph.nodes.size} compounds registered`);
@@ -2098,8 +1879,25 @@ function _tickKeggRaycast(panel) {
 /** @returns {RenderPanel|null} The KEGG panel if it exists */
 export function getKeggPanel() { return _keggPanel; }
 
-async function _loadKEGGExample(mapId, label) {
-    _resetVennState();
+/**
+ * A network by where it comes from, as the Examples menu and a PRISM project
+ * file's saved row load it.
+ * @param {{source: string, id: string|string[]}} network - 'kegg' and a map id,
+ *   'reactome' and a pathway id, 'string' and protein names
+ * @param {string} label
+ * @param {Object} [restored] - A PRISM project file's saved row (_registerKEGGDataset)
+ * @returns {Promise<boolean>} Whether it loaded
+ */
+export async function loadNetwork({ source, id } = {}, label, restored = null) {
+    if (source === 'kegg') return _loadKEGGExample(id, label, restored);
+    if (source === 'reactome' || source === 'string') return _loadNetworkExample(source, id, label, restored);
+    console.warn(`[Network] Unknown source: ${source}`);
+    return false;
+}
+
+async function _loadKEGGExample(mapId, label, restored = null) {
+    // A project file's row comes back beside its project: that project's Venn stays
+    if (!restored) _resetVennState();
     let gauge = null;
     try {
         console.info('[Examples] Loading KEGG:', label);
@@ -2115,7 +1913,7 @@ async function _loadKEGGExample(mapId, label) {
 
         if (!graph || !graph.nodes.size) {
             console.warn('[KEGGExample] No data loaded');
-            return;
+            return false;
         }
 
         console.info(`[KEGGExample] ${graph.nodes.size} compounds, ${graph.edges.length} reactions`);
@@ -2158,21 +1956,23 @@ async function _loadKEGGExample(mapId, label) {
         };
 
         // ── Register KEGG data as PRISM Dataset (OutlinerPanel auto-refreshes) ──
-        _registerKEGGDataset(graph, label);
+        _registerKEGGDataset(graph, label, { source: 'kegg', id: mapId }, restored);
 
         // Auto-overlay if a MetaDAG project is already loaded
         _computeOverlay();
 
         console.info('[KEGGExample] Scene built successfully');
+        return true;
     } catch (err) {
         console.error('[KEGGExample] Load failed:', err);
+        return false;
     } finally {
         gauge?.remove();
     }
 }
 
 // ── Generic network loader (Reactome, STRING, future sources) ────────────────
-async function _loadNetworkExample(source, params, label) {
+async function _loadNetworkExample(source, params, label, restored = null) {
     try {
         console.info(`[Network] Loading ${source}: ${label}`);
 
@@ -2185,13 +1985,13 @@ async function _loadNetworkExample(source, params, label) {
             categoryColors = STRING_COLORS;
         } else {
             console.warn(`[Network] Unknown source: ${source}`);
-            return;
+            return false;
         }
 
         const graph = await loader.load();
         if (!graph || !graph.nodes.size) {
             console.warn(`[Network] No data loaded for ${label}`);
-            return;
+            return false;
         }
 
         console.info(`[Network] ${graph.nodes.size} nodes, ${graph.edges.length} edges`);
@@ -2217,12 +2017,14 @@ async function _loadNetworkExample(source, params, label) {
             keggPanel.orbitControls.update();
         }
 
-        _registerKEGGDataset(graph, label);
+        _registerKEGGDataset(graph, label, { source, id: params }, restored);
         _computeOverlay();
 
         console.info(`[Network] ${source} scene built successfully`);
+        return true;
     } catch (err) {
         console.error(`[Network] ${source} load failed:`, err);
+        return false;
     }
 }
 
@@ -3559,11 +3361,11 @@ export function runMenuAction(action, item) {
         if (item?.type === 'legionella-venn') {
             _loadLegionellaVenn(item.label);
         } else if (item?.type === 'kegg') {
-            _loadKEGGExample(item.mapId, item.label);
+            loadNetwork({ source: 'kegg', id: item.mapId }, item.label);
         } else if (item?.type === 'reactome') {
-            _loadNetworkExample('reactome', item.pathwayId, item.label);
+            loadNetwork({ source: 'reactome', id: item.pathwayId }, item.label);
         } else if (item?.type === 'string') {
-            _loadNetworkExample('string', item.proteins, item.label);
+            loadNetwork({ source: 'string', id: item.proteins }, item.label);
         } else if (item?.url) {
             _loadExampleFromURL(item.url, item.label);
         }
@@ -3753,7 +3555,8 @@ export function createSettingsGUI() {
 
     // ── Venn / Multi-sample folder ────
     // Venn switch
-    const vennToggle = _mcToggle(vennBody, 'Venn analysis', (checked) => {
+    const vennToggle = _mcToggle(vennBody, 'Venn analysis', (checked) => _setVennOn(checked));
+    function _setVennOn(checked) {
         MC.ui.venn.enabled = checked;
         // Mutual exclusivity: disable Boolean when Venn enabled
         if (checked && MC.ui.booleans?.booleans) {
@@ -3772,7 +3575,7 @@ export function createSettingsGUI() {
             _revertVennLayout();
             if (MC.ui.__wasVennTreeOnce) exitVennTreeMode();
         }
-    });
+    }
     MC.ui.vennCtrl = {
         updateDisplay() { vennToggle.checked = !!MC.ui.venn.enabled; }
     };
@@ -3823,7 +3626,7 @@ export function createSettingsGUI() {
     comboSel.id = 'venn-combo-select';
 
     // Display mode
-    _mcDropdown(vennBody, 'Display', [
+    const displaySel = _mcDropdown(vennBody, 'Display', [
         ['Isolate', 'isolate'],
         ['Highlight context', 'highlight'],
     ], 'isolate', v => {
@@ -3857,6 +3660,30 @@ export function createSettingsGUI() {
     // ── Venn helpers (closures over DOM created above) ─────────────────
     MC.functions._refreshVennSampleCheckboxes = _refreshVennSampleCheckboxes;
     MC.functions._refreshVennComboDropdown = _refreshVennComboDropdown;
+    MC.functions._showVennSettings = _showVennSettings;
+
+    // An opened project's Venn settings (its .mgp; older files have none: Venn
+    // stays off) in the switches and rows; on, as the Venn switch turns it on
+    function _showVennSettings(saved) {
+        const venn = MC.ui.venn;
+        if (saved) {
+            venn.selectedSamples = Array.isArray(saved.selectedSamples) ? [...saved.selectedSamples] : [];
+            venn.mode = saved.mode || 'core';
+            venn.k = Number.isFinite(saved.k) ? saved.k : 1;
+            venn.exactCombo = saved.exactCombo ?? null;
+            venn.displayMode = saved.displayMode || 'isolate';
+        }
+        vennModeSel.selectEl.value = venn.mode;
+        _updateVennKVisibility();
+        _refreshVennSampleCheckboxes();
+        kSlider.value = String(venn.k);
+        kVal.textContent = kSlider.value;
+        displaySel.selectEl.value = venn.displayMode;
+        if (saved?.enabled) {
+            vennToggle.checked = true;
+            _setVennOn(true);
+        }
+    }
 
     function _refreshVennSampleCheckboxes() {
         sampleContainer.innerHTML = '';

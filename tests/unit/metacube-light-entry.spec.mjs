@@ -76,3 +76,65 @@ test('MetaCube acts on the page only once started', async ({ page }) => {
         expect.arrayContaining(['data/kegg_pathways.json', 'data/kegg_reactions.json', 'data/kegg_mega_graph.json'])
     );
 });
+
+test("MetaCube's rows in project files: the network by its source and id, the project by its .mgp", async ({
+    page,
+}) => {
+    await harness(page);
+    const r = await page.evaluate(async () => {
+        await import('../../plugins/metacube/index.js');
+        const { Dataset } = await import('../../src/project/Dataset.js');
+        const { saveEntry, entryDataset } = await import('../../src/project/DatasetEntries.js');
+        const { typeRegistry } = await import('../../src/types/TypeRegistry.js');
+        const network = new Dataset({
+            name: 'Carbon metabolism',
+            dataSpec: 'kegg-network',
+            dataSource: { type: 'network', source: 'kegg', id: 'map01200' },
+            dataMetadata: { group: 'KEGG Metabolic Network' },
+            visualization: { opacity: 1, pipeOpacity: 0.2 },
+        });
+        // A project row while MetaCube is not open (an older file's record): no .mgp to carry
+        const project = new Dataset({
+            name: 'Legionella',
+            dataSpec: 'metagenome',
+            dataMetadata: { group: 'Metacube' },
+        });
+        const networkEntry = saveEntry(network);
+        const projectEntry = saveEntry(project);
+        const back = entryDataset(networkEntry);
+        return {
+            networkEntry,
+            projectAssets: projectEntry.assets ?? null,
+            projectSource: projectEntry.source,
+            back: { id: back.id, source: back.dataSource, pipes: back.visualization.pipeOpacity },
+            projectBack: entryDataset(projectEntry)._localData,
+            // Its rows are not map layers: MetaCube reopens them itself
+            layers: ['kegg-network', 'metagenome'].map((id) => [
+                !!typeRegistry.get(id).createLayer,
+                !!typeRegistry.get(id).reopen,
+            ]),
+        };
+    });
+    expect(r.networkEntry).toMatchObject({
+        type: 'kegg-network',
+        name: 'Carbon metabolism',
+        source: {
+            dataSource: { type: 'network', source: 'kegg', id: 'map01200' },
+            dataMetadata: { group: 'KEGG Metabolic Network' },
+        },
+        state: { visible: true, compound_opacity: 1, pipe_opacity: 0.2 },
+    });
+    expect(r.networkEntry.assets).toBeUndefined();
+    expect(r.projectAssets).toBeNull();
+    expect(r.projectSource).toEqual({ dataMetadata: { group: 'Metacube' } });
+    expect(r.back).toEqual({
+        id: r.networkEntry.id,
+        source: { type: 'network', source: 'kegg', id: 'map01200' },
+        pipes: 0.2,
+    });
+    expect(r.projectBack).toBeNull();
+    expect(r.layers).toEqual([
+        [false, true],
+        [false, true],
+    ]);
+});

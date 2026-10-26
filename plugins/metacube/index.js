@@ -1,18 +1,28 @@
 /**
  * MetaCube's light entry: its types for PRISM (metabolic network and
- * metagenome views), its Visualization Controls section, its menu items and
- * their actions, its load (PRISM's scope) and its unload.
+ * metagenome views), how PRISM's project files keep their rows, its
+ * Visualization Controls section, its menu items and their actions, its load
+ * (PRISM's scope) and its unload.
  * Imports nothing of MetaCube itself: the rest loads when MetaCube opens
  * (start.js).
  */
 import { typeRegistry } from '../../src/types/TypeRegistry.js';
+import { GROUP_FIELDS, pick } from '../../src/types/common.js';
 import { eventBus } from '../../src/utils/EventBus.js';
+
+// The .mgp a project file keeps for MetaCube's project row (its entry's asset)
+const MGP = 'project.mgp';
 
 typeRegistry.register({
     id: 'kegg-network',
     label: 'KEGG Network',
     aliases: ['KEGG Network'],
     bridge: createKEGGBridge,
+    // In a project file: where the network comes from (its source and id),
+    // fetched again on opening
+    save: (ds) => ({ dataSource: { ...ds.dataSource }, dataMetadata: pick(ds.dataMetadata, GROUP_FIELDS) }),
+    restore: ({ id, name, type, source }) => ({ id, name, dataSpec: type, ...source }),
+    reopen,
     outliner: {
         icon: { char: '⬡', color: '#80cbc4' },
         tree: (ds) => (ds.keggMetadata?.hierarchy ? { children: keggChildren(ds), expanded: true } : null),
@@ -96,6 +106,21 @@ typeRegistry.register({
     aliases: ['Metagenome'],
     bridge: createMetaDAGBridge,
     rawData: metaCubeRawData,
+    // In a project file: the .mgp of MetaCube's project (MetaCube's own writer:
+    // project, selection, settings), read again on opening
+    save(ds, embed) {
+        const mgp = metaCube?.projectFile(ds);
+        if (mgp) embed(MGP, mgp);
+        return { dataMetadata: pick(ds.dataMetadata, GROUP_FIELDS) };
+    },
+    restore: ({ id, name, type, source, assets }) => ({
+        id,
+        name,
+        dataSpec: type,
+        ...source,
+        localData: assets?.[MGP] ? { mgp: assets[MGP] } : null,
+    }),
+    reopen,
     outliner: {
         icon: { char: '\u{1F30C}', color: '#ce93d8' },
         tree: (ds) => (ds.metadagMetadata?.hierarchy ? { children: metaDAGChildren(ds), expanded: true } : null),
@@ -388,11 +413,14 @@ function metaDAGChildren(dataset) {
  * Reads/writes APP.mcSettings (settingsGUIParameters) and calls APP.mcUpdateRender.
  */
 function createMetaDAGBridge(app, _datasetId) {
-    return {
+    const bridge = {
         applyValue(controlId, value) {
             const s = app.mcSettings;
             const u = app.mcUpdateRender;
             if (!s || !u) return;
+            // What MetaCube shows already is not applied again: PRISM replays
+            // the row's kept values each time it is selected (sort rebuilds)
+            if (bridge.getInitialValue(controlId) === value) return;
             // MC state object (optional — only present in Metacube context)
             const mc = app.mcState;
 
@@ -469,16 +497,20 @@ function createMetaDAGBridge(app, _datasetId) {
             }
         },
     };
+    return bridge;
 }
 
 /**
  * Create a bridge for KEGG_NETWORK datasets (Metacube metabolic map).
  */
 function createKEGGBridge(app, _datasetId) {
-    return {
+    const bridge = {
         applyValue(controlId, value) {
             const kr = app.keggRenderer;
             if (!kr) return;
+            // What the network shows already is not applied again (PRISM replays
+            // the row's kept values each time it is selected)
+            if (bridge.getInitialValue(controlId) === value) return;
 
             switch (controlId) {
                 case 'compound_opacity':
@@ -528,6 +560,7 @@ function createKEGGBridge(app, _datasetId) {
             }
         },
     };
+    return bridge;
 }
 
 // ── Menu ─────────────────────────────────────────────────────────────────────
@@ -651,27 +684,55 @@ export const menu = {
     ],
 };
 
-// MetaCube opened in this page (on its first menu action)
+// MetaCube opened in this page (on its first menu action or saved row)
 let opened = false;
+// Its module once opened (plugin.js): writes the .mgp a project file keeps
+let metaCube = null;
 // PRISM's scope for this load: what MetaCube follows there comes off at switch-off
 let pluginScope = null;
+// A project file's saved rows, brought back one after another
+let reopening = Promise.resolve(false);
 
 /** Loaded in PRISM (src/app/Plugins.js), its scope handed over */
 export function load(scope) {
     pluginScope = scope;
 }
 
+/** MetaCube open in PRISM (plugin.js), following PRISM through this load's scope */
+async function openMetaCube(app) {
+    opened = true;
+    metaCube = await import('./plugin.js');
+    await metaCube.openInPrism(app, pluginScope);
+    return metaCube;
+}
+
 /** PRISM's MetaCube menu actions: MetaCube opens on the first one (plugin.js) */
 export async function onAction(action, item, app) {
-    opened = true;
-    const { openInPrism, runMenuAction } = await import('./plugin.js');
-    await openInPrism(app, pluginScope);
-    runMenuAction(action, item);
+    (await openMetaCube(app)).runMenuAction(action, item);
+}
+
+/**
+ * A project file's saved row back (Bundles, registration `reopen`): MetaCube
+ * opened, its project or network loaded into the row, in the file's order.
+ * Switched off in this page: not back.
+ * @returns {Promise<boolean>} Whether it came back
+ */
+function reopen(dataset) {
+    reopening = reopening.then(async () => {
+        if (!pluginScope) return false;
+        try {
+            return await (await openMetaCube(window.APP)).reopenRow(dataset);
+        } catch (err) {
+            console.warn(`MetaCube: ${dataset.name} not reopened (${err.message})`);
+            return false;
+        }
+    });
+    return reopening;
 }
 
 /** Switched off in PRISM's Plugin Manager: once opened, its windows close and its datasets leave (plugin.js) */
 export async function unload(app) {
-    if (!opened) return true;
-    const { closeInPrism } = await import('./plugin.js');
-    return closeInPrism(app);
+    if (opened && !(await (await import('./plugin.js')).closeInPrism(app))) return false;
+    pluginScope = null;
+    return true;
 }

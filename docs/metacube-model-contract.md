@@ -1,10 +1,10 @@
 # MetaCube — Model, Identity and Representation Contract
 
-**Document version:** 1.1 — 2026-09-11
+**Document version:** 1.2 — 2026-10-26
 **Intended canonical location:** `docs/metacube-model-contract.md`
 **Status:** recorded design intent; implementation conformance not established.
 **Product and scientific authority:** Kaveh.
-**History:** 2026-09-11 — Canonical language normalized to English; semantics unchanged.
+**History:** 2026-09-11 — Canonical language normalized to English; semantics unchanged. 2026-10-26 — §8: MetaCube in PRISM project files decided.
 **Repository language convention:** Newly authored canonical technical documentation, architecture/contracts, agent instructions, new code comments, commit messages, and new public/internal API names use English. This convention does NOT authorize opportunistic renaming of existing APIs, symbols, UI strings, scientific source material, datasets, or historical files. Scientific source material, proper names, external labels, and user-facing content may retain their original language where appropriate.
 
 > MetaCube owns identity. Three.js owns its rendering objects. The Outliner owns its view nodes. Adapters and registries establish their correspondences.
@@ -159,12 +159,16 @@ To be decided with Kaveh before the corresponding migrations:
 
 - **Metagenome / Sample:** two persistent concepts with a real domain relationship, or a historical wrapper to simplify? Neither merge nor 1:N hierarchy imposed here.
 - **Identities and occurrences:** scope of IDs, representation of external references, construction of occurrence keys, collisions, and behavior on re-import or duplication.
-- **Persistence:** precise schemas, classes versus data objects, embedded or referenced assets, preserved visualization state, and migration strategy.
+- **Persistence:** precise schemas, classes versus data objects, embedded or referenced assets, preserved visualization state, and migration strategy. *(MetaCube in PRISM project files is decided below.)*
 - **Views and space:** exact scope of entity/occurrence selection, organization of existing adapters. *(The role and dimensions of pathway planes in the Venn is decided above in §6.)*
 - **Metabolic grouping/category:** a promising cross-cutting facet. Possible future uses: organize reactions of the historical MetaDAG; structure within cumulative degree bands; structure within valid regions of the flower. The exact classification level, multi-group policy, and provenance remain open.
 - **Highlight Context:** remains an open redesign topic. The current hazy/cluttered appearance is not the target look-and-feel. Prioritize semantic hierarchy and simplification before adding effects. This contract alone does not authorize implementing or disabling Highlight Context.
 
 Do not turn a hypothesis proposed by an agent into an established product decision.
+
+**Approved decisions (2026-10-26, Kaveh) — MetaCube in PRISM project files (.prism):**
+A `.prism` keeps MetaCube's two PRISM rows as saved-project entries. The project row embeds the `.mgp` that MetaCube's own writer produces (*Project > Save project as…*: one writer for both files). That `.mgp` holds the project, the selection and the settings: Rendering, Layout, Sort, Boolean operations and, since this decision, Venn / Multi-sample (`ui.venn`: on/off, samples, mode, k, combination, display; older files have none and open with Venn off). The entry also keeps each control value of the row (PRISM's rule), replayed after the `.mgp`. The network row keeps only where it comes from (KEGG map id, Reactome pathway id, STRING protein list), in both save modes: opening fetches it again, so it needs the network and shows the source's current map, and a shared file carries no KEGG data. One project and one network per `.prism`, as MetaCube holds them; *File > Merge…* replaces the open ones. Opening restores the rows with their saved ids; *File > New Project* and *File > Open* empty MetaCube first.
+The `.mgp` writer no longer flattens a wrapper whose single sample holds its own rows (Legionella's shape): read back, those rows were one level short and the reader failed. Other projects are written as before; Legionella `.mgp` files written by the earlier writer still do not open.
 
 ## 9. Migration discipline and acceptance criteria
 

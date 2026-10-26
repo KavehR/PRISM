@@ -6,7 +6,8 @@
  * (registration `listEntries`, e.g. station files). One loader adds a
  * bundle's datasets in order, each once its layer has read its data, and
  * skips those the project already reads from the same source (BundledData.js).
- * The same loader restores a project's or a manifest's own entries (restore).
+ * The same loader restores a project's or a manifest's own entries (restore);
+ * a type without map layers reads its datasets' data itself (`reopen`).
  * Recipe steps of older files (`bundle.volume`, …) name bundles through
  * OLDER_STEPS. The boot manifest (data/autoload.json) lists the bundles each
  * boot mode loads.
@@ -228,13 +229,20 @@ export class Bundles {
         }
     }
 
-    /** An entry's dataset and layer, reading its data. */
+    /**
+     * An entry's dataset and layer, reading its data. A type without map
+     * layers reads it itself: registration `reopen(dataset)` → whether it did
+     * (MetaCube shows its datasets in its own windows).
+     */
     _start(entry, hold) {
         try {
             const dataset = entryDataset(entry);
             const layer = this.host.layers.create(dataset);
             if (hold) layer?.setVisible(false);
-            return { dataset, ready: Promise.resolve(layer ? (layer.ready ?? true) : false).catch(() => false) };
+            const read = layer
+                ? (layer.ready ?? true)
+                : (typeRegistry.get(dataset.dataSpec)?.reopen?.(dataset) ?? false);
+            return { dataset, ready: Promise.resolve(read).catch(() => false) };
         } catch (err) {
             log.warn(`${entry.name || entry.type} not restored: ${err.message}`);
             return { dataset: null, ready: Promise.resolve(false) };
