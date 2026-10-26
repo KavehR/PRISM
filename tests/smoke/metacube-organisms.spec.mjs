@@ -127,9 +127,12 @@ test('MetaCube > Create > Organism: found in the four sources, added with its me
         'Prochlorococcus marinus subsp. pastoris str. CCMP1986',
     ]);
     await expect(panel.locator('.mc-organism-genomes input:checked')).toHaveValue('pmm');
+    // The button says what it adds
+    const add = panel.locator('.mc-organism-add');
+    await expect(add).toHaveText(`Add ${STRAIN}`);
+    await expect(add).toBeEnabled();
 
     // Added: a sample with its metabolism and its organism, in the Outliner
-    const add = panel.locator('button:visible', { hasText: 'Add organism' });
     await add.click();
     await expect(panel.locator('.mc-organism-status')).toHaveText(`Added ${STRAIN}: 3 reactions.`);
     expect(await project(page)).toEqual({ samples: [[STRAIN, 3, ORGANISM]], outliner: [STRAIN] });
@@ -162,14 +165,37 @@ test('MetaCube > Create > Organism: found in the four sources, added with its me
     await add.click();
     await expect(panel.locator('.mc-organism-status')).toHaveText(`${STRAIN} is already in the project.`);
 
+    // The tree: a ＋ on the rows that can be added (a species and below), none above
+    const row = (taxid) => panel.locator(`.mc-organism-node[data-taxid="${taxid}"] > div:first-child`);
+    for (const [taxid, mark] of [
+        [1117, 0],
+        [1218, 0],
+        [1219, 1],
+        [59919, 1],
+    ]) {
+        await expect(row(taxid).locator('.mc-organism-addable')).toHaveCount(mark);
+    }
+    // A genus picked: told at once to open it, the button greyed with its reason
+    await row(1218).click();
+    await expect(panel.locator('.mc-organism-hint')).toHaveText(
+        'Prochlorococcus is a genus: open it (▸) and click one of its species to add it.'
+    );
+    await expect(add).toBeDisabled();
+    await expect(add).toHaveAttribute('title', 'A genus is not added: pick one of its species');
+    // One of its species: its genomes offered, none chosen, the button saying so
+    await row(1219).click();
+    await expect(add).toHaveText('Add Prochlorococcus marinus');
+    await expect(panel.locator('.mc-organism-genomes input:checked')).toHaveValue('');
+
     // A blank organism: a sample without rows, no points; its name once only
     await panel.locator('input[value=blank]').check();
     const name = panel.locator('input[aria-label="Organism name"]');
+    const addBlank = panel.locator('.mc-organism-add-blank');
     await name.fill('My strain');
-    await panel.locator('button:visible', { hasText: 'Add organism' }).click();
+    await addBlank.click();
     await expect(panel.getByText('Added My strain.')).toBeVisible();
     await name.fill('My strain');
-    await panel.locator('button:visible', { hasText: 'Add organism' }).click();
+    await addBlank.click();
     await expect(panel.getByText('My strain is already in the project.')).toBeVisible();
     expect(await project(page)).toEqual({
         samples: [

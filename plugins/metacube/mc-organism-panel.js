@@ -26,8 +26,25 @@ import {
 } from './mc-organism-sources.js';
 
 const SOURCE_LABELS = { kegg: 'KEGG', ncbi: 'NCBI', obis: 'OBIS', gbif: 'GBIF' };
-// Ranks an organism is added at (OBIS's and GBIF's own taxa)
-const ORGANISM_RANKS = new Set(['species', 'subspecies', 'variety', 'form', 'strain', 'genome']);
+// Ranks an organism is added at: species and below (NCBI's, OBIS's and GBIF's names), a KEGG genome
+const ORGANISM_RANKS = new Set([
+    'species',
+    'subspecies',
+    'strain',
+    'varietas',
+    'variety',
+    'forma',
+    'form',
+    'forma specialis',
+    'serotype',
+    'serogroup',
+    'biotype',
+    'isolate',
+    'genotype',
+    'pathogroup',
+    'morph',
+    'genome',
+]);
 const ACCENT = '#80cbc4';
 const INDENT = 12; // px per level of the tree
 
@@ -201,7 +218,11 @@ class OrganismPanel {
             className: 'mc-organism-pick',
             style: 'display: flex; flex-direction: column; gap: 6px; border-top: 1px solid #2a2a44; padding-top: 8px;',
         });
-        this._addButton = el('button', { textContent: 'Add organism', disabled: true, style: buttonStyle });
+        this._addButton = el('button', {
+            className: 'mc-organism-add',
+            textContent: 'Add organism',
+            style: `${buttonStyle} white-space: nowrap; overflow: hidden; text-overflow: ellipsis;`,
+        });
         this._addButton.addEventListener('click', () => this._addPicked());
         this._status = el('div', {
             className: 'mc-organism-status',
@@ -228,7 +249,11 @@ class OrganismPanel {
             ariaLabel: 'Organism name',
             style: inputStyle,
         });
-        const button = el('button', { textContent: 'Add organism', style: buttonStyle });
+        const button = el('button', {
+            className: 'mc-organism-add-blank',
+            textContent: 'Add organism',
+            style: buttonStyle,
+        });
         const status = el('div', { style: 'min-height: 16px; color: #999; font-size: 12px;' });
         const addBlank = () => {
             const name = this._nameInput.value.trim();
@@ -316,23 +341,28 @@ class OrganismPanel {
     /** An NCBI taxon picked (the tree or a suggestion): its report, its species' KEGG genomes */
     async _pickNcbi(id, hit = null) {
         const token = (this._picking = {});
-        this._showPick({ name: hit?.name ?? '…', rank: '', loading: true });
+        this._showPick({ name: hit?.name ?? 'Reading NCBI…', rank: '', loading: true });
         try {
-            const [report, genomes] = await Promise.all([ncbiOrganism(id), keggGenomes().catch(() => [])]);
+            const report = await ncbiOrganism(id);
             if (this._picking !== token) return;
-            const name = report.taxon.name;
             const own = hit?.kegg ? [hit.kegg] : [];
-            const ofSpecies = report.species ? genomesOfSpecies(genomes, report.species.name) : [];
-            this._showPick({
-                name,
+            const pick = {
+                name: report.taxon.name,
                 rank: report.taxon.rank,
                 ncbi: { id },
                 obis: hit?.obis,
                 gbif: hit?.gbif,
                 addable: !!report.species || !!hit?.kegg,
-                genomes: [...own, ...ofSpecies.filter((g) => g.code !== hit?.kegg?.code)],
+                genomes: own,
                 genome: hit?.kegg ?? null,
-            });
+            };
+            // Above species: said at once; a species: its KEGG genomes (KEGG's list read once, then kept)
+            if (!pick.addable || !report.species) return this._showPick(pick);
+            this._showPick({ ...pick, loadingGenomes: true });
+            const genomes = await keggGenomes().catch(() => []);
+            if (this._picking !== token) return;
+            const ofSpecies = genomesOfSpecies(genomes, report.species.name);
+            this._showPick({ ...pick, genomes: [...own, ...ofSpecies.filter((g) => g.code !== hit?.kegg?.code)] });
         } catch (err) {
             if (this._picking !== token) return;
             this._showPick(null);
@@ -344,32 +374,36 @@ class OrganismPanel {
         this.pick = pick;
         this._pickEl.replaceChildren();
         say(this._status, '');
+        this._offerAdd();
         if (!pick) {
             this._pickEl.append(
                 el('div', {
-                    textContent: 'Search an organism or open the tree, then pick a species, a strain or a KEGG genome.',
+                    textContent:
+                        'Search an organism, or open the tree (▸) and click a species or a strain (＋), or pick a KEGG genome.',
                     style: 'color: #777; font-size: 12px;',
                 })
             );
-            this._addButton.disabled = true;
             return;
         }
         const title = el('div');
         title.append(el('span', { textContent: pick.name, style: 'color: #eee; font-weight: 600;' }));
         if (pick.rank) title.append(el('span', { textContent: ` ${pick.rank}`, style: 'color: #777;' }));
         this._pickEl.append(title);
-        if (pick.loading) {
-            this._addButton.disabled = true;
-            return;
-        }
+        if (pick.loading) return;
         if (!pick.addable) {
             this._pickEl.append(
                 el('div', {
-                    textContent: 'Above species: open it and pick one of its species.',
-                    style: 'color: #999; font-size: 12px;',
+                    className: 'mc-organism-hint',
+                    textContent: `${pick.name} is a ${pick.rank || 'group'}: open it (▸) and click one of its species to add it.`,
+                    style: `color: ${ACCENT}; font-size: 12px;`,
                 })
             );
-            this._addButton.disabled = true;
+            return;
+        }
+        if (pick.loadingGenomes) {
+            this._pickEl.append(
+                el('div', { textContent: "Reading KEGG's genomes…", style: 'color: #999; font-size: 12px;' })
+            );
             return;
         }
         const genomes = pick.genomes || [];
@@ -383,7 +417,10 @@ class OrganismPanel {
         const choice = (value, text) => {
             const label = el('label', { style: 'display: flex; align-items: center; gap: 6px; cursor: pointer;' });
             const input = el('input', { type: 'radio', name: 'mc-organism-genome', value });
-            input.addEventListener('change', () => (pick.genome = genomes.find((g) => g.code === value) ?? null));
+            input.addEventListener('change', () => {
+                pick.genome = genomes.find((g) => g.code === value) ?? null;
+                this._offerAdd();
+            });
             label.append(input, document.createTextNode(text));
             list.append(label);
             return input;
@@ -397,7 +434,26 @@ class OrganismPanel {
         pick.genome = chosen;
         (inputs.find(([g]) => g === chosen)?.[1] ?? none).checked = true;
         this._pickEl.append(list);
-        this._addButton.disabled = false;
+        this._offerAdd();
+    }
+
+    /** The Add button for the pick: what it adds, else greyed with the reason (its tooltip) */
+    _offerAdd() {
+        const pick = this.pick;
+        if (!pick) return this._setAdd(null, 'Pick a species, a strain or a KEGG genome first');
+        if (pick.loading) return this._setAdd(null, 'Reading NCBI…');
+        if (!pick.addable) return this._setAdd(null, `A ${pick.rank || 'group'} is not added: pick one of its species`);
+        if (pick.loadingGenomes) return this._setAdd(null, "Reading KEGG's genomes…");
+        this._setAdd(`Add ${pick.genome?.name ?? pick.name}`);
+    }
+
+    _setAdd(label, reason = '') {
+        const button = this._addButton;
+        button.disabled = !label;
+        button.textContent = label || 'Add organism';
+        button.title = label || reason;
+        button.style.opacity = label ? '1' : '0.45';
+        button.style.cursor = label ? 'pointer' : 'not-allowed';
     }
 
     async _addPicked() {
@@ -411,7 +467,7 @@ class OrganismPanel {
         if (inProject({ name: target.name, kegg: genome?.code, ncbi: genome ? null : pick.ncbi?.id })) {
             return say(this._status, `${target.name} is already in the project.`, true);
         }
-        this._addButton.disabled = true;
+        this._setAdd(null, 'Adding…');
         say(this._status, genome ? `Reading ${genome.code}'s metabolism from KEGG…` : `Adding ${target.name}…`);
         try {
             const { name, organism, rows } = await resolveOrganism(target);
@@ -421,14 +477,17 @@ class OrganismPanel {
         } catch (err) {
             say(this._status, `Not added: ${err.message}`, true);
         } finally {
-            this._addButton.disabled = !this.pick?.addable;
+            this._offerAdd();
         }
     }
 
     // ── NCBI's tree ───────────────────────────────────────────────────────────
 
-    /** A taxon's row and its children's place (filled when it opens) */
-    _treeNode(taxon, depth) {
+    /**
+     * A taxon's row and its children's place (filled when it opens); a ＋ when it can be added.
+     * @param {boolean} [belowSpecies] - Its parent is a species or below
+     */
+    _treeNode(taxon, depth, belowSpecies = false) {
         const node = el('div', { className: 'mc-organism-node' });
         node.dataset.taxid = String(taxon.id);
         const row = el('div', {
@@ -442,9 +501,20 @@ class OrganismPanel {
             style: 'color: #666; font-size: 11px;',
         });
         row.append(toggle, name, rank);
+        const addable = belowSpecies || ORGANISM_RANKS.has(taxon.rank);
+        if (addable) {
+            row.append(
+                el('span', {
+                    className: 'mc-organism-addable',
+                    textContent: '＋',
+                    title: 'Can be added: click it, then Add',
+                    style: `color: ${ACCENT}; flex: none; font-size: 12px; margin-left: 2px;`,
+                })
+            );
+        }
         const children = el('div', { style: 'display: none;' });
         node.append(row, children);
-        const state = { taxon, depth, node, row, toggle, children, open: false, loaded: false };
+        const state = { taxon, depth, node, row, toggle, children, addable, open: false, loaded: false };
         node._state = state;
         if (Array.isArray(taxon.children) && !taxon.children.length) toggle.textContent = '';
         toggle.addEventListener('click', (e) => {
@@ -488,7 +558,7 @@ class OrganismPanel {
         );
         try {
             const { taxa, more } = only ? { taxa: only, more: 0 } : await ncbiChildren(state.taxon);
-            state.children.replaceChildren(...taxa.map((t) => this._treeNode(t, state.depth + 1)));
+            state.children.replaceChildren(...taxa.map((t) => this._treeNode(t, state.depth + 1, state.addable)));
             if (more) {
                 state.children.append(
                     el('div', {
@@ -525,7 +595,7 @@ class OrganismPanel {
                     const [taxon] = await ncbiTaxa([taxid], walk.signal);
                     if (!taxon) return;
                     if (this._siblings.checked && state.loaded)
-                        state.children.append(this._treeNode(taxon, state.depth + 1));
+                        state.children.append(this._treeNode(taxon, state.depth + 1, state.addable));
                     else await this._openNode(state, true, [taxon]);
                     node = [...level.children].find((n) => n.dataset?.taxid === String(taxid));
                 }
