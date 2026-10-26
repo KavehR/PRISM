@@ -6,6 +6,7 @@
  */
 import { test, expect } from '@playwright/test';
 import { APP_BASE } from '../helpers/app-base.mjs';
+import { startupOver } from '../helpers/app-helpers.mjs';
 import { filterKnownErrors } from '../helpers/known-errors.mjs';
 
 async function boot(page, plugins) {
@@ -84,7 +85,9 @@ test('logo > Plugin Manager… lists MetaCube: unticked, it stays off after a re
     await expect(box).toBeEnabled();
     expect(await menusOf(page)).toEqual(without);
 
-    // This browser keeps the choice: after a reload nothing of it loads
+    // This browser keeps the choice: after a reload nothing of it loads (the
+    // first start-up over first: a reload during it cuts its data loads short)
+    await startupOver(page);
     requested.length = 0;
     await page.reload();
     await page.waitForFunction(() => !!window.APP?.menuBar, null, { timeout: 90000 });
