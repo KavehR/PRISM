@@ -50,6 +50,7 @@ export class TooltipDispatcher {
         this._interactionCooldownUntil = 0;
 
         this._throttleTimer = null;
+        this._skippedMove = null; // the last move inside the throttle window
         this._lastClientX = 0;
         this._lastClientY = 0;
 
@@ -121,9 +122,17 @@ export class TooltipDispatcher {
     _handleMouseMove(e) {
         if (this._pinned) return;
         if (Date.now() < this._interactionCooldownUntil) return;
-        if (this._throttleTimer) return;
+        // One move per 50 ms; the last one skipped is handled when the window
+        // ends, so the place where the pointer comes to rest always counts
+        if (this._throttleTimer) {
+            this._skippedMove = e;
+            return;
+        }
         this._throttleTimer = setTimeout(() => {
             this._throttleTimer = null;
+            const skipped = this._skippedMove;
+            this._skippedMove = null;
+            if (skipped) this._handleMouseMove(skipped);
         }, 50);
 
         const ctrlState = this._app.controls?._state;
@@ -155,6 +164,7 @@ export class TooltipDispatcher {
     }
 
     _handleMouseLeave() {
+        this._skippedMove = null;
         if (this._pinned) return;
         this._hideHoverTooltip();
     }
