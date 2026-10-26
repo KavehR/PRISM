@@ -1,6 +1,7 @@
 import * as THREE from 'three';
 import { RoundedBoxGeometry } from 'three/addons/geometries/RoundedBoxGeometry.js';
 import { MenuBar } from '../../src/ui/components/MenuBar.js';
+import { ControlFolder } from '../../src/ui/components/ControlPanel.js';
 
 import * as updateRender from './MGS.2.geometry.js';
 import * as bioModels from './MGS.2.js';
@@ -3624,15 +3625,23 @@ export function createSettingsGUI() {
 
     window.dispatchEvent(new Event('MC_UI:ready'));
 
-    // ── Vanilla dropdown builder (kept for operations section) ──────────────
-    function _mcDropdown(container, label, options, initialValue, onChange) {
+    // ── Rows as Visualization Controls draws them (ControlPanel's classes) ──
+    function _mcRow(container, label) {
         const row = document.createElement('div');
-        row.className = 'mc-ctrl-row';
-        const lbl = document.createElement('span');
-        lbl.className = 'mc-ctrl-label';
+        row.className = 'prism-control-row';
+        const lbl = document.createElement('div');
+        lbl.className = 'prism-control-label';
         lbl.textContent = label;
+        const widget = document.createElement('div');
+        widget.className = 'prism-control-widget';
+        row.append(lbl, widget);
+        container.appendChild(row);
+        return { rowEl: row, labelEl: lbl, widgetEl: widget };
+    }
+    function _mcDropdown(container, label, options, initialValue, onChange) {
+        const { rowEl, labelEl, widgetEl } = _mcRow(container, label);
         const sel = document.createElement('select');
-        sel.className = 'mc-ctrl-select';
+        sel.className = 'prism-dropdown';
         for (const [txt, val] of options) {
             const o = document.createElement('option');
             o.value = val; o.textContent = txt;
@@ -3640,48 +3649,64 @@ export function createSettingsGUI() {
             sel.appendChild(o);
         }
         sel.addEventListener('change', () => onChange(sel.value));
-        row.append(lbl, sel);
-        container.appendChild(row);
-        return { rowEl: row, selectEl: sel, labelEl: lbl };
+        widgetEl.appendChild(sel);
+        return { rowEl, selectEl: sel, labelEl };
+    }
+    // A switch (ControlPanel's toggle), its label clickable too: checked like a checkbox
+    function _mcToggle(container, label, onChange) {
+        const { rowEl, labelEl, widgetEl } = _mcRow(container, label);
+        const toggle = document.createElement('div');
+        toggle.className = 'prism-toggle';
+        toggle.innerHTML = '<div class="prism-toggle-knob"></div>';
+        widgetEl.appendChild(toggle);
+        const ctrl = {
+            rowEl,
+            get checked() { return toggle.classList.contains('active'); },
+            set checked(v) { toggle.classList.toggle('active', !!v); },
+        };
+        const flip = () => { ctrl.checked = !ctrl.checked; onChange(ctrl.checked); };
+        toggle.addEventListener('click', flip);
+        labelEl.style.cursor = 'pointer';
+        labelEl.addEventListener('click', flip);
+        return ctrl;
+    }
+    // A greyed, inert row, as ControlPanel.setControlEnabled greys one
+    function _setRowEnabled(rowEl, enabled) {
+        rowEl.style.opacity = enabled ? '' : '0.5';
+        rowEl.style.pointerEvents = enabled ? '' : 'none';
+    }
+    // Small grey text under a folder's rows (ControlFolder.addLabel's look)
+    function _mcNote(container, text, upper) {
+        const el = document.createElement('div');
+        el.style.cssText = `padding: 8px 15px; color: #888; font-size: ${upper ? '10px; text-transform: uppercase; letter-spacing: 1px' : '11px'};`;
+        el.textContent = text;
+        container.appendChild(el);
+        return el;
     }
 
-    // ── Boolean Operations section (mounts into PRISM ControlPanel) ────────
+    // ── Boolean operations + Venn / Multi-sample: two PRISM folders, mounted
+    //    in Visualization Controls under Sort (open.js updateSortAndOperations)
+    const opsFolder = new ControlFolder(window.APP?.controlPanel, 'Boolean operations', true);
+    const vennFolder = new ControlFolder(window.APP?.controlPanel, 'Venn / Multi-sample', true);
     const guiRoot = document.createElement('div');
     guiRoot.id = 'settingsGUI';
-    guiRoot.className = 'mc-settings-panel';
-
-    // Operations folder styled like PRISM panel folders
-    const opsHdr = document.createElement('div');
-    opsHdr.className = 'mc-folder-header';
-    opsHdr.textContent = 'Boolean operations';
-    opsHdr.style.cssText = 'cursor:pointer; padding:6px 10px; background:rgba(30,30,50,0.6); border-bottom:1px solid #333355; color:#4fc3f7; font-size:13px;';
-    const opsBody = document.createElement('div');
-    opsBody.className = 'mc-folder-body';
-    opsHdr.addEventListener('click', () => opsBody.style.display = opsBody.style.display === 'none' ? '' : 'none');
-    guiRoot.append(opsHdr, opsBody);
+    guiRoot.append(opsFolder.element, vennFolder.element);
+    const opsBody = opsFolder.contentElement;
+    const vennBody = vennFolder.contentElement;
 
     MC.ui.booleans = { booleans: false };
     MC.ui.booleansCtrl = null;
     const operandCtrls = [];
 
-    // Boolean toggle
-    const boolRow = document.createElement('div');
-    boolRow.className = 'mc-ctrl-row';
-    const boolLbl = document.createElement('span');
-    boolLbl.className = 'mc-ctrl-label';
-    boolLbl.textContent = 'boolean';
-    const boolChk = document.createElement('input');
-    boolChk.type = 'checkbox';
-    boolChk.className = 'mc-ctrl-checkbox';
-    boolChk.checked = false;
-    boolChk.addEventListener('change', () => {
-        MC.ui.booleans.booleans = boolChk.checked;
+    // Boolean switch
+    const boolToggle = _mcToggle(opsBody, 'Boolean', (checked) => {
+        MC.ui.booleans.booleans = checked;
         // Mutual exclusivity: disable Venn when Boolean enabled
-        if (boolChk.checked && MC.ui.venn.enabled) {
+        if (checked && MC.ui.venn.enabled) {
             _resetVennState();
             _setVennControlsEnabled(false);
         }
-        updateOperandsEnabled(boolChk.checked);
+        updateOperandsEnabled(checked);
         try { updateRender.rebuildGeometry(); }
         finally {
             if (typeof MC.functions.ensureSceneGraphMatchesBooleanMode === 'function') {
@@ -3689,24 +3714,22 @@ export function createSettingsGUI() {
             }
         }
     });
-    boolRow.append(boolLbl, boolChk);
-    opsBody.appendChild(boolRow);
     MC.ui.booleansCtrl = {
-        updateDisplay() { boolChk.checked = !!MC.ui.booleans.booleans; }
+        updateDisplay() { boolToggle.checked = !!MC.ui.booleans.booleans; }
     };
 
     // Operand A
-    MC.ui.ctrlA = _mcDropdown(opsBody, 'operand A', [['none', 'none']], 'none', onA);
+    MC.ui.ctrlA = _mcDropdown(opsBody, 'Operand A', [['none', 'none']], 'none', onA);
     MC.ui.operand_A = MC.ui.ctrlA.selectEl;
     operandCtrls.push(MC.ui.ctrlA);
 
     // Operand B
-    MC.ui.ctrlB = _mcDropdown(opsBody, 'operand B', [['none', 'none']], 'none', onB);
+    MC.ui.ctrlB = _mcDropdown(opsBody, 'Operand B', [['none', 'none']], 'none', onB);
     MC.ui.operand_B = MC.ui.ctrlB.selectEl;
     operandCtrls.push(MC.ui.ctrlB);
 
     // Operator
-    MC.ui.booleanOperator = _mcDropdown(opsBody, 'operator', [
+    MC.ui.booleanOperator = _mcDropdown(opsBody, 'Operator', [
         ['union A ∪ B', 'A∪B'], ['intersection A ∩ B', 'A∩B'],
         ['difference A ∖ B', 'A∧¬B'], ['difference B ∖ A', 'B∧¬A'],
         ['sym. diff. A △ B', 'A△B']
@@ -3721,37 +3744,19 @@ export function createSettingsGUI() {
     // Shared enabler
     function updateOperandsEnabled(enabled) {
         for (const { rowEl, selectEl } of operandCtrls) {
-            rowEl.classList.toggle('mc-ctrl-disabled', !enabled);
+            _setRowEnabled(rowEl, enabled);
             selectEl.disabled = !enabled;
         }
     }
     MC.ui.updateOperandsEnabled = updateOperandsEnabled;
     updateOperandsEnabled(false);
 
-    // ── Venn / Multi-sample section (inside Boolean Operations body) ────
-    const vennSep = document.createElement('div');
-    vennSep.style.cssText = 'border-top:1px solid #333355; margin:6px 0 4px;';
-    opsBody.appendChild(vennSep);
-
-    const vennLabel = document.createElement('div');
-    vennLabel.style.cssText = 'color:#4fc3f7; font-size:12px; padding:2px 10px 4px; font-weight:600;';
-    vennLabel.textContent = 'Venn / Multi-sample';
-    opsBody.appendChild(vennLabel);
-
-    // Venn enable toggle
-    const vennEnRow = document.createElement('div');
-    vennEnRow.className = 'mc-ctrl-row';
-    const vennEnLbl = document.createElement('span');
-    vennEnLbl.className = 'mc-ctrl-label';
-    vennEnLbl.textContent = 'venn analysis';
-    const vennEnChk = document.createElement('input');
-    vennEnChk.type = 'checkbox';
-    vennEnChk.className = 'mc-ctrl-checkbox';
-    vennEnChk.checked = false;
-    vennEnChk.addEventListener('change', () => {
-        MC.ui.venn.enabled = vennEnChk.checked;
+    // ── Venn / Multi-sample folder ────
+    // Venn switch
+    const vennToggle = _mcToggle(vennBody, 'Venn analysis', (checked) => {
+        MC.ui.venn.enabled = checked;
         // Mutual exclusivity: disable Boolean when Venn enabled
-        if (vennEnChk.checked && MC.ui.booleans?.booleans) {
+        if (checked && MC.ui.booleans?.booleans) {
             MC.ui.booleans.booleans = false;
             updateOperandsEnabled(false);
             if (MC.ui.booleansCtrl) MC.ui.booleansCtrl.updateDisplay();
@@ -3760,34 +3765,27 @@ export function createSettingsGUI() {
                 exitBooleanTreeMode();
             }
         }
-        _setVennControlsEnabled(vennEnChk.checked);
-        if (vennEnChk.checked) {
+        _setVennControlsEnabled(checked);
+        if (checked) {
             _refreshVennUI();
         } else {
             _revertVennLayout();
             if (MC.ui.__wasVennTreeOnce) exitVennTreeMode();
         }
     });
-    vennEnRow.append(vennEnLbl, vennEnChk);
-    opsBody.appendChild(vennEnRow);
     MC.ui.vennCtrl = {
-        updateDisplay() { vennEnChk.checked = !!MC.ui.venn.enabled; }
+        updateDisplay() { vennToggle.checked = !!MC.ui.venn.enabled; }
     };
 
-    // Sample checkboxes container
-    const sampleBoxLabel = document.createElement('div');
-    sampleBoxLabel.className = 'mc-ctrl-row';
-    sampleBoxLabel.style.cssText = 'color:#889; font-size:11px; padding:4px 10px;';
-    sampleBoxLabel.textContent = 'Samples:';
-    opsBody.appendChild(sampleBoxLabel);
-
+    // Sample switches
+    _mcNote(vennBody, 'Samples', true);
     const sampleContainer = document.createElement('div');
     sampleContainer.id = 'venn-sample-checkboxes';
-    sampleContainer.style.cssText = 'padding:2px 10px; max-height:120px; overflow-y:auto;';
-    opsBody.appendChild(sampleContainer);
+    sampleContainer.style.cssText = 'max-height:210px; overflow-y:auto;';
+    vennBody.appendChild(sampleContainer);
 
     // Analysis mode
-    const vennModeSel = _mcDropdown(opsBody, 'mode', [
+    const vennModeSel = _mcDropdown(vennBody, 'Mode', [
         ['Core (all selected)', 'core'],
         ['Unique (1 only)', 'unique'],
         ['Shared by exactly k', 'exactK'],
@@ -3800,46 +3798,32 @@ export function createSettingsGUI() {
     });
 
     // k slider row
-    const kRow = document.createElement('div');
-    kRow.className = 'mc-ctrl-row';
+    const { rowEl: kRow, widgetEl: kWidget } = _mcRow(vennBody, 'k');
     kRow.id = 'venn-k-row';
-    const kLbl = document.createElement('span');
-    kLbl.className = 'mc-ctrl-label';
-    kLbl.textContent = 'k';
     const kSlider = document.createElement('input');
     kSlider.type = 'range';
+    kSlider.className = 'prism-slider';
     kSlider.min = '1'; kSlider.max = '5'; kSlider.value = '5';
-    kSlider.style.cssText = 'flex:1; cursor:pointer;';
     const kVal = document.createElement('span');
-    kVal.style.cssText = 'color:#ccc; font-size:12px; min-width:20px; text-align:right;';
+    kVal.className = 'prism-slider-value';
     kVal.textContent = '5';
     kSlider.addEventListener('input', () => {
         MC.ui.venn.k = parseInt(kSlider.value, 10);
         kVal.textContent = kSlider.value;
         if (MC.ui.venn.enabled) _refreshVennUI();
     });
-    kRow.append(kLbl, kSlider, kVal);
-    opsBody.appendChild(kRow);
+    kWidget.append(kSlider, kVal);
 
     // Exact combination dropdown
-    const comboRow = document.createElement('div');
-    comboRow.className = 'mc-ctrl-row';
-    comboRow.id = 'venn-combo-row';
-    const comboLbl = document.createElement('span');
-    comboLbl.className = 'mc-ctrl-label';
-    comboLbl.textContent = 'combination';
-    const comboSel = document.createElement('select');
-    comboSel.className = 'mc-ctrl-select';
-    comboSel.id = 'venn-combo-select';
-    comboSel.addEventListener('change', () => {
-        MC.ui.venn.exactCombo = comboSel.value;
+    const { rowEl: comboRow, selectEl: comboSel } = _mcDropdown(vennBody, 'Combination', [], '', (v) => {
+        MC.ui.venn.exactCombo = v;
         if (MC.ui.venn.enabled) _refreshVennUI();
     });
-    comboRow.append(comboLbl, comboSel);
-    opsBody.appendChild(comboRow);
+    comboRow.id = 'venn-combo-row';
+    comboSel.id = 'venn-combo-select';
 
     // Display mode
-    _mcDropdown(opsBody, 'display', [
+    _mcDropdown(vennBody, 'Display', [
         ['Isolate', 'isolate'],
         ['Highlight context', 'highlight'],
     ], 'isolate', v => {
@@ -3848,16 +3832,14 @@ export function createSettingsGUI() {
     });
 
     // Stats label
-    const statsEl = document.createElement('div');
+    const statsEl = _mcNote(vennBody, '');
     statsEl.id = 'venn-stats';
-    statsEl.style.cssText = 'color:#889; font-size:11px; padding:4px 10px;';
-    opsBody.appendChild(statsEl);
 
     // Venn controls: enable/disable helpers
     const vennCtrls = [vennModeSel, { rowEl: kRow, selectEl: kSlider }, { rowEl: comboRow, selectEl: comboSel }];
     function _setVennControlsEnabled(enabled) {
         for (const c of vennCtrls) {
-            c.rowEl.classList.toggle('mc-ctrl-disabled', !enabled);
+            _setRowEnabled(c.rowEl, enabled);
             if (c.selectEl) c.selectEl.disabled = !enabled;
         }
         sampleContainer.style.opacity = enabled ? '1' : '0.4';
@@ -3887,15 +3869,8 @@ export function createSettingsGUI() {
             const sampleId = child.id || child.key;
             const name = child.children?.[0]?.name || child.title || sampleId;
 
-            const row = document.createElement('div');
-            row.style.cssText = 'display:flex; align-items:center; gap:6px; padding:2px 0;';
-
-            const cb = document.createElement('input');
-            cb.type = 'checkbox';
-            cb.checked = selected.has(sampleId);
-            cb.style.cssText = 'cursor:pointer; margin:0;';
-            cb.addEventListener('change', () => {
-                if (cb.checked) {
+            const sampleToggle = _mcToggle(sampleContainer, name, (checked) => {
+                if (checked) {
                     if (!MC.ui.venn.selectedSamples.includes(sampleId)) {
                         MC.ui.venn.selectedSamples.push(sampleId);
                     }
@@ -3909,13 +3884,7 @@ export function createSettingsGUI() {
                 // _refreshVennUI handles N < 2 safely (A3)
                 if (MC.ui.venn.enabled) _refreshVennUI();
             });
-
-            const lbl = document.createElement('span');
-            lbl.style.cssText = 'color:#ccc; font-size:12px;';
-            lbl.textContent = name;
-
-            row.append(cb, lbl);
-            sampleContainer.appendChild(row);
+            sampleToggle.checked = selected.has(sampleId);
         }
 
         // Update k slider max
