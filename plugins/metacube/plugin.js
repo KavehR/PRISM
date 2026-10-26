@@ -3,10 +3,12 @@
  * (index.js onAction): its styles and its page's scripts load, its elements
  * live in one .metacube root, its 3-D windows dock beside the map (the map
  * keeps half the 3-D view, the windows share the other half), and its Sort
- * folder and boolean operations join PRISM's Visualization Controls.
+ * folder and boolean operations join PRISM's Visualization Controls. PRISM's
+ * Plugin Manager unloads it (closeInPrism); its next use shows it again.
  */
 import { ProjectEvents } from '../../src/project/ProjectManager.js';
 import { createBridgeForDataset } from '../../src/ui/bridges/ControlBridges.js';
+import { PrismDialog } from '../../src/ui/components/PrismDialog.js';
 import { codeUrl } from '../../src/utils/appUrls.js';
 import { eventBus } from '../../src/utils/EventBus.js';
 import { runMenuAction } from './MGS.2.GUI.js';
@@ -26,9 +28,15 @@ const SCRIPTS = [
 const TYPES = new Set(['kegg-network', 'metagenome']);
 
 let opened = null;
+// Unloaded in the page (Plugin Manager): its windows show again on its next use
+let closed = false;
 
 /** @returns {Promise<void>} Resolves once MetaCube runs inside PRISM (once) */
 export function openInPrism(app) {
+    if (closed) {
+        closed = false;
+        runMenuAction('mc:windows:show');
+    }
     opened ??= (async () => {
         await Promise.all(STYLES.map(loadStyle));
         for (const src of SCRIPTS) await loadScript(src);
@@ -64,6 +72,44 @@ export function openInPrism(app) {
 /** A MetaCube menu action from PRISM's MetaCube menu */
 export { runMenuAction };
 
+/**
+ * MetaCube unloaded in the page (PRISM's Plugin Manager): its windows close
+ * and its datasets leave the project, asked first when it has some; it waits
+ * with an empty project, its SON window made anew on its next map.
+ * @returns {Promise<boolean>} false when the user keeps MetaCube
+ */
+export async function closeInPrism(app) {
+    const datasets = app.projectManager.getAllDatasets().filter((d) => TYPES.has(d.dataSpec));
+    if (datasets.length) {
+        const unload = await PrismDialog.show({
+            title: 'Unload MetaCube',
+            message: `${datasets.length > 1 ? `Its ${datasets.length} datasets leave` : 'Its dataset leaves'} the project: ${datasets.map((d) => d.name).join(', ')}.`,
+            buttons: [
+                { label: 'Unload', value: true, primary: true },
+                { label: 'Keep MetaCube', value: false },
+            ],
+        });
+        if (!unload) return false;
+    }
+    runMenuAction('mc:file:new');
+    for (const dataset of datasets) app.projectManager.removeDataset(dataset.id);
+    if (app.mcState) {
+        app.mcState.data._metadagDatasetId = null;
+        app.mcState.data._keggDatasetId = null;
+    }
+    updateSortAndOperations(app, null);
+    RenderPanelManager.get('metadag')?.hide();
+    const son = RenderPanelManager.get('kegg-network');
+    if (son && !son._disposed) {
+        son.hide();
+        son.dispose();
+        placed.delete(son.panelId);
+    }
+    app.dockManager.recalculateLayout();
+    closed = true;
+    return true;
+}
+
 /** MetaCube's root: what its page's body holds (its dialogs, its settings' place) */
 function makeRoot() {
     const root = document.createElement('div');
@@ -86,6 +132,8 @@ const placed = new Set();
  */
 function placeBeside(app, panels) {
     const dock = app.dockManager;
+    // The layout as the windows now stand (one may just have shown again)
+    dock.recalculateLayout();
     const beside = (p) => dock.getDockedEdge(p) === 'right' && p.panelElement.style.display !== 'none';
     const already = [...placed].map((id) => RenderPanelManager.get(id)).filter((p) => p && beside(p));
     const shared = dock.container.getBoundingClientRect().width + already.reduce((sum, p) => sum + p.dockWidth, 0);

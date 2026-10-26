@@ -1,0 +1,5 @@
+{
+    "format": "prism-plugin/v1",
+    "name": "MetaCube",
+    "description": "Metagenomic samples and metabolic networks in 3-D: MetaDAG, KEGG, Reactome, STRING"
+}

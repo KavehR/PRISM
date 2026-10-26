@@ -1,11 +1,15 @@
 /**
- * Plugins.js — the plugins an install loads (data/plugins.json, one id each:
- * a plugins/<id>/ folder). At start the app imports each plugin's light entry,
- * plugins/<id>/index.js: it registers its types as it loads and may export
- * menu (a top-level menu, shown before About) and onAction(action, item, app)
- * for that menu's actions. PRISM's core never imports a plugin; only
- * prism-app loads them (spin-offs and the other pages do not).
+ * Plugins.js — the plugins an install has (data/plugins.json, one id each:
+ * a plugins/<id>/ folder, its plugin.json naming it). At start the app
+ * imports each plugin's light entry, plugins/<id>/index.js, but those this
+ * browser switched off (logo > Plugin Manager…): it registers its types as
+ * it loads and may export menu (a top-level menu, shown before About),
+ * onAction(action, item, app) for that menu's actions, and unload(app) (it is
+ * switched off in the page: it undoes there what it did; false keeps it on).
+ * PRISM's core never imports a plugin; only prism-app loads them (spin-offs
+ * and the other pages do not).
  */
+import { PrismDialog } from '../ui/components/PrismDialog.js';
 import { createLogger } from '../utils/Logger.js';
 import { codeUrl, dataUrl } from '../utils/appUrls.js';
 
@@ -13,13 +17,11 @@ const log = createLogger('Plugins');
 
 export const PLUGINS_FORMAT = 'prism-plugins/v1';
 export const PLUGINS_FILE = 'data/plugins.json';
+// The plugins this browser switched off (localStorage)
+const OFF_KEY = 'prism.plugins.off';
 
-/**
- * Read the install's list and import each plugin's light entry.
- * @returns {Promise<Array<{id: string, menu?: Object, onAction?: Function}>>} The plugins loaded, in the list's order
- */
-export async function loadPlugins() {
-    let ids;
+/** @returns {Promise<string[]>} The install's plugins, in the list's order; none without a readable list */
+export async function readPluginList() {
     try {
         const res = await fetch(dataUrl(PLUGINS_FILE));
         if (!res.ok) throw new Error(`HTTP ${res.status}`);
@@ -27,22 +29,63 @@ export async function loadPlugins() {
         if (file.format !== PLUGINS_FORMAT || !Array.isArray(file.plugins)) {
             throw new Error(`not a ${PLUGINS_FORMAT} file`);
         }
-        ids = file.plugins.filter((id) => /^[a-z0-9-]+$/.test(id));
+        return file.plugins.filter((id) => /^[a-z0-9-]+$/.test(id));
     } catch (err) {
         log.warn(`${PLUGINS_FILE} not read (${err.message}): no plugins`);
         return [];
     }
-    const plugins = await Promise.all(
-        ids.map(async (id) => {
-            try {
-                return { id, ...(await import(codeUrl(`plugins/${id}/index.js`))) };
-            } catch (err) {
-                log.warn(`Plugin ${id} not loaded: ${err.message}`);
-                return null;
-            }
-        })
-    );
-    return plugins.filter(Boolean);
+}
+
+/** @returns {string[]} The plugins this browser switched off */
+export function pluginsOff() {
+    try {
+        const ids = JSON.parse(localStorage.getItem(OFF_KEY) ?? '[]');
+        return Array.isArray(ids) ? ids : [];
+    } catch {
+        return [];
+    }
+}
+
+function setPluginOff(id, off) {
+    const ids = pluginsOff().filter((other) => other !== id);
+    if (off) ids.push(id);
+    try {
+        localStorage.setItem(OFF_KEY, JSON.stringify(ids));
+    } catch (err) {
+        log.warn(`Plugin choice not kept in this browser (${err.message})`);
+    }
+}
+
+/** @returns {Promise<Object|null>} A plugin's light entry, {id, ...its exports}; null when it does not load */
+export async function loadPlugin(id) {
+    try {
+        return { id, ...(await import(codeUrl(`plugins/${id}/index.js`))) };
+    } catch (err) {
+        log.warn(`Plugin ${id} not loaded: ${err.message}`);
+        return null;
+    }
+}
+
+/**
+ * The install's plugins this browser has not switched off, their light entries imported.
+ * @returns {Promise<Array<{id: string, menu?: Object, onAction?: Function, unload?: Function}>>} In the list's order
+ */
+export async function loadPlugins() {
+    const off = pluginsOff();
+    const ids = (await readPluginList()).filter((id) => !off.includes(id));
+    return (await Promise.all(ids.map(loadPlugin))).filter(Boolean);
+}
+
+/** @returns {Promise<{name: string, description: string}>} A plugin's name and line (its plugin.json; else its id) */
+export async function pluginInfo(id) {
+    try {
+        const res = await fetch(codeUrl(`plugins/${id}/plugin.json`));
+        if (!res.ok) throw new Error(`HTTP ${res.status}`);
+        const info = await res.json();
+        return { name: String(info.name || id), description: String(info.description || '') };
+    } catch {
+        return { name: id, description: '' };
+    }
 }
 
 /** @returns {Object} The plugins' menus by id, for the menu bar */
@@ -60,6 +103,71 @@ export function pluginActions(plugins, app) {
         }
     }
     return actions;
+}
+
+/**
+ * A plugin switched on or off in the page, the choice kept in this browser:
+ * on, its light entry loads (once a page) and its menu shows before About;
+ * off, it undoes what it did in the page (unload) and its menu goes.
+ * @param {Object} app - plugins, menuBar, menuActions
+ * @returns {Promise<boolean>} false when it stays as it was (it did not load, or it stays on)
+ */
+export async function switchPlugin(app, id, on) {
+    const at = app.plugins.findIndex((p) => p.id === id);
+    if (on && at < 0) {
+        const plugin = await loadPlugin(id);
+        if (!plugin) return false;
+        app.plugins.push(plugin);
+        if (plugin.menu) app.menuBar.addMenu(plugin.menu);
+        Object.assign(app.menuActions, pluginActions([plugin], app));
+    } else if (!on && at >= 0) {
+        const plugin = app.plugins[at];
+        if ((await plugin.unload?.(app)) === false) return false;
+        app.plugins.splice(at, 1);
+        if (plugin.menu) app.menuBar.removeMenu(plugin.menu.id);
+        for (const action of Object.keys(pluginActions([plugin], app))) delete app.menuActions[action];
+    }
+    setPluginOff(id, !on);
+    return true;
+}
+
+/** Logo > Plugin Manager…: the install's plugins, each with a checkbox switching it on or off */
+export async function openPluginManager(app) {
+    const ids = await readPluginList();
+    const infos = await Promise.all(ids.map(pluginInfo));
+    const list = document.createElement('div');
+    list.className = 'prism-plugin-list';
+    ids.forEach((id, i) => {
+        const row = document.createElement('label');
+        row.className = 'prism-plugin-row';
+        row.dataset.plugin = id;
+        const box = document.createElement('input');
+        box.type = 'checkbox';
+        box.checked = app.plugins.some((p) => p.id === id);
+        box.addEventListener('change', async () => {
+            box.disabled = true;
+            if (!(await switchPlugin(app, id, box.checked))) box.checked = !box.checked;
+            box.disabled = false;
+        });
+        const name = document.createElement('span');
+        name.className = 'prism-plugin-name';
+        name.textContent = infos[i].name;
+        const line = document.createElement('span');
+        line.className = 'prism-plugin-description';
+        line.textContent = infos[i].description;
+        const text = document.createElement('span');
+        text.append(name, line);
+        row.append(box, text);
+        list.appendChild(row);
+    });
+    await PrismDialog.show({
+        title: 'Plugin Manager',
+        message: ids.length
+            ? 'The plugins this install has. Untick one to unload it, tick it to load it: its menu goes or comes back, and this browser keeps the choice.'
+            : `This install has no plugins (${PLUGINS_FILE} lists none).`,
+        body: list,
+        buttons: [{ label: 'Close', value: null, primary: true }],
+    });
 }
 
 /** Every action a menu's items name, its flyouts' too */

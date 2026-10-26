@@ -26,9 +26,10 @@ export class PrismDialog {
      *   script/form execution is blocked. Takes priority over `details` when both
      *   are provided (details is still appended below as a plain-text block —
      *   useful for showing the failing query URL alongside the HTML body).
+     * @param {HTMLElement} [opts.body] - Optional live content under the message (e.g. the Plugin Manager's checkboxes)
      * @returns {Promise<any>} Resolves with the clicked button's value (ESC → null)
      */
-    static show({ title, message, buttons, variant, details, detailsHTML, rawHtml }) {
+    static show({ title, message, buttons, variant, details, detailsHTML, rawHtml, body }) {
         return new Promise((resolve) => {
             // Overlay
             const overlay = document.createElement('div');
@@ -72,6 +73,8 @@ export class PrismDialog {
                 detailsEl.textContent = details;
                 box.appendChild(detailsEl);
             }
+
+            if (body) box.appendChild(body);
 
             // Buttons
             const btnRow = document.createElement('div');

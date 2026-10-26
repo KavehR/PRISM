@@ -84,7 +84,8 @@ function separated(items) {
 }
 
 /**
- * Make the page's optional panels (hidden) and its menu bar (app.menuBar).
+ * Make the page's optional panels (hidden) and its menu bar (app.menuBar,
+ * its actions app.menuActions).
  * @param {Object} app - renderer, controlPanel, profile, manifest,
  *   projectManager, and what the panels read (DataAnalysisPanel,
  *   RawDataPanel); outlinerPanel, timelinePanel, restoreVolumeGradient when
@@ -115,6 +116,8 @@ export function createPanels(app, page = {}) {
         ...(has.history && { 'window:history': () => app.historyPanel.toggle() }),
         ...page.actions,
     };
+    // The menu bar's actions by name: a plugin switched on later adds its own (Plugins.js)
+    app.menuActions = actions;
 
     // The app's menus, with the page's own; a spin-off's as its author chose
     const spinoff = app.manifest?.spinoff;

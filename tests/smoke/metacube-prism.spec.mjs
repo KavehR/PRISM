@@ -2,23 +2,22 @@
  * MetaCube inside prism-app (plugins/metacube/plugin.js): MetaCube > Examples >
  * Legionella opens it on first use, its MetaDAG window docked right of the
  * map (the map keeps half the width), the dataset listed in the Outliner and
- * selected, its Sort folder in Visualization Controls (its group row's too),
- * PRISM's look as it was. Tracked data only, off the network.
+ * selected, its Sort, Boolean operations and Venn / Multi-sample folders in
+ * Visualization Controls (its group row's too), PRISM's look as it was. Logo >
+ * Plugin Manager… unloads it in use; its next use brings it back. Tracked data
+ * only, off the network.
  */
 import { test, expect } from '@playwright/test';
 import { APP_BASE } from '../helpers/app-base.mjs';
 import { filterKnownErrors } from '../helpers/known-errors.mjs';
 
-test('MetaCube > Examples > Legionella opens MetaCube beside the map', async ({ page }) => {
+/** prism-app booted, off the network: its console errors */
+async function boot(page) {
     // The mega-graph's KEGG categories go through the CORS proxy
     await page.route('**/api/cors-proxy.php/**', (route) => route.fulfill({ contentType: 'text/plain', body: '' }));
     const errors = [];
-    // The hosts MetaCube's opening reaches (PRISM's boot is not its business)
-    const hosts = new Set();
-    let opening = false;
     page.on('console', (msg) => msg.type() === 'error' && errors.push(msg.text()));
     page.on('pageerror', (err) => errors.push(`PAGE: ${err.message}`));
-    page.on('request', (r) => opening && hosts.add(new URL(r.url()).hostname));
     await page.goto(`${APP_BASE}/prism-app.html`);
     await page.waitForFunction(
         () =>
@@ -28,6 +27,43 @@ test('MetaCube > Examples > Legionella opens MetaCube beside the map', async ({ 
         null,
         { timeout: 90000 }
     );
+    return errors;
+}
+
+/** MetaCube > Examples > Legionella, until its dataset is selected */
+async function openLegionella(page) {
+    await page.evaluate(() => {
+        const item = [...document.querySelectorAll('[data-menu-id="metacube"] .prism-menu-dropdown-item')].find(
+            (el) => el.firstChild?.textContent === 'Legionella — 5-Strain Venn Analysis'
+        );
+        item.click();
+    });
+    await page.waitForFunction(
+        () => window.APP.projectManager.getActiveDataset()?.dataSpec === 'metagenome' && !!window.APP.metadagPanel,
+        null,
+        { timeout: 60000 }
+    );
+}
+
+/** The MetaDAG window's place, and the map's width */
+const placement = (page) =>
+    page.evaluate(() => {
+        const dock = window.APP.dockManager;
+        const panel = window.APP.metadagPanel;
+        return {
+            shown: panel.panelElement.style.display !== 'none',
+            edge: dock.getDockedEdge(panel),
+            width: panel.dockWidth,
+            map: dock.container.getBoundingClientRect().width,
+        };
+    });
+
+test('MetaCube > Examples > Legionella opens MetaCube beside the map', async ({ page }) => {
+    const errors = await boot(page);
+    // The hosts MetaCube's opening reaches (PRISM's boot is not its business)
+    const hosts = new Set();
+    let opening = false;
+    page.on('request', (r) => opening && hosts.add(new URL(r.url()).hostname));
 
     const look = () =>
         page.evaluate(() => {
@@ -43,36 +79,34 @@ test('MetaCube > Examples > Legionella opens MetaCube beside the map', async ({ 
     const map = await page.evaluate(() => window.APP.dockManager.container.getBoundingClientRect().width);
 
     opening = true;
-    await page.evaluate(() => {
-        const item = [...document.querySelectorAll('[data-menu-id="metacube"] .prism-menu-dropdown-item')].find(
-            (el) => el.firstChild?.textContent === 'Legionella — 5-Strain Venn Analysis'
-        );
-        item.click();
-    });
-    await page.waitForFunction(
-        () => window.APP.projectManager.getActiveDataset()?.dataSpec === 'metagenome' && !!window.APP.metadagPanel,
-        null,
-        { timeout: 60000 }
-    );
+    await openLegionella(page);
 
     const opened = await page.evaluate(() => {
-        const dock = window.APP.dockManager;
         const panel = window.APP.metadagPanel;
         const ds = window.APP.projectManager.getActiveDataset();
         const leaves = [...window.APP.controlPanel.element.querySelectorAll('*')].filter((e) => !e.children.length);
         return {
-            edge: dock.getDockedEdge(panel),
-            width: panel.dockWidth,
-            map: dock.container.getBoundingClientRect().width,
             inRoot: !!panel.panelElement.closest('#metacube-root.metacube'),
             listed: document.querySelector('#outliner-panel').textContent.includes(ds.name),
             sort: leaves.filter((e) => e.textContent.trim() === 'Sort').length,
+            // Boolean operations and Venn: Visualization Controls' own folders and dropdowns
+            folders: [...document.querySelectorAll('#settingsGUI .prism-folder-title')].map((e) => e.textContent),
+            dropdowns: [...document.querySelectorAll('#settingsGUI select')].every((s) =>
+                s.classList.contains('prism-dropdown')
+            ),
         };
     });
-    expect(opened.edge).toBe('right');
-    expect(Math.abs(opened.width - map / 2)).toBeLessThanOrEqual(1);
-    expect(Math.abs(opened.map - map / 2)).toBeLessThanOrEqual(1);
-    expect(opened).toMatchObject({ inRoot: true, listed: true, sort: 1 });
+    const placed = await placement(page);
+    expect(placed.edge).toBe('right');
+    expect(Math.abs(placed.width - map / 2)).toBeLessThanOrEqual(1);
+    expect(Math.abs(placed.map - map / 2)).toBeLessThanOrEqual(1);
+    expect(opened).toEqual({
+        inRoot: true,
+        listed: true,
+        sort: 1,
+        folders: ['Boolean operations', 'Venn / Multi-sample'],
+        dropdowns: true,
+    });
     expect(await look()).toEqual(before);
 
     // Its one-dataset "Metacube" group row shows the same Sort folder and operations
@@ -88,5 +122,44 @@ test('MetaCube > Examples > Legionella opens MetaCube beside the map', async ({ 
     });
     expect(group).toEqual({ group: 'Metacube', sort: 1, operations: true });
     expect([...hosts].filter((h) => !['localhost', '127.0.0.1'].includes(h))).toEqual([]);
+    expect(filterKnownErrors(errors)).toEqual([]);
+});
+
+test('logo > Plugin Manager… unloads MetaCube in use, asked first; its next use brings it back', async ({ page }) => {
+    test.setTimeout(120000);
+    const errors = await boot(page);
+    const map = await page.evaluate(() => window.APP.dockManager.container.getBoundingClientRect().width);
+    await openLegionella(page);
+
+    // Unticked: its dataset named first, then it, its window, its operations and its menu go
+    await page.evaluate(() =>
+        document.querySelector('.prism-menu-dropdown-item[data-action="plugin-manager"]').click()
+    );
+    const box = page.locator('.prism-plugin-row[data-plugin="metacube"] input');
+    await box.uncheck();
+    const ask = page.locator('.prism-dialog-content', { hasText: 'Unload MetaCube' });
+    await expect(ask).toContainText('Legionella pneumophila');
+    await ask.locator('.prism-dialog-btn', { hasText: 'Unload' }).click();
+    await expect(box).toBeEnabled();
+    const unloaded = await page.evaluate(() => ({
+        menu: !!document.querySelector('[data-menu-id="metacube"]'),
+        datasets: window.APP.projectManager.getAllDatasets().filter((d) => d.dataSpec === 'metagenome').length,
+        operations: !!window.APP.controlPanel.element.querySelector('#settingsGUI'),
+        off: JSON.parse(localStorage.getItem('prism.plugins.off')),
+    }));
+    expect(unloaded).toEqual({ menu: false, datasets: 0, operations: false, off: ['metacube'] });
+    const gone = await placement(page);
+    expect(gone.shown).toBe(false);
+    expect(Math.abs(gone.map - map)).toBeLessThanOrEqual(1);
+
+    // Ticked again: its menu back; its next use shows its window beside the map again
+    await box.check();
+    await expect(page.locator('[data-menu-id="metacube"]')).toHaveCount(1);
+    await page.locator('.prism-dialog-btn', { hasText: 'Close' }).click();
+    await openLegionella(page);
+    const back = await placement(page);
+    expect(back).toMatchObject({ shown: true, edge: 'right' });
+    expect(Math.abs(back.width - map / 2)).toBeLessThanOrEqual(1);
+    expect(Math.abs(back.map - map / 2)).toBeLessThanOrEqual(1);
     expect(filterKnownErrors(errors)).toEqual([]);
 });

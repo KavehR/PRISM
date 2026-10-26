@@ -528,6 +528,27 @@ export class MenuBar {
     }
 
     /**
+     * Add a top-level menu before About (a plugin switched on)
+     * @param {Object} menu - Menu definition ({id, label, items})
+     */
+    addMenu(menu) {
+        if (this.element.querySelector(`:scope > [data-menu-id="${menu.id}"]`)) return;
+        this.options.menus[menu.id] = menu;
+        const about = this.element.querySelector(':scope > [data-menu-id="about"]');
+        this.element.insertBefore(this._createMenuItem(menu), about);
+    }
+
+    /**
+     * Remove a top-level menu (a plugin switched off)
+     * @param {string} menuId - Menu ID
+     */
+    removeMenu(menuId) {
+        if (this.openMenuId === menuId) this._closeAllMenus();
+        this.element.querySelector(`:scope > [data-menu-id="${menuId}"]`)?.remove();
+        delete this.options.menus[menuId];
+    }
+
+    /**
      * Dispose of menu bar
      */
     dispose() {

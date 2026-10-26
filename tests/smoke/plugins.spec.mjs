@@ -1,7 +1,8 @@
 /**
  * The install's plugins (data/plugins.json): prism-app imports each one's
  * light entry at start and shows its menu before About. The git copy lists
- * MetaCube; an empty list loads nothing from plugins/.
+ * MetaCube; an empty list loads nothing from plugins/. Logo > Plugin
+ * Manager… switches one off or on, and this browser keeps the choice.
  */
 import { test, expect } from '@playwright/test';
 import { APP_BASE } from '../helpers/app-base.mjs';
@@ -63,6 +64,40 @@ test('MetaCube, listed by the git copy, shows its menu before About, its flyouts
     expect(await itemsOf(page, 'metacube', ['Examples', 'KEGG Reference Maps'])).toHaveLength(11);
     // Only its light entry loads at start
     expect(requested).toEqual(['metacube/index.js']);
+    expect(filterKnownErrors(errors)).toEqual([]);
+});
+
+test('logo > Plugin Manager… lists MetaCube: unticked, it stays off after a reload; ticked, it loads again', async ({
+    page,
+}) => {
+    const { errors, requested } = await boot(page);
+    const openManager = () =>
+        page.evaluate(() => document.querySelector('.prism-menu-dropdown-item[data-action="plugin-manager"]').click());
+    const row = page.locator('.prism-plugin-row[data-plugin="metacube"]');
+    const box = row.locator('input');
+    const without = ['logo', 'file', 'edit', 'create', 'windows', 'examples', 'about'];
+
+    // Unticked (never opened): its menu goes
+    await openManager();
+    await expect(row).toContainText('MetaCube');
+    await box.uncheck();
+    await expect(box).toBeEnabled();
+    expect(await menusOf(page)).toEqual(without);
+
+    // This browser keeps the choice: after a reload nothing of it loads
+    requested.length = 0;
+    await page.reload();
+    await page.waitForFunction(() => !!window.APP?.menuBar, null, { timeout: 90000 });
+    expect(await menusOf(page)).toEqual(without);
+    expect(requested).toEqual([]);
+
+    // Ticked: its light entry loads and its menu is back before About
+    await openManager();
+    await expect(box).not.toBeChecked();
+    await box.check();
+    await expect(box).toBeEnabled();
+    expect(await menusOf(page)).toEqual(['logo', 'file', 'edit', 'create', 'windows', 'examples', 'metacube', 'about']);
+    expect(requested).toEqual(['metacube/plugin.json', 'metacube/index.js']);
     expect(filterKnownErrors(errors)).toEqual([]);
 });
 
