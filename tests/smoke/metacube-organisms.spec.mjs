@@ -60,6 +60,22 @@ function menu(page, label) {
 }
 
 /** The rows of species' records: name → their points */
+/** Where a row's point is on the screen (its first planar point by default) */
+const screenPoint = (page, name, index = 0) =>
+    page.evaluate(
+        ({ name, index }) => {
+            const APP = window.APP;
+            const ds = APP.projectManager.getAllDatasets().find((d) => d.name === name);
+            const mesh = APP.layers.get(ds.id).renderer.layers.values().next().value.meshPoints;
+            mesh.updateMatrixWorld();
+            const p = mesh.position.clone().fromBufferAttribute(mesh.geometry.attributes.position, index);
+            p.applyMatrix4(mesh.matrixWorld).project(APP.camera);
+            const rect = APP.renderer.domElement.getBoundingClientRect();
+            return { x: rect.left + ((p.x + 1) / 2) * rect.width, y: rect.top + ((1 - p.y) / 2) * rect.height };
+        },
+        { name, index }
+    );
+
 const pointRows = (page) =>
     page.evaluate(() =>
         Object.fromEntries(
@@ -151,6 +167,25 @@ test('MetaCube > Create > Organism: found in the four sources, added with its me
                 [4, 41, -30],
             ],
         });
+
+    // Each row carries its species' picture (Wikipedia's, from Commons) for its tooltips
+    const pictures = await page.evaluate(() =>
+        window.APP.projectManager
+            .getAllDatasets()
+            .filter((d) => ['ncbi-biosample', 'obis', 'gbif'].includes(d.dataSource?.format))
+            .map((d) => d.dataMetadata.picture?.credit)
+    );
+    expect(pictures).toEqual(['A. Micrographer', 'A. Micrographer', 'A. Micrographer']);
+    // A GBIF point with its own photo: that photo in its tooltip, its author and licence under it
+    const at = await screenPoint(page, 'Prochlorococcus marinus — GBIF records', 1);
+    await page.mouse.move(at.x, at.y);
+    const tooltip = page.locator('#prism-tooltip');
+    await expect(tooltip.locator('img')).toHaveAttribute(
+        'src',
+        'https://inaturalist-open-data.s3.amazonaws.com/photos/14/medium.jpg'
+    );
+    await expect(tooltip).toContainText('A. Diver · CC BY-NC 4.0 · iNaturalist via GBIF');
+    await page.mouse.move(5, 5);
 
     // MetaCube's .mgp keeps its organism, its GBIF and OBIS ids with it
     const mgp = await page.evaluate(async () => {

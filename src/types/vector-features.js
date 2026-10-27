@@ -98,6 +98,7 @@ function saveVectorFeatures(ds, embed, { portable } = {}) {
             'ownHeights',
             'pointSize',
             'taxon',
+            'picture',
         ]),
     };
 }
@@ -196,7 +197,8 @@ function vectorFeaturesRawData(APP, ds) {
     for (const layer of gtr.layers.values()) {
         if (!layer.data?.features) continue;
         for (const [i, f] of layer.data.features.entries()) {
-            if (f.properties) Object.keys(f.properties).forEach((k) => propKeys.add(k));
+            // Fields starting with "_" (a record's photo) are not columns
+            if (f.properties) Object.keys(f.properties).forEach((k) => k.startsWith('_') || propKeys.add(k));
             // Key: its layer and place there (as its hover)
             allFeatures.push({ feature: f, layerName: layer.name, key: `${layer.name}:${i}` });
         }

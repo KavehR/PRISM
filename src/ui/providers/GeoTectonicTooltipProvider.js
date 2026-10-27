@@ -165,7 +165,7 @@ export function createGeoTectonicTooltipProvider(screen, renderers) {
                 layerName: bestLayer.name,
             });
             return {
-                html: _buildTooltipHTML(bestRenderer, bestLayer, bestFeature, bestLayer.style),
+                html: featureTooltipHTML(bestRenderer, bestLayer, bestFeature, bestLayer.style),
                 distance: bestDist,
             };
         },
@@ -201,7 +201,7 @@ export function createGeoTectonicTooltipProvider(screen, renderers) {
 
             const { layer, feature, style } = resolved;
             lightLegend(event, 0, { layerLabel: style.label || layer.name, layerName: layer.name });
-            return _buildTooltipHTML(renderer, layer, feature, style);
+            return featureTooltipHTML(renderer, layer, feature, style);
         },
 
         onMiss() {
@@ -230,7 +230,42 @@ function _hex(rgb) {
     );
 }
 
-function _buildTooltipHTML(renderer, layer, feature, style) {
+/** Text made safe for HTML */
+function _esc(text) {
+    return String(text).replace(
+        /[&<>"']/g,
+        (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]
+    );
+}
+
+/** A web address to link to (http or https), else null */
+function _webAddress(value) {
+    return typeof value === 'string' && /^https?:\/\/[^\s"'<>]+$/.test(value) ? value : null;
+}
+
+/** A picture (https only) and its credit: author · licence · source, linked to its page */
+function _pictureHTML(picture) {
+    const url = _webAddress(picture?.url);
+    if (!url?.startsWith('https://')) return '';
+    const credit = [picture.credit, picture.licence, picture.source].filter(Boolean).map(_esc).join(' \u00b7 ');
+    const page = _webAddress(picture.page);
+    const caption = page
+        ? `<a href="${_esc(page)}" target="_blank" rel="noopener" style="color:#7fa7b8;">${credit}</a>`
+        : credit;
+    return (
+        `<img src="${_esc(url)}" alt="" style="display:block;width:240px;height:160px;object-fit:contain;` +
+        `background:#0a0a14;border-radius:3px;margin:4px 0 2px;">` +
+        `<div style="color:#888;font-size:10px;margin-bottom:4px;">${caption}</div>`
+    );
+}
+
+/**
+ * A feature's tooltip: its layer's name (an earthquake's magnitude), its
+ * picture and credit (its own `_picture`, else its layer's), its place and
+ * height, its fields (those starting with "_" kept out); every value shown
+ * as text, a web address as a link.
+ */
+export function featureTooltipHTML(renderer, layer, feature, style) {
     const props = feature.properties || {};
     const g = feature.geometry;
 
@@ -264,7 +299,8 @@ function _buildTooltipHTML(renderer, layer, feature, style) {
     const title = mag != null ? `${style.label || layer.name} (M${Number(mag).toFixed(1)})` : style.label || layer.name;
 
     let html = `<div style="font-size:12px;max-width:280px;">`;
-    html += `<div style="font-weight:bold;color:${colorHex};margin-bottom:3px;">${title}</div>`;
+    html += `<div style="font-weight:bold;color:${colorHex};margin-bottom:3px;">${_esc(title)}</div>`;
+    html += _pictureHTML(props._picture ?? style.picture);
 
     if (g && g.type === 'Point' && g.coordinates) {
         const [lon, lat, z] = g.coordinates;
@@ -281,7 +317,7 @@ function _buildTooltipHTML(renderer, layer, feature, style) {
     }
 
     const entries = Object.entries(props).filter(([k, v]) => {
-        if (SKIP_FIELDS.has(k)) return false;
+        if (SKIP_FIELDS.has(k) || k.startsWith('_')) return false;
         if (v === null || v === '' || v === 0) return false;
         return true;
     });
@@ -289,16 +325,16 @@ function _buildTooltipHTML(renderer, layer, feature, style) {
     if (entries.length > 0) {
         html += `<table style="margin-top:4px;border-collapse:collapse;font-size:11px;">`;
         for (const [key, val] of entries.slice(0, 10)) {
-            const label = _humanizeKey(key);
+            const label = _esc(_humanizeKey(key));
             const raw = _isTimestamp(key, val)
                 ? _formatTimestamp(val)
                 : typeof val === 'number'
                   ? _formatNum(val)
                   : String(val).substring(0, 120);
-            const isUrl = typeof val === 'string' && /^https?:\/\//.test(val);
-            const display = isUrl
-                ? `<a href="${raw}" target="_blank" rel="noopener" style="color:#4fc3f7;word-break:break-all;">${raw}</a>`
-                : raw;
+            const link = _webAddress(val);
+            const display = link
+                ? `<a href="${_esc(link)}" target="_blank" rel="noopener" style="color:#4fc3f7;word-break:break-all;">${_esc(raw)}</a>`
+                : _esc(raw);
             html += `<tr><td style="color:#888;padding:1px 6px 1px 0;white-space:nowrap;vertical-align:top;">${label}</td>`;
             html += `<td style="color:#ddd;word-break:break-all;">${display}</td></tr>`;
         }

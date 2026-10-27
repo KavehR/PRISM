@@ -290,3 +290,109 @@ test('a species KEGG has no genome of: its nearest relatives up its lineage; wha
         ['Candidatus Benthobacter isfjordensis', 'species'],
     ]);
 });
+
+test("a species' picture: Wikipedia's when Commons holds it, its author and licence; a GBIF record's own photo", async ({
+    page,
+}) => {
+    await standInOrganismSources(page, {
+        wikipedia: {
+            ...WORLD.wikipedia,
+            'Nonfree example': { file: 'Nonfree.jpg', artist: 'X', licence: 'Fair use', local: true },
+        },
+    });
+    await page.goto(HARNESS_URL);
+    const r = await page.evaluate(
+        async (record) => {
+            const { speciesPicture } = await import('../../plugins/metacube/mc-pictures.js');
+            const { gbifFeature } = await import('../../plugins/metacube/mc-occurrences.js');
+            return {
+                commons: await speciesPicture('Prochlorococcus marinus'),
+                nonfree: await speciesPicture('Nonfree example'),
+                none: await speciesPicture('Candidatus Benthobacter isfjordensis'),
+                photo: gbifFeature(record).properties._picture,
+            };
+        },
+        gbifRecord(14, 4, 41, {
+            depth: 30,
+            photo: 'https://inaturalist-open-data.s3.amazonaws.com/photos/14/original.jpg',
+        })
+    );
+    expect(r.commons).toEqual({
+        url: 'https://thumb.wikimedia.org/wikipedia/commons/thumb/a/ab/Prochlorococcus_marinus.jpg/330px-Prochlorococcus_marinus.jpg',
+        page: 'https://commons.wikimedia.org/wiki/File:Prochlorococcus_marinus.jpg',
+        credit: 'A. Micrographer',
+        licence: 'CC BY-SA 4.0',
+        source: 'Wikimedia Commons',
+    });
+    expect(r.nonfree).toBeNull();
+    expect(r.none).toBeNull();
+    // iNaturalist's medium size rather than its original
+    expect(r.photo).toEqual({
+        url: 'https://inaturalist-open-data.s3.amazonaws.com/photos/14/medium.jpg',
+        page: 'https://www.gbif.org/occurrence/14',
+        credit: 'A. Diver',
+        licence: 'CC BY-NC 4.0',
+        source: 'iNaturalist via GBIF',
+    });
+});
+
+test("a point's tooltip: its fields as text, web addresses as links, its own photo before its layer's picture", async ({
+    page,
+}) => {
+    await page.goto(HARNESS_URL);
+    const r = await page.evaluate(async () => {
+        const { featureTooltipHTML } = await import('../../src/ui/providers/GeoTectonicTooltipProvider.js');
+        const photo = {
+            url: 'https://inaturalist-open-data.s3.amazonaws.com/photos/14/medium.jpg',
+            page: 'https://www.gbif.org/occurrence/14',
+            credit: 'A <b>Diver</b>',
+            licence: 'CC BY-NC 4.0',
+            source: 'iNaturalist via GBIF',
+        };
+        const feature = {
+            type: 'Feature',
+            geometry: { type: 'Point', coordinates: [6.5, 43.1, -5] },
+            properties: {
+                Dataset: '<img src=x onerror="window.hacked=1">',
+                GBIF: 'https://www.gbif.org/occurrence/14',
+                Note: 'javascript:alert(1)',
+                _picture: photo,
+            },
+        };
+        const style = {
+            label: 'Row <i>x</i>',
+            color: 0x00e5ff,
+            ownHeights: true,
+            picture: { url: 'https://thumb.wikimedia.org/a.jpg' },
+        };
+        const parse = (html) => new DOMParser().parseFromString(html, 'text/html');
+        const doc = parse(featureTooltipHTML(null, { name: 'Row' }, feature, style));
+        const plain = parse(
+            featureTooltipHTML(null, { name: 'Row' }, { ...feature, properties: { Dataset: 'A survey' } }, style)
+        );
+        return {
+            images: [...doc.images].map((i) => i.getAttribute('src')),
+            layerPicture: [...plain.images].map((i) => i.getAttribute('src')),
+            tags: doc.body.querySelectorAll('b, i, script').length,
+            title: doc.body.firstElementChild.firstElementChild.textContent,
+            cells: [...doc.querySelectorAll('td')].map((td) => td.textContent),
+            links: [...doc.querySelectorAll('a')].map((a) => [a.getAttribute('href'), a.textContent]),
+        };
+    });
+    expect(r.images).toEqual(['https://inaturalist-open-data.s3.amazonaws.com/photos/14/medium.jpg']);
+    expect(r.layerPicture).toEqual(['https://thumb.wikimedia.org/a.jpg']);
+    expect(r.tags).toBe(0);
+    expect(r.title).toBe('Row <i>x</i>');
+    expect(r.cells).toEqual([
+        'Dataset',
+        '<img src=x onerror="window.hacked=1">',
+        'GBIF',
+        'https://www.gbif.org/occurrence/14',
+        'Note',
+        'javascript:alert(1)',
+    ]);
+    expect(r.links).toEqual([
+        ['https://www.gbif.org/occurrence/14', 'A <b>Diver</b> · CC BY-NC 4.0 · iNaturalist via GBIF'],
+        ['https://www.gbif.org/occurrence/14', 'https://www.gbif.org/occurrence/14'],
+    ]);
+});

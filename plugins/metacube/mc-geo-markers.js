@@ -15,7 +15,8 @@
  * leaves; a PRISM project file brings its own rows back (nothing fetched).
  * Links, by the species' name: a sample clicked (one of its cubes, its
  * Outliner row) makes its species' points blink; a point clicked lights its
- * species' samples in MetaCube's view.
+ * species' samples in MetaCube's view. A row carries its species' picture
+ * (Wikipedia's, mc-pictures.js) for its points' tooltips.
  */
 import { VECTOR_FEATURES_CLICKED, vectorFeaturesLayerOf } from '../../src/layers/VectorFeaturesLayer.js';
 import { Dataset } from '../../src/project/Dataset.js';
@@ -25,6 +26,7 @@ import { mcInteraction } from './mc-interaction.js';
 import { sitesOf } from './mc-ncbi-sites.js';
 import { gbifOf, gbifTaxon, obisOf, obisTaxon } from './mc-occurrences.js';
 import { speciesName } from './mc-organism-sources.js';
+import { speciesPicture } from './mc-pictures.js';
 import { RenderPanelManager } from './mc-render-panel.js';
 
 // Each source's rows: dataSource.format, the row's name after the species, colour, description
@@ -163,7 +165,10 @@ function addRow(species, source) {
                 return;
             }
             const app = host;
-            const dataset = markerDataset(species, source, taxon, features, app.currentProjection);
+            // Its species' picture for the tooltips (none: none shown)
+            const picture = await speciesPicture(species.name, stop.signal).catch(() => null);
+            if (stop.signal.aborted || host !== app || rowOf(source, species.name)) return;
+            const dataset = markerDataset(species, source, taxon, features, app.currentProjection, picture);
             const layer = app.layers.create(dataset);
             const drawn = await (layer?.ready ?? true);
             if (!drawn || stop.signal.aborted || host !== app || rowOf(source, species.name)) {
@@ -198,7 +203,7 @@ function recordsOf(species, source, taxon, options) {
 }
 
 /** A species' row of a source: its records as points at their own altitude, kept in project files */
-function markerDataset(species, source, taxon, features, projection = 'planar') {
+function markerDataset(species, source, taxon, features, projection = 'planar', picture = null) {
     const { label, color, what } = SOURCES[source];
     const name = `${species.name} — ${label}`;
     return new Dataset({
@@ -213,6 +218,7 @@ function markerDataset(species, source, taxon, features, projection = 'planar') 
             ownHeights: true,
             pointSize: POINT_PX,
             layerColor: color,
+            ...(picture && { picture }),
         },
         visualization: { projection, layerColor: color },
         localData: { geomType: 'Point', features },

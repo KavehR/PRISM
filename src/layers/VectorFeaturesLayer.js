@@ -211,12 +211,16 @@ class VectorFeaturesLayer {
         return r.loadLayerFromData(name, { ...data, geomType }, this._wfs ? this._wfsStyle() : this._ownStyle());
     }
 
-    /** The look a dataset sets itself: its points' own altitudes (ownHeights), their size (pointSize, px). */
+    /**
+     * The look a dataset sets itself: its points' own altitudes (ownHeights), their size (pointSize, px),
+     * the picture its tooltips show (picture: {url, page, credit, licence, source}).
+     */
     _ownStyle() {
         const md = this.dataset.dataMetadata;
         const style = {};
         if (md.ownHeights) style.ownHeights = true;
         if (Number.isFinite(md.pointSize)) style.pointSize = md.pointSize;
+        if (md.picture?.url) style.picture = md.picture;
         return Object.keys(style).length ? style : null;
     }
 

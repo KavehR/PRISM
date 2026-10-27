@@ -1,3 +1,14 @@
+import { Buffer } from 'node:buffer';
+
+const CORS = { 'Access-Control-Allow-Origin': '*' };
+// A 1-pixel PNG
+const PIXEL = Buffer.from(
+    'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNkYAAAAAYAAjCB0C8AAAAASUVORK5CYII=',
+    'base64'
+);
+// The ranks of an NCBI classification
+const RANKS = ['domain', 'kingdom', 'phylum', 'class', 'order', 'family', 'genus', 'species'];
+
 /**
  * MetaCube's organism sources stood in (plugins/metacube/mc-organism-sources.js,
  * mc-occurrences.js): NCBI's taxonomy (Datasets), OBIS, GBIF and KEGG (through
@@ -14,11 +25,10 @@
  * @param {string} [world.koReactions] - KEGG's link/reaction/ko table
  * @param {Object<string, {id: number, records: Object[]}>} [world.obis] - OBIS species by name
  * @param {Object<string, {key: number, records: Object[]}>} [world.gbif] - GBIF species by name
+ * @param {Object<string, {file: string, artist: string, licence: string, local?: boolean}>} [world.wikipedia] - pictures of
+ *   species' Wikipedia pages (Commons' files), by name; pictures themselves: a 1-pixel PNG
  * @returns {Promise<string[]>} The requests answered (host, path and query), filled as they come
  */
-// The ranks of an NCBI classification
-const RANKS = ['domain', 'kingdom', 'phylum', 'class', 'order', 'family', 'genus', 'species'];
-
 export async function standInOrganismSources(page, world = {}) {
     const asked = [];
     const ncbi = world.ncbi || {};
@@ -181,6 +191,44 @@ export async function standInOrganismSources(page, world = {}) {
         }
         return route.fallback();
     });
+    await page.route('https://en.wikipedia.org/w/api.php**', (route) => {
+        const name = note(route).searchParams.get('titles') || '';
+        const w = (world.wikipedia || {})[name];
+        if (!w) return json(route, { query: { pages: [{ title: name, missing: true }] } });
+        const file = encodeURIComponent(w.file);
+        // A picture Commons does not hold (a file of Wikipedia's own)
+        const where = w.local ? 'en' : 'commons';
+        return json(route, {
+            query: {
+                pages: [
+                    {
+                        title: name,
+                        pageimage: w.file,
+                        thumbnail: {
+                            source: `https://thumb.wikimedia.org/wikipedia/${where}/thumb/a/ab/${file}/330px-${file}`,
+                        },
+                    },
+                ],
+            },
+        });
+    });
+    await page.route('https://commons.wikimedia.org/w/api.php**', (route) => {
+        const title = note(route).searchParams.get('titles') || '';
+        const w = Object.values(world.wikipedia || {}).find((x) => !x.local && `File:${x.file}` === title);
+        const imageinfo = w && [
+            {
+                descriptionurl: `https://commons.wikimedia.org/wiki/File:${w.file}`,
+                extmetadata: { Artist: { value: w.artist }, LicenseShortName: { value: w.licence } },
+            },
+        ];
+        return json(route, { query: { pages: { 1: imageinfo ? { title, imageinfo } : { title, missing: '' } } } });
+    });
+    // The pictures themselves
+    for (const host of ['thumb.wikimedia.org', 'upload.wikimedia.org', 'inaturalist-open-data.s3.amazonaws.com']) {
+        await page.route(`https://${host}/**`, (route) =>
+            route.fulfill({ contentType: 'image/png', body: PIXEL, headers: CORS })
+        );
+    }
     return asked;
 }
 
@@ -202,7 +250,7 @@ export function obisRecord(id, lon, lat, { depth, date = '2020-05-01', absence =
 }
 
 /** A GBIF record */
-export function gbifRecord(key, lon, lat, { depth, elevation, date = '2021-06-02', obisNetwork = false } = {}) {
+export function gbifRecord(key, lon, lat, { depth, elevation, date = '2021-06-02', obisNetwork = false, photo } = {}) {
     return {
         key,
         decimalLongitude: lon,
@@ -217,6 +265,18 @@ export function gbifRecord(key, lon, lat, { depth, elevation, date = '2021-06-02
         country: 'France',
         license: 'http://creativecommons.org/licenses/by-nc/4.0/legalcode',
         networkKeys: obisNetwork ? ['2b7c7b4f-4d4f-40d3-94de-c28b6fa054a6'] : [],
+        // Its own photo (an iNaturalist observation's)
+        ...(photo && {
+            media: [
+                {
+                    type: 'StillImage',
+                    identifier: photo,
+                    license: 'http://creativecommons.org/licenses/by-nc/4.0/',
+                    creator: 'A. Diver',
+                    publisher: 'iNaturalist',
+                },
+            ],
+        }),
     };
 }
 
@@ -331,6 +391,13 @@ export const WORLD = {
         },
     },
     koReactions: 'ko:K00845\trn:R00299\nko:K00845\trn:R01600\nko:K01810\trn:R02740\n',
+    wikipedia: {
+        'Prochlorococcus marinus': {
+            file: 'Prochlorococcus_marinus.jpg',
+            artist: '<div class="fn value">\nA. <b>Micrographer</b></div>',
+            licence: 'CC BY-SA 4.0',
+        },
+    },
     keggTaxonomy: {
         name: 'br08610',
         children: [
@@ -389,7 +456,10 @@ export const WORLD = {
                 gbifRecord(12, 5, 42, { depth: 10, obisNetwork: true }),
                 // A lake's floor on land, and one at sea
                 gbifRecord(13, 6.6, 45.9, { elevation: 372, depth: 30 }),
-                gbifRecord(14, 4, 41, { depth: 30 }),
+                gbifRecord(14, 4, 41, {
+                    depth: 30,
+                    photo: 'https://inaturalist-open-data.s3.amazonaws.com/photos/14/original.jpg',
+                }),
             ],
         },
     },

@@ -7,7 +7,9 @@
  * found") give no point. At most OBIS_LIMIT / GBIF_LIMIT records a species
  * (past the limit: the first ones the source sends). GBIF's points leave out
  * what OBIS holds (each record drawn once): records GBIF got through the OBIS
- * network, and those at an OBIS record's place and date. The browser keeps a
+ * network, and those at an OBIS record's place and date. A GBIF record's own
+ * photo (an iNaturalist observation's) goes with its point (`_picture`, its
+ * author and licence: the tooltip shows it). The browser keeps a
  * species' points, and its ids by name, a week (mc-kept.js). Both services
  * answer browsers directly (CORS), no key.
  */
@@ -186,7 +188,25 @@ export function gbifFeature(rec) {
         Country: rec.country,
         Licence: licenceOf(rec.license),
         GBIF: rec.key ? `https://www.gbif.org/occurrence/${rec.key}` : null,
+        _picture: recordPhoto(rec),
     });
+}
+
+/**
+ * A GBIF record's own photo (its first still image, on https): iNaturalist's
+ * medium size rather than its original, its author and licence.
+ * @returns {{url, page, credit, licence, source}|null}
+ */
+function recordPhoto(rec) {
+    const media = (rec.media || []).find((m) => m.type === 'StillImage' && /^https:\/\//.test(m.identifier || ''));
+    if (!media) return null;
+    return {
+        url: media.identifier.replace(/\/original\.(jpe?g|png)$/i, '/medium.$1'),
+        page: rec.key ? `https://www.gbif.org/occurrence/${rec.key}` : '',
+        credit: media.creator || media.rightsHolder || '',
+        licence: licenceOf(media.license),
+        source: media.publisher ? `${media.publisher} via GBIF` : 'GBIF',
+    };
 }
 
 /**
