@@ -41,7 +41,7 @@ Do NOT run tests after edits to: `memory/**`, `docs/**`, any `.md` file, `.claud
 Never run two `npm test` invocations concurrently.
 
 ```bash
-npm test                  # Run all 1,162 tests in 230 files (every folder below except stress; ~19 min at 3 workers on the GPU, ~1.1 h on SwiftShader; counts 2026-10-27)
+npm test                  # Run all 1,165 tests in 231 files (every folder below except stress; ~19 min at 3 workers on the GPU, ~1.1 h on SwiftShader; counts 2026-10-27)
 npm run test:fast         # Fast lane: every file but the heavy ones (HEAVY in playwright.config.mjs)
 npm run test:heavy        # Heavy lane: the HEAVY files only (flight page, spin-off page, boots, layers, camera)
 npm run test:smoke        # 33 smoke tests (app loads, globals, example recipes)
@@ -329,6 +329,7 @@ Scope: source files, bundled builds, addons, internal hooks, disguised overrides
 - `src/layers/ParticleLayer.js` + `src/rendering/renderers/ParticleRenderer.js`: positions computed on the CPU for the time shown, two draw calls (dots coloured by `colorBy` through the dataset's ramp, a cross where a particle died; trails of its last hours); trails 10 / dots 11 inside the root group, after the DEM's depth clear (SceneFactory); never under the ground; nothing outside the data viewport (planar)
 - `particleMetadata`: `fields` (tooltip), `colorBy`, `deadWhen` (default alive = 0), release table (`release`, row i = particle i) → `groupBy` groups (an Outliner eye each, `hiddenGroups`), `releaseFields` (tooltip), `clock` (timeline counts days back, e.g. "before the bloom"); a set of runs `runs` {path / release / name templates with {choice}, `choices` → Visualization Controls > Simulation dropdowns, a value's `set` overrides its runs' settings, `pick`}
 - Registration `timeSpan(dataset)` → {range, options.clock}: read by `DatasetEventRouter`; `TimelinePanel.setTimeRange(range, {clock})` shows the clock instead of dates
+- File > Import Data: a picked folder's Zarr stores (`src/data/import/zarrStores.js`, by their metadata files) → `zarrImport.js`: gridded variables as NetCDF rows (`netcdfImport.js` `gridRows` / `netcdfDataset` take any reader; Subset… too), a particle run (lon, lat, time over trajectory × obs) as one particles row holding the store
 - Example: Examples > C5 > "Jellywatch - Simulation" (`data/examples/jellywatch-simulation.prism`, bundle `data/bundles/jellywatch.json`, BUNDLED key `jellywatch`); data `data/JellyWatch/` (Céline Barrier's 64 runs as delivered, 956 MB, heavy data: out of git, data home)
 
 ## Tracking Arrow Mode

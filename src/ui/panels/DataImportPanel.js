@@ -239,6 +239,8 @@ export class DataImportPanel {
             this._listMessage(`Reading ${dirHandle.name}…`);
             try {
                 const fileMap = new Map();
+                // Paths start inside the folder: its name for a store picked itself (zarrStores)
+                fileMap.folder = dirHandle.name;
                 await this._readDirHandle(dirHandle, '', fileMap);
                 if (scan === this._scanSeq) this._scanFiles(fileMap, scan);
             } catch (err) {
@@ -529,10 +531,10 @@ export class DataImportPanel {
                     row.appendChild(drapeWrap);
                 }
 
-                // Area, levels, times and step of a NetCDF row (NetcdfSubsetDialog); area, copy and
-                // step of a GeoTIFF row (GeotiffSubsetDialog)
+                // Area, levels, times and step of a NetCDF or Zarr row (NetcdfSubsetDialog); area,
+                // copy and step of a GeoTIFF row (GeotiffSubsetDialog)
                 if (
-                    (c.format === 'netcdf' && c._netcdf?.row.kind) ||
+                    ((c.format === 'netcdf' || c.format === 'zarr') && c._netcdf?.row.kind) ||
                     (c.format === 'geotiff' && c._geotiff?.row.kind)
                 ) {
                     const subsetBtn = document.createElement('button');
@@ -681,7 +683,8 @@ export class DataImportPanel {
             });
         } else {
             const { NetcdfSubsetDialog } = await import('../components/NetcdfSubsetDialog.js');
-            choice = await NetcdfSubsetDialog.show({ fileName: c.files.nc.name, row: c._netcdf.row, view: viewArea });
+            const fileName = c.format === 'zarr' ? c._store : c.files.nc.name;
+            choice = await NetcdfSubsetDialog.show({ fileName, row: c._netcdf.row, view: viewArea });
         }
         if (!choice) return false;
         return this._applySubsetResult(c, choice);

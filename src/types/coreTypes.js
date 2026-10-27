@@ -3,6 +3,7 @@
  * every page that creates datasets knows them; modules register their own.
  */
 import { typeRegistry } from './TypeRegistry.js';
+import { zarrStores } from '../data/import/zarrStores.js';
 import './volume.js';
 import './dem.js';
 import './tracks.js';
@@ -45,6 +46,37 @@ typeRegistry.registerImporter({
     async load(c) {
         const { loadNetcdf } = await import('../data/import/netcdfImport.js');
         return loadNetcdf(c);
+    },
+});
+
+/**
+ * Zarr (a store's folder, format 2 or 3): a stub per store; sniff() reads
+ * its metadata and lists its rows, gridded variables as NetCDF's or its
+ * particle trajectories (src/data/import/zarrImport.js, loaded then).
+ */
+typeRegistry.registerImporter({
+    id: 'zarr',
+    order: 2,
+    scan(fileMap) {
+        return zarrStores(fileMap).map((store) => ({
+            id: 'zarr:' + (store.root || store.name),
+            name: store.name,
+            type: 'Zarr — reading…',
+            description: `${store.files.size} files`,
+            icon: '\u{1F9CA}', // 🧊
+            files: { store: store.files },
+            checked: false,
+            format: 'zarr-pending',
+            _store: store.name,
+        }));
+    },
+    async sniff(c, ctx) {
+        const { sniffZarr } = await import('../data/import/zarrImport.js');
+        return sniffZarr(c, ctx);
+    },
+    async load(c) {
+        const { loadZarr } = await import('../data/import/zarrImport.js');
+        return loadZarr(c);
     },
 });
 

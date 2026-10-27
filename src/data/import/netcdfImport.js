@@ -270,13 +270,24 @@ export function subsetRow(row, choice = {}) {
  */
 export async function netcdfRows(file, budget = IMPORT_FRAME_BYTES) {
     const nc = await openNetCDF(file);
+    return { nc, rows: await gridRows(nc, budget) };
+}
+
+/**
+ * The rows of an open reader with NetCDF3Reader's interface (a NetCDF file,
+ * a Zarr store): one per data variable over two or more dimensions.
+ * @param {Object} nc - The reader
+ * @param {number} [budget=IMPORT_FRAME_BYTES] - Bytes of a frame, at most
+ * @returns {Promise<Object[]>}
+ */
+export async function gridRows(nc, budget = IMPORT_FRAME_BYTES) {
     const bounds = new Set(nc.variables.flatMap((v) => [v.attributes.bounds, v.attributes.climatology]));
     const rows = [];
     for (const v of nc.variables) {
         if (v.dims.length < 2 || isCoordinate(v) || bounds.has(v.name) || !NUMBERS.has(v.type)) continue;
         rows.push(await describe(nc, v, budget));
     }
-    return { nc, rows };
+    return rows;
 }
 
 /**
@@ -338,13 +349,15 @@ function gridOrder(raw, { window, lat, lon, depth, cols }) {
  * @param {Object} nc - The file's reader (netcdfRows)
  * @param {Object} row - A row with a kind
  * @param {string} fileName
+ * @param {{format?: string, group?: {group: string, groupIcon: string}}} [source] - What was read
+ *   (dataSource.format) and the Outliner group of what it gives; NetCDF by default
  * @returns {Promise<Object>} Options of a volume or 2-D field dataset
  */
-export async function netcdfDataset(nc, row, fileName) {
+export async function netcdfDataset(nc, row, fileName, { format = 'netcdf', group = GROUP } = {}) {
     const { plan } = row;
     const v = nc.variable(row.variable);
-    // A variable without _FillValue holds the type's fill where nothing was written
-    const packing = cfPacking({ _FillValue: defaultFill(v.type), ...v.attributes });
+    // A NetCDF variable without _FillValue holds the type's fill where nothing was written
+    const packing = cfPacking({ ...(format === 'netcdf' && { _FillValue: defaultFill(v.type) }), ...v.attributes });
     const frames = [];
     let min = Infinity;
     let max = -Infinity;
@@ -370,7 +383,7 @@ export async function netcdfDataset(nc, row, fileName) {
     const [west, east] = cellEdges(plan.lons);
     const common = {
         name: `${fileName.replace(/\.[^.]+$/, '')} — ${row.label}`,
-        dataSource: { type: 'file', format: 'netcdf', path: fileName, variable: row.variable, step: plan.step },
+        dataSource: { type: 'file', format, path: fileName, variable: row.variable, step: plan.step },
     };
     const description = `${row.label}, read from ${fileName}`;
 
@@ -382,7 +395,7 @@ export async function netcdfDataset(nc, row, fileName) {
         return {
             ...common,
             dataSpec: '2d-field',
-            dataMetadata: { description, unit: row.unit, ...GROUP, bounds: { lon: [west, east], lat: [south, north] } },
+            dataMetadata: { description, unit: row.unit, ...group, bounds: { lon: [west, east], lat: [south, north] } },
             fieldMetadata: {
                 // Heights in metres follow the shared vertical rule; other values lie flat
                 relief: /^(m|meters?|metres?)$/i.test(row.unit) ? 'height' : 'flat',
@@ -412,7 +425,7 @@ export async function netcdfDataset(nc, row, fileName) {
             valueRange: { min, max },
             unit: row.unit,
             description,
-            ...GROUP,
+            ...group,
             ...(timeRange && { timeRange }),
         },
         visualization: {
@@ -462,7 +475,8 @@ export async function sniffNetcdf(c, ctx) {
         Object.assign(target, {
             id: `${c.id.split('#')[0]}#${row.variable}`,
             name: `${row.variable} — ${file.name}`,
-            type: row.kind === 'volume' ? 'NetCDF — 3-D volumes' : row.kind ? 'NetCDF — 2-D fields' : 'NetCDF — not read',
+            type:
+                row.kind === 'volume' ? 'NetCDF — 3-D volumes' : row.kind ? 'NetCDF — 2-D fields' : 'NetCDF — not read',
             description: row.kind ? row.description : `${row.label}: ${row.reason}`,
             icon: ICON,
             format: 'netcdf',
