@@ -1,0 +1,8 @@
+{
+  "_ARRAY_DIMENSIONS": [
+    "lat",
+    "lon"
+  ],
+  "scale_factor": 0.01,
+  "units": "PSU"
+}

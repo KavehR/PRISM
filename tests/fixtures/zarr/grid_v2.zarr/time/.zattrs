@@ -1,0 +1,7 @@
+{
+  "_ARRAY_DIMENSIONS": [
+    "time"
+  ],
+  "units": "days since 2020-01-01",
+  "standard_name": "time"
+}

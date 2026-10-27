@@ -41,7 +41,7 @@ Do NOT run tests after edits to: `memory/**`, `docs/**`, any `.md` file, `.claud
 Never run two `npm test` invocations concurrently.
 
 ```bash
-npm test                  # Run all 1,148 tests in 226 files (every folder below except stress; ~19 min at 3 workers on the GPU, ~1.1 h on SwiftShader; counts 2026-10-26)
+npm test                  # Run all 1,152 tests in 227 files (every folder below except stress; ~19 min at 3 workers on the GPU, ~1.1 h on SwiftShader; counts 2026-10-27)
 npm run test:fast         # Fast lane: every file but the heavy ones (HEAVY in playwright.config.mjs)
 npm run test:heavy        # Heavy lane: the HEAVY files only (flight page, spin-off page, boots, layers, camera)
 npm run test:smoke        # 33 smoke tests (app loads, globals, example recipes)

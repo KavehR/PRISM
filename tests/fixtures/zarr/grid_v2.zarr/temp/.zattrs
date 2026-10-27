@@ -1,0 +1,9 @@
+{
+  "_ARRAY_DIMENSIONS": [
+    "time",
+    "lat",
+    "lon"
+  ],
+  "units": "degC",
+  "long_name": "temperature"
+}
