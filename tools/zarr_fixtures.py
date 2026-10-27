@@ -18,6 +18,9 @@ follows a formula the tests recompute:
                  time 0..2 (days since 2020-01-01)
   grid_v3.zarr   format 3, consolidated: temp as above (codecs bytes + blosc),
                  salt as above (bytes + gzip), dimension_names
+  zstd_v2.zarr   format 2, Zstd: zs (lat 5, lon 7) float32 numcodecs' Zstd =
+                 y*7 + x + 0.5; bz (n 8192) float32 Blosc with Zstd = i % 89 / 2
+  zstd_v3.zarr   format 3: zs as above, codecs bytes + zstd
   trajectories.zarr  OceanParcels' layout (format 2, Blosc LZ4, one chunk per
                  variable): 4 particles p x 10 hourly records k, released
                  15 July 2020 (time: seconds since 1 July); lon = 10 + p +
@@ -103,6 +106,32 @@ b = g3.create_array(
 )
 b[...] = salt
 zarr.consolidate_metadata(p3)
+
+# Zstd, zarr-python 3's default compressor: format 2 alone and inside Blosc, format 3
+pz = os.path.join(out, "zstd_v2.zarr")
+shutil.rmtree(pz, ignore_errors=True)
+gz2 = zarr.open_group(pz, mode="w", zarr_format=2)
+for name, data, dims, chunks, compressor in (
+    ("zs", (np.arange(35).reshape(5, 7) + 0.5).astype("f4"), ["lat", "lon"], (5, 7), numcodecs.Zstd(level=3)),
+    ("bz", (np.arange(8192) % 89 / 2).astype("f4"), ["n"], (6000,), numcodecs.Blosc(cname="zstd", clevel=5, shuffle=numcodecs.Blosc.SHUFFLE)),
+):
+    a = gz2.create_array(name, shape=data.shape, dtype=data.dtype, chunks=chunks, compressors=compressor)
+    a[...] = data
+    a.attrs.update({"_ARRAY_DIMENSIONS": dims})
+zarr.consolidate_metadata(pz)
+pz3 = os.path.join(out, "zstd_v3.zarr")
+shutil.rmtree(pz3, ignore_errors=True)
+gz3 = zarr.open_group(pz3, mode="w", zarr_format=3)
+a = gz3.create_array(
+    "zs",
+    shape=(5, 7),
+    dtype="float32",
+    chunks=(5, 7),
+    compressors=zarr.codecs.ZstdCodec(level=3),
+    dimension_names=["lat", "lon"],
+)
+a[...] = (np.arange(35).reshape(5, 7) + 0.5).astype("f4")
+zarr.consolidate_metadata(pz3)
 
 # Particle trajectories as OceanParcels writes them: arrays over trajectory x obs
 pt = os.path.join(out, "trajectories.zarr")

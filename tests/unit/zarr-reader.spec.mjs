@@ -3,7 +3,8 @@
  * tools/zarr_fixtures.py), through ZarrReader: format 2 (consolidated
  * metadata, xarray's dimension names; Blosc on short and long chunks, zlib,
  * gzip, no compressor, big-endian values, a fill value, a chunk the store
- * lacks) and format 3 (codecs bytes + blosc / gzip, dimension names), over
+ * lacks; Zstd, alone and in Blosc) and format 3 (codecs bytes + blosc /
+ * gzip / zstd, dimension names), over
  * HTTP and from a folder picked in Import Data (its metadata found without
  * .zmetadata); whole arrays and windows at steps; what it cannot read named
  * when read, the other arrays still listed.
@@ -122,6 +123,25 @@ test('format 3: zarr.json, codecs bytes + blosc and gzip, dimension names', asyn
     expect(r.saltFill).toBe(-999);
 });
 
+test('Zstd, the default of zarr-python 3: a format 2 compressor, inside Blosc, a format 3 codec', async ({ page }) => {
+    const r = await page.evaluate(async (READER) => {
+        const { ZarrReader, httpZarrStore } = await import(READER);
+        const v2 = await ZarrReader.open(httpZarrStore('../fixtures/zarr/zstd_v2.zarr'), { format: 2 });
+        const v3 = await ZarrReader.open(httpZarrStore('../fixtures/zarr/zstd_v3.zarr'), { format: 3 });
+        return {
+            zs2: Array.from(await v2.read('zs')),
+            bz: Array.from(await v2.read('bz', { start: [7], step: [997] })),
+            bzSum: Array.from(await v2.read('bz')).reduce((a, b) => a + b, 0),
+            zs3: Array.from(await v3.read('zs')),
+        };
+    }, READER);
+    const zs = grid((y, x) => y * 7 + x + 0.5);
+    expect(r.zs2).toEqual(zs);
+    expect(r.zs3).toEqual(zs);
+    expect(r.bz).toEqual(range(9, 7, 997).map((i) => (i % 89) / 2));
+    expect(r.bzSum).toBe(range(8192).reduce((a, i) => a + (i % 89) / 2, 0));
+});
+
 test('a folder picked in Import Data: its files read, its metadata found without .zmetadata', async ({ page }) => {
     const r = await page.evaluate(async (READER) => {
         const { ZarrReader, localZarrStore } = await import(READER);
@@ -178,7 +198,7 @@ test('what it cannot read is named when read, the other arrays still listed; win
             '.zgroup': { zarr_format: 2 },
             'a/.zarray': array(null),
             'a/.zattrs': { _ARRAY_DIMENSIONS: ['n'] },
-            'z/.zarray': array({ id: 'zstd', level: 1 }),
+            'z/.zarray': array({ id: 'lzma', preset: 1 }),
             'z/.zattrs': { _ARRAY_DIMENSIONS: ['n'] },
             'f/.zarray': array(null, [{ id: 'delta', dtype: '<f4' }]),
             'f/.zattrs': { _ARRAY_DIMENSIONS: ['n'] },
@@ -199,7 +219,7 @@ test('what it cannot read is named when read, the other arrays still listed; win
         return {
             names: zr.variables.map((v) => v.name).sort(),
             a: Array.from(await zr.read('a')),
-            zstd: await error(zr.read('z')),
+            lzma: await error(zr.read('z')),
             filters: await error(zr.read('f')),
             outside: await error(zr.read('a', { start: [2], count: [3] })),
             missing: await error(zr.read('nothing')),
@@ -208,7 +228,7 @@ test('what it cannot read is named when read, the other arrays still listed; win
     }, READER);
     expect(r.names).toEqual(['a', 'f', 'z']);
     expect(r.a).toEqual([1, 2, 3, 4]);
-    expect(r.zstd).toBe('Zarr: z: compressor zstd not read yet');
+    expect(r.lzma).toBe('Zarr: z: compressor lzma not read yet');
     expect(r.filters).toBe('Zarr: f: filters delta not read yet');
     expect(r.outside).toBe('Zarr: a: window outside the array');
     expect(r.missing).toBe('No variable "nothing"');

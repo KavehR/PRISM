@@ -36,6 +36,7 @@ export const RELEASE_FILES = Object.freeze([
     'libs/lz4-wasm',
     'libs/sheetjs',
     'libs/fflate',
+    'libs/fzstd',
 ]);
 
 /** @returns {string} PRISM_VERSION as ProjectManager.js declares it */

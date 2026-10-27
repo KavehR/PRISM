@@ -8,12 +8,13 @@
  * read chunk by chunk: only the chunks it touches are fetched and decoded,
  * the last ones kept for the next read; a chunk the store lacks holds the
  * array's fill value. Read: format 2 compressors none, Blosc (blosc.js),
- * zlib, gzip, LZ4; format 3 codecs bytes, blosc, gzip, crc32c; either
- * endianness. Others (Zstd, sharding, filters) are named in an error.
+ * zlib, gzip, LZ4, Zstd (zarr-python 3's default); format 3 codecs bytes,
+ * blosc, gzip, zstd, crc32c; either endianness. Others (sharding, filters,
+ * other compressors) are named in an error when their array is read.
  *
  * @license MIT
  */
-import { bloscDecode, lz4Block } from './blosc.js';
+import { bloscDecode, lz4Block, zstdDecode } from './blosc.js';
 
 // numpy kind and size → the reader's type name and array
 const DTYPES = Object.freeze({
@@ -386,6 +387,8 @@ function v2Compressor(compressor) {
             return (raw) => inflate(raw, 'deflate');
         case 'gzip':
             return (raw) => inflate(raw, 'gzip');
+        case 'zstd':
+            return zstdDecode;
         case 'lz4':
             // numcodecs' LZ4: the decoded length, then the block
             return async (raw) => {
@@ -415,6 +418,9 @@ function v3Codecs(codecs) {
                 break;
             case 'gzip':
                 steps.push((raw) => inflate(raw, 'gzip'));
+                break;
+            case 'zstd':
+                steps.push(zstdDecode);
                 break;
             case 'crc32c':
                 steps.push(async (raw) => raw.subarray(0, raw.length - 4));
