@@ -44,6 +44,9 @@ test.beforeEach(async ({ page }) => {
     await page.goto(HARNESS_URL);
 });
 
+// Types that came later: no older strings name them
+const NEWER_IDS = ['particles'];
+
 test('every type id has one registration; old strings are aliases', async ({ page }) => {
     const r = await page.evaluate(async (oldToId) => {
         const { DataSpec } = await import('../../src/project/Dataset.js');
@@ -70,7 +73,7 @@ test('every type id has one registration; old strings are aliases', async ({ pag
         };
     }, OLD_TO_ID);
     expect(r.registered).toEqual(r.ids);
-    expect(r.ids).toEqual([...new Set(Object.values(OLD_TO_ID))].sort());
+    expect(r.ids).toEqual([...new Set([...Object.values(OLD_TO_ID), ...NEWER_IDS])].sort());
     expect(r.unlabelled).toBe(0);
     expect(r.resolved).toEqual(OLD_TO_ID);
     expect(r.unknown).toEqual(['No Such Type', null]);
@@ -122,6 +125,7 @@ const APTITUDES = {
     wms: [['overlay:Raster Overlay'], PS, false, false, false],
     sos: [['points:Station Points'], PS, false, false, true],
     'ts-water-column': [['nearest:Nearest', 'linear:Linear'], ['planar:Planar'], false, false, true],
+    particles: [[], PS, false, false, true],
     'kegg-network': [[], [], false, false, false],
     metagenome: [[], [], false, false, false],
 };
@@ -218,6 +222,7 @@ const CONTROL_IDS = {
     wms: [...EXAG, 'opacity'],
     sos: [...EXAG, 'placement', 'opacity', 'sos_point_size'],
     'ts-water-column': [...EXAG, 'ts_render_mode', 'ts_opacity'],
+    particles: [...EXAG, 'point_size', 'trail_hours', 'opacity'],
     'kegg-network': ['compound_opacity', 'pipe_opacity', 'grid_opacity', 'scale_x', 'scale_y', 'scale_z'],
     metagenome: [
         'reactions_opacity',
@@ -656,6 +661,7 @@ test('Import Data scans, sniffs and loads through the registered importers', asy
         'iho-intermediate',
         'hdf5',
         'netcdf',
+        'zarr',
         'csv',
         'geotiff',
         'shapefile',

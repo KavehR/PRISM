@@ -45,6 +45,7 @@ const ICON_BEFORE = {
     'CIESM Malo Rio': 'globe',
     'USGS Earthquake Hazards': 'globe',
     'Remote Streams': 'stream',
+    'CIESM JellyWatch': 'globe',
 };
 const FOLDED_BEFORE = ['IHO S-111', 'IHO S-102', 'IHO S-104'];
 
