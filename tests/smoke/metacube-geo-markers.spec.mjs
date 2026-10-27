@@ -139,7 +139,7 @@ test("Prochlorococcus brings its species' sampling sites, linked both ways; the 
         taxon: { source: 'ncbi', id: 1219, name: 'Prochlorococcus marinus' },
         placement: 'data',
         ownHeights: true,
-        size: 10,
+        size: 40,
         coordinates: [
             [6.52, 43.12, -5],
             [-158, 22.75, -150],
@@ -170,8 +170,8 @@ test("Prochlorococcus brings its species' sampling sites, linked both ways; the 
     await page.evaluate(() =>
         window.APP.outlinerPanel.fancytree.findFirst((n) => n.data?.metadagType === 'sample').setActive()
     );
-    expect((await sizes(page, PRO, 700)).max).toBeGreaterThan(20);
-    expect((await sizes(page, PRO, 800)).last).toBe(10);
+    expect((await sizes(page, PRO, 700)).max).toBeGreaterThan(80);
+    expect((await sizes(page, PRO, 800)).last).toBe(40);
 
     // One of its cubes clicked in MetaCube's MetaDAG view: the same
     await page.evaluate(async () => {
@@ -182,7 +182,7 @@ test("Prochlorococcus brings its species' sampling sites, linked both ways; the 
         canvas.dispatchEvent(new MouseEvent('mousedown', { bubbles: true, button: 0 }));
         canvas.dispatchEvent(new MouseEvent('click', { bubbles: true, button: 0 }));
     });
-    expect((await sizes(page, PRO, 700)).max).toBeGreaterThan(20);
+    expect((await sizes(page, PRO, 700)).max).toBeGreaterThan(80);
 
     // A point clicked on the map: its record pinned, the samples lit in MetaCube's view
     const at = await page.evaluate((name) => {
@@ -268,7 +268,7 @@ test('a project file keeps the row of sampling sites; opened, it comes back with
             size: l.meshPoints.material.uniforms.uSize.value,
         };
     }, PRO);
-    expect(resized).toEqual({ listed: true, shown: 10, size: 14 });
+    expect(resized).toEqual({ listed: true, shown: 40, size: 14 });
 
     const file = await saveProject(page, 'geo-markers');
     // In the file: the row, its points embedded, its species, its own heights and size
