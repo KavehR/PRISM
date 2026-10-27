@@ -16,6 +16,7 @@ import { COASTLINE_DATASETS, routeCoastlines } from '../helpers/coastline-fixtur
 import { VOLUME_DATASETS } from '../helpers/volume-fixtures.mjs';
 import { TS_DATASETS, routeStations } from '../helpers/ts-fixtures.mjs';
 import { DEM_DATASETS, routeDems } from '../helpers/dem-fixtures.mjs';
+import { PARTICLE_DATASETS, routeParticles } from '../helpers/particle-fixtures.mjs';
 import { importsFor } from '../../tools/import-map.mjs';
 
 const HARNESS_URL = `${APP_BASE}/tests/unit/__layer-contract-harness.html`;
@@ -41,6 +42,7 @@ const FIXTURES = {
     ...VOLUME_DATASETS,
     ...TS_DATASETS,
     ...DEM_DATASETS,
+    ...PARTICLE_DATASETS,
 };
 
 test.beforeEach(async ({ page }) => {
@@ -260,6 +262,7 @@ for (const [typeId, fx] of Object.entries(FIXTURES)) {
         await routeCoastlines(page);
         await routeStations(page);
         await routeDems(page);
+        await routeParticles(page);
         const r = await page.evaluate(
             async ({ fx, box }) => {
                 const { Dataset } = await import('../../src/project/Dataset.js');

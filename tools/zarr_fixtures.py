@@ -18,8 +18,17 @@ follows a formula the tests recompute:
                  time 0..2 (days since 2020-01-01)
   grid_v3.zarr   format 3, consolidated: temp as above (codecs bytes + blosc),
                  salt as above (bytes + gzip), dimension_names
+  trajectories.zarr  OceanParcels' layout (format 2, Blosc LZ4, one chunk per
+                 variable): 4 particles p x 10 hourly records k, released
+                 15 July 2020 (time: seconds since 1 July); lon = 10 + p +
+                 0.1k, lat = 40 + 0.5p + 0.05k, z (m, down) = 1 + 2k, alive,
+                 survival_prob = 1 - 0.05k (p 1: 1 - 0.2k), temperature = 20 +
+                 p + 0.1k; no record from k 8 (p 3: from k 6); p 1 dead from k 4
+  release_points.csv  their release points (row i: particle i), zones
+                 zone_a (p 0, 1) and zone_b (p 2, 3)
 
-Usage: python tools/zarr_fixtures.py   (from the repository's root)
+Usage: python tools/zarr_fixtures.py   (from the repository's root; the gzip
+chunks it writes again differ only by their header's time)
 """
 import os
 import shutil
@@ -94,6 +103,51 @@ b = g3.create_array(
 )
 b[...] = salt
 zarr.consolidate_metadata(p3)
+
+# Particle trajectories as OceanParcels writes them: arrays over trajectory x obs
+pt = os.path.join(out, "trajectories.zarr")
+shutil.rmtree(pt, ignore_errors=True)
+gt = zarr.open_group(pt, mode="w", zarr_format=2)
+gt.attrs.update({"Conventions": "CF-1.6/CF-1.7", "feature_type": "trajectory", "parcels_version": "3.1.4"})
+p, k = np.meshgrid(np.arange(4), np.arange(10), indexing="ij")
+empty = (k >= 8) | ((p == 3) & (k >= 6))
+
+
+def track(values):
+    values = values.astype("f4")
+    values[empty] = np.nan
+    return values
+
+
+time = (1209600 + k * 3600).astype("f8")
+time[empty] = np.nan
+alive = np.ones((4, 10))
+alive[1, 4:] = 0
+
+
+def traj(name, data, attrs):
+    a = gt.create_array(name, shape=data.shape, dtype=data.dtype, chunks=data.shape, compressors=blosc, fill_value=np.nan)
+    a[...] = data
+    a.attrs.update({"_ARRAY_DIMENSIONS": ["trajectory", "obs"], **attrs})
+
+
+traj("time", time, {"axis": "T", "standard_name": "time", "units": "seconds since 2020-07-01T00:00:00.000000000"})
+traj("lon", track(10 + p + k * 0.1), {"axis": "X", "standard_name": "longitude", "units": "degrees_east"})
+traj("lat", track(40 + p * 0.5 + k * 0.05), {"axis": "Y", "standard_name": "latitude", "units": "degrees_north"})
+traj("z", track(1 + k * 2.0), {"positive": "down", "standard_name": "depth", "units": "m"})
+traj("alive", track(alive), {"standard_name": "alive", "units": "unknown"})
+traj("survival_prob", track(1 - k * np.where(p == 1, 0.2, 0.05)), {"standard_name": "survival_prob", "units": "unknown"})
+traj("temperature", track(20 + p + k * 0.1), {"standard_name": "temperature", "units": "unknown"})
+for name, data in (("trajectory", np.arange(986, 990, dtype="i8")), ("obs", np.arange(10, dtype="i4"))):
+    a = gt.create_array(name, shape=data.shape, dtype=data.dtype, chunks=data.shape, compressors=blosc)
+    a[...] = data
+    a.attrs.update({"_ARRAY_DIMENSIONS": [name]})
+zarr.consolidate_metadata(pt)
+# Its release points: row i, particle i
+with open(os.path.join(out, "release_points.csv"), "w", newline="\n") as f:
+    f.write("point_id,latitude,longitude,depth,zone_name,mode\n")
+    for i, zone in enumerate(["zone_a", "zone_a", "zone_b", "zone_b"]):
+        f.write(f"{i + 1},{40 + i * 0.5},{10 + i},1.02,{zone},forward\n")
 
 for root, _, files in os.walk(out):
     for f in sorted(files):

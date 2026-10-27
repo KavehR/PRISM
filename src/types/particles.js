@@ -1,0 +1,207 @@
+/**
+ * particles.js - Particles of a Lagrangian simulation (OceanParcels' Zarr
+ * trajectories): each a dot moving with the timeline, coloured by a value
+ * it carries, a cross where it died, a trail of its last hours; grouped by
+ * their release table, an eye per group in the Outliner. A set of runs
+ * (particleMetadata.runs) gives a dropdown per choice in Visualization
+ * Controls (Simulation), the run they name drawn in the same row.
+ */
+import { typeRegistry } from './TypeRegistry.js';
+import { GROUP_FIELDS, PLANAR_SPHERICAL, colorRampControl, elevationEntries, opacityControl, pick } from './common.js';
+import { createParticleLayer, particleLayerOf, particleTimeSpan, runName } from '../layers/ParticleLayer.js';
+
+const STORE_ASSET = 'store/'; // a local import's Zarr files travel in the project file under this prefix
+
+typeRegistry.register({
+    id: 'particles',
+    label: 'Particle Trajectories',
+    projections: PLANAR_SPHERICAL,
+    supportsTimeline: true,
+    hover: { priority: 25 },
+    controls: particleControls,
+    bridge: createParticleBridge,
+    createLayer: createParticleLayer,
+    // The timeline's span for the dataset and how its clock reads (DatasetEventRouter)
+    timeSpan: particleTimeSpan,
+    save: saveParticles,
+    restore: restoreParticles,
+    outliner: {
+        order: 2,
+        icon: { char: '⁂', color: '#f768a1' }, // ⁂
+        // A row per group of release points, before the metadata rows
+        tree(ds, rows) {
+            const groups = ds.particleMetadata?.groups;
+            if (!groups?.length) return null;
+            return { children: [...groupNodes(ds, groups), ...rows], expanded: false };
+        },
+        rows: particleRows,
+        toggle: toggleGroup,
+    },
+    infoRows: particleInfo,
+});
+
+function particleControls(ds) {
+    const pm = ds.particleMetadata || {};
+    const runs = pm.runs;
+    return [
+        ...elevationEntries(),
+        // A dropdown per run choice (year, season, mode …)
+        ...(runs?.choices || []).map((choice) => ({
+            id: `run_${choice.key}`,
+            label: choice.label || choice.key,
+            type: 'dropdown',
+            group: 'Simulation',
+            valueKey: `particleMetadata.runs.pick.${choice.key}`,
+            options: {
+                choices: choice.values.map((v) => ({ value: String(v.value), label: v.label ?? String(v.value) })),
+            },
+            lockable: false,
+            default: String(runs.pick?.[choice.key] ?? choice.values[0]?.value),
+        })),
+        {
+            id: 'point_size',
+            label: 'Point Size',
+            type: 'slider',
+            group: 'Rendering',
+            valueKey: 'visualization.pointSize',
+            options: { min: 1, max: 40, step: 1, unit: 'px' },
+            lockable: false,
+            default: 7,
+        },
+        {
+            id: 'trail_hours',
+            label: 'Trail',
+            type: 'slider',
+            group: 'Rendering',
+            valueKey: 'visualization.trailHours',
+            options: { min: 0, max: 240, step: 1, unit: 'h' },
+            lockable: false,
+            default: 48,
+        },
+        opacityControl(1.0),
+        ...(pm.colorBy ? [colorRampControl(null)] : []),
+    ];
+}
+
+/** Controls reach the dataset's layer; another run picked is read, its name and rows shown once it is. */
+function createParticleBridge(app, datasetId) {
+    return {
+        applyValue(controlId, value) {
+            const layer = particleLayerOf(app, datasetId);
+            if (!layer) return;
+            if (controlId.startsWith('run_')) {
+                layer.reloadRun().then((drawn) => drawn && runShown(app, layer.dataset));
+                return;
+            }
+            switch (controlId) {
+                case 'point_size':
+                    layer.setPointSize(value);
+                    break;
+                case 'trail_hours':
+                    layer.setTrailHours(value);
+                    break;
+                case 'opacity':
+                    layer.setOpacity(value);
+                    break;
+                case 'color_ramp':
+                    if (layer.gradient && typeof app.loadGradientForDEM === 'function') {
+                        app.loadGradientForDEM(layer.gradient);
+                    }
+                    break;
+            }
+        },
+    };
+}
+
+/** Another run drawn: the row takes its name and groups; the timeline its span, if the dataset is selected. */
+function runShown(app, ds) {
+    const name = runName(ds);
+    if (name && name !== ds.name) ds.setName(name);
+    app.outlinerPanel?.refresh();
+    if (app.projectManager?.activeDatasetId === ds.id) app.datasetEventRouter?.syncTimelineForDataset(ds);
+}
+
+/** Group rows: one per release zone, country …, with an eye. */
+function groupNodes(ds, groups) {
+    const layer = particleLayerOf(window.APP, ds.id);
+    return groups.map((g) => ({
+        title: `${g.label} (${g.count})`,
+        key: `${ds.id}_group_${g.key}`,
+        data: {
+            datasetId: ds.id,
+            groupKey: g.key,
+            toggle: 'Toggle group', // eye → outliner.toggle
+            visible: layer ? layer.groupVisible(g.key) : !(ds.particleMetadata.hiddenGroups || []).includes(g.key),
+            treeIcon: { char: '●', color: '#f768a1' },
+        },
+    }));
+}
+
+/**
+ * A group's eye: shows or hides its particles.
+ * @returns {boolean|null} The group's new visibility (null: nothing drawn yet)
+ */
+function toggleGroup(d) {
+    const layer = particleLayerOf(window.APP, d.datasetId);
+    if (!layer) return null;
+    const visible = !layer.groupVisible(d.groupKey);
+    layer.setGroupVisible(d.groupKey, visible);
+    return visible;
+}
+
+function particleRows(ds) {
+    const pm = ds.particleMetadata || {};
+    const rows = [];
+    if (pm.count) rows.push(['Particles', pm.count]);
+    if (pm.count && Number.isFinite(pm.died)) rows.push(['Died', pm.died]);
+    return rows;
+}
+
+function particleInfo(ds) {
+    const pm = ds.particleMetadata || {};
+    const rows = [...particleRows(ds)];
+    const range = pm.timeRange;
+    if (range) {
+        const day = (ms) => new Date(ms).toISOString().slice(0, 10);
+        rows.push(['Period', `${day(range.min)} → ${day(range.max)}`]);
+    }
+    if (ds.dataMetadata?.credits) rows.push(['Credits', ds.dataMetadata.credits]);
+    return rows;
+}
+
+/** Saved source: where the runs are and how they read; a local import's store embedded. */
+function saveParticles(ds, embed) {
+    const store = ds._localData?.store;
+    for (const [key, bytes] of Object.entries(store || {})) {
+        embed(STORE_ASSET + key, bytes instanceof Uint8Array ? bytes : new Uint8Array(bytes));
+    }
+    return {
+        dataSource: { ...ds.dataSource },
+        dataMetadata: pick(ds.dataMetadata, ['bounds', 'description', 'credits', ...GROUP_FIELDS]),
+        particleMetadata: pick(ds.particleMetadata, [
+            'species',
+            'individual',
+            'variables',
+            'fields',
+            'colorBy',
+            'deadWhen',
+            'gradientStops',
+            'release',
+            'groupBy',
+            'groupLabels',
+            'groupNames',
+            'clock',
+            'releaseFields',
+            'runs',
+            'hiddenGroups',
+        ]),
+    };
+}
+
+function restoreParticles({ id, name, type, source, assets }) {
+    const options = { id, name, dataSpec: type, ...source };
+    const files = Object.entries(assets || {}).filter(([key]) => key.startsWith(STORE_ASSET));
+    if (files.length)
+        options.localData = { store: Object.fromEntries(files.map(([k, b]) => [k.slice(STORE_ASSET.length), b])) };
+    return options;
+}

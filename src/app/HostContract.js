@@ -18,7 +18,8 @@ export const HOST_FIELDS = Object.freeze({
 
 /** Optional services: their kind, the methods they must have and those they may have. */
 export const HOST_SERVICES = Object.freeze({
-    // register/unregister(layer) a timed layer, setTimeRange({min, max}) epoch ms;
+    // register/unregister(layer) a timed layer, setTimeRange({min, max} epoch ms, {clock?}: (ms) → the
+    // text shown instead of the date);
     // progress() 0..1, range() the range shown, mode() 'sync' | 'chrono'
     timeline: {
         kind: 'object',

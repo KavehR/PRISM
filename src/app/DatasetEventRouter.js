@@ -219,6 +219,10 @@ export class DatasetEventRouter {
             return;
         }
 
+        // A type that gives its span and clock (registration timeSpan, e.g. particles)
+        const span = typeRegistry.get(dataset.dataSpec)?.timeSpan?.(dataset);
+        if (span) APP.timelinePanel.setTimeRange(span.range, span.options);
+
         // Generic
         APP.timelinePanel.setTitle(`Timeline: ${dataset.name}`);
         APP.timelinePanel.show();

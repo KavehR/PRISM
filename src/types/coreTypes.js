@@ -12,6 +12,7 @@ import './vector-features.js';
 import './2d-field.js';
 import './wms.js';
 import './sos.js';
+import './particles.js';
 
 /**
  * NetCDF (.nc, .grd …): a stub per file; sniff() reads its header and lists

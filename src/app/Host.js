@@ -26,7 +26,7 @@ export function createHost(app) {
         timeline: {
             register: (adapter) => app.timelineAnimator?.registerRenderer(adapter),
             unregister: (adapter) => app.timelineAnimator?.unregisterRenderer(adapter),
-            setTimeRange: (range) => app.timelinePanel?.setTimeRange(range),
+            setTimeRange: (range, options) => app.timelinePanel?.setTimeRange(range, options),
             progress: () => app.timelineAnimator?.progress ?? 0,
             // The range the timeline shows ({min, max} epoch ms)
             range: () => app.timelinePanel?.timeRange ?? null,

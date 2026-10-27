@@ -43,6 +43,7 @@ export const DataSpec = {
     SOS_STATIONS: 'sos',
     OVERLAY_2D: '2d-field',
     GEO_TECTONIC: 'vector-features',
+    PARTICLES: 'particles',
     KEGG_NETWORK: 'kegg-network', // module: metacube
     METAGENOME: 'metagenome', // module: metacube
 };
@@ -256,6 +257,10 @@ export class Dataset {
             tiles: null, // [{ name, group?, visible, bounds }] per grid
             ...options.fieldMetadata,
         };
+
+        // Particles (particles type): how their runs read and what their layer
+        // found (groups, count, died, timeRange)
+        this.particleMetadata = { ...options.particleMetadata };
 
         // Comparison settings for curtain comparison
         this.comparison = {
@@ -539,6 +544,7 @@ export class Dataset {
             wcsMetadata: { ...this.wcsMetadata },
             fieldMetadata: { ...this.fieldMetadata },
             sosMetadata: { ...this.sosMetadata },
+            particleMetadata: { ...this.particleMetadata },
             comparison: { ...this.comparison },
             history: this.historyManager ? this.historyManager.serialize() : null,
         };
@@ -592,6 +598,7 @@ export class Dataset {
             wcsMetadata: data.wcsMetadata,
             fieldMetadata: data.fieldMetadata,
             sosMetadata: data.sosMetadata,
+            particleMetadata: data.particleMetadata,
             comparison: data.comparison,
             // Gradient CSS stops (persisted since prism-project/v1)
             gradientCss: data.gradientCss || null,

@@ -555,10 +555,13 @@ export class TimelinePanel {
      * @param {{min: number, max: number}} range - Unix timestamps in milliseconds
      * @param {Object} [opts]
      * @param {boolean} [opts.snapToHour=false] - Snap displayed time to hour boundary (HH:00)
+     * @param {Function} [opts.clock] - (epoch ms) → the text shown instead of the date
+     *   (e.g. "12.5 days before the bloom")
      */
     setTimeRange(range, opts) {
         this.timeRange = range;
         this.snapToHour = !!(opts && opts.snapToHour);
+        this.clock = typeof opts?.clock === 'function' ? opts.clock : null;
         this._updateTimeDisplay();
         eventBus.emit(TimelineEvents.RANGE_CHANGE, { range });
     }
@@ -574,7 +577,9 @@ export class TimelinePanel {
             const rawTime = this.timeRange.min + this.progress * (this.timeRange.max - this.timeRange.min);
             const currentTime = this.snapToHour ? Math.floor(rawTime / 3600000) * 3600000 : rawTime;
 
-            if (currentTime > 0) {
+            if (this.clock) {
+                this.timeDisplay.textContent = this.clock(currentTime);
+            } else if (currentTime > 0) {
                 const date = new Date(currentTime);
                 this.timeDisplay.textContent =
                     date.toLocaleDateString() +
@@ -611,7 +616,7 @@ export class TimelinePanel {
         const date = new Date(currentTime);
         const dateStr = date.toLocaleDateString('en-GB', { day: '2-digit', month: 'short', year: 'numeric' });
         const timeStr = date.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', hour12: false });
-        this.playheadLabel.textContent = `${dateStr} ${timeStr}`;
+        this.playheadLabel.textContent = this.clock ? this.clock(currentTime) : `${dateStr} ${timeStr}`;
         this.playheadLabel.style.display = 'block';
 
         // Position horizontally over the thumb

@@ -1,0 +1,5 @@
+point_id,latitude,longitude,depth,zone_name,mode
+1,40.0,10,1.02,zone_a,forward
+2,40.5,11,1.02,zone_a,forward
+3,41.0,12,1.02,zone_b,forward
+4,41.5,13,1.02,zone_b,forward
