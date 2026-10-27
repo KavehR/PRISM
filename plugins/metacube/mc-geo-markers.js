@@ -46,7 +46,7 @@ const SOURCES = {
     },
 };
 const FORMATS = new Set(Object.values(SOURCES).map((s) => s.format));
-const POINT_PX = 40;
+const POINT_PX = 27;
 const LIGHT_MS = 2000;
 
 // PRISM's app while MetaCube runs in it (attach)
