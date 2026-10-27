@@ -32,6 +32,13 @@ const END = {
         exag: [103, 7],
     },
     'iho-s111': { selected: 'S-111 Surface Currents', project: UNTITLED, cells: WORLD, ...START, exag: [103, 250] },
+    'jellywatch-simulation': {
+        selected: 'Pelagia noctiluca, summer 2020 (forward)',
+        project: UNTITLED,
+        cells: [347, 87, 86, 33],
+        ...START,
+        exag: [103, 250],
+    },
     'malo-gsa': { selected: 'Coastlines', project: UNTITLED, cells: WORLD, ...START, exag: [103, 250] },
     'malo-squalus': { selected: 'Coastlines', project: UNTITLED, cells: WORLD, ...START, exag: [103, 250] },
     'med-showcase': {

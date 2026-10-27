@@ -86,6 +86,7 @@ test('the examples index is the Examples menu', () => {
                 items: [
                     leaf('examples-c5-hms', 'CIESM Highly Migratory Species (Dr. L. Mendez)', 'ciesm-hms.prism'),
                     leaf('examples-c5-squalus', 'Squalus acanthias (M. Rio)', 'malo-squalus.prism'),
+                    leaf('examples-c5-jellywatch', 'Jellywatch - Simulation', 'jellywatch-simulation.prism'),
                 ],
             },
             soon('examples-c6', 'Coastal Systems & Marine Policies (C6)'),

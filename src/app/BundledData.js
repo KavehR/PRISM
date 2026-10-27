@@ -24,6 +24,13 @@ export const BUNDLED = Object.freeze({
     medseaCurrents3mo: by('dataSource', 'files', ['data/MEDSEA/converted_daily_cur_3mo/medsea_currents.json']),
     medseaCurrentsHiRes: by('dataSource', 'files', ['data/MEDSEA/converted_daily_cur_hires/medsea_currents.json']),
     blueMarble: by('wmsMetadata', 'layerName', 'BlueMarble_ShadedRelief_Bathymetry'),
+    jellywatch: Object.freeze({
+        particleMetadata: Object.freeze({
+            runs: Object.freeze({
+                path: 'data/JellyWatch/output/{year}/{season}/{mode}/trajectories_{year}_{season}_{mode}.zarr',
+            }),
+        }),
+    }),
     usgsEarthquakes: Object.freeze({
         dataMetadata: Object.freeze({
             remoteQuery: Object.freeze({ baseUrl: 'https://earthquake.usgs.gov/fdsnws/event/1/query' }),

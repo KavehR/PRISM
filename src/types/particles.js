@@ -113,12 +113,15 @@ function createParticleBridge(app, datasetId) {
     };
 }
 
-/** Another run drawn: the row takes its name and groups; the timeline its span, if the dataset is selected. */
+/** Another run drawn: the row takes its name and groups; if the dataset is selected, the timeline, bar and info follow. */
 function runShown(app, ds) {
     const name = runName(ds);
     if (name && name !== ds.name) ds.setName(name);
     app.outlinerPanel?.refresh();
-    if (app.projectManager?.activeDatasetId === ds.id) app.datasetEventRouter?.syncTimelineForDataset(ds);
+    if (app.projectManager?.activeDatasetId !== ds.id) return;
+    app.datasetEventRouter?.syncTimelineForDataset(ds);
+    app.navigationHelpers?.updateGoToBar();
+    app.navigationHelpers?.updateDataInfo(ds);
 }
 
 /** Group rows: one per release zone, country …, with an eye. */

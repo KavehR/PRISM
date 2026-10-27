@@ -115,6 +115,8 @@ data/IHO/
 data/TS/
 data/Mascle/
 data/Malo_Rio/
+# JellyWatch simulation runs (C. Barrier, SPE UMR 6134), as delivered
+data/JellyWatch/
 data/coastlines.json
 data/sat_world.bin
 data/all-datasets-yelkouans_latest.csv

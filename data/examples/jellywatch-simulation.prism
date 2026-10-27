@@ -1,0 +1,20 @@
+{
+  "format": "prism-project/v1",
+  "version": "1.0.0",
+  "metadata": {
+    "name": "Jellywatch - Simulation",
+    "description": "Pelagia noctiluca drift simulations over the Mediterranean: 64 runs (2013–2020, four seasons, forward and backtracking), on GEBCO bathymetry. Opens on summer 2020, forward.",
+    "author": "Céline Barrier (Université de Corse Pascal Paoli, Laboratoire des Sciences pour l'Environnement, SPE UMR 6134)"
+  },
+  "datasets": [],
+  "view": {
+    "viewport": {"lonMin": -6.241319444444457, "lonMax": 36.19965277777777, "latMin": 30.165972222222223, "latMax": 46.12152777777778}
+  },
+  "select": "jellywatch",
+  "recipes": [
+    { "step": "loading.show", "message": "Loading the JellyWatch simulation..." },
+    { "step": "bundle.coastlinesGebco" },
+    { "step": "bundle.jellywatch" },
+    { "step": "loading.hide" }
+  ]
+}

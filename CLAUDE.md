@@ -41,7 +41,7 @@ Do NOT run tests after edits to: `memory/**`, `docs/**`, any `.md` file, `.claud
 Never run two `npm test` invocations concurrently.
 
 ```bash
-npm test                  # Run all 1,160 tests in 229 files (every folder below except stress; ~19 min at 3 workers on the GPU, ~1.1 h on SwiftShader; counts 2026-10-27)
+npm test                  # Run all 1,162 tests in 230 files (every folder below except stress; ~19 min at 3 workers on the GPU, ~1.1 h on SwiftShader; counts 2026-10-27)
 npm run test:fast         # Fast lane: every file but the heavy ones (HEAVY in playwright.config.mjs)
 npm run test:heavy        # Heavy lane: the HEAVY files only (flight page, spin-off page, boots, layers, camera)
 npm run test:smoke        # 33 smoke tests (app loads, globals, example recipes)
@@ -323,6 +323,13 @@ Scope: source files, bundled builds, addons, internal hooks, disguised overrides
 - **10 stations**: Italy (La Spezia), Cyprus (Cavo Greco), Malta (Qawra, Marsalforn, Qbajjar), Turkey (Ayvalik, Bodrum, Gokceada, Keldag, Saros) — `data/TS/converted/`
 - **Per-frame position sync**: `updateTSPosition()` called every frame in animation loop (same pattern as S-111's `updateS111Positions()`), ensuring stations stay at correct geographic positions through all viewport changes (keyboard pan/zoom, mouse, programmatic)
 - Active station ID: `APP.tsDatasetId`, periods: `APP._tsPeriods`, metadata: `APP._tsMeta`, completion flag: `APP._tsLoadComplete`
+
+## Particle Trajectories (JellyWatch)
+- Type `particles` (`src/types/particles.js`): Lagrangian simulation runs as OceanParcels writes them (Zarr, trajectory × obs), read by `src/data/loaders/TrajectoryLoader.js` through `src/data/decoders/ZarrReader.js` (formats 2 and 3; Blosc LZ4/zlib decoded in JS, `blosc.js`)
+- `src/layers/ParticleLayer.js` + `src/rendering/renderers/ParticleRenderer.js`: positions computed on the CPU for the time shown, two draw calls (dots coloured by `colorBy` through the dataset's ramp, a cross where a particle died; trails of its last hours); trails 10 / dots 11 inside the root group, after the DEM's depth clear (SceneFactory); never under the ground; nothing outside the data viewport (planar)
+- `particleMetadata`: `fields` (tooltip), `colorBy`, `deadWhen` (default alive = 0), release table (`release`, row i = particle i) → `groupBy` groups (an Outliner eye each, `hiddenGroups`), `releaseFields` (tooltip), `clock` (timeline counts days back, e.g. "before the bloom"); a set of runs `runs` {path / release / name templates with {choice}, `choices` → Visualization Controls > Simulation dropdowns, a value's `set` overrides its runs' settings, `pick`}
+- Registration `timeSpan(dataset)` → {range, options.clock}: read by `DatasetEventRouter`; `TimelinePanel.setTimeRange(range, {clock})` shows the clock instead of dates
+- Example: Examples > C5 > "Jellywatch - Simulation" (`data/examples/jellywatch-simulation.prism`, bundle `data/bundles/jellywatch.json`, BUNDLED key `jellywatch`); data `data/JellyWatch/` (Céline Barrier's 64 runs as delivered, 956 MB, heavy data: out of git, data home)
 
 ## Tracking Arrow Mode
 - `TrackingRenderer.setArrowMode(enabled)` — toggles between positions/segments and S-111 style arrows + motion trails

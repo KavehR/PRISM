@@ -1,0 +1,125 @@
+{
+  "format": "prism-bundle/v1",
+  "label": "JellyWatch: Pelagia noctiluca drift simulations (C. Barrier, Université de Corse, SPE UMR 6134)",
+  "entries": [
+    {
+      "type": "particles",
+      "name": "Pelagia noctiluca, summer 2020 (forward)",
+      "source": {
+        "dataSource": { "type": "zarr", "zarrFormat": 2 },
+        "dataMetadata": {
+          "group": "CIESM JellyWatch",
+          "groupIcon": "globe",
+          "description": "Virtual Pelagia noctiluca jellyfish drifting for 90 days from their release, one position an hour (OceanParcels 3.1.4: 3-D advection, vertical diffusion, daily vertical migration, thermal mortality; Copernicus MEDSEA currents and temperature). Forward runs: 900 jellyfish from 9 source zones, where they go; backtracking runs: 41 JellyWatch blooms observed 2013–2019, where they came from.",
+          "credits": "Simulation: Céline Barrier, Université de Corse Pascal Paoli, Laboratoire des Sciences pour l'Environnement (SPE, UMR 6134)"
+        },
+        "particleMetadata": {
+          "species": "Pelagia noctiluca",
+          "individual": "virtual jellyfish",
+          "fields": [
+            { "name": "survival_prob", "label": "Survival", "unit": "%", "scale": 100, "digits": 0 },
+            { "name": "temperature", "label": "Water temperature", "unit": "°C", "digits": 1 }
+          ],
+          "colorBy": { "name": "survival_prob", "label": "Survival", "unit": "%", "scale": 100, "min": 0, "max": 1 },
+          "gradientStops": [
+            { "position": 0, "color": "#d32f2f" },
+            { "position": 0.5, "color": "#ffb300" },
+            { "position": 1, "color": "#e040fb" }
+          ],
+          "runs": {
+            "path": "data/JellyWatch/output/{year}/{season}/{mode}/trajectories_{year}_{season}_{mode}.zarr",
+            "release": "data/JellyWatch/release_points/release_points_{mode}.csv",
+            "name": "{species}, {season} {year} ({mode})",
+            "choices": [
+              {
+                "key": "year",
+                "label": "Year",
+                "values": [
+                  { "value": "2013" },
+                  { "value": "2014" },
+                  { "value": "2015" },
+                  { "value": "2016" },
+                  { "value": "2017" },
+                  { "value": "2018" },
+                  { "value": "2019" },
+                  { "value": "2020" }
+                ]
+              },
+              {
+                "key": "season",
+                "label": "Season",
+                "values": [
+                  { "value": "winter", "label": "Winter (released 15 January)", "short": "winter" },
+                  { "value": "spring", "label": "Spring (released 15 April)", "short": "spring" },
+                  { "value": "summer", "label": "Summer (released 15 July)", "short": "summer" },
+                  { "value": "autumn", "label": "Autumn (released 15 October)", "short": "autumn" }
+                ]
+              },
+              {
+                "key": "mode",
+                "label": "Direction",
+                "values": [
+                  {
+                    "value": "forward",
+                    "label": "Forward: where they go",
+                    "short": "forward",
+                    "set": {
+                      "groupBy": "zone_name",
+                      "groupLabels": {
+                        "golfe_gabes": "Gulf of Gabès",
+                        "detroit_sicile_tunisie_ne": "Strait of Sicily, NE Tunisia",
+                        "sicile_sud_gela": "South Sicily (Gela)",
+                        "sicile_nord_calabre": "North Sicily, Calabria",
+                        "ligurie_azur_toscane": "Liguria, Côte d'Azur, Tuscany",
+                        "golfe_lion": "Gulf of Lion",
+                        "alboran_maroc_algerie": "Alboran Sea, Morocco, Algeria",
+                        "baleares_catalogne_valence": "Balearics, Catalonia, Valencia",
+                        "adriatique_nord": "North Adriatic"
+                      },
+                      "releaseFields": [
+                        {
+                          "label": "Release zone",
+                          "text": "{zone_name}",
+                          "labels": {
+                            "golfe_gabes": "Gulf of Gabès",
+                            "detroit_sicile_tunisie_ne": "Strait of Sicily, NE Tunisia",
+                            "sicile_sud_gela": "South Sicily (Gela)",
+                            "sicile_nord_calabre": "North Sicily, Calabria",
+                            "ligurie_azur_toscane": "Liguria, Côte d'Azur, Tuscany",
+                            "golfe_lion": "Gulf of Lion",
+                            "alboran_maroc_algerie": "Alboran Sea, Morocco, Algeria",
+                            "baleares_catalogne_valence": "Balearics, Catalonia, Valencia",
+                            "adriatique_nord": "North Adriatic"
+                          }
+                        }
+                      ],
+                      "clock": null
+                    }
+                  },
+                  {
+                    "value": "backtracking",
+                    "label": "Backtracking: bloom origins",
+                    "short": "backtracking",
+                    "set": {
+                      "groupBy": "country_iso",
+                      "groupNames": "region",
+                      "releaseFields": [
+                        { "label": "Bloom country", "text": "{country_iso}", "names": "region" },
+                        { "label": "Bloom observed", "text": "{year}, week {week}" },
+                        { "label": "Bloom size", "text": "{bloom_category}" },
+                        { "label": "Region (NUTS)", "text": "{nuts_code}" }
+                      ],
+                      "clock": "before the bloom"
+                    }
+                  }
+                ]
+              }
+            ],
+            "pick": { "year": "2020", "season": "summer", "mode": "forward" }
+          }
+        }
+      },
+      "state": { "visible": true }
+    }
+  ]
+}

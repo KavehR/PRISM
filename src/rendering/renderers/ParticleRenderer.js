@@ -119,6 +119,9 @@ export class ParticleRenderer {
         this.trails.frustumCulled = false;
         this.points.name = 'particle-dots';
         this.trails.name = 'particle-trails';
+        // After the DEM and its depth clear (SceneFactory), dots over trails
+        this.trails.renderOrder = 10;
+        this.points.renderOrder = 11;
         this.root.add(this.trails, this.points);
     }
 
@@ -147,10 +150,9 @@ export class ParticleRenderer {
         this._trailMaterial.uniforms.uOpacity.value = opacity;
     }
 
+    /** The root group orders the layer among the others; inside it the dots stay over the trails. */
     setRenderOrder(order) {
         this.root.renderOrder = order;
-        this.points.renderOrder = order;
-        this.trails.renderOrder = order;
     }
 
     /** The ground changed (another DEM, finer tiles): read again where the particles go. */
