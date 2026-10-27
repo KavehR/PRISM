@@ -59,6 +59,20 @@ function menu(page, label) {
     }, label);
 }
 
+/** What the SON view lights: its overlay's last words ("<organism>-only: n, …, shared: n, unmatched: n") */
+const overlay = (logs) =>
+    [...logs]
+        .reverse()
+        .find((line) => line.startsWith('[KEGGRenderer] Overlay: '))
+        ?.slice(24);
+
+/** Whether a MetaCube window shows */
+const shown = (page, id) =>
+    page.evaluate((key) => {
+        const panel = key === 'metadag' ? window.APP.metadagPanel : window.APP.keggPanel;
+        return !!panel && !panel._disposed && panel._visible;
+    }, id);
+
 /** The rows of species' records: name → their points */
 /** Where a row's point is on the screen (its first planar point by default) */
 const screenPoint = (page, name, index = 0) =>
@@ -104,9 +118,13 @@ test('MetaCube > Create > Organism: found in the four sources, added with its me
     page,
 }) => {
     const errors = await boot(page);
+    const logs = [];
+    page.on('console', (msg) => logs.push(msg.text()));
     await menu(page, 'Organism');
     const panel = page.locator('#mc-organism-panel');
     await expect(panel).toBeVisible();
+    // An empty project: no MetaDAG window, no SON view yet
+    expect([await shown(page, 'metadag'), await shown(page, 'son')]).toEqual([false, false]);
 
     // One search: each organism once, its sources marked
     await panel.locator('input[type=search]').fill('Prochlorococcus marinus');
@@ -152,6 +170,9 @@ test('MetaCube > Create > Organism: found in the four sources, added with its me
     await add.click();
     await expect(panel.locator('.mc-organism-status')).toHaveText(`Added ${STRAIN}: 3 reactions.`);
     expect(await project(page)).toEqual({ samples: [[STRAIN, 3, ORGANISM]], outliner: [STRAIN] });
+    // Its metabolism in the SON view (KEGG's global map, its reactions lit), the MetaDAG window with its reactions
+    await expect.poll(() => overlay(logs), { timeout: 30000 }).toBe(`${STRAIN}-only: 5, shared: 0, unmatched: 1`);
+    expect([await shown(page, 'metadag'), await shown(page, 'son')]).toEqual([true, true]);
 
     // Its species' points: NCBI's sampling site, OBIS's records (the absence none), GBIF's without OBIS's
     await expect
@@ -240,6 +261,19 @@ test('MetaCube > Create > Organism: found in the four sources, added with its me
     // A relative added: its own organism, with its metabolism
     await relatives.locator('.mc-organism-add-relative').first().click();
     await expect(panel.locator('.mc-organism-status')).toHaveText('Added Acidimicrobium ferrooxidans: 1 reaction.');
+    await expect
+        .poll(() => overlay(logs))
+        .toBe(`${STRAIN}-only: 3, Acidimicrobium ferrooxidans-only: 0, shared: 2, unmatched: 1`);
+    // The species itself: no metabolism of its own; its nearest relative's lights the SON view, named as such
+    await add.click();
+    await expect(panel.locator('.mc-organism-status')).toHaveText('Added Candidatus Benthobacter isfjordensis.');
+    await expect
+        .poll(() => overlay(logs))
+        .toBe(
+            `${STRAIN}-only: 3, Acidimicrobium ferrooxidans-only: 0, ` +
+                'Acidimicrobium ferrooxidans (nearest of Candidatus Benthobacter isfjordensis, its class)-only: 0, ' +
+                'shared: 2, unmatched: 1'
+        );
 
     // A blank organism: a sample without rows, no points; its name once only
     await panel.locator('input[value=blank]').check();
@@ -255,9 +289,24 @@ test('MetaCube > Create > Organism: found in the four sources, added with its me
         samples: [
             [STRAIN, 3, ORGANISM],
             ['Acidimicrobium ferrooxidans', 1, { kegg: 'afo' }],
+            [
+                'Candidatus Benthobacter isfjordensis',
+                0,
+                {
+                    ncbiTaxon: { id: 3350161, name: 'Candidatus Benthobacter isfjordensis' },
+                    ncbiSpecies: { id: 3350161, name: 'Candidatus Benthobacter isfjordensis' },
+                    relative: {
+                        kegg: 'afo',
+                        name: 'Acidimicrobium ferrooxidans',
+                        rank: 'class',
+                        group: 'Acidimicrobiia',
+                        reactions: ['R02740'],
+                    },
+                },
+            ],
             ['My strain', 0, null],
         ],
-        outliner: [STRAIN, 'Acidimicrobium ferrooxidans', 'My strain'],
+        outliner: [STRAIN, 'Acidimicrobium ferrooxidans', 'Candidatus Benthobacter isfjordensis', 'My strain'],
     });
     expect(Object.keys(await pointRows(page))).toHaveLength(3);
 

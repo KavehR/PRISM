@@ -254,6 +254,9 @@ test('a species KEGG has no genome of: its nearest relatives up its lineage; wha
                 await s.recordCounts({ ncbiSpeciesId: 1219, name: 'Prochlorococcus marinus' }),
                 await s.recordCounts({ ncbiSpeciesId: 3350161, name: 'Candidatus Benthobacter isfjordensis' }),
             ],
+            // Added, it keeps its nearest relative's reactions (the SON view's light)
+            relative: (await s.resolveOrganism({ name: 'Candidatus Benthobacter isfjordensis', ncbi: { id: 3350161 } }))
+                .organism.relative,
             // Without "Candidatus": NCBI's higher taxa found too
             byGenus: (await s.suggest('Benthobacter')).map((h) => [h.name, h.rank]),
         };
@@ -278,6 +281,13 @@ test('a species KEGG has no genome of: its nearest relatives up its lineage; wha
         genomes: [{ code: 'pmm', name: 'Prochlorococcus marinus subsp. pastoris CCMP1986' }],
     });
     expect(r.none).toBeNull();
+    expect(r.relative).toEqual({
+        kegg: 'afo',
+        name: 'Acidimicrobium ferrooxidans',
+        rank: 'class',
+        group: 'Acidimicrobiia',
+        reactions: ['R02740'],
+    });
     // OBIS's absence and GBIF's records of the OBIS network counted too: counts, not points
     expect(r.counts).toEqual([
         { ncbi: 1, obis: 3, gbif: 4 },

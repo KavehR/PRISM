@@ -22,6 +22,7 @@ const RANKS = ['domain', 'kingdom', 'phylum', 'class', 'order', 'family', 'genus
  *   NCBI taxa by id (species: the id of its species, its own for a species)
  * @param {Object<string, {name: string, taxon: number, brite: Object}>} [world.kegg] - KEGG genomes by code
  * @param {Object} [world.keggTaxonomy] - KEGG's organisms in NCBI's taxonomy (br:br08610's tree)
+ * @param {string} [world.keggMap] - KEGG's global metabolic map (map01100's conf)
  * @param {string} [world.koReactions] - KEGG's link/reaction/ko table
  * @param {Object<string, {id: number, records: Object[]}>} [world.obis] - OBIS species by name
  * @param {Object<string, {key: number, records: Object[]}>} [world.gbif] - GBIF species by name
@@ -175,6 +176,11 @@ export async function standInOrganismSources(page, world = {}) {
         if (path === 'get/br:br08610/json') {
             note(route);
             return route.fulfill({ json: world.keggTaxonomy || { name: 'br08610', children: [] } });
+        }
+        // KEGG's global metabolic map (the SON view of added organisms), when the world draws one
+        if (path === 'get/map01100/conf' && world.keggMap) {
+            note(route);
+            return text(world.keggMap);
         }
         let m = path.match(/^get\/br:([a-z0-9]+)00001\/json$/);
         if (m) {
@@ -391,6 +397,19 @@ export const WORLD = {
         },
     },
     koReactions: 'ko:K00845\trn:R00299\nko:K00845\trn:R01600\nko:K01810\trn:R02740\n',
+    // KEGG's global map: glucose to fructose 6-phosphate (pmm's three reactions, afo's last), and a compound none reaches
+    keggMap: [
+        'rect (0,0) (500,300)\t/kegg-bin/show_pathway?map00010\tmap00010: Glycolysis / Gluconeogenesis',
+        'filled_circ (100,100) 4\t/dbget-bin/www_bget?C00031\tC00031 (D-Glucose)',
+        'filled_circ (200,100) 4\t/dbget-bin/www_bget?C00092\tC00092 (D-Glucose 6-phosphate)',
+        'filled_circ (100,200) 4\t/dbget-bin/www_bget?C00267\tC00267 (alpha-D-Glucose)',
+        'filled_circ (200,200) 4\t/dbget-bin/www_bget?C00668\tC00668 (alpha-D-Glucose 6-phosphate)',
+        'filled_circ (300,200) 4\t/dbget-bin/www_bget?C05345\tC05345 (beta-D-Fructose 6-phosphate)',
+        'filled_circ (400,100) 4\t/dbget-bin/www_bget?C00118\tC00118 (D-Glyceraldehyde 3-phosphate)',
+        'line (100,100,200,100) 1\t/dbget-bin/www_bget?K00845+R00299\tK00845, R00299',
+        'line (100,200,200,200) 1\t/dbget-bin/www_bget?K00845+R01600\tK00845, R01600',
+        'line (200,200,300,200) 1\t/dbget-bin/www_bget?K01810+R02740\tK01810, R02740',
+    ].join('\n'),
     wikipedia: {
         'Prochlorococcus marinus': {
             file: 'Prochlorococcus_marinus.jpg',

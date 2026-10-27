@@ -13,7 +13,7 @@ import { ProjectEvents } from '../../src/project/ProjectManager.js';
 import { PrismDialog } from '../../src/ui/components/PrismDialog.js';
 import { codeUrl } from '../../src/utils/appUrls.js';
 import { eventBus } from '../../src/utils/EventBus.js';
-import { loadNetwork, openProjectFile, projectPayload, runMenuAction } from './MGS.2.GUI.js';
+import { loadNetwork, openProjectFile, projectHasReactions, projectPayload, runMenuAction } from './MGS.2.GUI.js';
 import { MC, setMcRoot } from './MGS.2.state.js';
 import { attach, isMarkerRow, rowAdded } from './mc-geo-markers.js';
 import { closeOrganismPanel } from './mc-organism-panel.js';
@@ -66,7 +66,9 @@ function follow(app, scope) {
         eventBus.on(ProjectEvents.DATASET_ADDED, ({ dataset }) => {
             if (isMarkerRow(dataset)) return rowAdded(app, dataset);
             if (!TYPES.has(dataset.dataSpec)) return;
-            if (dataset.dataSpec === 'metagenome' && reshow) {
+            // Its MetaDAG window again with the next project holding reactions (MetaCube > Create >
+            // Organism adds organisms without reactions too)
+            if (dataset.dataSpec === 'metagenome' && reshow && projectHasReactions()) {
                 reshow = false;
                 const panel = RenderPanelManager.get('metadag');
                 if (panel && !panel._visible) {

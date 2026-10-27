@@ -1094,7 +1094,14 @@ const _createActions = {
             Cancel: (close) => close()
         });
     },
-    organism: () => openOrganismPanel(window.APP, { add: addOrganism }),
+    organism: () => {
+        // A project without reactions: its MetaDAG window waits for an organism bringing some
+        if (!projectHasReactions()) {
+            RenderPanelManager.get('metadag')?.hide();
+            window.APP?.dockManager?.recalculateLayout();
+        }
+        openOrganismPanel(window.APP, { add: addOrganism });
+    },
     metabolism: () => { /* … */ },
     pathway: () => { /* … */ },
     reaction: () => {
@@ -1901,9 +1908,10 @@ export async function loadNetwork({ source, id } = {}, label, restored = null) {
     return false;
 }
 
-async function _loadKEGGExample(mapId, label, restored = null) {
-    // A project file's row comes back beside its project: that project's Venn stays
-    if (!restored) _resetVennState();
+async function _loadKEGGExample(mapId, label, restored = null, { keepVenn = false } = {}) {
+    // A project file's row comes back beside its project, a map opened for an organism added
+    // (addOrganism) beside the project: that project's Venn stays
+    if (!restored && !keepVenn) _resetVennState();
     let gauge = null;
     try {
         console.info('[Examples] Loading KEGG:', label);
@@ -2338,6 +2346,9 @@ function _computeOverlay() {
         const child = project.children[s];
         const data = child.children?.[0]?.data;
         if (!Array.isArray(data)) continue;
+        // No reactions of its own (a species KEGG has no genome of): its nearest relative's,
+        // named as such (docs/metacube-model-contract.md §8)
+        const relative = data.length ? null : child.children[0].organism?.relative;
 
         // Collect reaction IDs from this sample (strip EC suffix: "R00014(1.2.4.1)" → "R00014")
         const reactions = new Set();
@@ -2347,6 +2358,7 @@ function _computeOverlay() {
             const m = raw.match(/^(R\d{5})/);
             if (m) reactions.add(m[1]);
         }
+        for (const rxId of relative?.reactions || []) reactions.add(rxId);
 
         // Cross-reference: reaction → KEGG compounds (substrates + products)
         const compoundIds = new Set();
@@ -2358,7 +2370,8 @@ function _computeOverlay() {
         }
 
         if (compoundIds.size > 0) {
-            const name = child.children?.[0]?.name || child.title || `Sample ${s + 1}`;
+            const own = child.children?.[0]?.name || child.title || `Sample ${s + 1}`;
+            const name = relative ? `${relative.name} (nearest of ${own}, its ${relative.rank})` : own;
             col.setHex(OVERLAY_PALETTE[s % OVERLAY_PALETTE.length]);
             sampleOverlays.push({ name, compoundIds, color: col.clone() });
         }
@@ -3389,7 +3402,38 @@ export function addOrganism({ name, organism = null, rows = [] }) {
     // The Venn's samples: all of them while it is off (as the examples), the user's while on
     if (!MC.ui.venn.enabled) MC.ui.venn.selectedSamples = project.children.map((c) => c.id || c.key);
     MC.functions._refreshVennSampleCheckboxes?.();
+
+    // Its metabolism in the SON view; the MetaDAG window once an organism brings reactions
+    if (rows.length) {
+        const metadag = RenderPanelManager.get('metadag');
+        if (metadag && !metadag._visible) {
+            metadag.show();
+            RenderPanelManager.tile();
+        }
+    }
+    _showMetabolism();
     return sample;
+}
+
+/** Whether a sample of the open project holds reactions */
+export function projectHasReactions() {
+    return (MC.data.currentProject?.children || []).some((c) => c.children?.[0]?.data?.length > 0);
+}
+
+/**
+ * The project's organisms' metabolism in the SON view: the open KEGG map,
+ * else KEGG's global metabolic map opened (another network replaced), each
+ * organism's reactions lit (_computeOverlay).
+ */
+function _showMetabolism() {
+    if (MC.scene.keggRenderer instanceof KEGGRenderer && _keggPanel && !_keggPanel._disposed) {
+        if (!_keggPanel._visible) {
+            _keggPanel.show();
+            RenderPanelManager.tile();
+        }
+        return _computeOverlay();
+    }
+    return _loadKEGGExample('map01100', 'Metabolic pathways', null, { keepVenn: true });
 }
 
 // ============================================================================

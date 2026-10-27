@@ -309,8 +309,11 @@ export async function keggMetabolism(code, signal) {
 /**
  * The organism a pick names, across the sources, with its metabolism when it
  * is a KEGG genome: its NCBI taxon and species (through the genome's entry
- * for a KEGG pick), its species' OBIS and GBIF ids by the species' name. A
- * source not answering leaves its part out.
+ * for a KEGG pick), its species' OBIS and GBIF ids by the species' name; a
+ * species KEGG has no genome of keeps its nearest relative's reactions
+ * (`relative`: the first genome at its nearest rank) to light the SON view,
+ * named as its relative's — it keeps no metabolism of its own. A source not
+ * answering leaves its part out.
  * @param {{name: string, kegg?: Object, ncbi?: {id}, obis?: Object, gbif?: Object}} pick
  * @returns {Promise<{name: string, organism: Object, rows: string[][]}>}
  */
@@ -318,6 +321,7 @@ export async function resolveOrganism(pick, { signal } = {}) {
     const organism = {};
     let rows = [];
     let ncbiId = pick.ncbi?.id;
+    let classification = null;
     if (pick.kegg) {
         organism.kegg = pick.kegg.code;
         rows = await keggMetabolism(pick.kegg.code, signal);
@@ -330,6 +334,7 @@ export async function resolveOrganism(pick, { signal } = {}) {
         if (ncbi) {
             organism.ncbiTaxon = { id: ncbi.taxon.id, name: ncbi.taxon.name };
             if (ncbi.species) organism.ncbiSpecies = ncbi.species;
+            classification = ncbi.classification;
         }
     }
     const species = organism.ncbiSpecies?.name ?? pick.gbif?.name ?? pick.obis?.name ?? pick.name;
@@ -339,7 +344,28 @@ export async function resolveOrganism(pick, { signal } = {}) {
     ]);
     if (gbif) organism.gbif = gbif;
     if (obis) organism.obis = obis;
+    if (!pick.kegg && classification) {
+        const relative = await relativeOf(species, classification, signal).catch(warn('KEGG'));
+        if (relative) organism.relative = relative;
+    }
     return { name: pick.kegg?.name ?? organism.ncbiTaxon?.name ?? pick.name, organism, rows };
+}
+
+/**
+ * A species KEGG has no genome of: its nearest relative there, with its
+ * reactions (a species with genomes of its own, added without one: none).
+ * @returns {Promise<{kegg, name, rank, group, reactions: string[]}|null>}
+ */
+async function relativeOf(species, classification, signal) {
+    if (genomesOfSpecies(await keggGenomes(), species).length) return null;
+    const near = await nearestRelatives(classification);
+    const genome = near?.genomes[0];
+    if (!genome) return null;
+    const rows = await keggMetabolism(genome.code, signal);
+    const reactions = [...new Set(rows.map((row) => row[2]))].sort();
+    return reactions.length
+        ? { kegg: genome.code, name: genome.name, rank: near.rank, group: near.name, reactions }
+        : null;
 }
 
 /** @returns {string} An organism's species name: what its point rows and samples share */
