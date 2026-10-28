@@ -33,7 +33,7 @@ const END = {
     },
     'iho-s111': { selected: 'S-111 Surface Currents', project: UNTITLED, cells: WORLD, ...START, exag: [103, 250] },
     'jellywatch-simulation': {
-        selected: 'Pelagia noctiluca, summer 2020 (forward)',
+        selected: 'Pelagia noctiluca, summer 2020 (source zones)',
         project: UNTITLED,
         cells: [347, 87, 86, 33],
         ...START,

@@ -4,14 +4,14 @@
   "entries": [
     {
       "type": "particles",
-      "name": "Pelagia noctiluca, summer 2020 (forward)",
+      "name": "Pelagia noctiluca, summer 2020 (source zones)",
       "source": {
         "dataSource": { "type": "zarr", "zarrFormat": 2 },
         "dataMetadata": {
           "group": "CIESM JellyWatch",
           "groupIcon": "globe",
-          "description": "Virtual Pelagia noctiluca jellyfish drifting for 90 days from their release, one position an hour (OceanParcels 3.1.4: 3-D advection, vertical diffusion, daily vertical migration, thermal mortality; Copernicus MEDSEA currents and temperature). Forward runs: 900 jellyfish from 9 source zones, where they go; backtracking runs: 41 JellyWatch blooms observed 2013–2019, where they came from.",
-          "credits": "Simulation: Céline Barrier, Université de Corse Pascal Paoli, Laboratoire des Sciences pour l'Environnement (SPE, UMR 6134)"
+          "description": "Virtual Pelagia noctiluca jellyfish drifting for 90 days from their release, one position an hour (OceanParcels 3.1.4: 3-D advection, vertical diffusion, daily vertical migration, thermal mortality), forced by the Copernicus Mediterranean reanalysis (MEDSEA_MULTIYEAR_PHY_006_004, version 202511: currents, temperature, mixed layer). Both sets of runs drift forward in time: 900 jellyfish released from 9 source zones, and 41 released from the sites of the JellyWatch blooms observed 2013–2019, on the same dates whatever the bloom's date. Preliminary version, made with the data available at the time.",
+          "credits": "Simulation: Céline Barrier, Université de Corse Pascal Paoli, Laboratoire des Sciences pour l'Environnement (SPE, UMR 6134). Forcing: E.U. Copernicus Marine Service, Mediterranean Sea Physics Reanalysis (MEDSEA_MULTIYEAR_PHY_006_004, version 202511)"
         },
         "particleMetadata": {
           "species": "Pelagia noctiluca",
@@ -26,6 +26,11 @@
             { "position": 0.5, "color": "#ffb300" },
             { "position": 1, "color": "#e040fb" }
           ],
+          "currents": {
+            "path": "data/JellyWatch/currents/currents_{year}_{season}.json",
+            "label": "Currents (5.5 m)",
+            "title": "The daily currents at 5.5 m that moved the jellyfish (where they spend the night), blended hour by hour as the simulation read them: Copernicus Mediterranean reanalysis MEDSEA_MULTIYEAR_PHY_006_004, version 202511, averaged to 1/3°"
+          },
           "runs": {
             "path": "data/JellyWatch/output/{year}/{season}/{mode}/trajectories_{year}_{season}_{mode}.zarr",
             "release": "data/JellyWatch/release_points/release_points_{mode}.csv",
@@ -57,12 +62,12 @@
               },
               {
                 "key": "mode",
-                "label": "Direction",
+                "label": "Released from",
                 "values": [
                   {
                     "value": "forward",
-                    "label": "Forward: where they go",
-                    "short": "forward",
+                    "label": "9 source zones",
+                    "short": "source zones",
                     "set": {
                       "groupBy": "zone_name",
                       "groupLabels": {
@@ -98,8 +103,8 @@
                   },
                   {
                     "value": "backtracking",
-                    "label": "Backtracking: bloom origins",
-                    "short": "backtracking",
+                    "label": "41 bloom sites",
+                    "short": "bloom sites",
                     "set": {
                       "groupBy": "country_iso",
                       "groupNames": "region",
@@ -109,7 +114,7 @@
                         { "label": "Bloom size", "text": "{bloom_category}" },
                         { "label": "Region (NUTS)", "text": "{nuts_code}" }
                       ],
-                      "clock": "before the bloom"
+                      "clock": null
                     }
                   }
                 ]

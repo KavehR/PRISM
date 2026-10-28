@@ -3,7 +3,7 @@
   "version": "1.0.0",
   "metadata": {
     "name": "Jellywatch - Simulation",
-    "description": "Pelagia noctiluca drift simulations over the Mediterranean: 64 runs (2013–2020, four seasons, forward and backtracking), on GEBCO bathymetry. Opens on summer 2020, forward.",
+    "description": "Pelagia noctiluca drift simulations over the Mediterranean: 64 runs (2013–2020, four seasons, released from 9 source zones or from 41 bloom sites), on GEBCO bathymetry. Opens on summer 2020, source zones.",
     "author": "Céline Barrier (Université de Corse Pascal Paoli, Laboratoire des Sciences pour l'Environnement, SPE UMR 6134)"
   },
   "datasets": [],
