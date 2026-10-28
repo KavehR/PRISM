@@ -20,8 +20,10 @@ import {
     setField,
 } from './common.js';
 import {
+    DEFAULT_DEAD_PX,
     DEFAULT_POINT_PX,
     DEFAULT_TRAIL_HOURS,
+    DEFAULT_TRAIL_WIDTH,
     createParticleLayer,
     particleLayerOf,
     particleTimeSpan,
@@ -92,6 +94,16 @@ function particleControls(ds) {
             default: DEFAULT_POINT_PX,
         },
         {
+            id: 'dead_size',
+            label: 'Dead Size',
+            type: 'slider',
+            group: 'Rendering',
+            valueKey: 'visualization.deadSize',
+            options: { min: 1, max: 90, step: 1, unit: 'px' },
+            lockable: false,
+            default: DEFAULT_DEAD_PX,
+        },
+        {
             id: 'trail_hours',
             label: 'Trail',
             type: 'slider',
@@ -100,6 +112,16 @@ function particleControls(ds) {
             options: { min: 0, max: 240, step: 1, unit: 'h' },
             lockable: false,
             default: DEFAULT_TRAIL_HOURS,
+        },
+        {
+            id: 'trail_width',
+            label: 'Trail Width',
+            type: 'slider',
+            group: 'Rendering',
+            valueKey: 'visualization.trailWidth',
+            options: { min: 1, max: 10, step: 0.5, unit: 'px' },
+            lockable: false,
+            default: DEFAULT_TRAIL_WIDTH,
         },
         // Its checkbox is on the timeline row (kept with the dataset, replayed by the bridge)
         ...(pm.currents
@@ -116,7 +138,22 @@ function particleControls(ds) {
                   },
               ]
             : []),
-        opacityControl(1.0),
+        { ...opacityControl(1.0), label: 'Individuals opacity' },
+        // The currents' arrows apart from the particles
+        ...(pm.currents
+            ? [
+                  {
+                      id: 'currents_opacity',
+                      label: 'Vectors opacity',
+                      type: 'slider',
+                      group: 'Rendering',
+                      valueKey: 'visualization.currentsOpacity',
+                      options: { min: 0, max: 1, step: 0.01, unit: '%' },
+                      lockable: false,
+                      default: 1,
+                  },
+              ]
+            : []),
         ...(pm.colorBy ? [colorRampControl(null)] : []),
     ];
 }
@@ -136,13 +173,24 @@ function createParticleBridge(app, datasetId) {
                     layer.setPointSize(value);
                     syncParticleTimelineRow(layer.dataset);
                     break;
+                case 'dead_size':
+                    layer.setDeadSize(value);
+                    syncParticleTimelineRow(layer.dataset);
+                    break;
                 case 'trail_hours':
                     layer.setTrailHours(value);
+                    syncParticleTimelineRow(layer.dataset);
+                    break;
+                case 'trail_width':
+                    layer.setTrailWidth(value);
                     syncParticleTimelineRow(layer.dataset);
                     break;
                 case 'currents':
                     layer.setCurrentsVisible(value);
                     syncParticleTimelineRow(layer.dataset);
+                    break;
+                case 'currents_opacity':
+                    layer.setCurrentsOpacity(value);
                     break;
                 case 'opacity':
                     layer.setOpacity(value);

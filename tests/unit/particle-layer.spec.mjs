@@ -4,8 +4,10 @@
  * its records put it at the time shown, a cross where it died, gone once
  * its records end; a trail of its last hours; its release zone's eye; its
  * tooltip (escaped); a set of runs, another pick read in place, a run whose
- * clock counts back; the currents that moved them, their days blended at
- * the time shown, drawn in the particles' group.
+ * clock counts back; the dead crosses' own size, the trails' width; the
+ * currents that moved them, their days blended at the time shown, drawn in
+ * the particles' group in PRISM's speed ramp up to every run's scale, their
+ * own opacity.
  */
 import { Buffer } from 'node:buffer';
 import { test, expect } from '@playwright/test';
@@ -80,7 +82,7 @@ test.beforeEach(async ({ page }) => {
         };
         // Trail segments drawn per particle
         const trails = (layer) => {
-            const a = layer.renderer.trails.geometry.attributes.aAlpha.array;
+            const a = layer.renderer.trails.geometry.attributes.instanceAlpha.array;
             const per = a.length / 2 / layer.renderer.run.count;
             return Array.from({ length: layer.renderer.run.count }, (_, p) => {
                 let n = 0;
@@ -243,7 +245,7 @@ test('the currents that moved them: read for the run picked, their days blended 
         grid: { nLon: 2, nLat: 1, nDepth: 1 },
         time: { steps: 2, first: '20200715T000000Z', last: '20200716T000000Z', intervalSeconds: 86400 },
         bounds: { west: 10, east: 12, south: 40, north: 40 },
-        speed: { min: 1, max: 1, p95: 1, scale: 0.5, unit: 'm/s' },
+        speed: { min: 1, max: 1, p95: 1, scale: 0.5, range: [0.0001, 2], unit: 'm/s' },
         noDataValue: -9999,
     };
     const values = new Float32Array([1, -9999, 1, -9999, 90, -9999, 0, -9999]);
@@ -278,12 +280,19 @@ test('the currents that moved them: read for the run picked, their days blended 
             order: c.grid.mesh.renderOrder,
             scale: layer._arrows.gradientNormMax,
         };
+        // Their opacity and the particles' apart
+        layer.setOpacity(0.5);
+        layer.setCurrentsOpacity(0.3);
+        const opacities = [
+            c.grid.mesh.material.uniforms.uOpacity.value,
+            layer.renderer._pointMaterial.uniforms.uOpacity.value,
+        ];
         layer.setCurrentsVisible(false);
         const off = c.grid.mesh.visible;
         // Halfway through the days, and after them
         const half = blendCurrents(c, Date.UTC(2020, 6, 15, 12)) && [c.speed[0], c.direction[0]];
         const after = blendCurrents(c, Date.UTC(2020, 6, 16, 1));
-        return { on, off, half, after };
+        return { on, off, half, after, opacities };
     });
     const f = 3.5 / 24;
     expect(r.on.path).toBe('tests/fixtures/currents/forward.json');
@@ -298,4 +307,41 @@ test('the currents that moved them: read for the run picked, their days blended 
     expect(r.half[0]).toBeCloseTo(Math.SQRT1_2, 5);
     expect(r.half[1]).toBeCloseTo(45, 4);
     expect(r.after).toBe(false);
+    expect(r.opacities).toEqual([0.3, 0.5]);
+});
+
+test("the dead crosses' own size, the trails' width in pixels", async ({ page }) => {
+    const r = await page.evaluate(async () => {
+        const { list, dataset, state } = window.T;
+        const ds = dataset();
+        ds.visualization.deadSize = 12;
+        const layer = list.create(ds);
+        await layer.ready;
+        state.progress = 1;
+        layer.setProgress(1);
+        const r = layer.renderer;
+        const start = [
+            r._pointMaterial.uniforms.uSize.value,
+            r._pointMaterial.uniforms.uDeadSize.value,
+            r._trailMaterial.linewidth,
+        ];
+        layer.setDeadSize(40);
+        layer.setTrailWidth(3.5);
+        return {
+            start,
+            dead: r._pointMaterial.uniforms.uDeadSize.value,
+            living: r._pointMaterial.uniforms.uSize.value,
+            width: r._trailMaterial.linewidth,
+            fat: r.trails.isLineSegments2 === true,
+            resolution: [r._trailMaterial.resolution.x, r._trailMaterial.resolution.y],
+            window: [window.innerWidth, window.innerHeight],
+        };
+    });
+    expect(r.start).toEqual([21, 12, 1]);
+    expect(r.dead).toBe(40);
+    expect(r.living).toBe(21);
+    expect(r.width).toBe(3.5);
+    expect(r.fat).toBe(true);
+    // No canvas in the harness: the window's size
+    expect(r.resolution).toEqual(r.window);
 });

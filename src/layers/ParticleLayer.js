@@ -18,7 +18,7 @@ import { httpZarrStore } from '../data/decoders/ZarrReader.js';
 import { readReleaseTable, readTrajectories } from '../data/loaders/TrajectoryLoader.js';
 import { dataUrl } from '../utils/appUrls.js';
 import { GLOBE_R, GLOBE_Y_PER_METER, metersToWorldY } from '../utils/CoordinateTransforms.js';
-import { VIRIDIS_STOPS, rampLUT } from '../utils/gradientRamp.js';
+import { SPEED_STOPS, VIRIDIS_STOPS, rampLUT } from '../utils/gradientRamp.js';
 import { createLogger } from '../utils/Logger.js';
 import { datasetBBox, datasetOpacity, followTerrain, parseTime, shownDate } from './common.js';
 
@@ -28,13 +28,10 @@ const DAY_MS = 86400000;
 const MIN_SPAN_DEG = 0.1; // a single release point still has an area to frame
 export const DEFAULT_TRAIL_HOURS = 48;
 export const DEFAULT_POINT_PX = 21;
-// The currents' arrows: light blue, lighter as faster; under the trails and dots
-const CURRENT_STOPS = [
-    { position: 0, color: '#a6d8ff' },
-    { position: 0.5, color: '#d6efff' },
-    { position: 1, color: '#ffffff' },
-];
-const CURRENT_ARROW_SCALE = 1.2; // × 15 px at the speed scale
+export const DEFAULT_DEAD_PX = 29; // a cross a little larger than a dot
+export const DEFAULT_TRAIL_WIDTH = 1; // px
+// The currents' arrows: the speed ramp of PRISM's currents (blue → red, red from their scale), under the trails and dots
+const CURRENT_ARROW_SCALE = 1.2; // × 15 px from the scale up
 const CURRENT_RENDER_ORDER = 9; // trails 10, dots 11 (ParticleRenderer)
 
 /**
@@ -131,6 +128,7 @@ class ParticleLayer {
         this._registered = false;
         this._abort = null;
         this._currentsOn = !!dataset.visualization?.currents;
+        this._currentsOpacity = dataset.visualization?.currentsOpacity ?? 1;
         this._currents = null; // the run's currents: {path, firstMs, steps, cells, u, v, speed, direction, grid}
         this._currentsRead = null; // {path, promise} of the currents read last
         this._currentsAbort = null;
@@ -158,7 +156,11 @@ class ParticleLayer {
         this.renderer = r;
         r.root.visible = this._visible;
         r.setOpacity(this._opacity);
-        r.setPointSize(this.dataset.visualization?.pointSize ?? DEFAULT_POINT_PX);
+        const vis = this.dataset.visualization;
+        r.setPointSize(vis?.pointSize ?? DEFAULT_POINT_PX);
+        r.setDeadSize(vis?.deadSize ?? DEFAULT_DEAD_PX);
+        r.setTrailWidth(vis?.trailWidth ?? DEFAULT_TRAIL_WIDTH);
+        this._resolution();
         if (this._order !== null) r.setRenderOrder(this._order);
         this.host.scene.add(r.root);
         return this._loadRun();
@@ -328,10 +330,29 @@ class ParticleLayer {
         this.host.requestRender?.(2);
     }
 
+    /** The dead particles' crosses, sized apart from the living dots */
+    setDeadSize(px) {
+        this.renderer?.setDeadSize(px);
+        this.host.requestRender?.(2);
+    }
+
     setTrailHours(hours) {
         if (!this.renderer || !this._run) return;
         this.renderer.trailSteps = (hours * 3600000) / this._run.stepMs;
         this._draw();
+    }
+
+    setTrailWidth(px) {
+        this.renderer?.setTrailWidth(px);
+        this.host.requestRender?.(2);
+    }
+
+    /** The trails' widths are pixels of the canvas drawn into (the window's without one) */
+    _resolution() {
+        const canvas = this.host.canvas?.();
+        const width = canvas?.clientWidth || window.innerWidth;
+        const height = canvas?.clientHeight || window.innerHeight;
+        this.renderer?.setResolution(width, height);
     }
 
     /** Show or hide the currents that moved the particles (Timeline > Currents), read once per run. */
@@ -385,8 +406,9 @@ class ParticleLayer {
         // One frame, the time shown's: rewritten as the time moves (blendCurrents)
         const grid = this._arrows.visualize({ ...meta, time: { ...meta.time, steps: 1 } }, c.speed, c.direction, path);
         grid.mesh.renderOrder = CURRENT_RENDER_ORDER;
+        // Colours and lengths up to their scale, as the MEDSEA currents: every run's 95th percentile (speed.scale), else this one's
         this._arrows.gradientNormMax = meta.speed?.scale ?? meta.speed?.p95 ?? null;
-        this._arrows.setOpacity(this._opacity);
+        this._arrows.setOpacity(this._currentsOpacity);
         this._currents = { ...c, path, grid };
         return true;
     }
@@ -406,7 +428,7 @@ class ParticleLayer {
             camera: () => this.host.camera?.(),
             canvas: () => this.host.canvas?.(),
         });
-        arrows.setGradientLUT(rampLUT(CURRENT_STOPS));
+        arrows.setGradientLUT(rampLUT(SPEED_STOPS));
         arrows.arrowScale = CURRENT_ARROW_SCALE;
         arrows.trailMultiplier = 0; // daily fields blended by the hour: no steps to trail
         return arrows;
@@ -422,8 +444,16 @@ class ParticleLayer {
         this.host.requestRender?.(2);
     }
 
-    /** Per frame: the currents' arrows keep their size on screen as the camera moves */
+    /** The currents' arrows' opacity, apart from the particles' (Visualization Controls > Rendering) */
+    setCurrentsOpacity(opacity) {
+        this._currentsOpacity = opacity;
+        this._arrows?.setOpacity(opacity);
+        this.host.requestRender?.(2);
+    }
+
+    /** Per frame: the currents' arrows keep their size on screen as the camera moves, the trails their width */
     tick() {
+        this._resolution();
         if (this._currents?.grid.mesh.visible) this._currents.grid.reposition();
     }
 
@@ -517,7 +547,6 @@ class ParticleLayer {
     setOpacity(opacity) {
         this._opacity = opacity;
         this.renderer?.setOpacity(opacity);
-        this._arrows?.setOpacity(opacity);
         this.host.requestRender?.(2);
     }
 

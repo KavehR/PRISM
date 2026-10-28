@@ -222,7 +222,7 @@ const CONTROL_IDS = {
     wms: [...EXAG, 'opacity'],
     sos: [...EXAG, 'placement', 'opacity', 'sos_point_size'],
     'ts-water-column': [...EXAG, 'ts_render_mode', 'ts_opacity'],
-    particles: [...EXAG, 'point_size', 'trail_hours', 'opacity'],
+    particles: [...EXAG, 'point_size', 'dead_size', 'trail_hours', 'trail_width', 'opacity'],
     'kegg-network': ['compound_opacity', 'pipe_opacity', 'grid_opacity', 'scale_x', 'scale_y', 'scale_z'],
     metagenome: [
         'reactions_opacity',

@@ -1,14 +1,18 @@
 /**
  * ParticleRenderer.js - The particles of a simulation run in two draw calls:
- * a dot each, coloured by a value it carries (a cross where it died), and a
- * trail fading over its last hours. Their positions are computed on the CPU
- * for the time shown, by the vertical rule (metres × the frame factor × the
- * exaggeration), never under the ground of the reference terrain; on the
- * planar map nothing is drawn outside the data viewport.
+ * a dot each, coloured by a value it carries (a cross where it died, sized
+ * on its own), and a trail fading over its last hours (fat lines: a width in
+ * pixels). Their positions are computed on the CPU for the time shown, by
+ * the vertical rule (metres × the frame factor × the exaggeration), never
+ * under the ground of the reference terrain; on the planar map nothing is
+ * drawn outside the data viewport.
  *
  * @license MIT
  */
 import * as THREE from 'three';
+import { LineMaterial } from 'three/addons/lines/LineMaterial.js';
+import { LineSegments2 } from 'three/addons/lines/LineSegments2.js';
+import { LineSegmentsGeometry } from 'three/addons/lines/LineSegmentsGeometry.js';
 import { lonLatToSphere } from '../../utils/CoordinateTransforms.js';
 import { GRADIENT_WIDTH, rampLUT } from '../../utils/gradientRamp.js';
 import { placedR, placedY } from '../../utils/placement.js';
@@ -17,7 +21,6 @@ const TRAIL_SEGMENTS = 24; // however long, a trail is drawn in this many segmen
 const TRAIL_ALPHA = 0.85; // a trail's newest part; its oldest is clear
 const PLANAR_LIFT = 0.0001; // as the vector features: just above the ground they follow
 const GLOBE_LIFT = 0.002; // over the coarser globe relief
-const CROSS_SCALE = 1.4; // a dead particle's cross, larger than its dot
 const PICK_MIN_PX = 6;
 const PICK_PAD_PX = 3;
 const NO_COLOUR = [0.97, 0.41, 0.63]; // particles that carry no colour value
@@ -27,6 +30,7 @@ const POINT_VERTEX = /* glsl */ `
     attribute float aAlpha;
     attribute float aDead;
     uniform float uSize;
+    uniform float uDeadSize;
     varying vec3 vColor;
     varying float vAlpha;
     varying float vDead;
@@ -35,7 +39,7 @@ const POINT_VERTEX = /* glsl */ `
         vAlpha = aAlpha;
         vDead = aDead;
         gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
-        gl_PointSize = aAlpha > 0.0 ? uSize * (aDead > 0.5 ? ${CROSS_SCALE.toFixed(2)} : 1.0) : 0.0;
+        gl_PointSize = aAlpha > 0.0 ? (aDead > 0.5 ? uDeadSize : uSize) : 0.0;
     }
 `;
 
@@ -60,28 +64,6 @@ const POINT_FRAGMENT = /* glsl */ `
     }
 `;
 
-const TRAIL_VERTEX = /* glsl */ `
-    attribute vec3 aColor;
-    attribute float aAlpha;
-    varying vec3 vColor;
-    varying float vAlpha;
-    void main() {
-        vColor = aColor;
-        vAlpha = aAlpha;
-        gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
-    }
-`;
-
-const TRAIL_FRAGMENT = /* glsl */ `
-    uniform float uOpacity;
-    varying vec3 vColor;
-    varying float vAlpha;
-    void main() {
-        if (vAlpha <= 0.0) discard;
-        gl_FragColor = vec4(vColor, vAlpha * uOpacity);
-    }
-`;
-
 export class ParticleRenderer {
     constructor() {
         this.root = new THREE.Group();
@@ -101,19 +83,16 @@ export class ParticleRenderer {
         this._xyz = [0, 0, 0];
         this._trail = new Float32Array((TRAIL_SEGMENTS + 1) * 8); // per trail vertex: x y z r g b alpha inView
 
-        const uniforms = () => ({ uSize: { value: 7 }, uOpacity: { value: 1 } });
-        const material = (vertexShader, fragmentShader) =>
-            new THREE.ShaderMaterial({
-                vertexShader,
-                fragmentShader,
-                uniforms: uniforms(),
-                transparent: true,
-                depthWrite: false,
-            });
-        this._pointMaterial = material(POINT_VERTEX, POINT_FRAGMENT);
-        this._trailMaterial = material(TRAIL_VERTEX, TRAIL_FRAGMENT);
+        this._pointMaterial = new THREE.ShaderMaterial({
+            vertexShader: POINT_VERTEX,
+            fragmentShader: POINT_FRAGMENT,
+            uniforms: { uSize: { value: 7 }, uDeadSize: { value: 10 }, uOpacity: { value: 1 } },
+            transparent: true,
+            depthWrite: false,
+        });
+        this._trailMaterial = trailMaterial();
         this.points = new THREE.Points(new THREE.BufferGeometry(), this._pointMaterial);
-        this.trails = new THREE.LineSegments(new THREE.BufferGeometry(), this._trailMaterial);
+        this.trails = new LineSegments2(trailGeometry(0), this._trailMaterial);
         // Their positions change with the time shown: never culled on stale bounds
         this.points.frustumCulled = false;
         this.trails.frustumCulled = false;
@@ -133,7 +112,7 @@ export class ParticleRenderer {
         this.points.geometry.dispose();
         this.trails.geometry.dispose();
         this.points.geometry = particleGeometry(run.count);
-        this.trails.geometry = particleGeometry(run.count * TRAIL_SEGMENTS * 2);
+        this.trails.geometry = trailGeometry(run.count * TRAIL_SEGMENTS);
     }
 
     /** @param {{position: number, color: string}[]} stops - The ramp over the colour value's min..max */
@@ -145,9 +124,24 @@ export class ParticleRenderer {
         this._pointMaterial.uniforms.uSize.value = px;
     }
 
+    /** A dead particle's cross, sized apart from the living dots */
+    setDeadSize(px) {
+        this._pointMaterial.uniforms.uDeadSize.value = px;
+    }
+
+    /** The trails' width in pixels */
+    setTrailWidth(px) {
+        this._trailMaterial.linewidth = px;
+    }
+
+    /** The size of the canvas drawn into (CSS px): the trails' widths are measured on it */
+    setResolution(width, height) {
+        this._trailMaterial.resolution.set(width, height);
+    }
+
     setOpacity(opacity) {
         this._pointMaterial.uniforms.uOpacity.value = opacity;
-        this._trailMaterial.uniforms.uOpacity.value = opacity;
+        this._trailMaterial.opacity = opacity;
     }
 
     /** The root group orders the layer among the others; inside it the dots stay over the trails. */
@@ -167,7 +161,12 @@ export class ParticleRenderer {
         const pg = this.points.geometry.attributes;
         const tg = this.trails.geometry.attributes;
         const [position, colour, alpha, dead] = ['position', 'aColor', 'aAlpha', 'aDead'].map((n) => pg[n].array);
-        const [trailPosition, trailColour, trailAlpha] = ['position', 'aColor', 'aAlpha'].map((n) => tg[n].array);
+        // Per segment: its two ends' x y z, r g b, alpha
+        const [trailPosition, trailColour, trailAlpha] = [
+            tg.instanceStart.data,
+            tg.instanceColorStart.data,
+            tg.instanceAlpha,
+        ].map((buffer) => buffer.array);
         alpha.fill(0);
         trailAlpha.fill(0);
         const at = this._at;
@@ -221,7 +220,8 @@ export class ParticleRenderer {
                 trailAlpha[v + 1] = trail[b + 6];
             }
         }
-        for (const attrs of [pg, tg]) for (const name of Object.keys(attrs)) attrs[name].needsUpdate = true;
+        for (const name of Object.keys(pg)) pg[name].needsUpdate = true;
+        for (const name of ['instanceStart', 'instanceColorStart', 'instanceAlpha']) tg[name].needsUpdate = true;
     }
 
     /**
@@ -298,7 +298,7 @@ export class ParticleRenderer {
     pick(event, camera, rect) {
         if (!this.run || !this.root.visible) return null;
         const pg = this.points.geometry.attributes;
-        const size = this._pointMaterial.uniforms.uSize.value;
+        const { uSize, uDeadSize } = this._pointMaterial.uniforms;
         const dpr = window.devicePixelRatio || 1;
         const mx = event.clientX - rect.left;
         const my = event.clientY - rect.top;
@@ -315,8 +315,8 @@ export class ParticleRenderer {
             const dx = (1 + v.x) * (rect.width / 2) - mx;
             const dy = (1 - v.y) * (rect.height / 2) - my;
             const distance = Math.hypot(dx, dy);
-            const scale = pg.aDead.array[p] ? CROSS_SCALE : 1;
-            const radius = Math.max(PICK_MIN_PX, (size * scale) / (2 * dpr) + PICK_PAD_PX);
+            const size = pg.aDead.array[p] ? uDeadSize.value : uSize.value;
+            const radius = Math.max(PICK_MIN_PX, size / (2 * dpr) + PICK_PAD_PX);
             if (distance < radius && (!best || distance < best.distance)) best = { particle: p, distance };
         }
         return best;
@@ -342,4 +342,34 @@ function particleGeometry(n) {
     geometry.setAttribute('aAlpha', attribute(1));
     geometry.setAttribute('aDead', attribute(1));
     return geometry;
+}
+
+/** n fat-line segments rewritten at each update: their ends' positions and colours, an alpha at each end */
+function trailGeometry(n) {
+    const geometry = new LineSegmentsGeometry();
+    geometry.setPositions(new Float32Array(n * 6));
+    geometry.setColors(new Float32Array(n * 6));
+    geometry.setAttribute('instanceAlpha', new THREE.InstancedBufferAttribute(new Float32Array(n * 2), 2));
+    for (const name of ['instanceStart', 'instanceColorStart'])
+        geometry.attributes[name].data.setUsage(THREE.DynamicDrawUsage);
+    geometry.attributes.instanceAlpha.setUsage(THREE.DynamicDrawUsage);
+    return geometry;
+}
+
+/** The trails' material: a width in pixels (LineMaterial), each segment fading from one end's alpha to the other's */
+function trailMaterial() {
+    const material = new LineMaterial({ vertexColors: true, transparent: true, depthWrite: false, linewidth: 1 });
+    material.onBeforeCompile = (shader) => {
+        shader.vertexShader = shader.vertexShader.replace(
+            'void main() {',
+            'attribute vec2 instanceAlpha;\nvarying float vTrailAlpha;\nvoid main() {\nvTrailAlpha = ( position.y < 0.5 ) ? instanceAlpha.x : instanceAlpha.y;'
+        );
+        shader.fragmentShader = shader.fragmentShader
+            .replace('uniform float opacity;', 'uniform float opacity;\nvarying float vTrailAlpha;')
+            .replace(
+                'gl_FragColor = vec4( diffuseColor.rgb, alpha );',
+                'if ( vTrailAlpha <= 0.0 ) discard;\ngl_FragColor = vec4( diffuseColor.rgb, alpha * vTrailAlpha );'
+            );
+    };
+    return material;
 }

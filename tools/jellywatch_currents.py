@@ -18,8 +18,10 @@ period, a PRISM currents grid file (format 'currents', VectorFieldLayer.js):
                                           (compass degrees, toward), same layout
 
 An arrow is kept where the centre of its 8 x 8 cells is sea; it averages the
-sea cells. A period already written is kept (--force writes it again); the
-speed scale shared by every period (their 95th percentile) is written last.
+sea cells. A period already written is kept (--force writes it again); what
+every period shares is written last: the speeds' range (speed.range: min,
+max) and their 95th percentile (speed.scale), up to which PRISM colours the
+arrows (red from there on, as the MEDSEA currents).
 
 Usage:
     python tools/jellywatch_currents.py [--out data/JellyWatch/currents] [--force]
@@ -210,19 +212,22 @@ def main():
             arrows = int(sea[0].sum())
             print(f'{year} {season}: {arrows} arrows, p95 {meta["speed"]["p95"]} m/s ({time.time() - started:.0f} s)', flush=True)
 
-    # One speed scale for every period: arrows and colours compare across seasons
+    # One range and scale for every period: arrows and colours compare across years and seasons
     speeds = []
     for base in written:
         values = np.fromfile(base + '.bin', dtype='<f4')
         speeds.append(values[: values.size // 2][values[: values.size // 2] > NO_DATA + 1])
-    scale = round(float(np.percentile(np.concatenate(speeds), 95)), 2)
+    every = np.concatenate(speeds)
+    span = [round(float(every.min()), 6), round(float(every.max()), 6)]
+    scale = round(float(np.percentile(every, 95)), 2)
     for base in written:
         with open(base + '.json', encoding='utf-8') as f:
             meta = json.load(f)
+        meta['speed']['range'] = span
         meta['speed']['scale'] = scale
         with open(base + '.json', 'w', encoding='utf-8', newline='\n') as f:
             json.dump(meta, f, indent=2)
-    print(f'Speed scale (95th percentile, every period): {scale} m/s', flush=True)
+    print(f'Speeds, every period: {span[0]} - {span[1]} m/s; 95th percentile {scale} m/s', flush=True)
 
 
 if __name__ == '__main__':

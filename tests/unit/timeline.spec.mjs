@@ -172,13 +172,15 @@ test("a type's row (registration timelineRow) is made once; the particles' row s
         const text = (sel) => row.querySelector(sel).textContent;
         const ds = {
             name: 'run',
-            visualization: { pointSize: 12, trailHours: 0, currents: true },
+            visualization: { pointSize: 12, deadSize: 30, trailHours: 0, trailWidth: 2.5, currents: true },
             particleMetadata: { currents: { label: 'Currents (5.5 m)' } },
         };
         row.sync(ds);
         const shown = {
             size: text('.size-val'),
+            dead: text('.dead-val'),
             trail: text('.trail-val'),
+            width: text('.width-val'),
             currents: row.querySelector('.currents-cb').checked,
             label: text('.currents-name'),
             labelShown: row.querySelector('.currents-label').style.display,
@@ -186,6 +188,9 @@ test("a type's row (registration timelineRow) is made once; the particles' row s
         const size = row.querySelector('.size-slider');
         size.value = '40';
         size.dispatchEvent(new Event('input'));
+        const width = row.querySelector('.width-slider');
+        width.value = '4.5';
+        width.dispatchEvent(new Event('input'));
         const checkbox = row.querySelector('.currents-cb');
         checkbox.checked = false;
         checkbox.dispatchEvent(new Event('change'));
@@ -203,24 +208,33 @@ test("a type's row (registration timelineRow) is made once; the particles' row s
             applied,
             followed,
             kept,
-            defaults: [text('.size-val'), text('.trail-val'), row.querySelector('.currents-label').style.display],
+            defaults: [
+                text('.size-val'),
+                text('.dead-val'),
+                text('.trail-val'),
+                text('.width-val'),
+                row.querySelector('.currents-label').style.display,
+            ],
         };
     });
     expect(r.once).toBe(true);
     expect(r.shown).toEqual({
         size: '12 px',
+        dead: '30 px',
         trail: 'Off',
+        width: '2.5 px',
         currents: true,
         label: 'Currents (5.5 m)',
         labelShown: 'flex',
     });
     expect(r.applied).toEqual([
         ['run', 'point_size', 40],
+        ['run', 'trail_width', 4.5],
         ['run', 'currents', false],
     ]);
     expect(r.followed).toBe('72 h');
     expect(r.kept).toBe('72 h');
-    expect(r.defaults).toEqual(['21 px', '48 h', 'none']);
+    expect(r.defaults).toEqual(['21 px', '29 px', '48 h', '1 px', 'none']);
 });
 
 test("the Shockwaves row's state travels in project files: none before the row is made, then on/off, model, propagation", async ({

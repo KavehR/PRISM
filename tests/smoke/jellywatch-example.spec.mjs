@@ -5,10 +5,12 @@
  * zones, its 900 jellyfish grouped by zone; Simulation > Released from picks
  * the run from the 41 bloom sites (forward in time too: dated, no clock
  * counting back), grouped by bloom country; a jellyfish's tooltip says where
- * it came from and who made the simulation. The timeline's row: Size and
- * Trail are Rendering's Point Size and Trail, both ways; Currents shows the
- * currents that moved them (data/JellyWatch/currents), their days blended at
- * the time shown. Runs after a minimal boot.
+ * it came from and who made the simulation. The timeline's row: Size, Dead
+ * size, Trail and Width are Rendering's Point Size, Dead Size, Trail and Trail
+ * Width, both ways; Currents shows the currents that moved them
+ * (data/JellyWatch/currents), their days blended at the time shown, in PRISM's
+ * speed ramp up to every run's scale, with their own opacity (Vectors opacity,
+ * apart from Individuals opacity). Runs after a minimal boot.
  */
 import { test, expect } from '@playwright/test';
 import { APP_BASE } from '../helpers/app-base.mjs';
@@ -118,6 +120,8 @@ test('Jellywatch - Simulation: the timeline row, Size and Trail both ways with R
     await expect(row).toBeVisible();
     await expect(row.locator('.size-val')).toHaveText('21 px');
     await expect(row.locator('.trail-val')).toHaveText('48 h');
+    await expect(row.locator('.dead-val')).toHaveText('29 px');
+    await expect(row.locator('.width-val')).toHaveText('1 px');
     await expect(row.locator('.currents-name')).toHaveText('Currents (5.5 m)');
     await expect(row.locator('.currents-cb')).not.toBeChecked();
 
@@ -176,6 +180,7 @@ test('Jellywatch - Simulation: the timeline row, Size and Trail both ways with R
             speed: c.speed[cell],
             blended: Math.hypot((u22 + u23) / 2, (v22 + v23) / 2),
             inGroup: c.grid.mesh.parent === layer.renderer.root,
+            ramp: [layer._arrows.gradientNormMax, meta.speed.scale],
         };
     });
     expect(arrows.kept).toBe(true);
@@ -183,6 +188,37 @@ test('Jellywatch - Simulation: the timeline row, Size and Trail both ways with R
     expect(arrows.arrows).toBe(2322);
     expect(arrows.speed).toBeCloseTo(arrows.blended, 5);
     expect(arrows.inGroup).toBe(true);
+    expect(arrows.ramp[0]).toBe(arrows.ramp[1]);
+
+    // Rendering > Vectors opacity: the arrows only; Individuals opacity, the jellyfish only
+    const opacities = await page.evaluate(() => {
+        const set = (label, value) => {
+            const rows = APP.controlPanel.datasetContentElement.querySelectorAll('.prism-control-row');
+            const row = [...rows].find((el) => el.querySelector('.prism-control-label')?.textContent.trim() === label);
+            const slider = row.querySelector('input.prism-slider');
+            slider.value = String(value);
+            slider.dispatchEvent(new Event('input', { bubbles: true }));
+        };
+        const ds = projectManager.getDataset(projectManager.activeDatasetId);
+        const layer = APP.layers.get(ds.id);
+        const read = () => [
+            layer._currents.grid.mesh.material.uniforms.uOpacity.value,
+            layer.renderer._pointMaterial.uniforms.uOpacity.value,
+        ];
+        const individualsBefore = read()[1];
+        set('Vectors opacity', 0.4);
+        const vectors = read();
+        set('Individuals opacity', 0.7);
+        return {
+            individualsBefore,
+            vectors,
+            individuals: read(),
+            kept: [ds.visualization.currentsOpacity, ds.visualization.opacity],
+        };
+    });
+    expect(opacities.vectors).toEqual([0.4, opacities.individualsBefore]);
+    expect(opacities.individuals).toEqual([0.4, 0.7]);
+    expect(opacities.kept).toEqual([0.4, 0.7]);
 
     // Off again: the arrows go
     await row.locator('.currents-cb').uncheck();
