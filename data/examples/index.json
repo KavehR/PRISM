@@ -49,7 +49,11 @@
           "file": "ciesm-hms.prism"
         },
         { "id": "examples-c5-squalus", "label": "Squalus acanthias (M. Rio)", "file": "malo-squalus.prism" },
-        { "id": "examples-c5-jellywatch", "label": "Jellywatch - Simulation", "file": "jellywatch-simulation.prism" }
+        {
+          "id": "examples-c5-jellywatch",
+          "label": "Jellywatch - Simulation (Dr. C. Barrier)",
+          "file": "jellywatch-simulation.prism"
+        }
       ]
     },
     { "id": "examples-c6", "label": "Coastal Systems & Marine Policies (C6)", "hint": "Available soon" }

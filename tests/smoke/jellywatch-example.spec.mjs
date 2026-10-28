@@ -1,6 +1,6 @@
 /**
  * Examples > Living Resources & Marine Ecosystems (C5) > Jellywatch -
- * Simulation (data/examples/jellywatch-simulation.prism) with its runs
+ * Simulation (Dr. C. Barrier) (data/examples/jellywatch-simulation.prism) with its runs
  * (data/JellyWatch, heavy data): it opens as Kaveh saved it, on summer 2013
  * from the 9 source zones (Size 11, Dead size 11, Trail 86 h, Width 5,
  * Currents on, GEBCO at 20%), its 900 jellyfish grouped by zone; Simulation > Released from picks
