@@ -106,7 +106,8 @@ async function particleDataset(c) {
         dataSource: { type: 'zarr', path: c._store },
         dataMetadata: { description: `Particle trajectories read from ${c._store}`, ...GROUP },
         particleMetadata: { fields },
-        visualization: { visible: true },
+        // Drawn at full strength (a dataset's own default is 0.8)
+        visualization: { visible: true, opacity: 1 },
         localData: { store },
     };
 }

@@ -310,7 +310,8 @@ function saveParticles(ds, embed) {
 }
 
 function restoreParticles({ id, name, type, source, assets }) {
-    const options = { id, name, dataSpec: type, ...source };
+    // Drawn at full strength (a dataset's own default is 0.8); a saved opacity replaces it
+    const options = { id, name, dataSpec: type, ...source, visualization: { opacity: 1 } };
     const files = Object.entries(assets || {}).filter(([key]) => key.startsWith(STORE_ASSET));
     if (files.length)
         options.localData = { store: Object.fromEntries(files.map(([k, b]) => [k.slice(STORE_ASSET.length), b])) };

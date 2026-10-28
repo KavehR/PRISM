@@ -216,7 +216,9 @@ test('Jellywatch - Simulation: the timeline row, Size and Trail both ways with R
             kept: [ds.visualization.currentsOpacity, ds.visualization.opacity],
         };
     });
-    expect(opacities.vectors).toEqual([0.4, opacities.individualsBefore]);
+    // The jellyfish start at full strength
+    expect(opacities.individualsBefore).toBe(1);
+    expect(opacities.vectors).toEqual([0.4, 1]);
     expect(opacities.individuals).toEqual([0.4, 0.7]);
     expect(opacities.kept).toEqual([0.4, 0.7]);
 
