@@ -1,8 +1,9 @@
 /**
  * Examples > Living Resources & Marine Ecosystems (C5) > Jellywatch -
  * Simulation (data/examples/jellywatch-simulation.prism) with its runs
- * (data/JellyWatch, heavy data): it opens on summer 2020 from the 9 source
- * zones, its 900 jellyfish grouped by zone; Simulation > Released from picks
+ * (data/JellyWatch, heavy data): it opens as Kaveh saved it, on summer 2013
+ * from the 9 source zones (Size 11, Dead size 11, Trail 86 h, Width 5,
+ * Currents on, GEBCO at 20%), its 900 jellyfish grouped by zone; Simulation > Released from picks
  * the run from the 41 bloom sites (forward in time too: dated, no clock
  * counting back), grouped by bloom country; a jellyfish's tooltip says where
  * it came from and who made the simulation. The timeline's row: Size, Dead
@@ -17,7 +18,8 @@
 import { test, expect } from '@playwright/test';
 import { APP_BASE } from '../helpers/app-base.mjs';
 
-const RUN = 'Pelagia noctiluca, summer 2020';
+const RUN = 'Pelagia noctiluca, summer 2013';
+const ENTRY = 'Pelagia noctiluca, summer 2020 (source zones)'; // the bundle's entry its settings name
 
 /** A minimal boot, then the example, its simulation selected */
 async function openExample(page) {
@@ -48,7 +50,7 @@ function selected(page) {
     });
 }
 
-test('Jellywatch - Simulation: summer 2020 from the source zones by zone, from the bloom sites by bloom country, dated, the tooltip', async ({
+test('Jellywatch - Simulation: summer 2013 from the source zones by zone, from the bloom sites by bloom country, dated, the tooltip', async ({
     page,
 }) => {
     test.setTimeout(360000);
@@ -60,8 +62,8 @@ test('Jellywatch - Simulation: summer 2020 from the source zones by zone, from t
     expect(zones.groups).toHaveLength(9);
     expect(zones.groups[0]).toBe('Gulf of Gabès (100)');
     expect(zones.groups.every((title) => title.endsWith('(100)'))).toBe(true);
-    // 90 days from the release, 15 July 2020 00:00 UTC
-    expect(zones.range).toEqual({ min: Date.UTC(2020, 6, 15), max: Date.UTC(2020, 9, 13) });
+    // 90 days from the release, 15 July 2013 00:00 UTC
+    expect(zones.range).toEqual({ min: Date.UTC(2013, 6, 15), max: Date.UTC(2013, 9, 13) });
 
     // Simulation > Released from, as a user picks it
     const releasedFrom = page
@@ -82,7 +84,7 @@ test('Jellywatch - Simulation: summer 2020 from the source zones by zone, from t
     // Forward in time like the others: the timeline shows dates (22.5 days after 15 July)
     await page.evaluate(() => APP.timelineAnimator.setProgress(0.25));
     const label = page.locator('.timeline-playhead-label');
-    await expect(label).toContainText('Aug 2020');
+    await expect(label).toContainText('Aug 2013');
     await expect(label).not.toContainText('before');
 
     // A jellyfish under the pointer
@@ -107,25 +109,37 @@ test('Jellywatch - Simulation: summer 2020 from the source zones by zone, from t
     await page.mouse.move(at.x, at.y);
     const tooltip = page.locator('#prism-tooltip');
     await expect(tooltip).toContainText('Bloom country');
-    await expect(tooltip).toContainText('Aug 2020');
+    await expect(tooltip).toContainText('Aug 2013');
     await expect(tooltip).not.toContainText('before the bloom');
     await expect(tooltip).toContainText('Céline Barrier');
     await expect(tooltip).toContainText('MEDSEA_MULTIYEAR_PHY_006_004');
 });
 
-test('Jellywatch - Simulation: the timeline row, Size and Trail both ways with Rendering, Currents blended between their days', async ({
+test('Jellywatch - Simulation: as saved; the timeline row, Size and Trail both ways with Rendering, Currents blended between their days', async ({
     page,
 }) => {
     test.setTimeout(360000);
     await openExample(page);
+    // As saved: the row's values drawn, Currents on, GEBCO at 20%
     const row = page.locator('#particle-timeline-row');
     await expect(row).toBeVisible();
-    await expect(row.locator('.size-val')).toHaveText('21 px');
-    await expect(row.locator('.trail-val')).toHaveText('48 h');
-    await expect(row.locator('.dead-val')).toHaveText('29 px');
-    await expect(row.locator('.width-val')).toHaveText('1 px');
+    await expect(row.locator('.size-val')).toHaveText('11 px');
+    await expect(row.locator('.trail-val')).toHaveText('86 h');
+    await expect(row.locator('.dead-val')).toHaveText('11 px');
+    await expect(row.locator('.width-val')).toHaveText('5 px');
     await expect(row.locator('.currents-name')).toHaveText('Currents (5.5 m)');
-    await expect(row.locator('.currents-cb')).not.toBeChecked();
+    await expect(row.locator('.currents-cb')).toBeChecked();
+    const drawn = await page.evaluate(() => {
+        const ds = projectManager.getDataset(projectManager.activeDatasetId);
+        const r = APP.layers.get(ds.id).renderer;
+        const gebco = projectManager.getAllDatasets().find((d) => d.name === 'GEBCO_2024');
+        return {
+            sizes: [r._pointMaterial.uniforms.uSize.value, r._pointMaterial.uniforms.uDeadSize.value],
+            width: r._trailMaterial.linewidth,
+            gebco: [gebco.visualization.opacity, APP.layers.get(gebco.id).renderer.settings.opacity],
+        };
+    });
+    expect(drawn).toEqual({ sizes: [11, 11], width: 5, gebco: [0.2, 0.2] });
 
     // The row's Size: the dots, the dataset and Rendering > Point Size follow
     const size = await page.evaluate(() => {
@@ -152,8 +166,7 @@ test('Jellywatch - Simulation: the timeline row, Size and Trail both ways with R
     });
     await expect(row.locator('.trail-val')).toHaveText('100 h');
 
-    // Currents: the arrows of the run's period, at the time shown
-    await row.locator('.currents-cb').check();
+    // Currents (on as saved): the arrows of the run's period, at the time shown
     await page.waitForFunction(() => {
         const ds = projectManager.getDataset(projectManager.activeDatasetId);
         return APP.layers.get(ds.id)._currents?.grid.mesh.visible === true;
@@ -163,7 +176,7 @@ test('Jellywatch - Simulation: the timeline row, Size and Trail both ways with R
         const layer = APP.layers.get(ds.id);
         APP.timelineAnimator.setProgress(0.25); // 22.5 days: halfway between days 22 and 23
         const c = layer._currents;
-        const file = 'data/JellyWatch/currents/currents_2020_summer';
+        const file = 'data/JellyWatch/currents/currents_2013_summer';
         const meta = await (await fetch(`${file}.json`)).json();
         const bin = new Float32Array(await (await fetch(`${file}.bin`)).arrayBuffer());
         const cells = meta.grid.nLon * meta.grid.nLat;
@@ -186,7 +199,7 @@ test('Jellywatch - Simulation: the timeline row, Size and Trail both ways with R
         };
     });
     expect(arrows.kept).toBe(true);
-    expect(arrows.period).toBe('data/JellyWatch/currents/currents_2020_summer.json');
+    expect(arrows.period).toBe('data/JellyWatch/currents/currents_2013_summer.json');
     expect(arrows.arrows).toBe(2322);
     expect(arrows.speed).toBeCloseTo(arrows.blended, 5);
     expect(arrows.inGroup).toBe(true);
@@ -261,7 +274,7 @@ test('Jellywatch - Simulation saved again: File > Save, Example: its own file wi
     });
     await page.waitForFunction(
         (name) => projectManager.getDataset(projectManager.activeDatasetId)?.name === name,
-        'Pelagia noctiluca, spring 2020 (source zones)'
+        'Pelagia noctiluca, spring 2013 (source zones)'
     );
     // File > Save (Ctrl+S): Example first; the system's Save As window stood in
     await page.evaluate(() => {
@@ -291,10 +304,13 @@ test('Jellywatch - Simulation saved again: File > Save, Example: its own file wi
     expect(data.extensions).toBeUndefined();
     expect(data.select).toBe('jellywatch');
     expect(data.view.camera.position.map((v) => +v.toFixed(3))).toEqual([-0.2, 0.7, 0.5]);
-    // Only what changed, by bundle and entry name
+    // The clipping box cuts nothing: left out
+    expect(data.view.clipping).toBeUndefined();
+    // Only what changed, by bundle and entry name, added to its own settings
     expect(data.settings).toEqual({
+        ...file.settings,
         coastlines: { Coastlines: { visible: false } },
-        jellywatch: { 'Pelagia noctiluca, summer 2020 (source zones)': { run_season: 'spring', point_size: 12 } },
+        jellywatch: { [ENTRY]: { ...file.settings.jellywatch[ENTRY], run_season: 'spring', point_size: 12 } },
     });
 
     // Opened again (a fresh page): the run, the size, the eye and the camera as saved
@@ -305,7 +321,7 @@ test('Jellywatch - Simulation saved again: File > Save, Example: its own file wi
     await openExample(again);
     await again.waitForFunction(
         (name) => projectManager.getDataset(projectManager.activeDatasetId)?.name === name,
-        'Pelagia noctiluca, spring 2020 (source zones)'
+        'Pelagia noctiluca, spring 2013 (source zones)'
     );
     const reopened = await again.evaluate(() => {
         const ds = projectManager.getDataset(projectManager.activeDatasetId);

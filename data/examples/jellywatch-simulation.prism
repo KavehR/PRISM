@@ -3,12 +3,27 @@
   "version": "1.0.0",
   "metadata": {
     "name": "Jellywatch - Simulation",
-    "description": "Pelagia noctiluca drift simulations over the Mediterranean: 64 runs (2013–2020, four seasons, released from 9 source zones or from 41 bloom sites), on GEBCO bathymetry. Opens on summer 2020, source zones.",
+    "description": "Pelagia noctiluca drift simulations over the Mediterranean: 64 runs (2013–2020, four seasons, released from 9 source zones or from 41 bloom sites), on GEBCO bathymetry. Opens on summer 2013, source zones.",
     "author": "Céline Barrier (Université de Corse Pascal Paoli, Laboratoire des Sciences pour l'Environnement, SPE UMR 6134)"
   },
   "datasets": [],
   "view": {
-    "viewport": {"lonMin": -6.241319444444457, "lonMax": 36.19965277777777, "latMin": 30.165972222222223, "latMax": 46.12152777777778}
+    "camera": {
+      "position": [0.0017175663210349883, 1.0152443472492474, 0.4113790472815619],
+      "target": [0, 0, 0],
+      "up": [0, 1, 0]
+    },
+    "viewport": {
+      "lonMin": -7.739236111111097,
+      "lonMax": 38.69618055555554,
+      "latMin": 14.21041666666666,
+      "latMax": 61.079861111111114
+    },
+    "currentView": "persp",
+    "currentProjection": "planar",
+    "isOrthographic": false,
+    "elevationExaggerationSurface": 103,
+    "elevationExaggerationDepth": 250
   },
   "select": "jellywatch",
   "recipes": [
@@ -16,5 +31,19 @@
     { "step": "bundle.coastlinesGebco" },
     { "step": "bundle.jellywatch" },
     { "step": "loading.hide" }
-  ]
+  ],
+  "settings": {
+    "gebco": { "GEBCO_2024": { "opacity": 0.2 } },
+    "jellywatch": {
+      "Pelagia noctiluca, summer 2020 (source zones)": {
+        "run_year": "2013",
+        "run_season": "summer",
+        "point_size": 11,
+        "dead_size": 11,
+        "trail_hours": 86,
+        "trail_width": 5,
+        "currents": true
+      }
+    }
+  }
 }

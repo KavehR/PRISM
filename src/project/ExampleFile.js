@@ -2,15 +2,17 @@
  * ExampleFile.js - An example (data/examples/<key>.prism, JSON) saved again
  * from the app, still an example: the file as it was read (its recipes, the
  * bundles its data and their texts come from, its name, description and
- * author), with the view shown now, the selected bundled dataset and the
- * control values changed since it opened (settings, by bundle and entry
- * name, added to those it had). No project entries, no panel layout. The
- * bundle loader starts the datasets from their settings (Bundles.js).
+ * author), with the view shown now (its clipping box only when it cuts
+ * something), the selected bundled dataset and the control values changed
+ * since it opened (settings, by bundle and entry name, added to those it
+ * had). No project entries, no panel layout. The bundle loader starts the
+ * datasets from their settings (Bundles.js).
  */
 import { typeRegistry } from '../types/TypeRegistry.js';
 import { controlFields, getField } from '../types/common.js';
 
 const WIDTH = 120; // a value fitting in it stays on one line
+const GLOBE = Object.freeze({ lonMin: -180, lonMax: 180, latMin: -90, latMax: 90 });
 
 /**
  * The control values of the datasets the bundles added (dataset._bundleEntry).
@@ -53,9 +55,24 @@ export function exampleFile(example, now, { view = null, select = null } = {}) {
         }
     }
     if (Object.keys(settings).length) data.settings = settings;
-    if (view) data.view = view;
+    if (view) data.view = shownView(view);
     if (select) data.select = select;
     return data;
+}
+
+/**
+ * The view to write: a clipping box that cuts nothing (the arrow keys leave
+ * one on the frame's edges) left out, so the example opens with none.
+ */
+function shownView(view) {
+    const { clipping, ...rest } = view;
+    return clipping && cuts(clipping, view) ? view : rest;
+}
+
+/** Whether a box is narrower on a side than the frame (planar) or the globe */
+function cuts(box, view) {
+    const frame = view.currentProjection === 'spherical' ? GLOBE : (view.viewport ?? GLOBE);
+    return box.west > frame.lonMin || box.east < frame.lonMax || box.south > frame.latMin || box.north < frame.latMax;
 }
 
 /**

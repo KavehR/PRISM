@@ -32,11 +32,13 @@ const END = {
         exag: [103, 7],
     },
     'iho-s111': { selected: 'S-111 Surface Currents', project: UNTITLED, cells: WORLD, ...START, exag: [103, 250] },
+    // As Kaveh saved it (File > Save, Example)
     'jellywatch-simulation': {
-        selected: 'Pelagia noctiluca, summer 2020 (source zones)',
+        selected: 'Pelagia noctiluca, summer 2013 (source zones)',
         project: UNTITLED,
-        cells: [347, 87, 86, 33],
-        ...START,
+        cells: [344, 57, 94, 95],
+        position: [0.0017175663210349883, 1.0152443472492474, 0.4113790472815619],
+        target: [0, 0, 0],
         exag: [103, 250],
     },
     'malo-gsa': { selected: 'Coastlines', project: UNTITLED, cells: WORLD, ...START, exag: [103, 250] },

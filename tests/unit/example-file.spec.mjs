@@ -1,9 +1,10 @@
 /**
  * An example saved again (src/project/ExampleFile.js): the file as read
- * (its recipes, name, description, author), the view and selection shown,
- * and the control values changed since it opened added to its settings, by
- * bundle and entry name; the bundles' datasets' values as they stand; the
- * JSON as the example files are written by hand.
+ * (its recipes, name, description, author), the view and selection shown
+ * (a clipping box only when it cuts something), and the control values
+ * changed since it opened added to its settings, by bundle and entry name;
+ * the bundles' datasets' values as they stand; the JSON as the example files
+ * are written by hand.
  */
 import { test, expect } from '@playwright/test';
 import { APP_BASE } from '../helpers/app-base.mjs';
@@ -64,6 +65,35 @@ test('saved again: as read, with the view, the selection and the values changed 
     // What was read stays as read
     expect(r.unchanged).toEqual({ point_size: 30 });
     expect(r.baselineKept).toBe(1);
+});
+
+test("the view's clipping box only when it cuts something: not on the frame's edges (the arrow keys leave it there) nor wider, nor the whole globe on it", async ({
+    page,
+}) => {
+    const r = await page.evaluate(async () => {
+        const { exampleFile } = await import('../../src/project/ExampleFile.js');
+        const example = { file: 'demo.prism', data: { recipes: [] }, baseline: {} };
+        const viewport = { lonMin: -7.5, lonMax: 38.5, latMin: 14, latMax: 61 };
+        const box = (west, east, south, north) => ({ west, east, south, north });
+        const saved = (currentProjection, clipping) =>
+            exampleFile(example, {}, { view: { viewport, currentProjection, clipping } }).view;
+        return {
+            onFrame: saved('planar', box(-7.5, 38.5, 14, 61)),
+            wider: saved('planar', box(-180, 180, -90, 90)),
+            cutting: saved('planar', box(-7.5, 20, 14, 61)).clipping,
+            globe: saved('spherical', box(-180, 180, -90, 90)).clipping,
+            globeCut: saved('spherical', box(-100, 180, -90, 90)).clipping,
+        };
+    });
+    // The rest of the view stays
+    expect(r.onFrame).toEqual({
+        viewport: { lonMin: -7.5, lonMax: 38.5, latMin: 14, latMax: 61 },
+        currentProjection: 'planar',
+    });
+    expect(r.wider.clipping).toBeUndefined();
+    expect(r.cutting).toEqual({ west: -7.5, east: 20, south: 14, north: 61 });
+    expect(r.globe).toBeUndefined();
+    expect(r.globeCut).toEqual({ west: -100, east: 180, south: -90, north: 90 });
 });
 
 test("the bundles' datasets' values: each by its bundle and entry, its eye and the control values it has", async ({
