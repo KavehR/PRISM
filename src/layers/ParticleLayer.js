@@ -30,11 +30,11 @@ export const DEFAULT_TRAIL_HOURS = 48;
 export const DEFAULT_POINT_PX = 21;
 // The currents' arrows: light blue, lighter as faster; under the trails and dots
 const CURRENT_STOPS = [
-    { position: 0, color: '#4a8fd4' },
-    { position: 0.5, color: '#8cc8f5' },
-    { position: 1, color: '#e8f7ff' },
+    { position: 0, color: '#a6d8ff' },
+    { position: 0.5, color: '#d6efff' },
+    { position: 1, color: '#ffffff' },
 ];
-const CURRENT_ARROW_SCALE = 0.8; // × 15 px at the speed scale
+const CURRENT_ARROW_SCALE = 1.2; // × 15 px at the speed scale
 const CURRENT_RENDER_ORDER = 9; // trails 10, dots 11 (ParticleRenderer)
 
 /**
