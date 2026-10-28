@@ -272,9 +272,11 @@ PRISM is developed for the research community. Contributions are welcome!
 
 ## 📄 License
 
-This project is licensed under the **MIT License** - see the [LICENSE](LICENSE) file for details.
+PRISM and its MetaCube plugin (`plugins/metacube/`) are © 2006–2026 CIESM and Kaveh Rassoulzadegan, released under the **MIT License**: see [LICENSE](LICENSE).
 
-All dependencies are MIT-compatible and suitable for open-source research.
+The libraries and fonts they ship keep their own licences (MIT, Apache-2.0 and other permissive licences): see [THIRD-PARTY-NOTICES.md](THIRD-PARTY-NOTICES.md).
+
+The MIT License covers the software, not the data: the datasets PRISM shows or ships (GEBCO, Copernicus Marine, KEGG, the researchers' own data, …) keep their providers' terms.
 
 ---
 

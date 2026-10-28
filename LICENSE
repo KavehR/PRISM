@@ -1,6 +1,6 @@
 MIT License
 
-Copyright (c) 2025 PRISM Project Contributors
+Copyright (c) 2006-2026 CIESM and Kaveh Rassoulzadegan
 
 Permission is hereby granted, free of charge, to any person obtaining a copy
 of this software and associated documentation files (the "Software"), to deal
@@ -19,20 +19,3 @@ AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
 LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
 OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
-
----
-
-THIRD-PARTY LICENSES
-
-This project uses the following third-party libraries, each under their own licenses:
-
-- Three.js (MIT) - https://threejs.org/
-- lil-gui (MIT) - https://lil-gui.georgealways.com/
-- jQuery (MIT) - https://jquery.org/
-- jQuery UI (MIT) - https://jqueryui.com/
-- Fancytree (MIT) - https://github.com/mar10/fancytree
-- Grapick (MIT) - https://github.com/artf/grapick
-- JSZip (MIT/GPL) - https://stuk.github.io/jszip/
-- LZ4 (BSD) - https://github.com/pierrec/node-lz4
-
-All dependencies are MIT-compatible and suitable for open-source research.

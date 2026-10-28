@@ -16,6 +16,7 @@ const SIGNING = [
     'Developed by Kaveh Rassoulzadegan for CIESM, and dedicated to the memory of his father,',
     'Professor of Microbiology Fereidoun Rassoulzadegan (1944–2026).',
 ];
+const COPYRIGHT = '© 2006–2026 CIESM and Kaveh Rassoulzadegan. Released under the MIT License.';
 
 test('the app names and signs itself from the profile', async ({ page }) => {
     test.setTimeout(120000);
@@ -54,7 +55,7 @@ test('the app names and signs itself from the profile', async ({ page }) => {
             'PRISM v1.0.0',
             'Platform for Real-Time Interactive\nMultidisciplinary Scientific Visualization',
             SIGNING.join('\n'),
-            '© 2026 CIESM. All rights reserved.',
+            COPYRIGHT,
         ].join('\n\n')
     );
 });
@@ -75,7 +76,7 @@ test('a spin-off signs its About box from the profile', async ({ page }) => {
     });
     expect(r.signed).toBe(
         `My page PRISM v1.0.0 — Platform for Real-Time Interactive Multidisciplinary Scientific Visualization ` +
-            `${SIGNING.join(' ')} © 2026 CIESM. All rights reserved. Powered by PRISM`
+            `${SIGNING.join(' ')} ${COPYRIGHT} Powered by PRISM`
     );
     expect(r.neutral).toBe('My page PRISM');
 });
