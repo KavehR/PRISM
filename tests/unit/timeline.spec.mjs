@@ -146,6 +146,83 @@ test('rows sit under the header, each made once, the newest on top; the page mou
     expect(r.defaults).toEqual({ arrowSize: '1.0x', trail: '20px', shown: 'flex', particles: false });
 });
 
+test("a type's row (registration timelineRow) is made once; the particles' row shows its dataset's values and hands its changes on", async ({
+    page,
+}) => {
+    const r = await page.evaluate(async () => {
+        const { rows } = await window.probe.timeline({ spinoff: null });
+        let made = 0;
+        const type = {
+            id: 'probe-type',
+            timelineRow: (app, mount) => {
+                made++;
+                const el = document.createElement('div');
+                mount(el);
+                return el;
+            },
+        };
+        const once = rows.typeRow(type) === rows.typeRow(type) && made === 1 && rows.typeRows().length === 1;
+
+        const { particleTimelineRow, syncParticleTimelineRow } =
+            await import('../../src/ui/components/ParticleTimelineRow.js');
+        const applied = [];
+        const row = particleTimelineRow({}, rows.mount, {
+            apply: (ds, id, value) => applied.push([ds.name, id, value]),
+        });
+        const text = (sel) => row.querySelector(sel).textContent;
+        const ds = {
+            name: 'run',
+            visualization: { pointSize: 12, trailHours: 0, currents: true },
+            particleMetadata: { currents: { label: 'Currents (5.5 m)' } },
+        };
+        row.sync(ds);
+        const shown = {
+            size: text('.size-val'),
+            trail: text('.trail-val'),
+            currents: row.querySelector('.currents-cb').checked,
+            label: text('.currents-name'),
+            labelShown: row.querySelector('.currents-label').style.display,
+        };
+        const size = row.querySelector('.size-slider');
+        size.value = '40';
+        size.dispatchEvent(new Event('input'));
+        const checkbox = row.querySelector('.currents-cb');
+        checkbox.checked = false;
+        checkbox.dispatchEvent(new Event('change'));
+        // A control changed elsewhere (Visualization Controls): the row follows its dataset
+        ds.visualization.trailHours = 72;
+        syncParticleTimelineRow(ds);
+        const followed = text('.trail-val');
+        syncParticleTimelineRow({ visualization: { trailHours: 5 } }); // not the row's: nothing changes
+        const kept = text('.trail-val');
+        // A dataset without currents and settings: no checkbox, the defaults
+        row.sync({ name: 'other', visualization: {}, particleMetadata: {} });
+        return {
+            once,
+            shown,
+            applied,
+            followed,
+            kept,
+            defaults: [text('.size-val'), text('.trail-val'), row.querySelector('.currents-label').style.display],
+        };
+    });
+    expect(r.once).toBe(true);
+    expect(r.shown).toEqual({
+        size: '12 px',
+        trail: 'Off',
+        currents: true,
+        label: 'Currents (5.5 m)',
+        labelShown: 'flex',
+    });
+    expect(r.applied).toEqual([
+        ['run', 'point_size', 40],
+        ['run', 'currents', false],
+    ]);
+    expect(r.followed).toBe('72 h');
+    expect(r.kept).toBe('72 h');
+    expect(r.defaults).toEqual(['21 px', '48 h', 'none']);
+});
+
 test("the Shockwaves row's state travels in project files: none before the row is made, then on/off, model, propagation", async ({
     page,
 }) => {

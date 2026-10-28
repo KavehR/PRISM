@@ -318,6 +318,8 @@ export function linkProject(app, { timeline, labelsChanged, mantle }) {
         ensureS111SmokeToggle: timeline.ensureS111SmokeToggle,
         ensureS111PhysicsToggles: timeline.ensureS111PhysicsToggles,
         ensureTrackingArrowToggle: timeline.ensureTrackingArrowToggle,
+        typeRow: timeline.typeRow,
+        typeRows: timeline.typeRows,
         effectRow: timeline.effectRow,
         effectRows: timeline.effectRows,
         ensureMantleDynamicsToggle: mantle,

@@ -186,6 +186,8 @@ test("the project: the router made and bound with the timeline's rows and the pa
         const rows = {
             ensureS111TrailSlider: () => 'trail',
             ensureTrackingArrowToggle: () => 'tracks',
+            typeRow: (type) => `type ${type.id}`,
+            typeRows: () => ['type rows'],
             effectRow: (effect) => `effect ${effect.id}`,
             effectRows: () => ['effect rows'],
         };
@@ -201,6 +203,8 @@ test("the project: the router made and bound with the timeline's rows and the pa
             rows: [
                 router._ensureS111TrailSlider(),
                 router._ensureTrackingArrowToggle(),
+                router._typeRow({ id: 't' }),
+                router._typeRows()[0],
                 router._effectRow({ id: 'x' }),
                 router._effectRows()[0],
             ],
@@ -214,7 +218,7 @@ test("the project: the router made and bound with the timeline's rows and the pa
     });
     expect(r).toEqual({
         bound: true,
-        rows: ['trail', 'tracks', 'effect x', 'effect rows'],
+        rows: ['trail', 'tracks', 'type t', 'type rows', 'effect x', 'effect rows'],
         mantle: 'mantle',
         labelled: 1,
         removed: ['gone'],

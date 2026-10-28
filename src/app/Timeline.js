@@ -7,9 +7,10 @@
  * header, the newest on top, sit the rows of the selected dataset's type
  * (DatasetEventRouter shows and hides them): the vector fields' display
  * (Arrow Size and Vector Trail, Particles, Smoke, physics), the tracks'
- * Arrows & Trails and the volume effects' rows (e.g. Shockwaves), whose
- * state project files and spin-offs carry. Windows > Timeline toggles it
- * (toggleTimeline).
+ * Arrows & Trails, the rows types register (registration timelineRow, e.g.
+ * the particles' Currents, Size and Trail) and the volume effects' rows
+ * (e.g. Shockwaves), whose state project files and spin-offs carry.
+ * Windows > Timeline toggles it (toggleTimeline).
  */
 import { trackRendererOf } from '../layers/TrackLayer.js';
 import { DEFAULT_DISPLAY, vectorFieldLayerOf } from '../layers/VectorFieldLayer.js';
@@ -27,9 +28,9 @@ import { PLAYBACK_DURATION_S } from '../utils/EngineConfig.js';
  * @param {Object} page.dock - The panel dock (PanelDock.js)
  * @returns {Object} The rows, each made when first asked for (the router's
  *   ensureS111TrailSlider, ensureS111ParticleToggle, ensureS111SmokeToggle,
- *   ensureS111PhysicsToggles, ensureTrackingArrowToggle; effectRow(effect)
- *   and effectRows() for the volume effects' rows), and mount(row) for the
- *   page's own rows
+ *   ensureS111PhysicsToggles, ensureTrackingArrowToggle; typeRow(type) and
+ *   typeRows() for the types' rows, effectRow(effect) and effectRows() for
+ *   the volume effects' rows), and mount(row) for the page's own rows
  */
 export function createTimeline(app, page) {
     // How long a playback lasts: a spin-off's own, else the app's
@@ -57,6 +58,12 @@ export function createTimeline(app, page) {
 
     const fields = vectorFieldRows(app, mount);
     app._syncVectorFieldWidgets = fields.sync;
+    // A type's row (registration timelineRow), made when first shown
+    const typeRows = new Map();
+    const typeRow = (type) => {
+        if (!typeRows.has(type.id)) typeRows.set(type.id, type.timelineRow(app, mount));
+        return typeRows.get(type.id);
+    };
     // A volume effect's row, made when first shown
     const effectRows = new Map();
     const effectRow = (effect) => {
@@ -70,6 +77,8 @@ export function createTimeline(app, page) {
         ensureS111SmokeToggle: fields.smokeRow,
         ensureS111PhysicsToggles: fields.physicsRow,
         ensureTrackingArrowToggle: () => tracksRow(app, mount),
+        typeRow,
+        typeRows: () => [...typeRows.values()],
         effectRow,
         effectRows: () => [...effectRows.values()],
         mount,

@@ -9,21 +9,33 @@
  * {field} per choice; a choice's value may set what its runs read
  * differently, `set`: their release table, groups, clock …). The release
  * table (row i: particle i) groups the particles, an eye each in the
- * Outliner, and tells the tooltip where each one came from.
+ * Outliner, and tells the tooltip where each one came from. The currents
+ * that moved them (particleMetadata.currents: a PRISM currents grid file per
+ * run, daily fields) show as arrows when asked (visualization.currents),
+ * blended between days at the time shown.
  */
 import { httpZarrStore } from '../data/decoders/ZarrReader.js';
 import { readReleaseTable, readTrajectories } from '../data/loaders/TrajectoryLoader.js';
 import { dataUrl } from '../utils/appUrls.js';
-import { VIRIDIS_STOPS } from '../utils/gradientRamp.js';
+import { GLOBE_R, GLOBE_Y_PER_METER, metersToWorldY } from '../utils/CoordinateTransforms.js';
+import { VIRIDIS_STOPS, rampLUT } from '../utils/gradientRamp.js';
 import { createLogger } from '../utils/Logger.js';
-import { datasetBBox, datasetOpacity, followTerrain, shownDate } from './common.js';
+import { datasetBBox, datasetOpacity, followTerrain, parseTime, shownDate } from './common.js';
 
 const log = createLogger('ParticleLayer');
 
 const DAY_MS = 86400000;
 const MIN_SPAN_DEG = 0.1; // a single release point still has an area to frame
-const DEFAULT_TRAIL_HOURS = 48;
-const DEFAULT_POINT_PX = 7;
+export const DEFAULT_TRAIL_HOURS = 48;
+export const DEFAULT_POINT_PX = 21;
+// The currents' arrows: light blue, lighter as faster; under the trails and dots
+const CURRENT_STOPS = [
+    { position: 0, color: '#4a8fd4' },
+    { position: 0.5, color: '#8cc8f5' },
+    { position: 1, color: '#e8f7ff' },
+];
+const CURRENT_ARROW_SCALE = 0.8; // × 15 px at the speed scale
+const CURRENT_RENDER_ORDER = 9; // trails 10, dots 11 (ParticleRenderer)
 
 /**
  * @param {Object} dataset
@@ -43,14 +55,15 @@ export function particleLayerOf(app, datasetId) {
 /**
  * What a particles dataset reads now: particleMetadata's own settings, then
  * what each picked run choice's value sets; paths with the picks filled in.
- * @returns {{path: string, release: string|null, groupBy: string|null, groupLabels: Object|null,
- *   groupNames: string|null, clock: string|null, releaseFields: Object[]}}
+ * @returns {{path: string, release: string|null, currents: string|null, groupBy: string|null,
+ *   groupLabels: Object|null, groupNames: string|null, clock: string|null, releaseFields: Object[]}}
  */
 export function runSettings(dataset) {
     const pm = dataset.particleMetadata || {};
     const settings = {
         path: dataset.dataSource?.path ?? '',
         release: pm.release ?? null,
+        currents: pm.currents?.path ?? null,
         groupBy: pm.groupBy ?? null,
         groupLabels: pm.groupLabels ?? null,
         groupNames: pm.groupNames ?? null,
@@ -63,6 +76,7 @@ export function runSettings(dataset) {
     const fill = (template) => template?.replace(/\{(\w+)\}/g, (_, key) => String(runs.pick?.[key] ?? ''));
     settings.path = fill(runs.path);
     settings.release = fill(settings.release ?? runs.release ?? null);
+    settings.currents = fill(settings.currents) ?? null;
     return settings;
 }
 
@@ -116,6 +130,11 @@ class ParticleLayer {
         this._hovered = null;
         this._registered = false;
         this._abort = null;
+        this._currentsOn = !!dataset.visualization?.currents;
+        this._currents = null; // the run's currents: {path, firstMs, steps, cells, u, v, speed, direction, grid}
+        this._currentsRead = null; // {path, promise} of the currents read last
+        this._currentsAbort = null;
+        this._arrows = null; // S111Renderer of the currents, made when first shown
         this._follow = followTerrain(
             host.terrain,
             () => {
@@ -197,6 +216,8 @@ class ParticleLayer {
         }
         const span = particleTimeSpan(ds);
         if (span) this.host.timeline?.setTimeRange(span.range, span.options);
+        // The currents shown follow the run
+        if (this._currentsOn) this._loadCurrents();
         return true;
     }
 
@@ -298,6 +319,7 @@ class ParticleLayer {
         r.exaggeration = this._exag ?? this.host.exaggeration();
         r.terrain = this.host.terrain ?? null;
         r.update();
+        this._showCurrents();
         this.host.requestRender?.(2);
     }
 
@@ -310,6 +332,99 @@ class ParticleLayer {
         if (!this.renderer || !this._run) return;
         this.renderer.trailSteps = (hours * 3600000) / this._run.stepMs;
         this._draw();
+    }
+
+    /** Show or hide the currents that moved the particles (Timeline > Currents), read once per run. */
+    setCurrentsVisible(visible) {
+        this._currentsOn = !!visible;
+        if (this._currentsOn) this.ready.then((drawn) => drawn && this._loadCurrents());
+        this._showCurrents();
+    }
+
+    /**
+     * Read the currents of the run drawn (particleMetadata.currents), unless
+     * they are the ones read last, then show them.
+     * @returns {Promise<boolean>} Whether they were read
+     */
+    _loadCurrents() {
+        const path = this._settings?.currents;
+        if (!path) return Promise.resolve(false);
+        if (this._currentsRead?.path !== path) {
+            this._currentsAbort?.abort();
+            const abort = (this._currentsAbort = new AbortController());
+            const promise = this._readCurrents(path, abort.signal).catch((err) => {
+                if (abort.signal.aborted || this._disposed) return false;
+                log.warn(`Currents of ${this.dataset.name} did not load: ${err?.message || err}`);
+                // Asked again, they are read again
+                if (this._currentsRead?.path === path) this._currentsRead = null;
+                return false;
+            });
+            this._currentsRead = { path, promise };
+        }
+        return this._currentsRead.promise.then((read) => {
+            this._showCurrents();
+            return read;
+        });
+    }
+
+    /** A currents grid file (.json + .bin) as the arrows the renderer draws, in place of the last */
+    async _readCurrents(path, signal) {
+        const res = await fetch(dataUrl(path), { signal });
+        if (!res.ok) throw new Error(`HTTP ${res.status} for ${path}`);
+        const meta = await res.json();
+        const binPath = path.replace(/\.json$/i, '.bin');
+        const bin = await fetch(dataUrl(binPath), { signal });
+        if (!bin.ok) throw new Error(`HTTP ${bin.status} for ${binPath}`);
+        const values = new Float32Array(await bin.arrayBuffer());
+        const { S111Renderer } = await import('../rendering/renderers/S111Renderer.js');
+        if (signal.aborted || this._disposed) return false;
+
+        const c = currentsFrom(meta, values);
+        this._arrows ??= this._arrowRenderer(S111Renderer);
+        this._arrows.clearLayers();
+        // One frame, the time shown's: rewritten as the time moves (blendCurrents)
+        const grid = this._arrows.visualize({ ...meta, time: { ...meta.time, steps: 1 } }, c.speed, c.direction, path);
+        grid.mesh.renderOrder = CURRENT_RENDER_ORDER;
+        this._arrows.gradientNormMax = meta.speed?.scale ?? meta.speed?.p95 ?? null;
+        this._arrows.setOpacity(this._opacity);
+        this._currents = { ...c, path, grid };
+        return true;
+    }
+
+    /** The currents' renderer, drawing into the particles' group (their render order) */
+    _arrowRenderer(S111Renderer) {
+        const exagAt = (m) => {
+            const exag = this._exag ?? this.host.exaggeration();
+            return m >= 0 ? exag.surface : exag.depth;
+        };
+        const arrows = new S111Renderer({
+            scene: this.renderer.root,
+            projection: () => this._mode,
+            view: () => this._view ?? this.host.view(),
+            planarY: (m) => metersToWorldY(m) * exagAt(m),
+            globeR: (m) => GLOBE_R.dem + m * GLOBE_Y_PER_METER * exagAt(m),
+            camera: () => this.host.camera?.(),
+            canvas: () => this.host.canvas?.(),
+        });
+        arrows.setGradientLUT(rampLUT(CURRENT_STOPS));
+        arrows.arrowScale = CURRENT_ARROW_SCALE;
+        arrows.trailMultiplier = 0; // daily fields blended by the hour: no steps to trail
+        return arrows;
+    }
+
+    /** The currents' arrows at the time shown (their days blended), or hidden */
+    _showCurrents() {
+        const c = this._currents;
+        if (!c || !this._arrows) return;
+        const shown = this._currentsOn && c.path === this._settings?.currents && blendCurrents(c, this._time);
+        this._arrows._applyLayerVisibility(c.grid, shown);
+        if (shown) c.grid.reposition();
+        this.host.requestRender?.(2);
+    }
+
+    /** Per frame: the currents' arrows keep their size on screen as the camera moves */
+    tick() {
+        if (this._currents?.grid.mesh.visible) this._currents.grid.reposition();
     }
 
     // Hover: the particle nearest the pointer on screen, its values live as the timeline plays
@@ -402,6 +517,7 @@ class ParticleLayer {
     setOpacity(opacity) {
         this._opacity = opacity;
         this.renderer?.setOpacity(opacity);
+        this._arrows?.setOpacity(opacity);
         this.host.requestRender?.(2);
     }
 
@@ -417,12 +533,73 @@ class ParticleLayer {
     dispose() {
         this._disposed = true;
         this._abort?.abort();
+        this._currentsAbort?.abort();
         this._follow.dispose();
         this.host.timeline?.unregister(this);
+        this._arrows?.clearLayers();
+        this._arrows = null;
+        this._currents = null;
         this.renderer?.dispose();
         this.renderer = null;
         this._run = null;
     }
+}
+
+/** A currents grid file's days as u and v (NaN where no data), and the frame the arrows read */
+export function currentsFrom(meta, values) {
+    const cells = meta.grid.nLon * meta.grid.nLat;
+    const steps = meta.time.steps;
+    const n = steps * cells;
+    const noData = meta.noDataValue;
+    const u = new Float32Array(n);
+    const v = new Float32Array(n);
+    for (let i = 0; i < n; i++) {
+        const speed = values[i];
+        if (!(speed > noData + 1)) {
+            u[i] = NaN;
+            v[i] = NaN;
+            continue;
+        }
+        const rad = (values[n + i] * Math.PI) / 180; // compass, toward
+        u[i] = speed * Math.sin(rad);
+        v[i] = speed * Math.cos(rad);
+    }
+    return {
+        firstMs: parseTime(meta.time.first),
+        steps,
+        cells,
+        noData,
+        u,
+        v,
+        speed: new Float32Array(cells).fill(noData),
+        direction: new Float32Array(cells).fill(noData),
+    };
+}
+
+/**
+ * The currents at time t into their frame (speed, compass direction): the
+ * two days around it blended, u and v linearly, as the simulation read them.
+ * @returns {boolean} Whether t lies within their days
+ */
+export function blendCurrents(c, t) {
+    const day = (t - c.firstMs) / DAY_MS;
+    if (!(day >= 0 && day <= c.steps - 1)) return false;
+    const k0 = Math.floor(day);
+    const k1 = Math.min(k0 + 1, c.steps - 1);
+    const f = day - k0;
+    for (let i = 0; i < c.cells; i++) {
+        const a = k0 * c.cells + i;
+        const b = k1 * c.cells + i;
+        const x = c.u[a] + (c.u[b] - c.u[a]) * f;
+        const y = c.v[a] + (c.v[b] - c.v[a]) * f;
+        if (Number.isNaN(x) || Number.isNaN(y)) {
+            c.speed[i] = c.noData;
+            continue;
+        }
+        c.speed[i] = Math.hypot(x, y);
+        c.direction[i] = ((Math.atan2(x, y) * 180) / Math.PI + 360) % 360;
+    }
+    return true;
 }
 
 /** The Gradient Editor's view of the dataset's ramp over its colour value */

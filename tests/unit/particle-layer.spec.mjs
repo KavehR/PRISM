@@ -4,8 +4,10 @@
  * its records put it at the time shown, a cross where it died, gone once
  * its records end; a trail of its last hours; its release zone's eye; its
  * tooltip (escaped); a set of runs, another pick read in place, a run whose
- * clock counts back.
+ * clock counts back; the currents that moved them, their days blended at
+ * the time shown, drawn in the particles' group.
  */
+import { Buffer } from 'node:buffer';
 import { test, expect } from '@playwright/test';
 import { APP_BASE } from '../helpers/app-base.mjs';
 import { importsFor } from '../../tools/import-map.mjs';
@@ -231,4 +233,69 @@ test('a set of runs: another pick read in place, renamed, its clock counted back
     expect(r.name).toBe('Testia particularis, backtracking');
     expect(r.refreshed).toBe(1);
     expect(r.drawn).toBe(4);
+});
+
+test('the currents that moved them: read for the run picked, their days blended at the time shown, under the dots; off, or out of their days, hidden', async ({
+    page,
+}) => {
+    // Two cells over two days: the first flows east, then north; the second is land
+    const meta = {
+        grid: { nLon: 2, nLat: 1, nDepth: 1 },
+        time: { steps: 2, first: '20200715T000000Z', last: '20200716T000000Z', intervalSeconds: 86400 },
+        bounds: { west: 10, east: 12, south: 40, north: 40 },
+        speed: { min: 1, max: 1, p95: 1, scale: 0.5, unit: 'm/s' },
+        noDataValue: -9999,
+    };
+    const values = new Float32Array([1, -9999, 1, -9999, 90, -9999, 0, -9999]);
+    await page.route('**/tests/fixtures/currents/forward.json', (route) => route.fulfill({ json: meta }));
+    await page.route('**/tests/fixtures/currents/forward.bin', (route) =>
+        route.fulfill({ body: Buffer.from(values.buffer), contentType: 'application/octet-stream' })
+    );
+    const r = await page.evaluate(async () => {
+        const { list, dataset, state } = window.T;
+        const { blendCurrents } = await import('../../src/layers/ParticleLayer.js');
+        const ds = dataset({
+            currents: { path: 'tests/fixtures/currents/{mode}.json' },
+            runs: {
+                path: 'tests/fixtures/zarr/runs/{mode}/trajectories.zarr',
+                choices: [{ key: 'mode', values: [{ value: 'forward' }] }],
+                pick: { mode: 'forward' },
+            },
+        });
+        const layer = list.create(ds);
+        await layer.ready;
+        state.progress = 0.5;
+        layer.setProgress(0.5); // 3.5 h into the first day
+        layer.setCurrentsVisible(true);
+        await layer._loadCurrents();
+        const c = layer._currents;
+        const on = {
+            path: c.path,
+            shown: c.grid.mesh.visible,
+            speed: [c.speed[0], c.speed[1]],
+            direction: c.direction[0],
+            inGroup: c.grid.mesh.parent === layer.renderer.root,
+            order: c.grid.mesh.renderOrder,
+            scale: layer._arrows.gradientNormMax,
+        };
+        layer.setCurrentsVisible(false);
+        const off = c.grid.mesh.visible;
+        // Halfway through the days, and after them
+        const half = blendCurrents(c, Date.UTC(2020, 6, 15, 12)) && [c.speed[0], c.direction[0]];
+        const after = blendCurrents(c, Date.UTC(2020, 6, 16, 1));
+        return { on, off, half, after };
+    });
+    const f = 3.5 / 24;
+    expect(r.on.path).toBe('tests/fixtures/currents/forward.json');
+    expect(r.on.shown).toBe(true);
+    expect(r.on.speed[0]).toBeCloseTo(Math.hypot(1 - f, f), 5);
+    expect(r.on.speed[1]).toBe(-9999);
+    expect(r.on.direction).toBeCloseTo((Math.atan2(1 - f, f) * 180) / Math.PI, 4);
+    expect(r.on.inGroup).toBe(true);
+    expect(r.on.order).toBe(9);
+    expect(r.on.scale).toBe(0.5);
+    expect(r.off).toBe(false);
+    expect(r.half[0]).toBeCloseTo(Math.SQRT1_2, 5);
+    expect(r.half[1]).toBeCloseTo(45, 4);
+    expect(r.after).toBe(false);
 });

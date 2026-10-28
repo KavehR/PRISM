@@ -34,6 +34,8 @@ export class DatasetEventRouter {
      * @param {Function} opts.ensureS111SmokeToggle
      * @param {Function} opts.ensureS111PhysicsToggles
      * @param {Function} opts.ensureTrackingArrowToggle
+     * @param {Function} [opts.typeRow] - A type's timeline row (registration timelineRow), made once (Timeline.js)
+     * @param {Function} [opts.typeRows] - The types' rows made so far
      * @param {Function} [opts.effectRow] - A volume effect's timeline row, made once (Timeline.js)
      * @param {Function} [opts.effectRows] - The volume effects' rows made so far
      * @param {Function} [opts.ensureMantleDynamicsToggle] - The page's Mantle Dynamics row (prism-app)
@@ -52,6 +54,8 @@ export class DatasetEventRouter {
         this._ensureS111SmokeToggle = opts.ensureS111SmokeToggle;
         this._ensureS111PhysicsToggles = opts.ensureS111PhysicsToggles;
         this._ensureTrackingArrowToggle = opts.ensureTrackingArrowToggle;
+        this._typeRow = opts.typeRow;
+        this._typeRows = opts.typeRows;
         this._effectRow = opts.effectRow;
         this._effectRows = opts.effectRows;
         this._ensureMantleDynamicsToggle = opts.ensureMantleDynamicsToggle;
@@ -130,6 +134,7 @@ export class DatasetEventRouter {
         if (s111Physics) s111Physics.style.display = 'none';
         const trackingToggle = document.getElementById('tracking-arrow-toggle');
         if (trackingToggle) trackingToggle.style.display = 'none';
+        for (const row of this._typeRows?.() || []) row.style.display = 'none';
         for (const row of this._effectRows?.() || []) row.style.display = 'none';
         const mantleToggle = document.getElementById('mantle-dynamics-toggle');
         if (mantleToggle) mantleToggle.style.display = 'none';
@@ -220,8 +225,15 @@ export class DatasetEventRouter {
         }
 
         // A type that gives its span and clock (registration timeSpan, e.g. particles)
-        const span = typeRegistry.get(dataset.dataSpec)?.timeSpan?.(dataset);
+        const type = typeRegistry.get(dataset.dataSpec);
+        const span = type?.timeSpan?.(dataset);
         if (span) APP.timelinePanel.setTimeRange(span.range, span.options);
+        // and its own row (registration timelineRow, e.g. the particles' Currents, Size, Trail)
+        const row = type?.timelineRow && this._typeRow?.(type);
+        if (row) {
+            row.style.display = 'flex';
+            row.sync?.(dataset);
+        }
 
         // Generic
         APP.timelinePanel.setTitle(`Timeline: ${dataset.name}`);
@@ -263,6 +275,7 @@ export class DatasetEventRouter {
         if (s111Physics) s111Physics.style.display = 'none';
         const trackingToggle = document.getElementById('tracking-arrow-toggle');
         if (trackingToggle) trackingToggle.style.display = 'none';
+        for (const row of this._typeRows?.() || []) row.style.display = 'none';
         for (const row of this._effectRows?.() || []) row.style.display = 'none';
         const mantleToggle2 = document.getElementById('mantle-dynamics-toggle');
         if (mantleToggle2) mantleToggle2.style.display = 'none';

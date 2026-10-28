@@ -4,11 +4,30 @@
  * it carries, a cross where it died, a trail of its last hours; grouped by
  * their release table, an eye per group in the Outliner. A set of runs
  * (particleMetadata.runs) gives a dropdown per choice in Visualization
- * Controls (Simulation), the run they name drawn in the same row.
+ * Controls (Simulation), the run they name drawn in the same row. Their
+ * row on the timeline: the currents that moved them (when the dataset has
+ * them), Size and Trail (Rendering's Point Size and Trail).
  */
 import { typeRegistry } from './TypeRegistry.js';
-import { GROUP_FIELDS, PLANAR_SPHERICAL, colorRampControl, elevationEntries, opacityControl, pick } from './common.js';
-import { createParticleLayer, particleLayerOf, particleTimeSpan, runName } from '../layers/ParticleLayer.js';
+import {
+    GROUP_FIELDS,
+    PLANAR_SPHERICAL,
+    colorRampControl,
+    controlFields,
+    elevationEntries,
+    opacityControl,
+    pick,
+    setField,
+} from './common.js';
+import {
+    DEFAULT_POINT_PX,
+    DEFAULT_TRAIL_HOURS,
+    createParticleLayer,
+    particleLayerOf,
+    particleTimeSpan,
+    runName,
+} from '../layers/ParticleLayer.js';
+import { particleTimelineRow, syncParticleTimelineRow } from '../ui/components/ParticleTimelineRow.js';
 
 const STORE_ASSET = 'store/'; // a local import's Zarr files travel in the project file under this prefix
 
@@ -17,12 +36,16 @@ typeRegistry.register({
     label: 'Particle Trajectories',
     projections: PLANAR_SPHERICAL,
     supportsTimeline: true,
+    tick: true, // the currents' arrows keep their size on screen
     hover: { priority: 25 },
     controls: particleControls,
     bridge: createParticleBridge,
     createLayer: createParticleLayer,
     // The timeline's span for the dataset and how its clock reads (DatasetEventRouter)
     timeSpan: particleTimeSpan,
+    // Its row on the timeline: Currents, Size, Trail (DatasetEventRouter shows it)
+    timelineRow: (app, mount) =>
+        particleTimelineRow(app, mount, { apply: (ds, controlId, value) => applyControl(app, ds, controlId, value) }),
     save: saveParticles,
     restore: restoreParticles,
     outliner: {
@@ -64,9 +87,9 @@ function particleControls(ds) {
             type: 'slider',
             group: 'Rendering',
             valueKey: 'visualization.pointSize',
-            options: { min: 1, max: 40, step: 1, unit: 'px' },
+            options: { min: 1, max: 90, step: 1, unit: 'px' },
             lockable: false,
-            default: 7,
+            default: DEFAULT_POINT_PX,
         },
         {
             id: 'trail_hours',
@@ -76,8 +99,23 @@ function particleControls(ds) {
             valueKey: 'visualization.trailHours',
             options: { min: 0, max: 240, step: 1, unit: 'h' },
             lockable: false,
-            default: 48,
+            default: DEFAULT_TRAIL_HOURS,
         },
+        // Its checkbox is on the timeline row (kept with the dataset, replayed by the bridge)
+        ...(pm.currents
+            ? [
+                  {
+                      id: 'currents',
+                      label: pm.currents.label || 'Currents',
+                      type: 'checkbox',
+                      group: 'Simulation', // where the Create Spin-off dialog lists it
+                      panel: 'timeline',
+                      valueKey: 'visualization.currents',
+                      lockable: false,
+                      default: false,
+                  },
+              ]
+            : []),
         opacityControl(1.0),
         ...(pm.colorBy ? [colorRampControl(null)] : []),
     ];
@@ -96,9 +134,15 @@ function createParticleBridge(app, datasetId) {
             switch (controlId) {
                 case 'point_size':
                     layer.setPointSize(value);
+                    syncParticleTimelineRow(layer.dataset);
                     break;
                 case 'trail_hours':
                     layer.setTrailHours(value);
+                    syncParticleTimelineRow(layer.dataset);
+                    break;
+                case 'currents':
+                    layer.setCurrentsVisible(value);
+                    syncParticleTimelineRow(layer.dataset);
                     break;
                 case 'opacity':
                     layer.setOpacity(value);
@@ -111,6 +155,21 @@ function createParticleBridge(app, datasetId) {
             }
         },
     };
+}
+
+/**
+ * A value set on the timeline row: kept on the dataset, applied to its layer,
+ * shown by its Visualization Controls row (the selection's, when it has it).
+ */
+function applyControl(app, ds, controlId, value) {
+    const entry = particleControls(ds).find((e) => e.id === controlId);
+    const path = controlFields(typeRegistry.get('particles'), ds).get(controlId);
+    if (path) setField(ds, path, value);
+    createParticleBridge(app, ds.id).applyValue(controlId, value);
+    const panel = app.controlPanel;
+    if (entry?.label && (!entry.panel || entry.panel === 'controls') && panel?.controls?.has(entry.label)) {
+        panel.setValue(entry.label, value);
+    }
 }
 
 /** Another run drawn: the row takes its name and groups; if the dataset is selected, the timeline, bar and info follow. */
@@ -186,6 +245,7 @@ function saveParticles(ds, embed) {
             'individual',
             'variables',
             'fields',
+            'currents',
             'colorBy',
             'deadWhen',
             'gradientStops',
