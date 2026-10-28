@@ -11,6 +11,7 @@
  *       "datasets":  [],
  *       "view":      { camera?, viewport?, … } | undefined,
  *       "select":    "<bundle key>" | undefined,
+ *       "settings":  { "<bundle>": { "<entry name>": { "<control id>": value } } } | undefined,
  *       "recipes":   [ { "step": "...", ... }, ... ]
  *     }
  *
@@ -20,6 +21,9 @@
  * absent or matching, the recipe runs in-place against current state.
  * After the recipe the handler applies `view` (the saved-project view
  * format; only what it gives) and selects the bundled dataset `select`.
+ * `settings` start the bundles' datasets they name (their control values,
+ * over the bundle's own): what File > Save keeps of an example opened
+ * (ExampleFile.js).
  *
  * `recipes` is an array of typed steps the runtime walks sequentially.
  * Each `panel.*` step has an *implicit wait* baked in (e.g. setProtocol
@@ -36,7 +40,7 @@
  *   panel.setExtents   { lat?, lon?, depth? }                — write _extentValues (lat/lon/depth = {min,max} or [lo,hi])
  *   panel.setTimeRange { start, end }                        — write start/end ISO date inputs + reposition handles
  *   panel.setStatus    { message, level? }                   — panel status line
- *   bundle.<name>                                            — load data/bundles/<name>.json, or an older step name (Bundles.js OLDER_STEPS); adds only what is not loaded
+ *   bundle.<name>                                            — load data/bundles/<name>.json, or an older step name (Bundles.js OLDER_STEPS); adds only what is not loaded, with the example's settings
  *   dataset.setVisibility { bundle | id | name, visible }    — a bundled dataset by its bundle key (BundledData), else by id or name
  *   dataset.setOpacity { bundle | id | name, value }         — same lookup; its layer's opacity
  *   gebco.setOpacity   { value }                             — older form of dataset.setOpacity on the bundled GEBCO
@@ -130,7 +134,7 @@ export async function runExample(APP, exampleData) {
             const step = recipes[i];
             if (step?.step === 'loading.show') didShowLoading = true;
             try {
-                await dispatchStep(APP, step);
+                await dispatchStep(APP, step, exampleData?.settings ?? null);
             } catch (err) {
                 throw new Error(`Recipe step #${i} (${step?.step || 'unknown'}) failed: ${err.message}`);
             }
@@ -146,14 +150,14 @@ export async function runExample(APP, exampleData) {
     }
 }
 
-async function dispatchStep(APP, step) {
+async function dispatchStep(APP, step, settings = null) {
     if (!step || typeof step.step !== 'string') {
         throw new Error('Step is missing a "step" string field');
     }
 
     // bundle.* — a bundle file (data/bundles/<name>.json) or an older step name
     if (step.step.startsWith('bundle.')) {
-        return bundleStep(APP, step.step.slice(7));
+        return bundleStep(APP, step.step.slice(7), settings);
     }
 
     switch (step.step) {
@@ -484,9 +488,9 @@ function cameraSetOrtho(APP, step) {
 // bundle.* steps — the data shipped with PRISM (src/app/Bundles.js)
 // ────────────────────────────────────────────────────────────────────
 
-async function bundleStep(APP, name) {
+async function bundleStep(APP, name, settings) {
     if (!APP.bundles) throw new Error('No bundle loader in this app');
-    await APP.bundles.step(name);
+    await APP.bundles.step(name, { settings });
 }
 
 // ────────────────────────────────────────────────────────────────────

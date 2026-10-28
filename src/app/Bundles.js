@@ -10,7 +10,9 @@
  * a type without map layers reads its datasets' data itself (`reopen`).
  * Recipe steps of older files (`bundle.volume`, …) name bundles through
  * OLDER_STEPS. The boot manifest (data/autoload.json) lists the bundles each
- * boot mode loads.
+ * boot mode loads. An example's settings (its control values, by bundle and
+ * entry name: ExampleFile.js) start the datasets they name; each dataset a
+ * bundle adds knows the entry it came from (dataset._bundleEntry).
  */
 import { entryDataset, replayState } from '../project/DatasetEntries.js';
 import { typeRegistry } from '../types/TypeRegistry.js';
@@ -140,19 +142,22 @@ export class Bundles {
      * Add the bundle's datasets the project does not have, in order, each
      * once its layer has read its data. When none loads, `failed` may retry.
      * @param {string} key
-     * @param {{hold?: boolean, only?: Function}} [options] - hold: their
+     * @param {{hold?: boolean, only?: Function, settings?: Object}} [options] - hold: their
      *   layers stay hidden (show them as their eyes say later); only(entry):
-     *   the entries to load
+     *   the entries to load; settings: control values by entry name (an
+     *   example's, for this bundle), replacing the entries' own
      * @returns {Promise<Object[]>} The datasets added
      */
-    async load(key, { hold = false, only = null } = {}) {
+    async load(key, { hold = false, only = null, settings = null } = {}) {
         const bundle = await this.read(key);
         const todo = bundle.entries.filter((e) => (!only || only(e)) && !loadedFrom(this.host.projectManager, e));
         if (!todo.length) return [];
-        const { added } = await this._load(bundle.label, todo, { hold });
+        const { added } = await this._load(bundle.label, todo, { hold, bundle: key, settings });
         if (!added.length) {
             // Not awaited: a boot or recipe goes on; a retry loads later
-            Promise.resolve(this.host.failed?.(bundle)).then((retry) => retry && this.load(key, { hold, only }));
+            Promise.resolve(this.host.failed?.(bundle)).then(
+                (retry) => retry && this.load(key, { hold, only, settings })
+            );
             return [];
         }
         await this.host.after?.(key, added);
@@ -191,20 +196,32 @@ export class Bundles {
         );
     }
 
-    /** Add the entries' datasets in batches; those whose layers do not read their data are dropped. */
-    async _load(label, todo, { hold, replay = false }) {
+    /**
+     * Add the entries' datasets in batches; those whose layers do not read
+     * their data are dropped. A bundle's datasets know their entry, and start
+     * from the settings that name it.
+     */
+    async _load(label, todo, { hold, replay = false, bundle = null, settings = null }) {
         const { projectManager, loading } = this.host;
         loading?.show(`Loading ${label}...`);
         const added = [];
         const failed = [];
+        // An entry with its settings: their values over its own state
+        const started = (entry) => {
+            const own = settings?.[entry.name];
+            const used = own ? { ...entry, state: { ...entry.state, ...own } } : entry;
+            return { entry, own, ...this._start(used, hold) };
+        };
         try {
             for (let i = 0; i < todo.length; i += BATCH) {
                 if (todo.length > 1) loading?.update(`${label} (${i + 1}/${todo.length})`);
-                const batch = todo.slice(i, i + BATCH).map((entry) => ({ entry, ...this._start(entry, hold) }));
-                for (const { entry, dataset, ready } of batch) {
+                const batch = todo.slice(i, i + BATCH).map(started);
+                for (const { entry, own, dataset, ready } of batch) {
                     if (await ready) {
+                        if (bundle) dataset._bundleEntry = { bundle, name: entry.name };
                         projectManager.addDataset(dataset);
                         if (replay) this._replay(entry, dataset);
+                        else if (own) this._replay({ ...entry, state: own }, dataset);
                         added.push(dataset);
                     } else {
                         if (dataset) this.host.layers.remove(dataset.id);
@@ -253,12 +270,15 @@ export class Bundles {
      * A recipe's `bundle.<name>` step: an older step name (OLDER_STEPS) or a
      * bundle.
      * @param {string} name
+     * @param {{settings?: Object}} [options] - settings: an example's, by bundle then entry name
      */
-    async step(name) {
+    async step(name, { settings = null } = {}) {
         const { bundles, show = [], types } = OLDER_STEPS[name] || { bundles: [name] };
         const only = types && ((entry) => types.includes(typeRegistry.resolve(entry.type)));
         const added = [];
-        for (const key of bundles) added.push(...(await this.load(key, { only })));
-        for (const ds of added) if (show.some((k) => isBundled(ds, k))) ds.setVisible(true);
+        for (const key of bundles) added.push(...(await this.load(key, { only, settings: settings?.[key] })));
+        // What the step shows, unless the settings say whether it shows
+        const ownEye = (ds) => settings?.[ds._bundleEntry?.bundle]?.[ds._bundleEntry?.name]?.visible !== undefined;
+        for (const ds of added) if (show.some((k) => isBundled(ds, k)) && !ownEye(ds)) ds.setVisible(true);
     }
 }

@@ -199,7 +199,8 @@
         import { createGradientEditor } from './src/app/GradientManager.js';
         import { NavigationHelpers } from './src/app/NavigationHelpers.js';
         import { createApp, createVolumeEngine, linkProject, linkViewport } from './src/app/App.js';
-        import { bundledDataset } from './src/app/BundledData.js';
+        import { BUNDLED, bundledDataset, isBundled } from './src/app/BundledData.js';
+        import { exampleStates } from './src/project/ExampleFile.js';
         import { PRISM, applyView, select } from './src/app/Prism.js';
         import { createCameraMotion } from './src/app/CameraMotion.js';
         import { createControlFolders, setOrbitMode } from './src/app/ControlFolders.js';
@@ -1479,6 +1480,8 @@
                 // Its view and selection, as its manifest says
                 if (jsonData.view) _applyView(jsonData.view);
                 _selectBundled(jsonData.select);
+                // An example: File > Save writes it again as one (ExampleFile.js)
+                projectManager.example = { file: fileName, data: jsonData, baseline: exampleStates(projectManager) };
                 return;
             }
 
@@ -1555,31 +1558,45 @@
         }
 
         async function handleSaveProject() {
-            const name = projectManager.getProjectName();
+            const name = projectManager.example?.file ?? projectManager.getProjectName();
             const options = await _showSaveDialog(name);
             if (!options) return;
-            projectManager.saveProject(options.fileName, { portable: options.portable });
+            _save(options);
         }
 
         async function handleSaveProjectAs() {
             const current = projectManager.getProjectName();
             // Native file picker available — skip PrismDialog, go straight
-            // to OS Save As so user can browse to any folder.
-            if (window.showSaveFilePicker) {
+            // to OS Save As so user can browse to any folder (an example
+            // open: the dialog first, to save it as an example or a project)
+            if (window.showSaveFilePicker && !projectManager.example) {
                 await projectManager.saveProject(current, { portable: false });
                 return;
             }
             // Fallback (Firefox / Incognito): PrismDialog for name + options
-            const options = await _showSaveDialog(current, true);
+            const options = await _showSaveDialog(projectManager.example?.file ?? current, !window.showSaveFilePicker);
             if (!options) return;
-            projectManager.saveProject(options.fileName, { portable: options.portable });
+            _save(options);
+        }
+
+        /** Write what the Save dialog chose: the example again, or a project file */
+        function _save(options) {
+            if (!options.example) {
+                projectManager.saveProject(options.fileName, { portable: options.portable });
+                return;
+            }
+            // The selection as the example names it: its bundled key
+            const active = projectManager.getActiveDataset();
+            const select = active ? Object.keys(BUNDLED).find((key) => isBundled(active, key)) : null;
+            projectManager.saveExample(options.fileName, { select });
         }
 
         /**
-         * Save Project dialog — Portable vs Lightweight toggle with size estimate.
+         * Save Project dialog — Portable vs Lightweight toggle with size estimate;
+         * an example open: Example first (the example again, ExampleFile.js).
          * @param {string} defaultName
          * @param {boolean} [showNameInput=false]
-         * @returns {Promise<{fileName:string, portable:boolean}|null>}
+         * @returns {Promise<{fileName:string, portable:boolean, example:boolean}|null>}
          */
         async function _showSaveDialog(defaultName, showNameInput = false) {
             const lightEst = estimateSize(projectManager, false);
@@ -1594,10 +1611,19 @@
                   `</div>`
                 : '';
 
+            const isExample = !!projectManager.example;
+            const exampleMode = isExample
+                ? `<label style="display:flex;align-items:flex-start;gap:8px;cursor:pointer;padding:6px 0">` +
+                  `<input type="radio" name="prism-save-mode" value="example" checked style="accent-color:#4fc3f7;margin-top:3px" />` +
+                  `<span><b>Example</b> &mdash; its starting state: the view, the selection and the settings you changed. ` +
+                  `It keeps its recipes, texts and name, without panel layout (replace its file in data/examples)</span>` +
+                  `</label>`
+                : '';
             const modeSection =
                 `<div style="margin-top:4px">` +
+                exampleMode +
                 `<label style="display:flex;align-items:center;gap:8px;cursor:pointer;padding:6px 0">` +
-                `<input type="radio" name="prism-save-mode" value="lightweight" checked style="accent-color:#4fc3f7" />` +
+                `<input type="radio" name="prism-save-mode" value="lightweight" ${isExample ? '' : 'checked'} style="accent-color:#4fc3f7" />` +
                 `<span><b>Lightweight</b> &mdash; recipes + queries (~${lightEst.label})</span>` +
                 `</label>` +
                 (hasRemote
@@ -1629,11 +1655,13 @@
 
             const fileName = nameInput ? nameInput.value.trim() || defaultName : defaultName;
             let portable = false;
+            let example = false;
             for (const r of radios) {
                 if (r.checked && r.value === 'portable') portable = true;
+                if (r.checked && r.value === 'example') example = true;
             }
 
-            return { fileName, portable };
+            return { fileName, portable, example };
         }
 
         // ====================================================================

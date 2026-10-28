@@ -10,7 +10,9 @@
  * Width, both ways; Currents shows the currents that moved them
  * (data/JellyWatch/currents), their days blended at the time shown, in PRISM's
  * speed ramp up to every run's scale, with their own opacity (Vectors opacity,
- * apart from Individuals opacity). Runs after a minimal boot.
+ * apart from Individuals opacity). Saved again with File > Save, Example: its
+ * own file with the view and only the settings changed, which come back when
+ * it opens. Runs after a minimal boot.
  */
 import { test, expect } from '@playwright/test';
 import { APP_BASE } from '../helpers/app-base.mjs';
@@ -229,4 +231,98 @@ test('Jellywatch - Simulation: the timeline row, Size and Trail both ways with R
         return [ds.visualization.currents, APP.layers.get(ds.id)._currents.grid.mesh.visible];
     });
     expect(off).toEqual([false, false]);
+});
+
+test('Jellywatch - Simulation saved again: File > Save, Example: its own file with the view and the settings changed; opened, they come back', async ({
+    page,
+    browser,
+}) => {
+    test.setTimeout(480000);
+    await openExample(page);
+    const file = await (await page.request.get(`${APP_BASE}/data/examples/jellywatch-simulation.prism`)).json();
+    // Changed: the row's Size, Simulation > Season, the coastlines' eye, the camera
+    await page.evaluate(() => {
+        const size = document.querySelector('#particle-timeline-row .size-slider');
+        size.value = '12';
+        size.dispatchEvent(new Event('input', { bubbles: true }));
+        const rows = APP.controlPanel.datasetContentElement.querySelectorAll('.prism-control-row');
+        const season = [...rows].find(
+            (el) => el.querySelector('.prism-control-label')?.textContent.trim() === 'Season'
+        );
+        const select = season.querySelector('select');
+        select.value = 'spring';
+        select.dispatchEvent(new Event('change', { bubbles: true }));
+        projectManager
+            .getAllDatasets()
+            .find((d) => d.name === 'Coastlines')
+            .setVisible(false);
+        APP.camera.position.set(-0.2, 0.7, 0.5);
+        APP.controls.update();
+    });
+    await page.waitForFunction(
+        (name) => projectManager.getDataset(projectManager.activeDatasetId)?.name === name,
+        'Pelagia noctiluca, spring 2020 (source zones)'
+    );
+    // File > Save (Ctrl+S): Example first; the system's Save As window stood in
+    await page.evaluate(() => {
+        window.showSaveFilePicker = async (options) => ({
+            name: options.suggestedName,
+            createWritable: async () => ({
+                write: async (blob) => (window.__saved = { name: options.suggestedName, text: await blob.text() }),
+                close: async () => {},
+            }),
+        });
+    });
+    await page
+        .locator('#canvas-container canvas, canvas')
+        .first()
+        .click({ position: { x: 5, y: 5 } });
+    await page.keyboard.press('Control+s');
+    await expect(page.locator('input[name="prism-save-mode"][value="example"]')).toBeChecked();
+    await page.getByRole('button', { name: 'Save', exact: true }).click();
+    await page.waitForFunction(() => window.__saved);
+    const saved = await page.evaluate(() => window.__saved);
+    expect(saved.name).toBe('jellywatch-simulation.prism');
+    const data = JSON.parse(saved.text);
+    // Still the example: its name, texts and recipes as they were, no project entries nor panel layout
+    expect(data.metadata).toEqual(file.metadata);
+    expect(data.recipes).toEqual(file.recipes);
+    expect(data.entries).toBeUndefined();
+    expect(data.extensions).toBeUndefined();
+    expect(data.select).toBe('jellywatch');
+    expect(data.view.camera.position.map((v) => +v.toFixed(3))).toEqual([-0.2, 0.7, 0.5]);
+    // Only what changed, by bundle and entry name
+    expect(data.settings).toEqual({
+        coastlines: { Coastlines: { visible: false } },
+        jellywatch: { 'Pelagia noctiluca, summer 2020 (source zones)': { run_season: 'spring', point_size: 12 } },
+    });
+
+    // Opened again (a fresh page): the run, the size, the eye and the camera as saved
+    const again = await browser.newPage();
+    await again.route('**/data/examples/jellywatch-simulation.prism*', (route) =>
+        route.fulfill({ body: saved.text, contentType: 'application/json' })
+    );
+    await openExample(again);
+    await again.waitForFunction(
+        (name) => projectManager.getDataset(projectManager.activeDatasetId)?.name === name,
+        'Pelagia noctiluca, spring 2020 (source zones)'
+    );
+    const reopened = await again.evaluate(() => {
+        const ds = projectManager.getDataset(projectManager.activeDatasetId);
+        return {
+            size: APP.layers.get(ds.id).renderer._pointMaterial.uniforms.uSize.value,
+            row: document.querySelector('#particle-timeline-row .size-val').textContent,
+            coastlines: projectManager.getAllDatasets().find((d) => d.name === 'Coastlines').visualization.visible,
+            camera: APP.camera.position.toArray().map((v) => +v.toFixed(3)),
+            example: projectManager.example?.file,
+        };
+    });
+    expect(reopened).toEqual({
+        size: 12,
+        row: '12 px',
+        coastlines: false,
+        camera: [-0.2, 0.7, 0.5],
+        example: 'jellywatch-simulation.prism',
+    });
+    await again.close();
 });

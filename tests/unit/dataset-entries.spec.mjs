@@ -2,7 +2,8 @@
  * Dataset entries (K04): embedded data travels as ZIP files and comes back
  * as bytes; a portable save embeds remote data; reading an older file, the
  * datasets its recipe steps restore with their data stay with those steps,
- * the others become entries; a dataset's own clipping travels with it.
+ * the others become entries; a dataset's own clipping travels with it; a
+ * bundle's datasets start from an example's settings.
  */
 import { test, expect } from '@playwright/test';
 import { APP_BASE } from '../helpers/app-base.mjs';
@@ -211,5 +212,80 @@ test('a type without map layers reopens its saved datasets itself (Bundles)', as
         replayed: [['a', 'size', 3]],
         failed: ['b'],
         named: ['b'],
+    });
+});
+
+test("a bundle's datasets start from an example's settings and know their entry; an older step's eye leaves a set one", async ({
+    page,
+}) => {
+    const r = await page.evaluate(async () => {
+        const { typeRegistry } = await import('../../src/types/TypeRegistry.js');
+        const { Bundles } = await import('../../src/app/Bundles.js');
+        typeRegistry.register({
+            id: 'own-views',
+            label: 'Own views',
+            controls: () => [{ id: 'size', type: 'slider', valueKey: 'visualization.size' }],
+            save: (ds) => ({ dataSource: { ...ds.dataSource } }),
+            restore: ({ id, name, type, source }) => ({ id, name, dataSpec: type, ...source }),
+            reopen: async () => true,
+        });
+        // The coastlines and GEBCO bundles as an older step loads them (it shows the coastlines)
+        const entry = (name, path) => ({
+            type: 'own-views',
+            name,
+            source: { dataSource: { type: 'own', path } },
+            state: { visible: false, size: 1 },
+        });
+        const bundlesWith = (settings) => {
+            const datasets = [];
+            const replayed = [];
+            const bundles = new Bundles({
+                projectManager: {
+                    getDataset: () => null,
+                    getAllDatasets: () => datasets,
+                    addDataset: (ds) => datasets.push(ds),
+                },
+                layers: { create: () => null, remove: () => false },
+                bridgeFor: (ds) => ({ applyValue: (id, value) => replayed.push([ds.name, id, value]) }),
+            });
+            const read = (key, entries) => bundles._read.set(key, Promise.resolve({ key, label: key, entries }));
+            read('coastlines', [entry('Coastlines', 'data/coastlines.json')]);
+            read('gebco', [entry('GEBCO_2024', 'data/gebco')]);
+            return bundles.step('coastlinesGebco', { settings }).then(() => ({
+                datasets: datasets.map((ds) => [
+                    ds.name,
+                    ds._bundleEntry,
+                    ds.visualization.visible,
+                    ds.visualization.size,
+                ]),
+                replayed,
+            }));
+        };
+        return {
+            plain: await bundlesWith(null),
+            set: await bundlesWith({
+                coastlines: { Coastlines: { visible: false, size: 7 } },
+                gebco: { GEBCO_2024: { size: 3 } },
+            }),
+        };
+    });
+    // Without settings: the step shows the coastlines; nothing replayed
+    expect(r.plain).toEqual({
+        datasets: [
+            ['Coastlines', { bundle: 'coastlines', name: 'Coastlines' }, true, 1],
+            ['GEBCO_2024', { bundle: 'gebco', name: 'GEBCO_2024' }, false, 1],
+        ],
+        replayed: [],
+    });
+    // With them: their values from the start, replayed; the coastlines' eye as set
+    expect(r.set).toEqual({
+        datasets: [
+            ['Coastlines', { bundle: 'coastlines', name: 'Coastlines' }, false, 7],
+            ['GEBCO_2024', { bundle: 'gebco', name: 'GEBCO_2024' }, false, 3],
+        ],
+        replayed: [
+            ['Coastlines', 'size', 7],
+            ['GEBCO_2024', 'size', 3],
+        ],
     });
 });

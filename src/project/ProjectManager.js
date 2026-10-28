@@ -112,6 +112,10 @@ class ProjectManager {
         // Dirty flag (unsaved changes)
         this.isDirty = false;
 
+        // The example the project is, when one was opened (Examples menu):
+        // {file, data, baseline}; saving it again keeps it one (saveExample)
+        this.example = null;
+
         // Global view settings (shared across datasets)
         this.view = {
             camera: {
@@ -166,6 +170,7 @@ class ProjectManager {
         this.activeGroupChildren = [];
         this.filePath = null;
         this.isDirty = false;
+        this.example = null;
 
         // Reset metadata
         this.metadata = {
@@ -437,29 +442,63 @@ class ProjectManager {
 
         const safeName = saveName.endsWith('.prism') ? saveName : `${saveName}.prism`;
         const blob = new Blob([zipBytes], { type: 'application/zip' });
-        const sizeKB = (zipBytes.length / 1024).toFixed(1);
+        const written = await this._writeFile(safeName, blob, 'PRISM Project');
+        if (!written) return;
+        this.filePath = written;
+        this.isDirty = false;
+        log.info(`Project saved (v2 ZIP): ${written} (${(zipBytes.length / 1024).toFixed(1)} KB)`);
+    }
 
-        // File System Access API — native OS "Save As" dialog (Chrome 86+)
+    /**
+     * Save the example the project is (this.example) again, still an
+     * example (ExampleFile.js): its own file as read, with the view, the
+     * selection and the settings changed since it opened. Written again
+     * later, the settings saved now stay.
+     * @param {string} [fileName] - Default: the example's file name
+     * @param {{view?: Object, select?: string}} [shown] - The view (default:
+     *   the live one) and the selected dataset's bundled key
+     * @returns {Promise<boolean>} Whether it was written
+     */
+    async saveExample(fileName = null, { view = null, select = null } = {}) {
+        if (!this.example) throw new Error('The project is not an example');
+        const { exampleFile, exampleStates, formatJson } = await import('./ExampleFile.js');
+        const live = view ?? (typeof this._onSerializeView === 'function' ? this._onSerializeView() : null);
+        const now = exampleStates(this);
+        const data = exampleFile(this.example, now, { view: live, select });
+        const name = fileName || this.example.file;
+        const safeName = name.endsWith('.prism') ? name : `${name}.prism`;
+        const text = formatJson(data);
+        const written = await this._writeFile(
+            safeName,
+            new Blob([text], { type: 'application/json' }),
+            'PRISM Example'
+        );
+        if (!written) return false;
+        // Saved again later: these settings stay, what changes after them is added
+        this.example = { ...this.example, data, baseline: now };
+        this.isDirty = false;
+        log.info(`Example saved: ${written} (${(text.length / 1024).toFixed(1)} KB)`);
+        return true;
+    }
+
+    /**
+     * Write a file where the user says: the system's Save As window
+     * (File System Access, Chrome and Edge), else a download.
+     * @returns {Promise<string|null>} The name written, null when cancelled
+     */
+    async _writeFile(safeName, blob, description) {
         if (window.showSaveFilePicker) {
             try {
                 const handle = await window.showSaveFilePicker({
                     suggestedName: safeName,
-                    types: [
-                        {
-                            description: 'PRISM Project',
-                            accept: { 'application/octet-stream': ['.prism'] },
-                        },
-                    ],
+                    types: [{ description, accept: { 'application/octet-stream': ['.prism'] } }],
                 });
                 const writable = await handle.createWritable();
                 await writable.write(blob);
                 await writable.close();
-                this.filePath = handle.name;
-                this.isDirty = false;
-                log.info(`Project saved (v2 ZIP): ${handle.name} (${sizeKB} KB)`);
-                return;
+                return handle.name;
             } catch (e) {
-                if (e.name === 'AbortError') return; // user cancelled picker
+                if (e.name === 'AbortError') return null; // user cancelled picker
                 log.warn('showSaveFilePicker failed, falling back to download:', e.message);
             }
         }
@@ -473,10 +512,7 @@ class ProjectManager {
         a.click();
         document.body.removeChild(a);
         URL.revokeObjectURL(url);
-
-        this.filePath = safeName;
-        this.isDirty = false;
-        log.info(`Project saved (v2 ZIP, download): ${safeName} (${sizeKB} KB)`);
+        return safeName;
     }
 
     /**
