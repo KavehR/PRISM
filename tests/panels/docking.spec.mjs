@@ -2,6 +2,18 @@
  * Test: DockManager panel registration and docking behavior.
  */
 import { test, expect } from '../fixtures/prism-app.fixture.mjs';
+import { startupOver } from '../helpers/app-helpers.mjs';
+
+/** A window's header dragged to (x, y) and dropped there; what `during` saw just before the drop */
+async function drag(page, id, x, y, during) {
+    const header = await page.locator(`#${id} > div`).first().boundingBox();
+    await page.mouse.move(header.x + header.width / 2, header.y + header.height / 2);
+    await page.mouse.down();
+    await page.mouse.move(x, y, { steps: 20 });
+    const seen = during && (await during());
+    await page.mouse.up();
+    return seen;
+}
 
 test.describe('Docking System', () => {
     test('DockManager exists and is initialized', async ({ prismPage: page }) => {
@@ -55,5 +67,40 @@ test.describe('Docking System', () => {
         });
         // ControlPanel is docked right, so canvas-container.right should be > 0
         expect(canvasRight).toBeGreaterThan(0);
+    });
+
+    test('a window dragged out of a bottom dock floats at its own height, no dock target on the way', async ({
+        prismPage: page,
+    }) => {
+        // The splash gone: the mouse reaches the windows
+        await startupOver(page);
+        // Import Data dropped on the bottom edge: docked there, its dock height (400 px) its minimum
+        const own = await page.evaluate(() => {
+            APP.dataImportPanel.show();
+            return APP.dataImportPanel.panelElement.style.minHeight;
+        });
+        await drag(page, 'data-import-panel', 640, 712);
+        expect(await page.evaluate(() => APP.dockManager.getDockedEdge(APP.dataImportPanel))).toBe('bottom');
+
+        // Dragged to the middle: the small thumbnail, no target shown; dropped, it floats at its own height
+        const during = await drag(page, 'data-import-panel', 640, 250, () =>
+            page.evaluate(() => ({
+                height: document.getElementById('data-import-panel').getBoundingClientRect().height,
+                target: APP.dockManager.previewOverlay.style.display !== 'none',
+            }))
+        );
+        expect(during.height).toBeLessThan(150);
+        expect(during.target).toBe(false);
+        const after = await page.evaluate(() => {
+            const el = APP.dataImportPanel.panelElement;
+            return {
+                edge: APP.dockManager.getDockedEdge(APP.dataImportPanel),
+                minHeight: el.style.minHeight,
+                height: el.getBoundingClientRect().height,
+            };
+        });
+        expect(after.edge).toBeNull();
+        expect(after.minHeight).toBe(own);
+        expect(after.height).toBeLessThan(400);
     });
 });
