@@ -34,7 +34,9 @@ export function applyDockableBehavior(panel, dockManager) {
     let dockState = 'floating'; // 'floating' | 'docked-left' | 'docked-right' | 'docked-top' | 'docked-bottom'
     let lastDockEdge = null;
     let floatingRect = null; // saved position/size when docking
-    const floatMinHeight = el.style.minHeight; // its own: a top/bottom dock sets its dock height
+    // Its own height limits: a dock sets others
+    const floatMinHeight = el.style.minHeight;
+    const floatMaxHeight = el.style.maxHeight;
 
     // ========================================================================
     // MINIMIZE
@@ -463,16 +465,22 @@ export function applyDockableBehavior(panel, dockManager) {
             el.style.borderRadius = '4px';
             el.style.boxShadow = '0 4px 16px rgba(0,0,0,0.4)';
             el.style.height = '';
-            el.style.maxHeight = el._savedMaxHeight || '';
-            // Its own minimum height back (minimized: once restored)
-            if (minimized) el._savedMinHeight = floatMinHeight;
-            else el.style.minHeight = floatMinHeight;
+            // Its own height limits back (minimized: once restored)
+            if (minimized) {
+                el._savedMinHeight = floatMinHeight;
+                el._savedMaxHeight = floatMaxHeight;
+            } else {
+                el.style.minHeight = floatMinHeight;
+                el.style.maxHeight = floatMaxHeight;
+            }
             resizeHandles.forEach((h) => (h.style.display = ''));
         } else {
             el.style.borderRadius = '0';
             el.style.boxShadow = 'none';
             el.style.maxHeight = 'none';
             el.style.minHeight = '0';
+            // Docked: no centring shift (a floating left: 50%'s), as a drag drops it; other transforms kept
+            if (/translate[XY]?\(-50%/.test(el.style.transform)) el.style.transform = 'none';
             // Hide resize handles that don't face outward
             resizeHandles.forEach((h) => {
                 const e = h.dataset.edge;

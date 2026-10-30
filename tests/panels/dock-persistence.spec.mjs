@@ -5,8 +5,11 @@
  *   - localStorage-backed round-trip (happy path)
  *   - Storage fallback cascade (localStorage blocked → sessionStorage → in-memory)
  *   - ProjectManager extension serialization (dockLayout embedded in .prism files)
+ *   - a loaded layout moves only the windows it lists; docked, a window is
+ *     drawn whole; one never moved comes back centred
  */
 import { test, expect } from '../fixtures/prism-app.fixture.mjs';
+import { startupOver } from '../helpers/app-helpers.mjs';
 
 test.describe('Dock Layout Persistence', () => {
     test('getLayoutState captures docked + floating panels', async ({ prismPage: page }) => {
@@ -58,6 +61,66 @@ test.describe('Dock Layout Persistence', () => {
             return { savedLeft: saved?.float?.left, left: box.left, top: box.top };
         });
         expect(r).toEqual({ savedLeft: undefined, left: 120, top: 90 });
+    });
+
+    test('a loaded layout moves only the windows it lists: listed floating, it floats again; unlisted, it keeps its dock', async ({
+        prismPage: page,
+    }) => {
+        await startupOver(page);
+        const r = await page.evaluate(() => {
+            const dm = APP.dockManager;
+            // Import Data docked left beside the Outliner; a project's layout: the Outliner floating, Import Data not listed
+            APP.dataImportPanel.show();
+            dm.dockPanel(APP.dataImportPanel, 'left');
+            dm.applyLayoutState({ 'outliner-panel': { float: { left: 400, top: 120, width: 300, height: 360 } } });
+            return {
+                outliner: [
+                    dm.getDockedEdge(APP.outlinerPanel),
+                    APP.outlinerPanel._dockMixin.dockState,
+                    APP.outlinerPanel.panelElement.style.borderRadius,
+                ],
+                importData: [
+                    dm.getDockedEdge(APP.dataImportPanel),
+                    APP.dataImportPanel.panelElement.getBoundingClientRect().left,
+                ],
+                viewLeft: dm.container.style.left,
+            };
+        });
+        expect(r.outliner).toEqual([null, 'floating', '4px']);
+        expect(r.importData).toEqual(['left', 0]);
+        expect(r.viewLeft).toBe('420px');
+    });
+
+    test('a window a saved layout docks is drawn whole: no centring shift; Visualization Controls keeps its own', async ({
+        prismPage: page,
+    }) => {
+        await startupOver(page);
+        const r = await page.evaluate(() => {
+            // Import Data never moved (left: 50%, shifted back half its width), docked left by a reload's layout
+            APP.dockManager.applyLayoutState({
+                'data-import-panel': { edge: 'left', order: 0 },
+                'outliner-panel': { edge: 'left', order: 1 },
+            });
+            APP.dataImportPanel.show();
+            return {
+                left: APP.dataImportPanel.panelElement.getBoundingClientRect().left,
+                controlsLayer: /translateZ/.test(APP.controlPanel.panelElement.style.transform),
+            };
+        });
+        expect(r).toEqual({ left: 0, controlsLayer: true });
+    });
+
+    test('Import Data never moved comes back centred from its saved layout', async ({ prismPage: page }) => {
+        await startupOver(page);
+        const offCentre = await page.evaluate(() => {
+            const dm = APP.dockManager;
+            // Its record as saved: its top and width, not its left (50%)
+            dm.applyLayoutState({ 'data-import-panel': dm.getLayoutState()['data-import-panel'] });
+            APP.dataImportPanel.show();
+            const box = APP.dataImportPanel.panelElement.getBoundingClientRect();
+            return Math.round(box.left + box.width / 2 - innerWidth / 2);
+        });
+        expect(Math.abs(offCentre)).toBeLessThanOrEqual(1);
     });
 
     test('PrismStorage cascade falls through to sessionStorage when localStorage throws', async ({
@@ -137,8 +200,7 @@ test.describe('Dock Layout Persistence', () => {
             // Save current state so we can restore after
             const original = APP.dockManager.getLayoutState();
 
-            // Undock outliner if it's docked, then craft a fake project and deserialize
-            APP.dockManager.applyLayoutState({});
+            // A fake project, deserialized
             const fakeProject = {
                 version: '1.0.0',
                 prismVersion: '1.0.0',

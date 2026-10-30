@@ -69,16 +69,18 @@ test.describe('Docking System', () => {
         expect(canvasRight).toBeGreaterThan(0);
     });
 
-    test('a window dragged out of a bottom dock floats at its own height, no dock target on the way', async ({
+    test('a window dragged out of a bottom dock floats with its own height limits, no dock target on the way', async ({
         prismPage: page,
     }) => {
         // The splash gone: the mouse reaches the windows
         await startupOver(page);
-        // Import Data dropped on the bottom edge: docked there, its dock height (400 px) its minimum
+        // Import Data (its own cap: 70% of the screen height) dropped on the bottom edge: docked there, its dock height (400 px) its minimum
         const own = await page.evaluate(() => {
             APP.dataImportPanel.show();
-            return APP.dataImportPanel.panelElement.style.minHeight;
+            const { minHeight, maxHeight } = APP.dataImportPanel.panelElement.style;
+            return [minHeight, maxHeight];
         });
+        expect(own).toEqual(['', '70vh']);
         await drag(page, 'data-import-panel', 640, 712);
         expect(await page.evaluate(() => APP.dockManager.getDockedEdge(APP.dataImportPanel))).toBe('bottom');
 
@@ -95,12 +97,12 @@ test.describe('Docking System', () => {
             const el = APP.dataImportPanel.panelElement;
             return {
                 edge: APP.dockManager.getDockedEdge(APP.dataImportPanel),
-                minHeight: el.style.minHeight,
+                limits: [el.style.minHeight, el.style.maxHeight],
                 height: el.getBoundingClientRect().height,
             };
         });
         expect(after.edge).toBeNull();
-        expect(after.minHeight).toBe(own);
+        expect(after.limits).toEqual(own);
         expect(after.height).toBeLessThan(400);
     });
 });

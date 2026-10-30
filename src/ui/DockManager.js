@@ -170,15 +170,14 @@ export class DockManager {
     }
 
     /**
-     * Apply a previously captured layout state.
+     * Apply a previously captured layout state: the panels it lists docked or
+     * floating as it says; one it does not list (made after it was saved)
+     * keeps its place.
      * @param {Object} state — shape returned by getLayoutState()
      * @returns {boolean} true if at least one panel was restored
      */
     applyLayoutState(state) {
         if (!state || typeof state !== 'object') return false;
-
-        // Reset all panels to floating before re-applying
-        for (const [, entry] of this.panels) entry.edge = null;
 
         let restored = 0;
         for (const [id, rec] of Object.entries(state)) {
@@ -193,18 +192,25 @@ export class DockManager {
                     entry.panel.onDockStateChanged('docked-' + rec.edge);
                 }
                 restored++;
-            } else if (rec.float && el) {
+                continue;
+            }
+            // Floating: out of its dock as a drag takes it out (its floating look and heights)
+            if (entry.edge) {
+                entry.edge = null;
+                entry.panel.onDockStateChanged?.('floating');
+            }
+            if (rec.float && el) {
                 const { left, top, width, height } = rec.float;
                 if (typeof left === 'number') el.style.left = left + 'px';
                 if (typeof top === 'number') el.style.top = top + 'px';
-                // Where the panel's box was: no centring shift, as after a drag
-                if (typeof left === 'number' || typeof top === 'number') el.style.transform = 'none';
+                // Moved (a drag saves both): where its box was, no centring shift
+                if (typeof left === 'number' && typeof top === 'number') el.style.transform = 'none';
                 if (typeof width === 'number') el.style.width = width + 'px';
                 if (typeof height === 'number') el.style.height = height + 'px';
                 el.style.right = 'auto';
                 el.style.bottom = 'auto';
-                restored++;
             }
+            restored++;
         }
 
         if (restored > 0) {
