@@ -6,7 +6,8 @@
  * project, its organism kept in MetaCube's .mgp, and its species' points from
  * NCBI, OBIS and GBIF (GBIF's without OBIS's) on the map; a blank organism is
  * a sample without rows; an organism already there is not added twice; the
- * window closes.
+ * window closes. Dropped on an edge, the window docks there; closed by
+ * MetaCube (switched off), it gives its place back.
  */
 import { strFromU8, unzipSync } from 'fflate';
 import { test, expect } from '@playwright/test';
@@ -313,5 +314,40 @@ test('MetaCube > Create > Organism: found in the four sources, added with its me
     // Closed
     await panel.locator('.outliner-close-btn').click();
     await expect(panel).toBeHidden();
+    expect(filterKnownErrors(errors)).toEqual([]);
+});
+
+test('MetaCube > Create > Organism: its window docks where dropped, its place given back when MetaCube closes it', async ({
+    page,
+}) => {
+    const errors = await boot(page);
+    await menu(page, 'Organism');
+    const panel = page.locator('#mc-organism-panel');
+    await expect(panel).toBeVisible();
+    // Where the 3-D view starts: past the Outliner
+    const viewLeft = () =>
+        page.evaluate(() => parseInt(document.getElementById('canvas-container').style.left, 10) || 0);
+    const outliner = await viewLeft();
+
+    // Dropped on the left edge: docked there, the 3-D view beside it
+    const header = await panel.locator(':scope > div').first().boundingBox();
+    await page.mouse.move(header.x + header.width / 2, header.y + header.height / 2);
+    await page.mouse.down();
+    await page.mouse.move(10, 360, { steps: 20 });
+    await page.mouse.up();
+    expect(await page.evaluate(() => window.APP.dockManager.getDockedEdge({ panelId: 'mc-organism-panel' }))).toBe(
+        'left'
+    );
+    expect((await panel.boundingBox()).x).toBe(0);
+    expect(await viewLeft()).toBe(outliner + 380);
+
+    // Closed by MetaCube (switched off): gone, its place given back for good
+    await page.evaluate(async () => {
+        const url = new URL('plugins/metacube/mc-organism-panel.js', location.href).href;
+        (await import(url)).closeOrganismPanel();
+    });
+    await expect(panel).toHaveCount(0);
+    await page.evaluate(() => window.APP.dockManager.recalculateLayout());
+    expect(await viewLeft()).toBe(outliner);
     expect(filterKnownErrors(errors)).toEqual([]);
 });

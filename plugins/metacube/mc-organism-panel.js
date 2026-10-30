@@ -10,7 +10,6 @@
  * "Blank organism": a name, its metabolisms to come. Its species' points come
  * on PRISM's map by themselves (mc-geo-markers.js).
  */
-import { applyDockableBehavior } from '../../src/ui/mixins/DockablePanelMixin.js';
 import { MC } from './MGS.2.state.js';
 import {
     ROOTS,
@@ -26,6 +25,7 @@ import {
     resolveOrganism,
     suggest,
 } from './mc-organism-sources.js';
+import { makeDockable } from './mc-render-panel.js';
 
 const SOURCE_LABELS = { kegg: 'KEGG', ncbi: 'NCBI', obis: 'OBIS', gbif: 'GBIF' };
 // Ranks an organism is added at: species and below (NCBI's, OBIS's and GBIF's names), a KEGG genome
@@ -86,7 +86,8 @@ class OrganismPanel {
         this.minHeight = 320;
         this._build();
         this.panelElement = this.panel;
-        if (app?.dockManager) applyDockableBehavior(this, app.dockManager);
+        // Known to the dock, as MetaCube's other windows: dropped on an edge, it docks there
+        makeDockable(this, app?.dockManager);
     }
 
     show() {
@@ -109,6 +110,8 @@ class OrganismPanel {
     dispose() {
         this._search?.abort();
         this._walk?.abort();
+        // Out of the dock first: docked, its place given back
+        this.hide();
         this.panel.remove();
     }
 
