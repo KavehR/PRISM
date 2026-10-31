@@ -4,7 +4,8 @@
  * markup is made; a page's own is kept; it starts hidden, on the default
  * ramp, docks as 'gradient-editor', and the Windows menu's toggle opens and
  * closes it; a cleared scene puts it back on the default ramp, tied to no
- * dataset.
+ * dataset. Each stop's colour picker shows its colour as #rrggbb (a colour
+ * input refuses rgb(), with a console warning).
  */
 import { test, expect } from '@playwright/test';
 import { APP_BASE } from '../helpers/app-base.mjs';
@@ -101,4 +102,33 @@ test('a cleared scene puts it back on the default ramp, tied to no dataset', asy
         };
     });
     expect(r).toEqual({ volume: null, mode: 'volume', dem: null, defaultRamp: true });
+});
+
+test("each stop's colour picker shows its colour as #rrggbb, the stop keeps its own; no console warning", async ({
+    page,
+}) => {
+    const warnings = [];
+    page.on('console', (m) => m.type() === 'warning' && warnings.push(m.text()));
+    const r = await page.evaluate(async () => {
+        const { createGradientEditor } = await import('../../src/app/GradientManager.js');
+        const gm = createGradientEditor({});
+        const picker = (h, part) => h.getEl().querySelector(`[data-toggle="handler-color${part}"]`);
+        const first = gm.grapick.getHandlers().map((h) => [h.getColor(), picker(h, '').value]);
+        // A colour picked: the stop takes it, its swatch too
+        const handler = gm.grapick.getHandlers()[0];
+        picker(handler, '').value = '#00ff00';
+        picker(handler, '').dispatchEvent(new Event('change'));
+        return { first, picked: [handler.getColor(), picker(handler, '-wrap').style.backgroundColor] };
+    });
+    expect(r.first).toEqual([
+        ['rgb(0,0,179)', '#0000b3'],
+        ['rgb(128,102,255)', '#8066ff'],
+        ['rgb(102,204,230)', '#66cce6'],
+        ['rgb(179,255,230)', '#b3ffe6'],
+        ['rgb(255,242,153)', '#fff299'],
+        ['rgb(255,153,77)', '#ff994d'],
+        ['rgb(255,26,0)', '#ff1a00'],
+    ]);
+    expect(r.picked).toEqual(['#00ff00', 'rgb(0, 255, 0)']);
+    expect(warnings.filter((w) => w.includes('does not conform'))).toEqual([]);
 });

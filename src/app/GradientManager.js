@@ -530,8 +530,20 @@ export class GradientManager {
         this.grapick = new Grapick({
             el: '#gradient-editor',
             onValuePos: (val) => val, // Full float precision (default parseInt truncates to integers)
+            // grapick's own colour picker, without the stop's colour in its markup: a colour
+            // input takes #rrggbb only (rgb() there is refused with a console warning, shown black)
+            colorEl:
+                '<div class="grp-handler-cp-wrap" data-toggle="handler-color-wrap">' +
+                '<input type="color" data-toggle="handler-color"></div>',
         });
         APP.grapick = this.grapick;
+        // Each stop's picker shows its colour as #rrggbb; the stop keeps its own CSS colour
+        this.grapick.setColorPicker((handler) => {
+            const el = handler.getEl();
+            const color = handler.getColor();
+            el.querySelector('[data-toggle="handler-color"]').value = '#' + new THREE.Color(color).getHexString();
+            el.querySelector('[data-toggle="handler-color-wrap"]').style.backgroundColor = color;
+        });
 
         const stops = initialStops || DEFAULT_VOLUME_GRADIENT;
         this.grapick.setValue(stops);
