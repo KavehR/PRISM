@@ -1,0 +1,37 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <title>PRISM · Hello world</title>
+    <style>
+        html, body { margin: 0; height: 100%; overflow: hidden; background: #0a0a15; font-family: system-ui, sans-serif; }
+        #canvas-container { position: fixed; inset: 0; }
+        #caption { position: fixed; top: 10px; left: 12px; color: #9aa4b8; font-size: 13px; pointer-events: auto; }
+        #caption a { color: #4fc3f7; }
+        .hello-label { position: relative; margin-bottom: 8px; padding: 4px 10px; color: #fff; font-size: 18px; font-weight: 600;
+            white-space: nowrap; background: rgba(10, 10, 21, 0.8); border: 1px solid #4fc3f7; border-radius: 4px; pointer-events: none; }
+        .hello-label::after { content: ''; position: absolute; left: 50%; top: 100%; margin-left: -6px;
+            border: 6px solid transparent; border-top-color: #4fc3f7; }
+        .corner-label, .center-label { color: #fff; font-size: 11px; font-family: monospace; background: rgba(0, 0, 0, 0.7);
+            padding: 3px 6px; border-radius: 3px; white-space: nowrap; pointer-events: none; }
+        .center-label { color: #4fc3f7; }
+    </style>
+</head>
+<body>
+    <div id="canvas-container"></div>
+    <div id="caption">PRISM API · Hello world, its code: <a href="main.js">main.js</a> · arrow keys pan, + and − zoom, the mouse turns the view</div>
+
+    <script type="importmap">
+    {
+        "imports": {
+            "three": "../../libs/three.js-master/build/three.module.min.js",
+            "three/addons/": "../../libs/three.js-master/examples/jsm/",
+            "xlsx": "../../libs/sheetjs/xlsx.mjs",
+            "fflate": "../../libs/fflate/browser.js"
+        }
+    }
+    </script>
+    <script type="module" src="main.js"></script>
+</body>
+</html>

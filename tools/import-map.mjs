@@ -21,6 +21,7 @@ export const PAGES = Object.freeze([
     { file: 'prism-app.html', prefix: './' },
     { file: 'plugins/metacube/index.html', prefix: '../../' },
     { file: 'programs/bathymetric-flight/index.html', prefix: '../../' },
+    { file: 'programs/hello-world/index.html', prefix: '../../' },
     { file: 'programs/HMS/Yelkouan_Shearwater/Yelkouan_Tracking.html', prefix: '../../../' },
     { file: 'src/ui/generators/spinoff.html', prefix: '{{CODE}}' },
 ]);
