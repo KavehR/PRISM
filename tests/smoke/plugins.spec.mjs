@@ -1,8 +1,9 @@
 /**
  * The install's plugins (data/plugins.json): prism-app imports each one's
  * light entry at start and shows its menu before About. The git copy lists
- * MetaCube; an empty list loads nothing from plugins/. Logo > Plugin
- * Manager… switches one off or on, and this browser keeps the choice.
+ * MetaCube and Hello world (PRISM's plugin example); an empty list loads
+ * nothing from plugins/. Logo > Plugin Manager… switches one off or on, and
+ * this browser keeps the choice.
  */
 import { test, expect } from '@playwright/test';
 import { APP_BASE } from '../helpers/app-base.mjs';
@@ -50,9 +51,21 @@ const itemsOf = (page, menuId, path) =>
         { menuId, path }
     );
 
-test('MetaCube, listed by the git copy, shows its menu before About, its flyouts nested', async ({ page }) => {
+test('MetaCube and Hello world, listed by the git copy, show their menus before About, MetaCube’s flyouts nested', async ({
+    page,
+}) => {
     const { errors, requested } = await boot(page);
-    expect(await menusOf(page)).toEqual(['logo', 'file', 'edit', 'create', 'windows', 'examples', 'metacube', 'about']);
+    expect(await menusOf(page)).toEqual([
+        'logo',
+        'file',
+        'edit',
+        'create',
+        'windows',
+        'examples',
+        'metacube',
+        'hello-world',
+        'about',
+    ]);
     expect(await itemsOf(page, 'metacube', [])).toEqual([
         'Project',
         'Create',
@@ -63,15 +76,17 @@ test('MetaCube, listed by the git copy, shows its menu before About, its flyouts
     ]);
     expect(await itemsOf(page, 'metacube', ['Project'])).toContain('---');
     expect(await itemsOf(page, 'metacube', ['Examples', 'KEGG Reference Maps'])).toHaveLength(11);
-    // Only its light entry loads at start
-    expect(requested).toEqual(['metacube/index.js']);
+    expect(await itemsOf(page, 'hello-world', [])).toEqual(['Say hello']);
+    // Only their light entries load at start
+    expect(requested.sort()).toEqual(['hello-world/index.js', 'metacube/index.js']);
     expect(filterKnownErrors(errors)).toEqual([]);
 });
 
 test('logo > Plugin Manager… lists MetaCube: unticked, it stays off after a reload; ticked, it loads again', async ({
     page,
 }) => {
-    const { errors, requested } = await boot(page);
+    // MetaCube alone listed: its switching, nothing of another plugin in the files asked for
+    const { errors, requested } = await boot(page, ['metacube']);
     const openManager = () =>
         page.evaluate(() => document.querySelector('.prism-menu-dropdown-item[data-action="plugin-manager"]').click());
     const row = page.locator('.prism-plugin-row[data-plugin="metacube"]');
@@ -101,6 +116,51 @@ test('logo > Plugin Manager… lists MetaCube: unticked, it stays off after a re
     await expect(box).toBeEnabled();
     expect(await menusOf(page)).toEqual(['logo', 'file', 'edit', 'create', 'windows', 'examples', 'metacube', 'about']);
     expect(requested).toEqual(['metacube/plugin.json', 'metacube/index.js']);
+    expect(filterKnownErrors(errors)).toEqual([]);
+});
+
+test('Hello world, PRISM’s plugin example: Say hello adds its row once (Outliner, label, Opacity); switched off, the row goes', async ({
+    page,
+}) => {
+    const { errors } = await boot(page);
+    await startupOver(page);
+    const sayHello = () =>
+        page.evaluate(() => document.querySelector('.prism-menu-dropdown-item[data-action="hello:say"]').click());
+
+    // Hello > Say hello, twice: one row, selected, its label over Monaco
+    await sayHello();
+    await page.waitForFunction(() => window.APP.projectManager.activeDatasetId === 'hello-world');
+    await sayHello();
+    const r = await page.evaluate(() => ({
+        rows: APP.projectManager.getAllDatasets().filter((d) => d.dataSpec === 'hello-world').length,
+        outliner: APP.outlinerPanel.fancytree.getNodeByKey('hello-world')?.title,
+    }));
+    expect(r).toEqual({ rows: 1, outliner: 'Hello world' });
+    const label = page.locator('.hello-world-label');
+    await expect(label).toHaveText('Hello, world!');
+    await expect(label).toBeVisible();
+
+    // Its Opacity slider (Visualization Controls) fades the label
+    await page.evaluate(() => {
+        const slider = document.querySelector('.prism-panel-dataset-content input[type="range"]');
+        slider.value = '0.4';
+        slider.dispatchEvent(new Event('input', { bubbles: true }));
+    });
+    await expect(label).toHaveCSS('opacity', '0.4');
+
+    // Logo > Plugin Manager…: unticked, the row, its label and the Hello menu go
+    await page.evaluate(() =>
+        document.querySelector('.prism-menu-dropdown-item[data-action="plugin-manager"]').click()
+    );
+    const box = page.locator('.prism-plugin-row[data-plugin="hello-world"] input');
+    await box.uncheck();
+    await expect(box).toBeEnabled();
+    const gone = await page.evaluate(() => [
+        !!APP.projectManager.getDataset('hello-world'),
+        !!document.querySelector('.hello-world-label'),
+        !!document.querySelector('[data-menu-id="hello-world"]'),
+    ]);
+    expect(gone).toEqual([false, false, false]);
     expect(filterKnownErrors(errors)).toEqual([]);
 });
 

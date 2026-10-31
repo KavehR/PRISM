@@ -1,0 +1,5 @@
+{
+    "format": "prism-plugin/v1",
+    "name": "Hello world",
+    "description": "PRISM's plugin example: a Hello menu whose Say hello puts \"Hello, world!\" over CIESM in Monaco"
+}

@@ -2,6 +2,7 @@
   "format": "prism-plugins/v1",
   "label": "The plugins this install loads at start (prism-app only): one id per plugins/<id>/ folder. Delete a line to turn one off.",
   "plugins": [
-    "metacube"
+    "metacube",
+    "hello-world"
   ]
 }
