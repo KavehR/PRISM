@@ -178,6 +178,44 @@ test('a folder picked in Import Data: its files read, its metadata found without
     expect(r.corner).toEqual([246]);
 });
 
+test('a zipped store read in place: keys at the root (ZipStore, stored), a folder zipped (deflated), ZIP64 records', async ({
+    page,
+}) => {
+    const r = await page.evaluate(async (READER) => {
+        const { ZarrReader, localZarrStore } = await import(READER);
+        const { zipEntries } = await import('../../src/data/decoders/zipEntries.js');
+        const { zarrStores } = await import('../../src/data/import/zarrStores.js');
+        const zip = async (name) => zipEntries(await (await fetch(`../fixtures/zarr/${name}`)).blob());
+        const v2 = await ZarrReader.open(localZarrStore(await zip('grid_v2.zarr.zip')));
+        // Its keys under the store's folder, the folders' own entries left out
+        const folder = await zip('trajectories.zarr.zip');
+        const [store] = zarrStores(folder);
+        const runs = await ZarrReader.open(localZarrStore(store.files));
+        const v3 = await ZarrReader.open(localZarrStore(await zip('grid_v3_zip64.zip')));
+        return {
+            v2: v2.format,
+            temp2: Array.from(await v2.read('temp')),
+            salt: Array.from(await v2.read('salt')),
+            keys: [...folder.keys()].slice(0, 3),
+            root: store.root,
+            lon: Array.from(await runs.read('lon', { start: [1, 0], count: [1, 3] })),
+            v3: v3.format,
+            temp3: Array.from(await v3.read('temp')),
+            notZip: await zipEntries(new Blob(['a,b\n1,2\n'])).catch((err) => err.message),
+        };
+    }, READER);
+    expect(r.v2).toBe('zarr2');
+    expect(r.temp2).toEqual(cells([range(3), range(5), range(7)], temp2));
+    expect(r.salt).toEqual(salt);
+    expect(r.keys).toEqual(['trajectories.zarr/.zattrs', 'trajectories.zarr/.zgroup', 'trajectories.zarr/.zmetadata']);
+    expect(r.root).toBe('trajectories.zarr');
+    // Particle 1's first records: lon = 10 + p + 0.1k
+    expect(r.lon).toEqual([11, 11.1, 11.2].map(Math.fround));
+    expect(r.v3).toBe('zarr3');
+    expect(r.temp3).toEqual(cells([range(3), range(5), range(7)], temp3));
+    expect(r.notZip).toBe('Not a ZIP file (no end of central directory)');
+});
+
 test('what it cannot read is named when read, the other arrays still listed; windows outside refused', async ({
     page,
 }) => {

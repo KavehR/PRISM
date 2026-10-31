@@ -50,29 +50,40 @@ typeRegistry.registerImporter({
 });
 
 /**
- * Zarr (a store's folder, format 2 or 3): a stub per store; sniff() reads
- * its metadata and lists its rows, gridded variables as NetCDF's or its
- * particle trajectories (src/data/import/zarrImport.js, loaded then).
+ * Zarr (a store's folder, format 2 or 3; a zip holding stores): a stub per
+ * store or zip; sniff() reads its metadata and lists its rows, gridded
+ * variables as NetCDF's or its particle trajectories
+ * (src/data/import/zarrImport.js, loaded then); a zip without a store leaves
+ * the list.
  */
 typeRegistry.registerImporter({
     id: 'zarr',
     order: 2,
     scan(fileMap) {
-        return zarrStores(fileMap).map((store) => ({
+        const stub = { type: 'Zarr — reading…', icon: '\u{1F9CA}', checked: false, format: 'zarr-pending' }; // 🧊
+        const candidates = zarrStores(fileMap).map((store) => ({
+            ...stub,
             id: 'zarr:' + (store.root || store.name),
             name: store.name,
-            type: 'Zarr — reading…',
             description: `${store.files.size} files`,
-            icon: '\u{1F9CA}', // 🧊
             files: { store: store.files },
-            checked: false,
-            format: 'zarr-pending',
             _store: store.name,
         }));
+        for (const [path, file] of fileMap) {
+            if (!/\.zip$/i.test(path)) continue;
+            candidates.push({
+                ...stub,
+                id: 'zarr:' + path,
+                name: file.name,
+                description: `${(file.size / 1024).toFixed(0)} KB`,
+                files: { zip: file },
+            });
+        }
+        return candidates;
     },
     async sniff(c, ctx) {
-        const { sniffZarr } = await import('../data/import/zarrImport.js');
-        return sniffZarr(c, ctx);
+        const { sniffZarr, sniffZarrZip } = await import('../data/import/zarrImport.js');
+        return c.files.zip ? sniffZarrZip(c, ctx) : sniffZarr(c, ctx);
     },
     async load(c) {
         const { loadZarr } = await import('../data/import/zarrImport.js');

@@ -5,12 +5,15 @@
  * volume or a 2-D field each, Subset…), their frames read chunk by chunk:
  * only the chunks a frame touches. A store of particle trajectories
  * (OceanParcels' layout: lon, lat, time over trajectory × obs) is one row,
- * a particles dataset holding the store.
+ * a particles dataset holding the store. A zip's stores (zarr-python's
+ * ZipStore, a .zarr folder zipped) are read in place (zipEntries.js).
  *
  * @license MIT
  */
 import { ZarrReader, localZarrStore } from '../decoders/ZarrReader.js';
+import { zipEntries } from '../decoders/zipEntries.js';
 import { gridRows, netcdfDataset } from './netcdfImport.js';
+import { zarrStores } from './zarrStores.js';
 
 const GROUP = Object.freeze({ group: 'Imported Zarr', groupIcon: 'globe' });
 const ICON = '\u{1F9CA}'; // 🧊
@@ -76,6 +79,43 @@ export async function sniffZarr(c, ctx) {
         });
         if (i > 0) ctx.appendAfter.push(target);
     });
+}
+
+/**
+ * Import Data: the rows of a zip's stores, the candidate becoming the first
+ * store's (ctx.appendAfter takes the others); a zip holding none, or no zip,
+ * leaves the list.
+ * @param {Object} c - The zip's candidate (types/coreTypes.js scan)
+ * @param {{appendAfter: Object[]}} ctx
+ */
+export async function sniffZarrZip(c, ctx) {
+    let stores = [];
+    try {
+        const entries = await zipEntries(c.files.zip);
+        // A store at the zip's root (ZipStore) is named after it
+        entries.folder = c.name.replace(/\.zip$/i, '');
+        stores = zarrStores(entries);
+    } catch {
+        // Not a zip it can read
+    }
+    if (!stores.length) {
+        c.drop = true;
+        return;
+    }
+    const zipId = c.id;
+    for (const [i, store] of stores.entries()) {
+        const target = i === 0 ? c : {};
+        Object.assign(target, {
+            id: store.root ? `${zipId}/${store.root}` : zipId,
+            name: store.name,
+            description: `${store.files.size} files`,
+            icon: ICON,
+            files: { store: store.files },
+            _store: store.name,
+        });
+        if (i > 0) ctx.appendAfter.push(target);
+        await sniffZarr(target, ctx);
+    }
 }
 
 /**

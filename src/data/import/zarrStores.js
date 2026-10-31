@@ -1,15 +1,15 @@
 /**
  * zarrStores.js - The Zarr stores among the files of a folder picked in
- * Import Data: each folder holding Zarr metadata (.zmetadata, .zgroup,
- * .zarray, zarr.json) none of whose parent folders does; its groups and
- * arrays are inside it.
+ * Import Data, or of a zip (zipEntries.js): each folder holding Zarr
+ * metadata (.zmetadata, .zgroup, .zarray, zarr.json) none of whose parent
+ * folders does; its groups and arrays are inside it.
  */
 
 const METADATA = /(^|\/)(\.zmetadata|\.zgroup|\.zarray|zarr\.json)$/;
 
 /**
- * @param {Map<string, File>} fileMap - Path (with /) → file, as the folder picker gives them; its
- *   `folder`, when given, names the folder picked (a store picked itself)
+ * @param {Map<string, File>} fileMap - Path (with /) → file, as the folder picker gives them (or a
+ *   zip's entries); its `folder`, when given, names the folder picked (a store picked itself) or the zip
  * @returns {{root: string, name: string, files: Map<string, File>}[]} Each store: its folder,
  *   its name, its files by their key in the store
  */

@@ -29,20 +29,68 @@ follows a formula the tests recompute:
                  p + 0.1k; no record from k 8 (p 3: from k 6); p 1 dead from k 4
   release_points.csv  their release points (row i: particle i), zones
                  zone_a (p 0, 1) and zone_b (p 2, 3)
+  grid_v2.zarr.zip  grid_v2.zarr zipped as zarr-python's ZipStore does: its
+                 keys at the zip's root, stored (not compressed)
+  trajectories.zarr.zip  trajectories.zarr's folder zipped as a file manager
+                 does: under trajectories.zarr/, folder entries, deflated
+  grid_v3_zip64.zip  grid_v3.zarr's keys at the root, deflated, with ZIP64
+                 records (each entry's, the end's), as a zip over 4 GB or
+                 65,535 files has them
 
 Usage: python tools/zarr_fixtures.py   (from the repository's root; the gzip
 chunks it writes again differ only by their header's time)
+       python tools/zarr_fixtures.py --zips   (the zips alone, from the stores there)
 """
 import os
 import shutil
 import sys
+import zipfile
 
 import numcodecs
 import numpy as np
 import zarr
 
-out = sys.argv[1] if len(sys.argv) > 1 else os.path.join("tests", "fixtures", "zarr")
+ZIPS_ONLY = "--zips" in sys.argv
+args = [a for a in sys.argv[1:] if a != "--zips"]
+out = args[0] if args else os.path.join("tests", "fixtures", "zarr")
 os.makedirs(out, exist_ok=True)
+STAMP = (2020, 1, 1, 0, 0, 0)  # the zips' entries' time: the same bytes each run
+
+
+def zip_store(store, name, prefix="", compression=zipfile.ZIP_STORED, zip64=False):
+    """A store's files zipped: at the zip's root, or under prefix with its folders' entries;
+    zip64: ZIP64 records on its entries and at its end"""
+    limits = zipfile.ZIP64_LIMIT, zipfile.ZIP_FILECOUNT_LIMIT
+    if zip64:
+        zipfile.ZIP64_LIMIT = zipfile.ZIP_FILECOUNT_LIMIT = 0
+    try:
+        with zipfile.ZipFile(os.path.join(out, name), "w") as z:
+            for root, dirs, files in os.walk(store):
+                dirs.sort()
+                rel = os.path.relpath(root, store).replace(os.sep, "/")
+                folder = prefix + ("" if rel == "." else rel + "/")
+                if prefix:
+                    z.writestr(zipfile.ZipInfo(folder, STAMP), b"")
+                for f in sorted(files):
+                    info = zipfile.ZipInfo(folder + f, STAMP)
+                    info.compress_type = compression
+                    with open(os.path.join(root, f), "rb") as src, z.open(info, "w", force_zip64=zip64) as dst:
+                        dst.write(src.read())
+    finally:
+        zipfile.ZIP64_LIMIT, zipfile.ZIP_FILECOUNT_LIMIT = limits
+
+
+def write_zips():
+    zip_store(os.path.join(out, "grid_v2.zarr"), "grid_v2.zarr.zip")
+    zip_store(
+        os.path.join(out, "trajectories.zarr"), "trajectories.zarr.zip", "trajectories.zarr/", zipfile.ZIP_DEFLATED
+    )
+    zip_store(os.path.join(out, "grid_v3.zarr"), "grid_v3_zip64.zip", compression=zipfile.ZIP_DEFLATED, zip64=True)
+
+
+if ZIPS_ONLY:
+    write_zips()
+    sys.exit()
 
 t, y, x = np.meshgrid(np.arange(3), np.arange(5), np.arange(7), indexing="ij")
 temp = (t * 100 + y * 10 + x).astype("f4")
@@ -177,6 +225,7 @@ with open(os.path.join(out, "release_points.csv"), "w", newline="\n") as f:
     f.write("point_id,latitude,longitude,depth,zone_name,mode\n")
     for i, zone in enumerate(["zone_a", "zone_a", "zone_b", "zone_b"]):
         f.write(f"{i + 1},{40 + i * 0.5},{10 + i},1.02,{zone},forward\n")
+write_zips()
 
 for root, _, files in os.walk(out):
     for f in sorted(files):

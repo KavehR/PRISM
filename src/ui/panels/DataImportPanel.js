@@ -23,6 +23,23 @@ const ROW_BUTTON =
     'padding:3px 8px;background:rgba(79,195,247,0.15);border:1px solid #4fc3f7;' +
     'border-radius:3px;color:#4fc3f7;cursor:pointer;font-size:11px;white-space:nowrap;flex-shrink:0;';
 
+/** What each toolbar button opens: a line under it, and its tooltip */
+const OPENS = {
+    folder: {
+        line: 'Zarr stores (.zarr folders), shapefiles, whole folders',
+        tip:
+            'A folder: every dataset in it is listed. A Zarr store is a folder: pick the .zarr folder itself, ' +
+            'or one holding several. Shapefiles with their .dbf and .prj, GeoPackage, IHO files; ' +
+            'NetCDF, GeoTIFF, CSV and Excel files too.',
+    },
+    file: {
+        line: 'CSV, Excel, NetCDF, GeoTIFF, zipped Zarr (.zip)',
+        tip:
+            'One file: CSV, Excel, NetCDF, GeoTIFF, a PRISM volume (.bin), or a Zarr store zipped (.zip), ' +
+            'read in place without unzipping it.',
+    },
+};
+
 /** The data viewport's area (Subset… "Use the view"); null without one */
 function viewArea() {
     const r = window.APP?.viewportManager?.getEffectiveLatLonRange?.();
@@ -141,6 +158,20 @@ export class DataImportPanel {
         btnRow.appendChild(fileBtn);
         toolbar.appendChild(btnRow);
 
+        // What each button opens, under it
+        browseBtn.title = OPENS.folder.tip;
+        fileBtn.title = OPENS.file.tip;
+        const opensRow = document.createElement('div');
+        opensRow.className = 'data-import-opens';
+        opensRow.style.cssText = 'display:flex;gap:8px;margin-top:4px;color:#888;font-size:11px;text-align:center;';
+        for (const text of [OPENS.folder.line, OPENS.file.line]) {
+            const line = document.createElement('div');
+            line.style.flex = '1';
+            line.textContent = text;
+            opensRow.appendChild(line);
+        }
+        toolbar.appendChild(opensRow);
+
         const notice = document.createElement('div');
         notice.style.cssText = 'margin-top:8px;color:#666;font-size:11px;text-align:center;';
         notice.textContent = '\uD83D\uDD12 Your data stays on your computer \u2014 nothing is uploaded to any server.';
@@ -205,11 +236,11 @@ export class DataImportPanel {
         });
         document.body.appendChild(this.fileInput);
 
-        // Single-file picker (Select File... button): CSV, XLSX, NetCDF, GeoTIFF, PRISM volumes
+        // Single-file picker (Select File... button): CSV, XLSX, NetCDF, GeoTIFF, PRISM volumes, zipped Zarr stores
         this.singleFileInput = document.createElement('input');
         this.singleFileInput.type = 'file';
         this.singleFileInput.accept =
-            '.csv,.xlsx,.xls,.nc,.nc3,.nc4,.netcdf,.cdf,.grd,.tif,.tiff,.gtif,.gtiff,.bin,.json';
+            '.csv,.xlsx,.xls,.nc,.nc3,.nc4,.netcdf,.cdf,.grd,.tif,.tiff,.gtif,.gtiff,.bin,.json,.zip';
         this.singleFileInput.style.display = 'none';
         this.singleFileInput.addEventListener('change', (e) => {
             const files = Array.from(e.target.files);
@@ -255,8 +286,8 @@ export class DataImportPanel {
     }
 
     /**
-     * Pick a single file (CSV, XLSX, NetCDF, GeoTIFF, a PRISM volume) and route through the same scanner
-     * pipeline as a folder. Used by the "Select File..." toolbar button.
+     * Pick a single file (CSV, XLSX, NetCDF, GeoTIFF, a PRISM volume, a zipped Zarr store) and route
+     * through the same scanner pipeline as a folder. Used by the "Select File..." toolbar button.
      */
     _browseFile() {
         // Reset .value so re-selecting the same file fires the change event

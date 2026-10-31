@@ -1,6 +1,6 @@
 /**
  * ZarrReader.js - A Zarr store (format 2 or 3) read in the browser: from a
- * folder picked in Import Data (localZarrStore) or over HTTP (httpZarrStore:
+ * folder or zip picked in Import Data (localZarrStore) or over HTTP (httpZarrStore:
  * a data home's, a server's). Its arrays are NetCDF3Reader's variables
  * (`format`, `dimensions`, `variables`, `attributes`, `variable(name)`,
  * `read(name, window, Out)`), their dimensions named by xarray's
@@ -47,7 +47,8 @@ const CACHE_BYTES = 192 * 1024 * 1024; // decoded chunks kept for the next reads
 
 /**
  * A folder picked in Import Data as a store.
- * @param {Map<string, File>} files - Paths (with `/`) → files, as the folder picker gives them
+ * @param {Map<string, File>} files - Paths (with `/`) → files, as the folder picker gives them (or a
+ *   zip's entries: zipEntries.js)
  * @param {string} [root] - The store's folder among them ('' : the map is the store)
  */
 export function localZarrStore(files, root = '') {

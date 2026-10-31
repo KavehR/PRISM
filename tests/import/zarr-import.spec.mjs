@@ -128,6 +128,66 @@ test('Subset… on a Zarr row: the area chosen is what imports', async ({ page }
     expect(r.bounds).toEqual({ lon: [1.5, 4.5], lat: [30.5, 33.5] });
 });
 
+test('a zipped store: picked alone (Select File...), its folder’s rows; in a picked folder too; a zip without one not listed', async ({
+    page,
+}) => {
+    const r = await page.evaluate(async () => {
+        const panel = APP.dataImportPanel;
+        const zip = async (name) => new File([await (await fetch(`tests/fixtures/zarr/${name}`)).blob()], name);
+        const rows = () =>
+            panel.candidates.filter((c) => c.format?.startsWith('zarr')).map((c) => [c.name, c.type, !!c.checked]);
+        // Picked alone, as Select File... gives it
+        await panel._scanFiles(new Map([['grid_v2.zarr.zip', await zip('grid_v2.zarr.zip')]]));
+        const alone = rows();
+        // A folder picked holding a zipped run and a zip of notes
+        const { zipSync, strToU8 } = await import('fflate');
+        const notes = new File([zipSync({ 'notes.txt': strToU8('No store here') })], 'notes.zip');
+        await panel._scanFiles(
+            new Map([
+                ['pick/trajectories.zarr.zip', await zip('trajectories.zarr.zip')],
+                ['pick/notes.zip', notes],
+            ])
+        );
+        const inFolder = rows();
+        const listed = panel.candidates.map((c) => c.name);
+        // The run imported, its store's files read from the zip
+        panel.candidates.forEach((c) => (c.checked = c.format === 'zarr-particles'));
+        await panel._importSelected();
+        const d = [...projectManager.datasets.values()].find((x) => x.dataSpec === 'particles');
+        const ready = await APP.layers.get(d.id).ready;
+        return {
+            accept: panel.singleFileInput.accept.split(','),
+            opens: panel.panel.querySelector('.data-import-opens').textContent,
+            alone,
+            inFolder,
+            listed,
+            name: d.name,
+            count: d.particleMetadata.count,
+            ready,
+        };
+    });
+    // What each button opens, under it
+    expect(r.accept).toContain('.zip');
+    expect(r.opens).toContain('Zarr stores (.zarr folders)');
+    expect(r.opens).toContain('zipped Zarr (.zip)');
+    // The rows grid_v2.zarr's folder has, the first ticked
+    expect(r.alone.map(([name]) => name).sort()).toEqual([
+        'be — grid_v2.zarr',
+        'gz — grid_v2.zarr',
+        'salt — grid_v2.zarr',
+        'temp — grid_v2.zarr',
+    ]);
+    expect(r.alone.map(([, type, checked]) => [type, checked])).toEqual([
+        ['Zarr — 2-D fields', true],
+        ['Zarr — 2-D fields', false],
+        ['Zarr — 2-D fields', false],
+        ['Zarr — 2-D fields', false],
+    ]);
+    expect(r.inFolder).toEqual([['trajectories.zarr', 'Zarr — particle trajectories', true]]);
+    expect(r.listed).toEqual(['trajectories.zarr']);
+    expect(r).toMatchObject({ name: 'trajectories', count: 4, ready: true });
+});
+
 test('a store of particle trajectories: one row, imported as particles on the timeline, its store kept', async ({
     page,
 }) => {
