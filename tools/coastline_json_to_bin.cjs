@@ -13,6 +13,11 @@
  *
  * Empty tiles (no coastline) produce a 4-byte file (numLinestrings=0).
  * Existing .bin files are skipped (idempotent).
+ *
+ * Then writes index.json, the tiles that exist: {format: 'prism-tile-index/v1',
+ * tiles: {z: {x: [y, …]}}}. The renderer (CoastlineTileRenderer.js) asks only
+ * for those: a square without coastline has no tile. Run it again whenever
+ * the tiles are made again (tools/coastline_tiles.py).
  */
 
 const fs = require('fs');
@@ -23,6 +28,8 @@ const TILE_DIR = path.resolve(__dirname, '..', 'data', 'CoastlinesHD', 'tiles');
 let converted = 0;
 let skipped = 0;
 let errors = 0;
+const tiles = {}; // z → x → [y]: the tiles that exist (index.json)
+let listed = 0;
 
 for (let z = 0; z <= 9; z++) {
     const zDir = path.join(TILE_DIR, String(z));
@@ -34,6 +41,8 @@ for (let z = 0; z <= 9; z++) {
 
         for (const file of fs.readdirSync(xDir)) {
             if (!file.endsWith('.json')) continue;
+            ((tiles[z] ??= {})[xName] ??= []).push(Number(file.slice(0, -'.json'.length)));
+            listed++;
 
             const jsonPath = path.join(xDir, file);
             const binPath = jsonPath.replace(/\.json$/, '.bin');
@@ -86,3 +95,7 @@ for (let z = 0; z <= 9; z++) {
 }
 
 console.log(`\nFinished. ${converted} converted, ${skipped} skipped, ${errors} errors.`);
+
+for (const columns of Object.values(tiles)) for (const ys of Object.values(columns)) ys.sort((a, b) => a - b);
+fs.writeFileSync(path.join(TILE_DIR, 'index.json'), JSON.stringify({ format: 'prism-tile-index/v1', tiles }));
+console.log(`index.json: the ${listed} tiles that exist.`);

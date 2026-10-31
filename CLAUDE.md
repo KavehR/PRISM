@@ -223,6 +223,7 @@ Scope: source files, bundled builds, addons, internal hooks, disguised overrides
 ## Coastlines HD Tile Pyramid
 - `tools/coastline_tiles.py` — Converts OSM shapefile (870K features, 1.3GB) into JSON tile pyramid
 - `data/CoastlinesHD/tiles/{z}/{x}/{y}.json` — 18,295 tiles, z0-z9, Douglas-Peucker simplification per zoom
+- `tools/coastline_json_to_bin.cjs` — then each tile's `.bin` copy (read first) and `index.json`, the tiles that exist (a square without coastline has none; 66 KB): the renderer asks only for those, without it for every square in view. Run it again whenever the tiles are made again; the index is heavy data beside the tiles (out of git, on the server with them)
 - Tile scheme: lon tiles = 2^z, lat tiles = 2^(z-1), each tile is a JSON array of linestrings
 - z0-2 tiles are large (30-60MB) — browser should use existing `coastlines.json` for overview, HD tiles for z3+
 - `src/rendering/renderers/CoastlineTileRenderer.js` — browser-side tile loader, viewport-reactive, tile cache, 100ms debounce

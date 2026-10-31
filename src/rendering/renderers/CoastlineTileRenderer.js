@@ -4,6 +4,9 @@
  * Loads coastline tiles on demand based on the current viewport.
  * Tile scheme: <tileDir>/{z}/{x}/{y}.bin (or .json), tileDir under the data root
  * Each tile is a JSON array of linestrings: [[[lon,lat], ...], ...]
+ * A square without coastline has no tile: <tileDir>/index.json lists those
+ * that exist (tools/coastline_json_to_bin.cjs), and only those are asked for;
+ * without it, every square in view is.
  *
  * Uses merged THREE.LineSegments (single draw call) for both planar and
  * spherical modes. Viewport clipping with segment splitting for planar.
@@ -19,6 +22,7 @@ import { dataUrl } from '../../utils/appUrls.js';
 const log = createLogger('CoastlineTileRenderer');
 
 const TILE_DIR = 'data/CoastlinesHD/tiles'; // default tile folder, under the data root
+const INDEX_FORMAT = 'prism-tile-index/v1'; // <tileDir>/index.json: the tiles that exist
 
 /**
  * Determine the best tile zoom for a given viewport longitude range.
@@ -74,6 +78,7 @@ export class CoastlineTileRenderer {
         // Tile cache: "z/x/y" -> { lines: [...], fetching: bool }
         this._tileCache = new Map();
         this._loadedTileKeys = new Set(); // tiles currently rendered
+        this._index = null; // promise of the tiles that exist (_tileIndex), read once
         this._currentZoom = 0;
         this._planarMaterial = null;
         this._sphericalMaterial = null;
@@ -230,6 +235,27 @@ export class CoastlineTileRenderer {
         this._rebuildGeometry();
     }
 
+    /**
+     * The tiles that exist, from the folder's index.json (read once).
+     * @private
+     * @returns {Promise<Set<string>|null>} Their "z/x/y" keys; null without an
+     *   index (every tile in view is asked for)
+     */
+    _tileIndex() {
+        this._index ??= fetch(dataUrl(`${this.tileDir}/index.json`))
+            .then((res) => (res.ok ? res.json() : null))
+            .then((file) => {
+                if (file?.format !== INDEX_FORMAT) return null;
+                const keys = new Set();
+                for (const [z, columns] of Object.entries(file.tiles)) {
+                    for (const [x, ys] of Object.entries(columns)) for (const y of ys) keys.add(`${z}/${x}/${y}`);
+                }
+                return keys;
+            })
+            .catch(() => null);
+        return this._index;
+    }
+
     async _fetchTile(key) {
         if (this._tileCache.has(key)) return;
 
@@ -237,6 +263,14 @@ export class CoastlineTileRenderer {
         this._tileCache.set(key, { lines: null, fetching: true });
 
         try {
+            // A tile the index does not list: no coastline in that square, nothing to ask for
+            const index = await this._tileIndex();
+            if (index && !index.has(key)) {
+                this._tileCache.set(key, { lines: [], fetching: false });
+                this._loadedTileKeys.add(key);
+                return;
+            }
+
             // Try binary tile first (faster: no JSON.parse overhead)
             let lines;
             const binResp = await fetch(dataUrl(`${this.tileDir}/${key}.bin`));
@@ -289,6 +323,8 @@ export class CoastlineTileRenderer {
         const px = Math.floor(tx / 2);
         const py = Math.floor(ty / 2);
         const parentKey = `${pz}/${px}/${py}`;
+        const index = await this._tileIndex();
+        if (index && !index.has(parentKey)) return null;
 
         // Get parent lines (cache or fetch)
         let parentLines;

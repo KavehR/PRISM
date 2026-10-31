@@ -141,11 +141,15 @@ test('Coastlines HD tiles load from the data root', async ({ prismPage: page }) 
             return realFetch(url, opts);
         };
         const tiles = APP.layers.get(bundledId('coastlinesHD')).renderer;
+        // Without the tile list (index.json): every tile is asked for
+        const index = tiles._index;
+        tiles._index = Promise.resolve(null);
         try {
             await tiles._fetchTile('h01-missing/0/0');
         } finally {
             window.fetch = realFetch;
             tiles._tileCache.delete('h01-missing/0/0');
+            tiles._index = index;
         }
         return { fetched, root: new URL('./', location.href).href };
     });
