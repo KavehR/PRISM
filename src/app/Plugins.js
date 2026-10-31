@@ -1,8 +1,9 @@
 /**
  * Plugins.js — the plugins an install has (data/plugins.json, one id each:
- * a plugins/<id>/ folder, its plugin.json naming it). At start the app
- * imports each plugin's light entry, plugins/<id>/index.js, but those this
- * browser switched off (logo > Plugin Manager…): it registers its types as
+ * a plugins/<id>/ folder, its plugin.json naming it; `off` lists those it
+ * keeps unticked until a browser ticks them). At start the app imports each
+ * plugin's light entry, plugins/<id>/index.js, but those off in this browser
+ * (its own choice in logo > Plugin Manager…, else the install's): it registers its types as
  * it loads and may export load(scope) (its scope for this load, below), menu
  * (a top-level menu, shown before About), onAction(action, item, app) for
  * that menu's actions, and unload(app) (it is switched off in the page: it
@@ -18,10 +19,14 @@ const log = createLogger('Plugins');
 
 export const PLUGINS_FORMAT = 'prism-plugins/v1';
 export const PLUGINS_FILE = 'data/plugins.json';
-// The plugins this browser switched off (localStorage)
+// This browser's own choices (localStorage): the plugins it switched off, and those it switched on
 const OFF_KEY = 'prism.plugins.off';
+const ON_KEY = 'prism.plugins.on';
 
-/** @returns {Promise<string[]>} The install's plugins, in the list's order; none without a readable list */
+/**
+ * @returns {Promise<{ids: string[], off: string[]}>} The install's plugins, in the list's order, and those
+ *   it keeps off until a browser switches them on; none without a readable list
+ */
 export async function readPluginList() {
     try {
         const res = await fetch(dataUrl(PLUGINS_FILE));
@@ -30,28 +35,50 @@ export async function readPluginList() {
         if (file.format !== PLUGINS_FORMAT || !Array.isArray(file.plugins)) {
             throw new Error(`not a ${PLUGINS_FORMAT} file`);
         }
-        return file.plugins.filter((id) => /^[a-z0-9-]+$/.test(id));
+        const ids = file.plugins.filter((id) => /^[a-z0-9-]+$/.test(id));
+        const off = Array.isArray(file.off) ? file.off.filter((id) => ids.includes(id)) : [];
+        return { ids, off };
     } catch (err) {
         log.warn(`${PLUGINS_FILE} not read (${err.message}): no plugins`);
-        return [];
+        return { ids: [], off: [] };
     }
 }
 
-/** @returns {string[]} The plugins this browser switched off */
-export function pluginsOff() {
+function storedIds(key) {
     try {
-        const ids = JSON.parse(localStorage.getItem(OFF_KEY) ?? '[]');
+        const ids = JSON.parse(localStorage.getItem(key) ?? '[]');
         return Array.isArray(ids) ? ids : [];
     } catch {
         return [];
     }
 }
 
-function setPluginOff(id, off) {
-    const ids = pluginsOff().filter((other) => other !== id);
-    if (off) ids.push(id);
+/** @returns {string[]} The plugins this browser switched off */
+export function pluginsOff() {
+    return storedIds(OFF_KEY);
+}
+
+/** @returns {string[]} The plugins this browser switched on */
+export function pluginsOn() {
+    return storedIds(ON_KEY);
+}
+
+/**
+ * Whether a plugin starts on in this browser: its own choice here, else the install's.
+ * @param {string} id
+ * @param {string[]} installOff - The plugins the install keeps off (readPluginList's `off`)
+ * @returns {boolean}
+ */
+export function startsOn(id, installOff = []) {
+    if (pluginsOn().includes(id)) return true;
+    return !pluginsOff().includes(id) && !installOff.includes(id);
+}
+
+function setPluginChoice(id, on) {
+    const without = (ids) => ids.filter((other) => other !== id);
     try {
-        localStorage.setItem(OFF_KEY, JSON.stringify(ids));
+        localStorage.setItem(OFF_KEY, JSON.stringify(on ? without(pluginsOff()) : [...without(pluginsOff()), id]));
+        localStorage.setItem(ON_KEY, JSON.stringify(on ? [...without(pluginsOn()), id] : without(pluginsOn())));
     } catch (err) {
         log.warn(`Plugin choice not kept in this browser (${err.message})`);
     }
@@ -104,13 +131,12 @@ export async function loadPlugin(id) {
 }
 
 /**
- * The install's plugins this browser has not switched off, their light entries imported.
+ * The install's plugins on in this browser (startsOn), their light entries imported.
  * @returns {Promise<Array<{id: string, menu?: Object, onAction?: Function, unload?: Function}>>} In the list's order
  */
 export async function loadPlugins() {
-    const off = pluginsOff();
-    const ids = (await readPluginList()).filter((id) => !off.includes(id));
-    return (await Promise.all(ids.map(loadPlugin))).filter(Boolean);
+    const { ids, off } = await readPluginList();
+    return (await Promise.all(ids.filter((id) => startsOn(id, off)).map(loadPlugin))).filter(Boolean);
 }
 
 /** @returns {Promise<{name: string, description: string}>} A plugin's name and line (its plugin.json; else its id) */
@@ -166,13 +192,13 @@ export async function switchPlugin(app, id, on) {
         if (plugin.menu) app.menuBar.removeMenu(plugin.menu.id);
         for (const action of Object.keys(pluginActions([plugin], app))) delete app.menuActions[action];
     }
-    setPluginOff(id, !on);
+    setPluginChoice(id, on);
     return true;
 }
 
 /** Logo > Plugin Manager…: the install's plugins, each with a checkbox switching it on or off */
 export async function openPluginManager(app) {
-    const ids = await readPluginList();
+    const { ids } = await readPluginList();
     const infos = await Promise.all(ids.map(pluginInfo));
     const list = document.createElement('div');
     list.className = 'prism-plugin-list';

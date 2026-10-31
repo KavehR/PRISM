@@ -1,8 +1,9 @@
 /**
  * Hello world's light entry: PRISM's plugin example. A plugin is a folder
  * plugins/<id>/ that data/plugins.json names: prism-app imports its index.js
- * at start (src/app/Plugins.js), unless this browser switched it off in
- * Logo > Plugin Manager…, which shows its plugin.json's name. It registers its
+ * at start (src/app/Plugins.js), unless it is off in this browser: switched
+ * off in Logo > Plugin Manager…, which shows its plugin.json's name, or listed
+ * off by the install and not ticked there (this one, by default). It registers its
  * types as it loads, and may export
  *   menu      a top-level menu, shown before About
  *   onAction  (action, item, app): what its menu's items do

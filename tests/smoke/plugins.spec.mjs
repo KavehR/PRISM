@@ -1,9 +1,10 @@
 /**
  * The install's plugins (data/plugins.json): prism-app imports each one's
- * light entry at start and shows its menu before About. The git copy lists
- * MetaCube and Hello world (PRISM's plugin example); an empty list loads
+ * light entry at start and shows its menu before About, but those it keeps
+ * off. The git copy lists MetaCube, on, and Hello world (PRISM's plugin
+ * example), off: unticked until a browser ticks it. An empty list loads
  * nothing from plugins/. Logo > Plugin Manager… switches one off or on, and
- * this browser keeps the choice.
+ * this browser keeps the choice, over the install's.
  */
 import { test, expect } from '@playwright/test';
 import { APP_BASE } from '../helpers/app-base.mjs';
@@ -51,21 +52,11 @@ const itemsOf = (page, menuId, path) =>
         { menuId, path }
     );
 
-test('MetaCube and Hello world, listed by the git copy, show their menus before About, MetaCube’s flyouts nested', async ({
+test('the git copy: MetaCube’s menu before About, its flyouts nested; Hello world, kept off, loads nothing', async ({
     page,
 }) => {
     const { errors, requested } = await boot(page);
-    expect(await menusOf(page)).toEqual([
-        'logo',
-        'file',
-        'edit',
-        'create',
-        'windows',
-        'examples',
-        'metacube',
-        'hello-world',
-        'about',
-    ]);
+    expect(await menusOf(page)).toEqual(['logo', 'file', 'edit', 'create', 'windows', 'examples', 'metacube', 'about']);
     expect(await itemsOf(page, 'metacube', [])).toEqual([
         'Project',
         'Create',
@@ -76,9 +67,8 @@ test('MetaCube and Hello world, listed by the git copy, show their menus before 
     ]);
     expect(await itemsOf(page, 'metacube', ['Project'])).toContain('---');
     expect(await itemsOf(page, 'metacube', ['Examples', 'KEGG Reference Maps'])).toHaveLength(11);
-    expect(await itemsOf(page, 'hello-world', [])).toEqual(['Say hello']);
-    // Only their light entries load at start
-    expect(requested.sort()).toEqual(['hello-world/index.js', 'metacube/index.js']);
+    // Only MetaCube's light entry loads at start
+    expect(requested).toEqual(['metacube/index.js']);
     expect(filterKnownErrors(errors)).toEqual([]);
 });
 
@@ -119,13 +109,39 @@ test('logo > Plugin Manager… lists MetaCube: unticked, it stays off after a re
     expect(filterKnownErrors(errors)).toEqual([]);
 });
 
-test('Hello world, PRISM’s plugin example: Say hello adds its row once (Outliner, label, Opacity); switched off, the row goes', async ({
+test('Hello world, PRISM’s plugin example: ticked, kept on after a reload; Say hello adds its row once (Outliner, label, Opacity); unticked, the row goes', async ({
     page,
 }) => {
     const { errors } = await boot(page);
     await startupOver(page);
+    const openManager = () =>
+        page.evaluate(() => document.querySelector('.prism-menu-dropdown-item[data-action="plugin-manager"]').click());
+    const box = page.locator('.prism-plugin-row[data-plugin="hello-world"] input');
     const sayHello = () =>
         page.evaluate(() => document.querySelector('.prism-menu-dropdown-item[data-action="hello:say"]').click());
+
+    // Kept off by the install: unticked; ticked, its menu comes
+    await openManager();
+    await expect(box).not.toBeChecked();
+    await box.check();
+    await expect(box).toBeEnabled();
+    expect(await itemsOf(page, 'hello-world', [])).toEqual(['Say hello']);
+
+    // This browser's tick wins over the install's off: on after a reload
+    await page.reload();
+    await page.waitForFunction(() => !!window.APP?.menuBar, null, { timeout: 90000 });
+    await startupOver(page);
+    expect(await menusOf(page)).toEqual([
+        'logo',
+        'file',
+        'edit',
+        'create',
+        'windows',
+        'examples',
+        'metacube',
+        'hello-world',
+        'about',
+    ]);
 
     // Hello > Say hello, twice: one row, selected, its label over Monaco
     await sayHello();
@@ -149,10 +165,7 @@ test('Hello world, PRISM’s plugin example: Say hello adds its row once (Outlin
     await expect(label).toHaveCSS('opacity', '0.4');
 
     // Logo > Plugin Manager…: unticked, the row, its label and the Hello menu go
-    await page.evaluate(() =>
-        document.querySelector('.prism-menu-dropdown-item[data-action="plugin-manager"]').click()
-    );
-    const box = page.locator('.prism-plugin-row[data-plugin="hello-world"] input');
+    await openManager();
     await box.uncheck();
     await expect(box).toBeEnabled();
     const gone = await page.evaluate(() => [
