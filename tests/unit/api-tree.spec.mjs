@@ -41,6 +41,8 @@ test('the boot, the type registry and the project read as the API', () => {
     expect(boot.doc.params.map((p) => p.name)).toContain('page.steps');
     expect(find('app/Prism.js/boot')).toBeUndefined();
     expect(find('app/Prism.js').doc.text).toMatch(/^Prism\.js - The shared boot\./);
+    // A type file without a comment of its own: its registration's
+    expect(find('types/dem.js').doc.text).toBe('Tiled elevation pyramid (GEBCO, VGG).');
 
     expect(find('types/TypeRegistry.js/typeRegistry')).toMatchObject({ kind: 'constant', instance: 'TypeRegistry' });
     expect(find('types/TypeRegistry.js/TypeRegistry/register')).toMatchObject({ kind: 'method' });

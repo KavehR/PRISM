@@ -395,7 +395,7 @@ Scope: source files, bundled builds, addons, internal hooks, disguised overrides
 
 ## PRISM API page (website)
 - `tools/api-tree.mjs` reads every tracked `src/` file (ESLint's parser) into one tree for the website's Documentation > PRISM API page: folders, files, classes, functions, methods and exported constants, with their doc comments, parameters and lines. `node tools/api-tree.mjs` writes `../prism_web/src/data/prism-api.json`; then build the website (`npx astro build` in prism_web). Run both again when `src/` changes
-- Public: exported names, an exported object's functions (`PRISM.boot`), a class exported or reached through its exported instance (`projectManager`) and its methods; internal (dimmed on the page): the rest, `_x` and `#x` members. A file's own comment: the first block before any code, or one naming the file after its imports. `tests/unit/api-tree.spec.mjs`
+- Public: exported names, an exported object's functions (`PRISM.boot`), a class exported or reached through its exported instance (`projectManager`) and its methods; internal (dimmed on the page): the rest, `_x` and `#x` members. A file's own comment: the first block before any code, or one naming the file after its imports; without one, the comment on its first top-level call (a type registration). `tests/unit/api-tree.spec.mjs`
 
 ## Shared App Modules (`src/app/`)
 Both prism-app.html and spin-offs import the same shared modules — zero code duplication:

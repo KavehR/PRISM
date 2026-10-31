@@ -98,7 +98,10 @@ function readFile(file) {
     }
     const node = { kind: 'file', name: path.basename(file), path: file };
     const docs = new DocComments(code, ast.comments, ast.body, node.name);
-    if (docs.fileDoc) node.doc = docs.fileDoc;
+    // Without a comment of its own, the one on its first top-level call (a type registration)
+    const firstCall = ast.body.find((st) => st.type === 'ExpressionStatement' && docs.before(st.range[0]));
+    const fileDoc = docs.fileDoc ?? (firstCall && docs.before(firstCall.range[0]));
+    if (fileDoc) node.doc = fileDoc;
 
     // Local names exported by a list (export { a, b as c }) or as the default
     const exported = new Set();
