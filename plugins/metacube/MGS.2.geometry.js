@@ -729,6 +729,15 @@ export function createGrid(dimensions, gridMin, gridMax, gridLinesX, gridColor, 
 
     const linesGroup = new THREE.Group();
 
+    // Every grid line goes into one LineSegments: one draw call for the whole grid, not one per line
+    const positions = [];
+    const colors = [];
+    const addLine = (from, to, color) => {
+        const c = new THREE.Color(color);
+        positions.push(...from, ...to);
+        colors.push(c.r, c.g, c.b, c.r, c.g, c.b);
+    };
+
     for (var i = 0; i < dimensions.length; i++) {
 
         //console.log(dimensions[i]);
@@ -737,16 +746,7 @@ export function createGrid(dimensions, gridMin, gridMax, gridLinesX, gridColor, 
 
             for (var j = 0; j <= gridLinesX; j++) {
 
-                var lineMaterial = new THREE.LineBasicMaterial({ color: gridColor[i], opacity: MC_UI.settingsGUIParameters.grid_opacity, transparent: true, depthWrite: depthWrite });
-                const points = [];
-
-                points.push(new THREE.Vector3(j, 0.0, 0));
-                points.push(new THREE.Vector3(j, 0.0, gridLinesZ));
-
-                const lineGeometry = new THREE.BufferGeometry().setFromPoints(points);
-                const line = new THREE.Line(lineGeometry, lineMaterial);
-
-                linesGroup.add(line);
+                addLine([j, 0.0, 0], [j, 0.0, gridLinesZ], gridColor[i]);
 
                 let gridLabelDiv = document.createElement('div');
                 gridLabelDiv.className = 'gridXLabelsDiv';
@@ -790,16 +790,7 @@ export function createGrid(dimensions, gridMin, gridMax, gridLinesX, gridColor, 
         if (dimensions[i] === "Z") {
 
             for (var j = 0; j <= gridLinesZ; j++) {
-                var lineMaterial = new THREE.LineBasicMaterial({ color: gridColor[i], opacity: MC_UI.settingsGUIParameters.grid_opacity, transparent: true });
-
-                const points = [];
-
-                points.push(new THREE.Vector3(0, 0.0, j));
-                points.push(new THREE.Vector3(gridLinesX, 0.0, j));
-
-                const lineGeometry = new THREE.BufferGeometry().setFromPoints(points);
-                const line = new THREE.Line(lineGeometry, lineMaterial);
-                linesGroup.add(line);
+                addLine([0, 0.0, j], [gridLinesX, 0.0, j], gridColor[i]);
 
                 let gridLabelDiv = document.createElement('div');
                 gridLabelDiv.className = 'gridZLabelsDiv';
@@ -843,6 +834,12 @@ export function createGrid(dimensions, gridMin, gridMax, gridLinesX, gridColor, 
 
     }
 
+
+    const geometry = new THREE.BufferGeometry();
+    geometry.setAttribute('position', new THREE.Float32BufferAttribute(positions, 3));
+    geometry.setAttribute('color', new THREE.Float32BufferAttribute(colors, 3));
+    const material = new THREE.LineBasicMaterial({ vertexColors: true, opacity: MC_UI.settingsGUIParameters.grid_opacity, transparent: true, depthWrite: depthWrite });
+    linesGroup.add(new THREE.LineSegments(geometry, material));
 
     linesGroup.position.set(0, -0.5, 0);
 
