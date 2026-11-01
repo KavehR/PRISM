@@ -134,7 +134,6 @@ export const MC = {
         currentScaleX:   undefined,
         currentScaleY:   undefined,
         currentScaleZ:   undefined,
-        gridCellSize:    0.01,
         raycast:         true,
         _pathwayPlaneBaseWidth: null,  // cached layout metric
     },

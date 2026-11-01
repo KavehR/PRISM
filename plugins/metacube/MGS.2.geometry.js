@@ -1000,6 +1000,15 @@ function onWindowResize() {
 
 
 
+/**
+ * A pathway plane's base scale (X, Z) for its reactions' extent on the grid: half a
+ * cell past its end reactions, against the plane's own size (pathwayGeometry, W × H).
+ */
+function pathwayPlaneScale(ext) {
+    const { width, height } = pathwayGeometry.parameters;
+    return [(ext.maxX - ext.minX + 1) / width, (ext.maxZ - ext.minZ + 1) / height];
+}
+
 export function updatePathways() {
 
     // ── 1) Gather & sort pathways ──────────────────────────
@@ -1197,13 +1206,11 @@ export function updatePathways() {
         const xScale = MC_UI.settingsGUIParameters.reactions_X_scale || 1;
         const yScale = MC_UI.settingsGUIParameters.reactions_Y_scale || 1;
         const zScale = (MC_UI.settingsGUIParameters.reactions_Z_scale || 1) * (MC.data.autoScaleZ || 1);
-        const gridCellSize = (typeof MC.settings.gridCellSize === 'number' ? MC.settings.gridCellSize : 0.01);
         const hasExtent = Number.isFinite(minX) && Number.isFinite(maxX) && Number.isFinite(minZ) && Number.isFinite(maxZ);
 
         const midX = hasExtent ? (minX + maxX) * 0.5 : (gridRes * 0.5);
         const midZ = hasExtent ? (minZ + maxZ) * 0.5 : (gridRes * 0.5);
-        const scaleX = hasExtent ? Math.max((maxX - minX) * gridCellSize, 0.0001) : 1;
-        const scaleZ = hasExtent ? Math.max((maxZ - minZ) * gridCellSize, 0.0001) : 1;
+        const [scaleX, scaleZ] = hasExtent ? pathwayPlaneScale({ minX, maxX, minZ, maxZ }) : [1, 1];
 
         // Position pathway plate at reaction span center (Z in world uses zScale)
         dummy.position.set(midX * xScale, MC.data.pathwaysPositions[pw], midZ * zScale);
@@ -1404,6 +1411,8 @@ export function updateReactions() {
     }
 
     MC.scene.allReactionsInstances = [];
+    // Each pathway plane's extent: its reactions in every sample built (buildGroup)
+    const planeExtents = {};
 
     // small helper to build one group from rows
     function buildGroup(sampleKey, rows) {
@@ -1678,20 +1687,22 @@ gl_FragColor = vec4( finalColor, diffuseColor.a * vInstanceOpacity );
             MC.scene.allReactionsLines.add(lines);
         }
 
-        MC.settings.gridCellSize = 0.01;
-
-        // Pathway extent updates (UNCHANGED)
+        // Pathway planes: the extent of their reactions in every sample built so far
         if (MC.scene.allPathwaysMesh && MC.scene.pathwaysMeshesMap && MC.scene.pathwaysTransforms) {
             const mesh = MC.scene.allPathwaysMesh;
             const dummy = new THREE.Object3D();
-            Object.entries(pathwayExtents).forEach(([pw, ext]) => {
+            Object.entries(pathwayExtents).forEach(([pw, own]) => {
+                const ext = (planeExtents[pw] ||= { minX: Infinity, maxX: -Infinity, minZ: Infinity, maxZ: -Infinity });
+                ext.minX = Math.min(ext.minX, own.minX);
+                ext.maxX = Math.max(ext.maxX, own.maxX);
+                ext.minZ = Math.min(ext.minZ, own.minZ);
+                ext.maxZ = Math.max(ext.maxZ, own.maxZ);
                 const idx = MC.scene.pathwaysMeshesMap[MC.data.pathwayModels.find(m => m.name === pw).id];
                 const pathwayY = MC.scene.pathwaysTransforms[idx].pos.y;
 
                 const midX = ((ext.minX + ext.maxX) / 2.0);
                 const midZ = ((ext.minZ + ext.maxZ) / 2.0);
-                const scaleX = ((ext.maxX - ext.minX) || 1) * gridCellSize;
-                const scaleZ = ((ext.maxZ - ext.minZ) || 1) * gridCellSize;
+                const [scaleX, scaleZ] = pathwayPlaneScale(ext);
 
                 MC.scene.pathwaysTransforms[idx].scale.set(scaleX, scaleZ, 1);
                 MC.scene.pathwaysTransforms[idx].pos.set(midX, pathwayY, midZ);
