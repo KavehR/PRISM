@@ -1,6 +1,6 @@
 # Third-party notices
 
-PRISM and its MetaCube plugin are © 2006–2026 CIESM and Kaveh Rassoulzadegan, released under the MIT License
+PRISM and its MetaCube plugin are released under the MIT License
 ([LICENSE](LICENSE)). They ship the libraries and fonts below; each keeps its own licence, whose text sits at the path
 given.
 

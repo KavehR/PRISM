@@ -16,7 +16,7 @@ const SIGNING = [
     'Developed by Kaveh Rassoulzadegan for CIESM, and dedicated to the memory of his father,',
     'Professor of Microbiology Fereidoun Rassoulzadegan (1944–2026).',
 ];
-const COPYRIGHT = '© 2006–2026 CIESM and Kaveh Rassoulzadegan. Released under the MIT License.';
+const COPYRIGHT = 'Released under the MIT License.';
 
 test('the app names and signs itself from the profile', async ({ page }) => {
     test.setTimeout(120000);
