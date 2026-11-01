@@ -272,6 +272,8 @@ PRISM is developed for the research community. Contributions are welcome!
 
 ## 📄 License
 
+Copyright (c) 2006-2026 Mediterranean Science Commission (CIESM). Author: Kaveh Rassoulzadegan.
+
 PRISM and its MetaCube plugin (`plugins/metacube/`) are released under the **MIT License**: see [LICENSE](LICENSE).
 
 The libraries and fonts they ship keep their own licences (MIT, Apache-2.0 and other permissive licences): see [THIRD-PARTY-NOTICES.md](THIRD-PARTY-NOTICES.md).

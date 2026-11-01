@@ -157,7 +157,7 @@ test("a spin-off's tab shows its title; its About item and box its title and cre
             'Probe page',
             'By the probe',
             profile.signing.join('\n'),
-            profile.copyright,
+            profile.copyright.join('\n'),
             `Powered by ${profile.poweredBy.label}`,
         ].join('\n\n')
     );

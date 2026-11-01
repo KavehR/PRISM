@@ -73,9 +73,9 @@ export function tabTitle(profile) {
     return [profile.name, profile.expansion.join(' ')].filter(Boolean).join(' - ');
 }
 
-/** The About box: paragraphs of lines — name and version, expansion, signing, copyright. */
+/** The About box: paragraphs of lines — name and version, expansion, signing, copyright (a line or lines). */
 export function aboutParagraphs(profile) {
-    return [[nameAndVersion(profile)], profile.expansion, profile.signing, [profile.copyright]].filter((lines) =>
+    return [[nameAndVersion(profile)], profile.expansion, profile.signing, [profile.copyright].flat()].filter((lines) =>
         lines.some(Boolean)
     );
 }
@@ -96,7 +96,7 @@ export function spinoffAboutParagraphs(profile, about) {
         [spinoffTitle(profile, about)],
         [about?.credits || signed],
         profile.signing,
-        [profile.copyright],
+        [profile.copyright].flat(),
         [link?.url ? `Powered by ${link.label || profile.name}` : ''],
     ].filter((lines) => lines.some(Boolean));
 }
