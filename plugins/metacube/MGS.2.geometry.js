@@ -100,6 +100,7 @@ function _openNewHover(type, pathwayUUID, reactionId) {
 const _pathwayHover = {
     indices: [],
     reaction: null, // a reaction row hovered in the Outliner: that reaction's cubes, wherever it is
+    outliner: null, // the Outliner's hovered row ({ type, pathwayIndex, reactionId }): its tooltip in the view
     key: null,
     stackSig: null, // the cube meshes instancedStack was counted for
     suspended: false, // while orbiting: no look, the pathway under the mouse kept for the click
@@ -111,6 +112,7 @@ const _pathwayHover = {
         highlight: { value: 0 }, // 1 while anything is hovered or selected: the others lose their rim
         selection: { value: 0 }, // 1 while something is selected
         rxOpacity: { value: 1 }, // the Reactions opacity: what a selection lights its cubes to
+        dimReactions: { value: 0.03 }, // a dimmed reaction's spot: 3% of the Reactions opacity (Kaveh 2026-11-02)
     },
 };
 const _hoverRingMatrix = new THREE.Matrix4();
@@ -146,8 +148,9 @@ const _esc = (s) => String(s).replace(/[&<>]/g, (c) => ({ '&': '&amp;', '<': '&l
  * Hover these pathways ([]: none) — with reaction, only that reaction's cubes on them; tooltip:
  * the pathway's name by the mouse (in the view, over no cube or link).
  */
-function _setPathwayHover(indices, { tooltip = false, reaction = null } = {}) {
+function _setPathwayHover(indices, { tooltip = false, reaction = null, outliner = null } = {}) {
     indices = indices.filter((i) => MC.data.pathwayModels?.[i]);
+    _pathwayHover.outliner = indices.length ? outliner : null;
     const key = `${indices.join(',')}|${reaction || ''}`;
     if (key !== _pathwayHover.key || _pathwayHover.suspended) {
         _pathwayHover.key = key;
@@ -248,6 +251,9 @@ function _followPathwayHover() {
     for (let k = shown.length; k < _pathwayHover.rings.length; k++) {
         if (_pathwayHover.rings[k]) _pathwayHover.rings[k].visible = false;
     }
+
+    // A row hovered in the Outliner: its tooltip in the view, as when hovered there
+    if (_pathwayHover.outliner && shown.length) _outlinerTooltip(_pathwayHover.outliner, planes, meshes);
 }
 
 /** A click's mode: Shift adds, Alt removes, else it replaces the selection. */
@@ -277,11 +283,52 @@ export function selectFromOutliner(key, mode = 'replace') {
 export function hoverFromOutliner(key, type, entering) {
     if (!entering) {
         _setPathwayHover([]);
+        _tooltip.hide();
         return;
     }
     const [pathwayId, , reactionId] = String(key).split('|');
     const index = MC.scene.pathwaysMeshesMap?.[pathwayId];
-    if (Number.isInteger(index)) _setPathwayHover([index], { reaction: type === 'reaction' ? reactionId : null });
+    if (!Number.isInteger(index)) return;
+    const reaction = type === 'reaction' ? reactionId : null;
+    _setPathwayHover([index], { reaction, outliner: { type, pathwayIndex: index, reactionId: reaction, anchor: null } });
+}
+
+/** The Outliner's hovered row: the tooltip the view shows for it, by its pathway's plane or its reaction's cube. */
+const _anchorMatrix = new THREE.Matrix4();
+const _anchorPos = new THREE.Vector3();
+function _outlinerTooltip(row, planes, meshes) {
+    const canvas = renderer?.domElement;
+    if (!canvas || !planes || metadagPanel?.showing === false) return;
+    if (row.type === 'reaction') {
+        // Its cube on the row's pathway, found once per set of cube meshes
+        if (!row.anchor || !meshes.includes(row.anchor.mesh)) {
+            row.anchor = null;
+            for (const im of meshes) {
+                const base = im.userData.basePositions;
+                const i = im.userData.rxIdList?.findIndex((rx, j) => rx === row.reactionId && Math.round(base[j].y) === row.pathwayIndex);
+                if (i >= 0) {
+                    row.anchor = { mesh: im, i };
+                    break;
+                }
+            }
+        }
+        if (!row.anchor) return;
+        row.anchor.mesh.getMatrixAt(row.anchor.i, _anchorMatrix);
+        _anchorMatrix.premultiply(row.anchor.mesh.matrixWorld);
+    } else {
+        planes.getMatrixAt(row.pathwayIndex, _anchorMatrix);
+        _anchorMatrix.premultiply(planes.matrixWorld);
+    }
+    _anchorPos.setFromMatrixPosition(_anchorMatrix).project(camera);
+    const r = canvas.getBoundingClientRect();
+    const within = (v, lo, hi) => Math.min(Math.max(v, lo), hi);
+    const at = {
+        clientX: within(r.left + ((_anchorPos.x + 1) / 2) * r.width, r.left, r.right - 24),
+        clientY: within(r.top + ((1 - _anchorPos.y) / 2) * r.height, r.top, r.bottom - 24),
+    };
+    const name = _esc(MC.data.pathwayModels[row.pathwayIndex]?.name || '');
+    if (row.type === 'reaction') _tooltip.show(_esc(row.reactionId), name, null, at);
+    else _tooltip.show(name, '', null, at);
 }
 
 /** A click on empty space: unselect everything, the tree's nodes, then what PRISM's Outliner selected. */
@@ -525,6 +572,7 @@ function createBloomMaterial(originalMaterial) {
             shader.uniforms.uHighlight = _pathwayHover.uniforms.highlight;
             shader.uniforms.uSelection = _pathwayHover.uniforms.selection;
             shader.uniforms.uRxOpacity = _pathwayHover.uniforms.rxOpacity;
+            shader.uniforms.uDimReactions = _pathwayHover.uniforms.dimReactions;
 
             // Keep your existing glow shader modifications
             shader.vertexShader = shader.vertexShader.replace(
@@ -583,6 +631,7 @@ uniform float uHoverOthers;   // the other reactions' opacity factor while pathw
 uniform float uHighlight;     // 1 while anything is hovered or selected
 uniform float uSelection;     // 1 while something is selected
 uniform float uRxOpacity;     // the Reactions opacity: what a selection lights its cubes to
+uniform float uDimReactions;  // a dimmed reaction's spot: its share of the Reactions opacity (0.03)
 varying float vStack;
 `
             ).replace(
@@ -613,8 +662,9 @@ float alpha = diffuseColor.a * vInstanceOpacity;
 if (vHover > 0.5) alpha = diffuseColor.a;
 else alpha *= uHoverOthers;
 bool concerned = vHover > 0.5 || (uSelection > 0.5 && vInstanceOpacity > 0.5 * uRxOpacity);
-// A dimmed cube's opacity per face, so that its spot (vStack coinciding cubes, two faces each) shows it
-if (uHighlight > 0.5 && !concerned) alpha = 1.0 - pow(max(1.0 - alpha, 0.0), 1.0 / (2.0 * max(vStack, 1.0)));
+// A dimmed cube's opacity per face, so that its spot (vStack coinciding cubes, two faces each) shows
+// uDimReactions of the Reactions opacity, whether a hover or a selection dims it
+if (uHighlight > 0.5 && !concerned) alpha = 1.0 - pow(1.0 - uDimReactions * diffuseColor.a, 1.0 / (2.0 * max(vStack, 1.0)));
 gl_FragColor = vec4( (uHighlight > 0.5 && !concerned) ? outgoingLight : finalColor, alpha );
 
 // This entire block replaces the default dithering fragment.
@@ -1853,6 +1903,7 @@ export function updateReactions() {
                 shader.uniforms.uHighlight = _pathwayHover.uniforms.highlight;
                 shader.uniforms.uSelection = _pathwayHover.uniforms.selection;
                 shader.uniforms.uRxOpacity = _pathwayHover.uniforms.rxOpacity;
+                shader.uniforms.uDimReactions = _pathwayHover.uniforms.dimReactions;
 
                 // -- VERTEX SHADER MODIFICATIONS --
                 shader.vertexShader = shader.vertexShader.replace(
@@ -1911,6 +1962,7 @@ uniform float uHoverOthers;   // the other reactions' opacity factor while pathw
 uniform float uHighlight;     // 1 while anything is hovered or selected
 uniform float uSelection;     // 1 while something is selected
 uniform float uRxOpacity;     // the Reactions opacity: what a selection lights its cubes to
+uniform float uDimReactions;  // a dimmed reaction's spot: its share of the Reactions opacity (0.03)
 varying float vStack;
 `
                 ).replace(
@@ -1941,8 +1993,9 @@ float alpha = diffuseColor.a * vInstanceOpacity;
 if (vHover > 0.5) alpha = diffuseColor.a;
 else alpha *= uHoverOthers;
 bool concerned = vHover > 0.5 || (uSelection > 0.5 && vInstanceOpacity > 0.5 * uRxOpacity);
-// A dimmed cube's opacity per face, so that its spot (vStack coinciding cubes, two faces each) shows it
-if (uHighlight > 0.5 && !concerned) alpha = 1.0 - pow(max(1.0 - alpha, 0.0), 1.0 / (2.0 * max(vStack, 1.0)));
+// A dimmed cube's opacity per face, so that its spot (vStack coinciding cubes, two faces each) shows
+// uDimReactions of the Reactions opacity, whether a hover or a selection dims it
+if (uHighlight > 0.5 && !concerned) alpha = 1.0 - pow(1.0 - uDimReactions * diffuseColor.a, 1.0 / (2.0 * max(vStack, 1.0)));
 gl_FragColor = vec4( (uHighlight > 0.5 && !concerned) ? outgoingLight : finalColor, alpha );
 
 // This entire block replaces the default dithering fragment.
