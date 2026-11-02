@@ -89,6 +89,64 @@ function _openNewHover(type, pathwayUUID, reactionId) {
 }
 
 
+// Pathway hover (Kaveh 2026-11-02): the plane under the mouse where no cube or link is —
+// its red ring and name, its reactions lit in every sample, the other reactions dimmed.
+// The cubes' shader does the lighting (uniforms shared by every sample's material, each
+// cube's pathway in instancedPathway): their opacities, which selections animate, stay as they are.
+const _pathwayHover = { index: -1, ring: null, uniforms: { pathway: { value: -1 }, dim: { value: 0.2 } } };
+const _hoverRingMatrix = new THREE.Matrix4();
+const _hoverRingPos = new THREE.Vector3();
+const _hoverRingQuat = new THREE.Quaternion();
+const _hoverRingScale = new THREE.Vector3();
+
+/** The pathway (its plane's index) under the mouse, or -1. */
+function _pathwayUnderMouse() {
+    const planes = MC.scene.allPathwaysMesh;
+    if (!planes) return -1;
+    const hit = raycaster.intersectObject(planes, false)[0];
+    return hit ? hit.instanceId : -1;
+}
+
+/** The hovered pathway's red ring, made once per scene: the selection rings' shape, not pulsing. */
+function _pathwayHoverRing() {
+    let ring = _pathwayHover.ring;
+    if (!ring || ring.parent !== mainScene) {
+        ring = new Line2(pathwayHighlight.geometry, pathwayHighlight.material.clone());
+        ring.material.opacity = 1;
+        ring.renderOrder = 999;
+        ring.frustumCulled = false;
+        mainScene.add(ring);
+        _pathwayHover.ring = ring;
+    }
+    return ring;
+}
+
+/** Hover a pathway (its index) or none (-1): its ring, its reactions lit, its name by the mouse. */
+function _setPathwayHover(index) {
+    const model = index >= 0 ? MC.data.pathwayModels?.[index] : null;
+    if (!model) index = -1;
+    if (index !== _pathwayHover.index) {
+        _pathwayHover.index = index;
+        _pathwayHover.uniforms.pathway.value = index;
+        if (index >= 0) _pathwayHoverRing().visible = true;
+        else if (_pathwayHover.ring) _pathwayHover.ring.visible = false;
+    }
+    if (model) _tooltip.show(model.name, '', null, _lastMouseEvt);
+}
+
+/** Keep the hovered pathway's ring on its plane: it follows the scale sliders and the accordion. */
+function _followPathwayHover() {
+    const planes = MC.scene.allPathwaysMesh;
+    if (_pathwayHover.index < 0 || !planes) return;
+    planes.getMatrixAt(_pathwayHover.index, _hoverRingMatrix);
+    _hoverRingMatrix.decompose(_hoverRingPos, _hoverRingQuat, _hoverRingScale);
+    const { width, height } = planes.geometry.parameters;
+    const ring = _pathwayHoverRing();
+    ring.position.copy(_hoverRingPos);
+    ring.scale.set(width * _hoverRingScale.x + 10, 1, height * _hoverRingScale.y + 10);
+}
+
+
 
 
 export const reactionGeometry = new THREE.BoxGeometry(1.0, 1.0, 1.0);
@@ -255,6 +313,10 @@ function createBloomMaterial(originalMaterial) {
     if (bloomMat.userData && bloomMat.userData.patchedForGlow) {
         // Modify the shader to work better with bloom
         bloomMat.onBeforeCompile = shader => {
+            // The pathway hover's uniforms, shared by every sample's material
+            shader.uniforms.uHoverPathway = _pathwayHover.uniforms.pathway;
+            shader.uniforms.uHoverDim = _pathwayHover.uniforms.dim;
+
             // Keep your existing glow shader modifications
             shader.vertexShader = shader.vertexShader.replace(
                 '#include <common>',
@@ -265,9 +327,12 @@ function createBloomMaterial(originalMaterial) {
 attribute float instancedOpacity;
 attribute float instancedGlowLength;
 attribute float instancedGlowIntensity;
+attribute float instancedPathway;   // the pathway (its index) this cube lies on
+uniform float uHoverPathway;        // the hovered pathway, -1 when none
 
 // Varyings to pass data from vertex to fragment shader
 varying float vInstanceOpacity;
+varying float vPathwayHover;
 varying float vGlowLength;
 varying float vGlowIntensity;
 varying vec3 vViewPosition;
@@ -282,6 +347,8 @@ varying vec3 vNormal;
 vInstanceOpacity = instancedOpacity;
 vGlowLength = instancedGlowLength;
 vGlowIntensity = instancedGlowIntensity;
+// Pathway hover: 1 on the hovered pathway, -1 on the others, 0 when none is hovered
+vPathwayHover = uHoverPathway < 0.0 ? 0.0 : (abs(instancedPathway - uHoverPathway) < 0.5 ? 1.0 : -1.0);
 
 // Calculate vectors needed for glow calculation in world space
 vNormal = normalize( normalMatrix * normal );
@@ -301,6 +368,8 @@ varying float vGlowLength;
 varying float vGlowIntensity;
 varying vec3 vViewPosition;
 varying vec3 vNormal;
+varying float vPathwayHover;
+uniform float uHoverDim;   // the other reactions' brightness factor while a pathway is hovered
 `
             ).replace(
                 '#include <dithering_fragment>',
@@ -323,8 +392,13 @@ glowFactor *= vGlowIntensity;
 vec3 whiteGlow = vec3(1.0, 1.0, 1.0) * glowFactor;
 vec3 finalColor = outgoingLight + whiteGlow/2.0; // Use additive blending for better bloom
 
-// Apply the final color along with the per-instance opacity.
-gl_FragColor = vec4( finalColor, diffuseColor.a * vInstanceOpacity );
+// Apply the final color along with the per-instance opacity; a hovered pathway's
+// reactions at the Reactions opacity, the other reactions dimmed.
+float alpha = diffuseColor.a * vInstanceOpacity;
+vec3 color = finalColor;
+if (vPathwayHover > 0.5) alpha = diffuseColor.a;
+else if (vPathwayHover < -0.5) color *= uHoverDim;
+gl_FragColor = vec4( color, alpha );
 
 // This entire block replaces the default dithering fragment.
 
@@ -447,6 +521,7 @@ export function setupScenes() {
     // Orbit suppression: hide visuals during drag but preserve hover IDs for click
     metadagPanel.onOrbitStart = () => {
         _clearBreathe();
+        _setPathwayHover(-1);
         _tooltip.hide();
         mcInteraction.hideCrossTooltip();
         // Keep _lastRayUuid and _hoveredReaction — click handler needs them
@@ -1521,6 +1596,10 @@ export function updateReactions() {
         // Use a new flag to prevent re-patching the same material
         if (!im.material.userData.patchedForGlow) {
             im.material.onBeforeCompile = shader => {
+                // The pathway hover's uniforms, shared by every sample's material
+                shader.uniforms.uHoverPathway = _pathwayHover.uniforms.pathway;
+                shader.uniforms.uHoverDim = _pathwayHover.uniforms.dim;
+
                 // -- VERTEX SHADER MODIFICATIONS --
                 shader.vertexShader = shader.vertexShader.replace(
                     '#include <common>',
@@ -1531,9 +1610,12 @@ export function updateReactions() {
 attribute float instancedOpacity;
 attribute float instancedGlowLength;
 attribute float instancedGlowIntensity;
+attribute float instancedPathway;   // the pathway (its index) this cube lies on
+uniform float uHoverPathway;        // the hovered pathway, -1 when none
 
 // Varyings to pass data from vertex to fragment shader
 varying float vInstanceOpacity;
+varying float vPathwayHover;
 varying float vGlowLength;
 varying float vGlowIntensity;
 varying vec3 vViewPosition;
@@ -1548,6 +1630,8 @@ varying vec3 vNormal;
 vInstanceOpacity = instancedOpacity;
 vGlowLength = instancedGlowLength;
 vGlowIntensity = instancedGlowIntensity;
+// Pathway hover: 1 on the hovered pathway, -1 on the others, 0 when none is hovered
+vPathwayHover = uHoverPathway < 0.0 ? 0.0 : (abs(instancedPathway - uHoverPathway) < 0.5 ? 1.0 : -1.0);
 
 // Calculate vectors needed for glow calculation in world space
 vNormal = normalize( normalMatrix * normal );
@@ -1567,6 +1651,8 @@ varying float vGlowLength;
 varying float vGlowIntensity;
 varying vec3 vViewPosition;
 /*varying vec3 vNormal;*/
+varying float vPathwayHover;
+uniform float uHoverDim;   // the other reactions' brightness factor while a pathway is hovered
 `
                 ).replace(
                     '#include <dithering_fragment>',
@@ -1589,8 +1675,13 @@ glowFactor *= vGlowIntensity;
 vec3 whiteGlow = vec3(1.0, 1.0, 1.0) * glowFactor;
 vec3 finalColor = outgoingLight + whiteGlow;
 
-// Apply the final color along with the per-instance opacity.
-gl_FragColor = vec4( finalColor, diffuseColor.a * vInstanceOpacity );
+// Apply the final color along with the per-instance opacity; a hovered pathway's
+// reactions at the Reactions opacity, the other reactions dimmed.
+float alpha = diffuseColor.a * vInstanceOpacity;
+vec3 color = finalColor;
+if (vPathwayHover > 0.5) alpha = diffuseColor.a;
+else if (vPathwayHover < -0.5) color *= uHoverDim;
+gl_FragColor = vec4( color, alpha );
 
 // This entire block replaces the default dithering fragment.
 
@@ -1635,6 +1726,8 @@ gl_FragColor = vec4( finalColor, diffuseColor.a * vInstanceOpacity );
             }
         }
         im.userData.basePositions = basePositions;
+        // Each cube's pathway (its index = its base Y), for the pathway hover
+        im.geometry.setAttribute('instancedPathway', new THREE.InstancedBufferAttribute(Float32Array.from(basePositions, (p) => p.y), 1));
         im.userData.rxIdList = rxIdList;
         im.instanceMatrix.needsUpdate = true;
         im.instanceColor.needsUpdate = true;
@@ -5468,6 +5561,10 @@ export function renderCube() {
 
     // Mouse left MetaDAG panel → restore full KEGG network immediately
     if (!_doRaycast && _wasOverMetaDAG) {
+        if (_pathwayHover.index >= 0) {
+            _setPathwayHover(-1);
+            _tooltip.hide();
+        }
         _cancelPending = false;
         clearTimeout(_neighborhoodTimer);
         if (MC._restoreFullKeggNetwork) {
@@ -5721,8 +5818,13 @@ export function renderCube() {
 
     // Ghost envelope replaced by screen-space hover lock zone (above raycast section)
 
+    // Pathway hover: the plane under the mouse where no cube or link is
+    const _planeIndex = (!hitFound && _doRaycast && !_orbitBlock && !mcInteraction.isLocked && MC.settings.raycast)
+        ? _pathwayUnderMouse()
+        : -1;
+
     if (!hitFound && _doRaycast && !_orbitBlock && !mcInteraction.isLocked) {
-        _tooltip.hide();
+        if (_planeIndex < 0) _tooltip.hide();
         _clearBreathe();
         mcInteraction.hideCrossTooltip();
         MC.hover._hoveredReaction = null;
@@ -5765,6 +5867,9 @@ export function renderCube() {
 
 
 
+
+    if (_doRaycast && !_orbitBlock) _setPathwayHover(_planeIndex);
+    _followPathwayHover();
 
     orbitControls.update();
 
