@@ -7,12 +7,12 @@
  * Data Analysis panel), PRISM's look as it was. Logo >
  * Plugin Manager… unloads it in use (what it follows through its scope comes
  * off); its next use brings it back. Boolean on turns the Venn off, its
- * choices kept: on again, its boxes come back, in the colours of its Levels
- * rows (one picked recolours its box); another example opened turns it off,
- * its rows greyed. The Venn's flower (its default layout): the core in the
- * middle, a rounded shell per group, the strains at their petals' tips, a
- * filter moving nothing; Nested, the in ≥ k boxes; off, nothing of it left.
- * Tracked data only, off the network
+ * choices kept: on again, its petals come back in their colours (one picked
+ * beside its sample recolours its petal); another example opened turns it
+ * off, its rows greyed. The Venn's flower (its default layout, every reaction
+ * shown at first): a rounded petal per strain, every reaction inside exactly
+ * its strains' petals, a filter moving nothing; Nested, the in ≥ k boxes and
+ * their Levels; off, nothing of it left. Tracked data only, off the network
  * (NCBI, which its samples' sampling sites come from, stood in).
  */
 import { test, expect } from '@playwright/test';
@@ -216,7 +216,10 @@ function flip(page, label) {
     }, label);
 }
 
-/** MetaCube's Boolean and Venn, on or off: the Venn's choices, its volumes' colours (how many of each), its Levels rows */
+/**
+ * MetaCube's Boolean and Venn, on or off: the Venn's choices, its volumes' colours (how many of
+ * each), its colour pickers shown (the flower: beside the samples, a petal each; nested: Levels)
+ */
 const operations = (page) =>
     page.evaluate(async () => {
         const { MC } = await import('./plugins/metacube/MGS.2.state.js');
@@ -233,9 +236,14 @@ const operations = (page) =>
             mode: venn.mode,
             k: venn.k,
             boxes,
-            levels: [...document.querySelectorAll('#venn-level-colors .prism-control-row')].map(
-                (r) => `${r.querySelector('.prism-control-label').textContent} ${r.querySelector('input').value}`
-            ),
+            colors: [
+                ...[...document.querySelectorAll('#venn-sample-checkboxes .venn-petal-color')]
+                    .filter((p) => p.style.display !== 'none')
+                    .map((p) => p.value),
+                ...[...document.querySelectorAll('#venn-level-colors .prism-control-row')].map(
+                    (r) => `${r.querySelector('.prism-control-label').textContent} ${r.querySelector('input').value}`
+                ),
+            ],
         };
     });
 
@@ -250,17 +258,21 @@ function chooseLayout(page, layout) {
     }, layout);
 }
 
-test('Boolean on turns the Venn off, its choices kept: on again, its boxes come back in its Levels colours; another example greys its rows', async ({
+test('Boolean on turns the Venn off, its choices kept: on again, its petals come back in their colours; another example greys its rows', async ({
     page,
 }) => {
     const errors = await boot(page);
     await openLegionella(page);
-    // Venn / Multi-sample > Levels: a colour per level of the 5 samples (the flower: one level a shell)
-    const levels = ['in all 5 #ff4444', 'in 4 of 5 #ff8844', 'in 3 of 5 #ffcc44', 'in 2 of 5 #44cc88', 'in 1 of 5 #4488ff'];
-    expect((await operations(page)).levels).toEqual(levels);
+    // Venn / Multi-sample: the flower's petals, a colour each beside its sample's switch
+    const colors = ['#ff4444', '#ff8844', '#ffcc44', '#44cc88', '#4488ff'];
+    expect((await operations(page)).colors).toEqual(colors);
 
-    // Venn on (its flower), shared by at least 3: a shell per group, in its level's colour
+    // Venn on (its flower: every reaction shown at first), shared by at least 3: a petal per strain, in its colour
     await flip(page, 'Venn analysis');
+    await expect.poll(async () => {
+        const { mode, k } = await operations(page);
+        return { mode, k };
+    }).toEqual({ mode: 'atLeastK', k: 1 });
     await page.evaluate(() => {
         const mode = [...document.querySelectorAll('#settingsGUI .prism-control-row')]
             .find((r) => r.querySelector('.prism-control-label')?.textContent === 'Mode')
@@ -277,23 +289,22 @@ test('Boolean on turns the Venn off, its choices kept: on again, its boxes come 
         samples: 5,
         mode: 'atLeastK',
         k: 3,
-        // Legionella's groups: the core, 3 shared by 4, 2 by 3, 2 by 2, 3 strains' own
-        boxes: { '#ff4444': 1, '#ff8844': 3, '#ffcc44': 2, '#44cc88': 2, '#4488ff': 3 },
-        levels,
+        boxes: Object.fromEntries(colors.map((c) => [c, 1])),
+        colors,
     };
     await expect.poll(() => operations(page)).toEqual(on);
 
-    // Boolean on: the Venn off, its shells gone, its samples, mode and k kept
+    // Boolean on: the Venn off, its petals gone, its samples, mode and k kept
     await flip(page, 'Boolean');
     await expect.poll(() => operations(page)).toEqual({ ...on, boolean: true, venn: false, boxes: {} });
-    // Venn on again: Boolean off, its shells back (none came back before)
+    // Venn on again: Boolean off, its petals back (none came back before)
     await flip(page, 'Venn analysis');
     await expect.poll(() => operations(page)).toEqual(on);
 
-    // "in all 5" coloured through its picker: its shell at once, and after Boolean on and off
-    await page.locator('#venn-level-colors [data-level="0"] input').fill('#00ff66');
-    const { '#ff4444': core, ...rest } = on.boxes;
-    const green = { ...on, boxes: { '#00ff66': core, ...rest }, levels: ['in all 5 #00ff66', ...levels.slice(1)] };
+    // Alcoy's petal coloured through its picker: at once, and after Boolean on and off
+    await page.locator('#venn-sample-checkboxes .venn-petal-color').first().fill('#00ff66');
+    const greenColors = ['#00ff66', ...colors.slice(1)];
+    const green = { ...on, boxes: Object.fromEntries(greenColors.map((c) => [c, 1])), colors: greenColors };
     await expect.poll(() => operations(page)).toEqual(green);
     await flip(page, 'Boolean');
     await expect.poll(() => operations(page)).toEqual({ ...green, boolean: true, venn: false, boxes: {} });
@@ -326,49 +337,61 @@ test('Boolean on turns the Venn off, its choices kept: on again, its boxes come 
     expect(filterKnownErrors(errors)).toEqual([]);
 });
 
-/** The Venn's flower: its groups (and whether any two discs meet), shells, petal names, the reactions placed, the cubes moved */
+/**
+ * The Venn's flower: its petals (a sample each), the reactions inside exactly their samples' petals
+ * (and those not), the petals' volumes and names, the reactions placed, the cubes moved
+ */
 const flower = (page) =>
     page.evaluate(async () => {
         const { MC } = await import('./plugins/metacube/MGS.2.state.js');
         const venn = MC.ui.venn;
-        const groups = venn._flowerGroups || [];
-        const reach = (g) => Math.hypot(g.cx, g.cz);
-        let meet = 0;
-        for (let i = 0; i < groups.length; i++) {
-            for (let j = i + 1; j < groups.length; j++) {
-                const a = groups[i];
-                const b = groups[j];
-                if (Math.hypot(a.cx - b.cx, a.cz - b.cz) < a.rho + b.rho) meet++;
+        const petals = venn._flowerPetals || [];
+        const mem = venn._membership;
+        const order = [...(mem?.sampleNames.keys() || [])];
+        const maskAt = (x, z) =>
+            petals.reduce((m, p, i) => {
+                const dx = x - p.cx;
+                const dz = z - p.cz;
+                const u = (dx * p.cos + dz * p.sin) / p.a;
+                const w = (dz * p.cos - dx * p.sin) / p.bw;
+                return u ** 4 + w ** 4 <= 1 ? m | (1 << i) : m;
+            }, 0);
+        let exact = 0;
+        let wrong = 0;
+        for (const e of petals.length ? mem.nonEmptySignatures : []) {
+            const want = e.samples.reduce((m, s) => m | (1 << order.indexOf(s)), 0);
+            for (const rx of e.reactions) {
+                const [rawX, rawZ] = venn._derivedXZ.get(rx);
+                const x = (rawX - venn._vennCenter.rawX) / venn._vennPitch;
+                const z = ((rawZ - venn._vennCenter.rawZ) * (MC.data.autoScaleZ || 1)) / venn._vennPitch;
+                if (maskAt(x, z) === want) exact++;
+                else wrong++;
             }
         }
-        const own = groups.filter((g) => g.k === 1);
-        const shared = groups.filter((g) => g.k > 1);
         let moved = 0;
         MC.scene.allReactionsInstancesMeshes?.traverse((o) => {
             if (o.isInstancedMesh && o.userData.vennPositions) moved++;
         });
         return {
             layout: venn.layout,
-            groups: groups.length,
+            petals: petals.length,
             shells: venn._boundingVolumes.length,
-            core: groups.find((g) => g.k === venn._membership?.N) ? reach(groups.find((g) => g.k === venn._membership.N)) : null,
-            meet,
-            // A strain's own reactions farther out than any shared group: the petals' tips
-            tips: own.length > 0 && Math.min(...own.map(reach)) > Math.max(...shared.map(reach)),
+            exact,
+            wrong,
             names: (venn._petalLabels || []).map((l) => l.element.textContent).sort(),
             placed: venn._derivedXZ?.size ?? 0,
             moved: moved > 0,
         };
     });
 
-test("the Venn's flower: the core in the middle, a rounded shell per group, the strains at their petals' tips; Nested, the in ≥ k boxes", async ({
+test("the Venn's flower: a rounded petal per strain, every reaction inside exactly its strains' petals; Nested, the in ≥ k boxes", async ({
     page,
 }) => {
     const errors = await boot(page);
     await openLegionella(page);
     await flip(page, 'Venn analysis');
     const names = ['Alcoy', 'Corby', 'Lens', 'Paris', 'Philadelphia'];
-    const flowered = { layout: 'flower', groups: 11, shells: 11, core: 0, meet: 0, tips: true, names, placed: 935, moved: true };
+    const flowered = { layout: 'flower', petals: 5, shells: 5, exact: 935, wrong: 0, names, placed: 935, moved: true };
     await expect.poll(() => flower(page)).toEqual(flowered);
 
     // A filter (shared by at least 3) moves nothing
@@ -379,19 +402,23 @@ test("the Venn's flower: the core in the middle, a rounded shell per group, the 
         });
     const before = await at();
     await page.evaluate(() => {
-        const mode = [...document.querySelectorAll('#settingsGUI .prism-control-row')]
-            .find((r) => r.querySelector('.prism-control-label')?.textContent === 'Mode')
-            .querySelector('select');
-        mode.value = 'atLeastK';
-        mode.dispatchEvent(new Event('change'));
+        const k = document.querySelector('#venn-k-row input');
+        k.value = '3';
+        k.dispatchEvent(new Event('input'));
     });
-    await expect.poll(async () => (await page.evaluate(async () => (await import('./plugins/metacube/MGS.2.state.js')).MC.ui.venn.mode))).toBe('atLeastK');
+    await expect.poll(async () => (await operations(page)).k).toBe(3);
     expect(await at()).toBe(before);
 
-    // Nested: the in ≥ k boxes, rounded, no petal names; its Levels say so
+    // Nested: the in ≥ k boxes, rounded, no petals or names; its Levels in place of the petals' colours
     await chooseLayout(page, 'nested');
-    await expect.poll(() => flower(page)).toMatchObject({ layout: 'nested', groups: 0, shells: 5, names: [], placed: 935 });
-    expect((await operations(page)).levels[1]).toBe('in ≥ 4 #ff8844');
+    await expect.poll(() => flower(page)).toMatchObject({ layout: 'nested', petals: 0, shells: 5, names: [], placed: 935 });
+    expect((await operations(page)).colors).toEqual([
+        'in all 5 #ff4444',
+        'in ≥ 4 #ff8844',
+        'in ≥ 3 #ffcc44',
+        'in ≥ 2 #44cc88',
+        'in ≥ 1 #4488ff',
+    ]);
 
     // The flower again, then the Venn off: the normal layout, nothing of the flower left
     await chooseLayout(page, 'flower');
@@ -399,8 +426,8 @@ test("the Venn's flower: the core in the middle, a rounded shell per group, the 
     await flip(page, 'Venn analysis');
     await expect
         .poll(() => flower(page))
-        .toEqual({ layout: 'flower', groups: 0, shells: 0, core: null, meet: 0, tips: false, names: [], placed: 0, moved: false });
-    const petals = await page.evaluate(() => document.querySelectorAll('.mc-venn-petal').length);
-    expect(petals).toBe(0);
+        .toEqual({ layout: 'flower', petals: 0, shells: 0, exact: 0, wrong: 0, names: [], placed: 0, moved: false });
+    const labels = await page.evaluate(() => document.querySelectorAll('.mc-venn-petal').length);
+    expect(labels).toBe(0);
     expect(filterKnownErrors(errors)).toEqual([]);
 });

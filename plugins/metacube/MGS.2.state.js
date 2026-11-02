@@ -63,13 +63,14 @@ export const MC = {
         // Venn / N-sample overlap analysis (mutually exclusive with booleans)
         venn: {
             enabled: false,
-            mode: 'core',             // 'core','unique','exactK','atLeastK','exact'
-            k: 5,
+            mode: 'atLeastK',         // 'core','unique','exactK','atLeastK','exact' (starts on all: k 1)
+            k: 1,
             selectedSamples: [],      // sample group IDs currently checked
             displayMode: 'isolate',   // 'isolate' or 'highlight'
             exactCombo: null,         // signature string for exact-combination mode
             colors: [],               // its levels' boxes, by N - k (0: in all N): '#rrggbb' picked, else the default
-            layout: 'flower',         // 'flower' (rings and petals) or 'nested' (the in ≥ k boxes)
+            layout: 'flower',         // 'flower' (a petal per sample) or 'nested' (the in ≥ k boxes)
+            petalColors: {},          // the flower's petals, by sample id: '#rrggbb' picked, else the default
             _membership: null,        // cached membership result
             _boundingVolumes: [],     // THREE.Mesh[] for transparent cuboids
         },

@@ -139,6 +139,8 @@ const venn = (page) =>
             k: v.k,
             displayMode: v.displayMode,
             samples: v.selectedSamples.length,
+            // The flower's petals' colours, beside the samples' switches
+            petals: [...document.querySelectorAll('#venn-sample-checkboxes .venn-petal-color')].map((p) => p.value),
         };
     });
 
@@ -200,6 +202,8 @@ test('a project file brings MetaCube back: its project and network rows, their c
         { metagenome: saved.metagenome, network: saved['kegg-network'] }
     );
     await setVenn(page, { mode: 'atLeastK', k: 3, display: 'highlight' });
+    // The first strain's petal coloured through its picker
+    await page.locator('#venn-sample-checkboxes .venn-petal-color').first().fill('#00ff66');
     const before = await venn(page);
     expect(before).toEqual({
         enabled: true,
@@ -209,6 +213,7 @@ test('a project file brings MetaCube back: its project and network rows, their c
         k: 3,
         displayMode: 'highlight',
         samples: 5,
+        petals: ['#00ff66', '#ff8844', '#ffcc44', '#44cc88', '#4488ff'],
     });
 
     const file = await saveProject(page, 'metacube-roundtrip');
@@ -233,6 +238,7 @@ test('a project file brings MetaCube back: its project and network rows, their c
         k: 3,
         displayMode: 'highlight',
     });
+    expect(Object.values(envelope.ui.venn.petalColors)).toEqual(['#00ff66']);
     expect(entry('kegg-network')).toMatchObject({
         id: saved['kegg-network'].id,
         source: { dataSource: { type: 'network', source: 'kegg', id: 'map01200' } },

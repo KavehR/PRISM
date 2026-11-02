@@ -262,8 +262,9 @@ export function projectPayload(name) {
         displayMode: venn.displayMode,
         // Its levels' colours picked (by N - k; null: the default)
         colors: Array.from(venn.colors || [], (c) => c || null),
-        // Flower or nested (older files have none: the flower)
-        layout: venn.layout === 'nested' ? 'nested' : 'flower'
+        // Flower or nested (older files have none: the flower); the flower's petals' colours picked, by sample
+        layout: venn.layout === 'nested' ? 'nested' : 'flower',
+        petalColors: { ...(venn.petalColors || {}) }
     };
 
     const payload = {
@@ -3012,6 +3013,7 @@ function _revertVennLayout() {
     venn._maxOuterR = null;
     venn._flowerGroups = null;
     venn._flowerSamples = null;
+    venn._flowerPetals = null;
     // Clear per-instance derived positions
     if (MC.scene.allReactionsInstancesMeshes) {
         MC.scene.allReactionsInstancesMeshes.traverse(obj => {
@@ -3020,7 +3022,149 @@ function _revertVennLayout() {
     }
 }
 
-// ── The Venn flower (Kaveh 2026-11-02: "Rings and petals") ───────────────────
+// ── The Venn flower's petals (Kaveh 2026-11-02: "Tilted petals, all exact") ──
+// A classic Venn: each sample a petal, a rounded box (a superellipse, |u|^4 + |v/b|^4 ≤ 1)
+// turned round the core, all crossing there; every combination of samples has its own
+// overlap, and each reaction sits in the overlap of exactly its samples' petals (2 to 5
+// samples; more: the rings below). Templates (half-length 1, centre offset, half-width b,
+// turned) found by rasterising them: all 2^N − 1 overlaps present.
+
+const _symPetals = (N, b, d, tau) => Array.from({ length: N }, (_, i) => {
+    const phi = -Math.PI / 2 + (2 * Math.PI * i) / N;
+    return { cx: d * Math.cos(phi), cz: d * Math.sin(phi), rot: phi + tau, b };
+});
+const _deg = (d) => (d * Math.PI) / 180;
+const PETAL_TEMPLATES = {
+    2: [_symPetals(2, 0.85, 0.35, Math.PI / 3)],
+    3: [_symPetals(3, 0.8, 0.4, Math.PI / 2)],
+    // No symmetric 4-set Venn exists: the classic 4-ellipse placement, two pairs turned ±40°
+    4: [[
+        { cx: -0.408, cz: -0.139, rot: _deg(140), b: 0.625 },
+        { cx: -0.131, cz: 0.139, rot: _deg(140), b: 0.625 },
+        { cx: 0.131, cz: 0.139, rot: _deg(40), b: 0.625 },
+        { cx: 0.408, cz: -0.139, rot: _deg(40), b: 0.625 },
+    ]],
+    // Candidates: the one giving the data's overlaps their room in the smallest flower is taken
+    5: [[0.65, 0.15, 63], [0.7, 0.15, 63], [0.7, 0.15, 54], [0.75, 0.15, 45], [0.75, 0.1, 72]]
+        .map(([b, d, t]) => _symPetals(5, b, d, _deg(t))),
+};
+const PETAL_MARGIN = 0.35; // cells a reaction keeps from any petal's edge: its cube stays in its overlap
+let _petalCache = null;    // the last sizing, by its groups' overlaps and sizes (a filter reuses it)
+
+/** The petals (bits) holding the point (x, z), in cells */
+function _petalMask(petals, x, z) {
+    let mask = 0;
+    for (let i = 0; i < petals.length; i++) {
+        const p = petals[i];
+        const dx = x - p.cx;
+        const dz = z - p.cz;
+        const u = (dx * p.cos + dz * p.sin) / p.a;
+        const v = (dz * p.cos - dx * p.sin) / p.bw;
+        if (u * u * u * u + v * v * v * v <= 1) mask |= 1 << i;
+    }
+    return mask;
+}
+
+/** A template at scale s (cells: a petal's half-length) */
+const _petalsAt = (template, s) => template.map((t) => ({
+    cx: t.cx * s, cz: t.cz * s, a: s, bw: t.b * s, rot: t.rot, cos: Math.cos(t.rot), sin: Math.sin(t.rot),
+}));
+const _petalsReach = (petals) => Math.max(...petals.map((p) => Math.hypot(p.cx, p.cz) + p.a));
+
+/** The lattice's cells (integer x, z) of each overlap (petal bits), PETAL_MARGIN clear of every petal's edge */
+function _petalCells(petals) {
+    const R = Math.ceil(_petalsReach(petals));
+    const e = PETAL_MARGIN;
+    const cells = new Map();
+    for (let z = -R; z <= R; z++) {
+        for (let x = -R; x <= R; x++) {
+            const m = _petalMask(petals, x, z);
+            if (!m || _petalMask(petals, x - e, z - e) !== m || _petalMask(petals, x + e, z - e) !== m
+                || _petalMask(petals, x - e, z + e) !== m || _petalMask(petals, x + e, z + e) !== m) continue;
+            (cells.get(m) || cells.set(m, []).get(m)).push([x, z]);
+        }
+    }
+    return cells;
+}
+
+/**
+ * A template sized for the groups: estimated from its overlaps' areas (a fine sampling), then
+ * grown till every overlap holds its group, a cell per reaction
+ * @returns {{petals: Object[], cells: Map, reach: number}|null} null: an overlap it lacks
+ */
+function _petalSizing(template, groups) {
+    const FINE = 40;
+    const finePetals = _petalsAt(template, FINE);
+    const R = Math.ceil(_petalsReach(finePetals));
+    const fine = new Map();
+    for (let z = -R; z <= R; z++) {
+        for (let x = -R; x <= R; x++) {
+            const m = _petalMask(finePetals, x, z);
+            if (m) fine.set(m, (fine.get(m) || 0) + 1);
+        }
+    }
+    let scale = 2;
+    for (const g of groups) {
+        const area = fine.get(g.mask);
+        if (!area) return null;
+        scale = Math.max(scale, FINE * Math.sqrt(g.reactions.length / area));
+    }
+    for (let tries = 0; tries < 100; tries++, scale *= 1.04) {
+        const petals = _petalsAt(template, scale);
+        const cells = _petalCells(petals);
+        if (groups.every((g) => (cells.get(g.mask)?.length || 0) >= g.reactions.length)) {
+            return { petals, cells, reach: _petalsReach(petals) };
+        }
+    }
+    return null;
+}
+
+/**
+ * The flower's petals: the offsets (cells, from the centre) of every reaction of the samples
+ * picked, from their full membership (a filter does not move them), each in the overlap of
+ * exactly its samples' petals; the petals sized so every overlap holds its reactions, each
+ * reaction a cell of its own, its group's nearest its overlap's middle.
+ * @param {Object} mem - _computeVennMembership's
+ * @param {Map<string, number>} canonIdx - a reaction's place in the canonical order
+ * @param {Map<string, number[]>} out - reaction → [dx, dz], filled
+ * @returns {number|null} The flower's outer radius in cells; null beyond 5 samples (the rings then)
+ */
+function _petalOffsets(mem, canonIdx, out) {
+    const N = mem.N;
+    if (!PETAL_TEMPLATES[N]) return null;
+    const order = [...mem.sampleNames.keys()];
+    const groups = mem.nonEmptySignatures.filter((e) => e.reactions.size).map((e) => ({
+        mask: e.samples.reduce((m, s) => m | (1 << order.indexOf(s)), 0),
+        reactions: [...e.reactions].sort((a, b) => (canonIdx.get(a) ?? 0) - (canonIdx.get(b) ?? 0)),
+    }));
+
+    // The template giving the groups their room in the smallest flower (kept while they stay the same)
+    const key = `${N}|${groups.map((g) => `${g.mask}:${g.reactions.length}`).sort().join(',')}`;
+    if (_petalCache?.key !== key) {
+        let best = null;
+        for (const template of PETAL_TEMPLATES[N]) {
+            const fit = _petalSizing(template, groups);
+            if (fit && (!best || fit.reach < best.reach)) best = fit;
+        }
+        if (!best) return null;
+        _petalCache = { key, ...best };
+    }
+    const { petals, cells } = _petalCache;
+
+    // Each group in its overlap, nearest its middle first
+    for (const g of groups) {
+        const own = cells.get(g.mask);
+        const mx = own.reduce((s, c) => s + c[0], 0) / own.length;
+        const mz = own.reduce((s, c) => s + c[1], 0) / own.length;
+        own.sort((p, q) => Math.hypot(p[0] - mx, p[1] - mz) - Math.hypot(q[0] - mx, q[1] - mz)
+            || Math.atan2(p[1] - mz, p[0] - mx) - Math.atan2(q[1] - mz, q[0] - mx));
+        g.reactions.forEach((rx, i) => out.set(rx, own[i]));
+    }
+    MC.ui.venn._flowerPetals = petals.map((p, i) => ({ ...p, sample: order[i], name: mem.sampleNames.get(order[i]) || order[i] }));
+    return _petalCache.reach;
+}
+
+// ── The Venn flower beyond 5 samples ("Rings and petals", Kaveh 2026-11-02) ──
 // Each exact combination of samples (a signature) keeps its reactions together, in a disc;
 // the core (in all N) in the middle; around it a ring per number of samples sharing, fewer
 // farther out; each group toward the samples it holds (sample i's petal at angle 2πi/N, a
@@ -3173,7 +3317,9 @@ function _applyVennLayout() {
     const bandBounds = new Map();
     let nextStartR = 0;
     const flower = venn.layout !== 'nested';
-    const flowerExtent = flower ? _flowerOffsets(mem, canonIdx, derivedOffsets) : 0;
+    const flowerExtent = flower
+        ? _petalOffsets(mem, canonIdx, derivedOffsets) ?? _flowerOffsets(mem, canonIdx, derivedOffsets)
+        : 0;
 
     for (const group of flower ? [] : degreeGroups) {
         const startR = nextStartR;
@@ -3494,6 +3640,48 @@ function _vennShellGeometry(hx, hz, height, r, cap) {
     return geom;
 }
 
+/**
+ * A sample's petal colour: the one picked beside its switch (Venn / Multi-sample, kept with the
+ * project), else the palette's, by its place in the project
+ * @returns {string} '#rrggbb'
+ */
+function _vennSampleColor(sampleId) {
+    const picked = MC.ui.venn.petalColors?.[sampleId];
+    if (picked) return picked;
+    const i = Math.max(0, (MC.data.currentProject?.children || []).findIndex((c) => (c.id || c.key) === sampleId));
+    return '#' + VENN_LAYER_COLORS[i % VENN_LAYER_COLORS.length].toString(16).padStart(6, '0');
+}
+
+/**
+ * A petal's column through the pathways: its plan exactly the shape the reactions were placed
+ * by (a superellipse, MC.ui.venn._flowerPetals), in the scene; its caps softened by cap
+ * @param {Object} p - the petal (cells)
+ * @param {Function} toScene - [x, z] cells → [x, z] scene, relative to the petal's centre
+ * @returns {THREE.BufferGeometry} Centred on the petal's centre, its height on Y
+ */
+function _petalGeometry(p, toScene, height, cap) {
+    const points = [];
+    for (let i = 0; i < 128; i++) {
+        const t = (2 * Math.PI * i) / 128;
+        const c = Math.cos(t);
+        const s = Math.sin(t);
+        const u = p.a * Math.sign(c) * Math.sqrt(Math.abs(c));  // |c|^(2/4)
+        const v = p.bw * Math.sign(s) * Math.sqrt(Math.abs(s));
+        const [x, z] = toScene(u * p.cos - v * p.sin, u * p.sin + v * p.cos);
+        // Drawn in by its cap, which the bevel adds back
+        const r = Math.hypot(x, z) || 1;
+        const k = Math.max(0, r - cap) / r;
+        points.push(new THREE.Vector2(x * k, -z * k)); // the shape's y is the plan's −z once stood up
+    }
+    const depth = Math.max(height - 2 * cap, 0.01);
+    const geom = new THREE.ExtrudeGeometry(new THREE.Shape(points), {
+        depth, bevelEnabled: cap > 0, bevelThickness: cap, bevelSize: cap, bevelSegments: 3, curveSegments: 1,
+    });
+    geom.rotateX(-Math.PI / 2);
+    geom.translate(0, -depth / 2, 0);
+    return geom;
+}
+
 /** The flower's petal labels gone (its samples' names) */
 function _removePetalLabels() {
     const venn = MC.ui.venn;
@@ -3571,7 +3759,48 @@ function _buildVennVolumes() {
     const PAD_Y = 1.0;
     const height = Math.max(2, (globalMaxY - globalMinY) + PAD_Y * 2);
 
-    // The flower: a round column per group (its disc and half a cell around), its level's colour
+    // A sample's name in the MetaCube view's labels, at (x, z) cells, above the planes
+    const nameLabel = (name, x, z) => {
+        const labels = updateRender.labelsScene;
+        if (!labels) return;
+        const div = document.createElement('div');
+        div.className = 'mc-venn-petal';
+        div.textContent = name;
+        Object.assign(div.style, {
+            padding: '2px 7px', borderRadius: '9px', background: 'rgba(10, 14, 24, 0.75)',
+            border: '1px solid rgba(255, 255, 255, 0.25)', color: '#eef', font: '12px/1.3 sans-serif',
+            whiteSpace: 'nowrap', pointerEvents: 'none',
+        });
+        const label = new CSS2DObject(div);
+        label.position.set(toSceneX(x), globalMaxY + PAD_Y * 2, toSceneZ(z));
+        labels.add(label);
+        venn._petalLabels.push(label);
+    };
+
+    // The flower's petals (up to 5 samples): a column each, its plan the petal's shape, its sample's
+    // colour; their overlaps brighten; each sample's name beyond its petal's far end
+    if (venn.layout !== 'nested' && venn._flowerPetals) {
+        for (const p of venn._flowerPetals) {
+            const toPetal = (x, z) => [x * pitch * xScale, (z * pitch / autoZ) * zScale];
+            const mat = new THREE.MeshBasicMaterial({
+                color: _vennSampleColor(p.sample), transparent: true, opacity: 0.09,
+                depthWrite: false, side: THREE.DoubleSide,
+            });
+            const mesh = new THREE.Mesh(_petalGeometry(p, toPetal, height, PAD_Y * 0.8), mat);
+            mesh.userData.vennSample = p.sample; // its picker recolours it
+            mesh.position.set(toSceneX(p.cx), sceneCY, toSceneZ(p.cz));
+            mesh.renderOrder = -10;
+            scene.add(mesh);
+            venn._boundingVolumes.push(mesh);
+            // Its far end: along its length, the end away from the core
+            const end = Math.sign(p.cx * p.cos + p.cz * p.sin) || 1;
+            const reach = p.a + 3;
+            nameLabel(p.name, p.cx + end * reach * p.cos, p.cz + end * reach * p.sin);
+        }
+        return;
+    }
+
+    // The flower beyond 5 samples: a round column per group (its disc and half a cell around), its level's colour
     if (venn.layout !== 'nested' && venn._flowerGroups) {
         for (const g of venn._flowerGroups) {
             const halfVis = (g.rho + 0.5) * pitch;
@@ -3580,25 +3809,13 @@ function _buildVennVolumes() {
             shell(_vennShellGeometry(hx, hz, height, Math.min(hx, hz), PAD_Y * 0.8), N - g.k, g.k,
                 toSceneX(g.cx), toSceneZ(g.cz));
         }
-        // Each sample's name beyond its petal's tip (its own reactions' disc, else the rim), above the planes
-        const labels = updateRender.labelsScene;
+        // Each sample's name beyond its own reactions' disc (else the rim)
         const extent = Math.max(0, ...venn._flowerGroups.map((g) => Math.hypot(g.cx, g.cz) + g.rho));
-        for (const s of labels ? venn._flowerSamples || [] : []) {
+        for (const s of venn._flowerSamples || []) {
             const own = venn._flowerGroups.find((g) => g.k === 1 && g.samples[0] === s.id);
             const angle = own ? Math.atan2(own.cz, own.cx) : s.angle;
             const reach = (own ? Math.hypot(own.cx, own.cz) + own.rho : extent) + 2;
-            const div = document.createElement('div');
-            div.className = 'mc-venn-petal';
-            div.textContent = s.name;
-            Object.assign(div.style, {
-                padding: '2px 7px', borderRadius: '9px', background: 'rgba(10, 14, 24, 0.75)',
-                border: '1px solid rgba(255, 255, 255, 0.25)', color: '#eef', font: '12px/1.3 sans-serif',
-                whiteSpace: 'nowrap', pointerEvents: 'none',
-            });
-            const label = new CSS2DObject(div);
-            label.position.set(toSceneX(reach * Math.cos(angle)), globalMaxY + PAD_Y * 2, toSceneZ(reach * Math.sin(angle)));
-            labels.add(label);
-            venn._petalLabels.push(label);
+            nameLabel(s.name, reach * Math.cos(angle), reach * Math.sin(angle));
         }
         return;
     }
@@ -3644,10 +3861,11 @@ function _resetVennState() {
     MC.ui.venn._membership = null;
     MC.ui.venn._derivedXZ = null;
     MC.ui.venn.selectedSamples = [];
-    MC.ui.venn.mode = 'core';
+    MC.ui.venn.mode = 'atLeastK'; // every reaction shown when it turns on (Kaveh 2026-11-02)
     MC.ui.venn.k = 1;
     MC.ui.venn.exactCombo = null;
     MC.ui.venn.colors = []; // a project's own (its .mgp): the next one starts from the defaults
+    MC.ui.venn.petalColors = {};
     MC.ui.venn.layout = 'flower';
     _revertVennLayout();
     if (MC.ui.vennCtrl) MC.ui.vennCtrl.updateDisplay();
@@ -4329,7 +4547,7 @@ export function createSettingsGUI() {
         ['Shared by exactly k', 'exactK'],
         ['Shared by at least k', 'atLeastK'],
         ['Exact combination', 'exact'],
-    ], 'core', v => {
+    ], MC.ui.venn.mode, v => {
         MC.ui.venn.mode = v;
         _updateVennKVisibility();
         if (MC.ui.venn.enabled) _refreshVennUI();
@@ -4341,10 +4559,10 @@ export function createSettingsGUI() {
     const kSlider = document.createElement('input');
     kSlider.type = 'range';
     kSlider.className = 'prism-slider';
-    kSlider.min = '1'; kSlider.max = '5'; kSlider.value = '5';
+    kSlider.min = '1'; kSlider.max = '5'; kSlider.value = String(MC.ui.venn.k);
     const kVal = document.createElement('span');
     kVal.className = 'prism-slider-value';
-    kVal.textContent = '5';
+    kVal.textContent = kSlider.value;
     kSlider.addEventListener('input', () => {
         MC.ui.venn.k = parseInt(kSlider.value, 10);
         kVal.textContent = kSlider.value;
@@ -4415,6 +4633,8 @@ export function createSettingsGUI() {
                 ? saved.colors.map((c) => (typeof c === 'string' && /^#[0-9a-f]{6}$/i.test(c) ? c : null))
                 : [];
             venn.layout = saved.layout === 'nested' ? 'nested' : 'flower';
+            venn.petalColors = Object.fromEntries(Object.entries(saved.petalColors || {})
+                .filter(([, c]) => typeof c === 'string' && /^#[0-9a-f]{6}$/i.test(c)));
         }
         layoutSel.selectEl.value = venn.layout;
         vennModeSel.selectEl.value = venn.mode;
@@ -4457,6 +4677,23 @@ export function createSettingsGUI() {
                 if (MC.ui.venn.enabled) _refreshVennUI();
             });
             sampleToggle.checked = selected.has(sampleId);
+
+            // Its petal's colour (the flower), beside its switch: a click opens the picker
+            const picker = document.createElement('input');
+            picker.type = 'color';
+            picker.className = 'prism-color-input venn-petal-color';
+            picker.dataset.sample = sampleId;
+            picker.value = _vennSampleColor(sampleId);
+            picker.title = 'Colour of this sample\'s petal';
+            picker.style.marginLeft = '8px';
+            picker.addEventListener('input', () => {
+                const venn = MC.ui.venn;
+                (venn.petalColors ||= {})[sampleId] = picker.value;
+                for (const mesh of venn._boundingVolumes) {
+                    if (mesh.userData.vennSample === sampleId) mesh.material.color.set(picker.value);
+                }
+            });
+            sampleToggle.rowEl.querySelector('.prism-control-widget').append(picker);
         }
 
         // Update k slider max
@@ -4467,15 +4704,22 @@ export function createSettingsGUI() {
     }
 
     // The levels of the samples picked, from "in all N" to "in ≥ 1" (none under 2
-    // samples: no Venn), each with its box's colour; a colour picked recolours its box
+    // samples: no Venn), each with its box's colour; a colour picked recolours its box.
+    // The flower's petals (2 to 5 samples) are the samples': their colours beside the samples'
+    // switches then, no levels
     function _refreshVennLevels() {
         const picked = new Set(MC.ui.venn.selectedSamples);
         const N = (MC.data.currentProject?.children || []).filter((c) => picked.has(c.id || c.key)).length;
-        levelContainer.replaceChildren();
-        levelsNote.style.display = N >= 2 ? '' : 'none';
-        // The flower's volumes hold one level each (in k of N), the nested ones all from it out (in ≥ k)
         const flower = MC.ui.venn.layout !== 'nested';
-        for (let k = N; k >= 1 && N >= 2; k--) {
+        const petals = flower && N <= 5;
+        for (const picker of sampleContainer.querySelectorAll('.venn-petal-color')) {
+            picker.style.display = petals ? '' : 'none';
+            picker.value = _vennSampleColor(picker.dataset.sample);
+        }
+        levelContainer.replaceChildren();
+        levelsNote.style.display = N >= 2 && !petals ? '' : 'none';
+        // The rings' volumes (6 samples and more) hold one level each (in k of N), the nested ones all from it out (in ≥ k)
+        for (let k = N; k >= 1 && N >= 2 && !petals; k--) {
             const i = N - k;
             const { rowEl, widgetEl } = _mcRow(levelContainer,
                 k === N ? `in all ${N}` : flower ? `in ${k} of ${N}` : `in ≥ ${k}`);
