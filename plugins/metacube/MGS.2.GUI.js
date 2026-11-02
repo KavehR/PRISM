@@ -3922,8 +3922,10 @@ function onMouseUp(event) {
 
     // No preventDefault — it runs in capture phase and can break UI controls.
 
-    updateRender.mouse.x = (event.clientX / window.innerWidth) * 2 - 1;
-    updateRender.mouse.y = - (event.clientY / window.innerHeight) * 2 + 1;
+    // The mouse in [-1,1] on the canvas, as onMouseMove (in PRISM the view is a window, not the page)
+    const rect = updateRender.renderer.domElement.getBoundingClientRect();
+    updateRender.mouse.x = ((event.clientX - rect.left) / rect.width) * 2 - 1;
+    updateRender.mouse.y = -((event.clientY - rect.top) / rect.height) * 2 + 1;
 
     updateRender.raycaster.setFromCamera(updateRender.mouse, updateRender.camera);
     /*
