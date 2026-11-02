@@ -537,9 +537,9 @@ export class OutlinerPanel {
                     self._onDatasetSelected(d.datasetId);
                 } else if (d.datasetId) {
                     // Child node of a dataset (a bird, a country): its type may react
-                    // (registration outliner.activate), else it selects its dataset
+                    // (registration outliner.activate, with the click's event), else it selects its dataset
                     const type = typeRegistry.get(projectManager.getDataset(d.datasetId)?.dataSpec);
-                    if (type?.outliner?.activate) type.outliner.activate(d, node);
+                    if (type?.outliner?.activate) type.outliner.activate(d, node, event);
                     else self._onDatasetSelected(d.datasetId);
                 }
             },
@@ -702,6 +702,25 @@ export class OutlinerPanel {
             e.stopPropagation();
             const node = $.ui.fancytree.getNode(e.target);
             if (node) this._showNodeContextMenu(e.pageX, e.pageY, node);
+        });
+
+        // ── Hover: a dataset's child row tells its type (registration outliner.hover(d, node, entering)) ──
+        let hovered = null;
+        const hover = (node, entering) => {
+            const d = node?.data;
+            if (!d?.datasetId || d.dataSpec) return;
+            typeRegistry.get(projectManager.getDataset(d.datasetId)?.dataSpec)?.outliner?.hover?.(d, node, entering);
+        };
+        $(this.treeElement).on('mouseover', '.fancytree-node', (e) => {
+            const node = $.ui.fancytree.getNode(e.target);
+            if (node === hovered) return;
+            if (hovered) hover(hovered, false);
+            hovered = node;
+            hover(node, true);
+        });
+        $(this.treeElement).on('mouseleave', () => {
+            if (hovered) hover(hovered, false);
+            hovered = null;
         });
 
         log.info('Fancytree initialized');

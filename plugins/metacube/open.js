@@ -6,7 +6,15 @@
  */
 import { eventBus } from '../../src/utils/EventBus.js';
 import { start } from './start.js';
-import { metadagPanel, renderCube, selectElement, setupScenes, toggleElementVisibility } from './MGS.2.geometry.js';
+import {
+    hoverFromOutliner,
+    metadagPanel,
+    renderCube,
+    selectElement,
+    selectFromOutliner,
+    setupScenes,
+    toggleElementVisibility,
+} from './MGS.2.geometry.js';
 import { createFileGUI, createMenuBar, createSettingsGUI, initUI } from './MGS.2.GUI.js';
 import { sampleClicked } from './mc-geo-markers.js';
 import { makeDockable } from './mc-render-panel.js';
@@ -46,9 +54,14 @@ export function open(host) {
  */
 export function followOutliner() {
     const offs = [
-        eventBus.on('metadag:node:selected', ({ nodeKey, nodeType }) => {
-            selectElement(nodeKey, nodeType, null, true);
+        eventBus.on('metadag:node:selected', ({ nodeKey, nodeType, mode }) => {
+            // A pathway or reaction row: as a click in the view (Shift adds, Alt removes, else only it)
+            if (nodeType === 'pathway' || nodeType === 'reaction') selectFromOutliner(nodeKey, mode);
+            else selectElement(nodeKey, nodeType, null, true);
             if (nodeType === 'sample') sampleClicked(nodeKey);
+        }),
+        eventBus.on('metadag:node:hover', ({ nodeKey, nodeType, entering }) => {
+            if (nodeType === 'pathway' || nodeType === 'reaction') hoverFromOutliner(nodeKey, nodeType, entering);
         }),
         eventBus.on('metadag:visibility:changed', ({ nodeKey, nodeType, visible }) => {
             toggleElementVisibility(nodeKey, nodeType, !visible);

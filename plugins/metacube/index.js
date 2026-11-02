@@ -124,13 +124,24 @@ typeRegistry.register({
     outliner: {
         icon: { char: '\u{1F30C}', color: '#ce93d8' },
         tree: (ds) => (ds.metadagMetadata?.hierarchy ? { children: metaDAGChildren(ds), expanded: true } : null),
-        // MetaDAG node clicked — emit selection event
-        activate(d, node) {
+        // MetaDAG node clicked — emit selection event (Shift adds, Alt removes, else it replaces)
+        activate(d, node, event) {
+            const e = event?.originalEvent;
             eventBus.emit('metadag:node:selected', {
                 datasetId: d.datasetId,
                 nodeKey: d.metadagKey,
                 nodeType: d.metadagType,
                 name: node.title,
+                mode: e?.shiftKey ? 'add' : e?.altKey ? 'remove' : 'replace',
+            });
+        },
+        // MetaDAG node hovered — the MetaDAG view highlights it
+        hover(d, node, entering) {
+            eventBus.emit('metadag:node:hover', {
+                datasetId: d.datasetId,
+                nodeKey: d.metadagKey,
+                nodeType: d.metadagType,
+                entering,
             });
         },
     },

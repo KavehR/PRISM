@@ -63,6 +63,9 @@ test('MGS.2a example registers a Metagenome dataset with controls', async ({ pag
         });
         sample.setActive();
         return {
+            // The sample's rows: its pathways, then each pathway's reactions
+            samplePathways: sample.children?.length,
+            firstPathwayReactions: sample.children?.[0]?.children?.length,
             metagenome: ds.dataSpec === DataSpec.METAGENOME,
             inOutliner: document.querySelector('#outliner-panel').textContent.includes(ds.name),
             outlinerNodes: document.querySelectorAll('#outliner-panel .fancytree-node').length,
@@ -81,6 +84,8 @@ test('MGS.2a example registers a Metagenome dataset with controls', async ({ pag
     expect(state.hasControl).toBe(true);
     expect(state.zone).toEqual(['Rendering', 'Layout', 'Sort', 'Boolean operations', 'Venn / Multi-sample']);
     expect(state.linksOpacity).toBe(0.33);
-    expect(state.selected).toEqual([['sample', 'Korean_pan_pathways']]);
+    expect(state.samplePathways).toBe(154);
+    expect(state.firstPathwayReactions).toBeGreaterThan(0);
+    expect(state.selected).toEqual([['sample', 'Korean_pan_pathways (154)']]);
     expect(filterKnownErrors(errors)).toEqual([]);
 });

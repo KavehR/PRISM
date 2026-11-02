@@ -89,35 +89,40 @@ function _openNewHover(type, pathwayUUID, reactionId) {
 }
 
 
-// Pathway hover and selection (Kaveh 2026-11-02): hovering lights every pathway whose plane the
-// mouse ray crosses, cube or not — a red ring on each, their reactions in every sample — and puts
-// everything else at 10%; with a selection, the selection keeps its highlight and what it dims is
-// at its 10% already. The cubes' and planes' shaders do it (instancedHover on each cube and plane,
-// uniforms shared by every material), so the opacities selections animate stay as they are.
-// A click on planes toggles the crossed pathways (as a click on a cube toggles its reaction); a
-// click on empty space unselects everything, unless the camera moved for 200 ms during the press.
+// Pathway hover and selection (Kaveh 2026-11-02): hovering lights the first pathway the mouse ray
+// crosses, cube or not (or a pathway or reaction row hovered in PRISM's Outliner) — a red ring on
+// its plane, its reactions in every sample. While anything is hovered or selected, the rest is at
+// 10% of its opacity without its white rim, and the view's bloom is off; a selection keeps its own
+// highlight. The cubes' and planes' shaders do it (instancedHover on each cube and plane, uniforms
+// shared by every material), so the opacities selections animate stay as they are. A click selects
+// (Shift adds, Alt removes): a cube its reaction, a plane its pathway; a plain click on empty space
+// unselects everything, unless the camera moved for 200 ms during the press.
 const _pathwayHover = {
     indices: [],
+    reaction: null, // a reaction row hovered in the Outliner: only its cubes on its pathway
     key: null,
-    suspended: false, // while orbiting: no look, the pathways under the mouse kept for the click
+    suspended: false, // while orbiting: no look, the pathway under the mouse kept for the click
     applied: new WeakSet(), // the instancedHover attributes written for the current hover
     rings: [],
-    uniforms: { others: { value: 1 }, planeLit: { value: 0.1 } },
+    uniforms: {
+        others: { value: 1 }, // the others' opacity factor: 0.1 while hovering without a selection
+        planeLit: { value: 0.1 }, // a hovered plane's opacity at least (its usual one)
+        highlight: { value: 0 }, // 1 while anything is hovered or selected: the others lose their rim
+        selection: { value: 0 }, // 1 while something is selected
+        rxOpacity: { value: 1 }, // the Reactions opacity: what a selection lights its cubes to
+    },
 };
 const _hoverRingMatrix = new THREE.Matrix4();
 const _hoverRingPos = new THREE.Vector3();
 const _hoverRingQuat = new THREE.Quaternion();
 const _hoverRingScale = new THREE.Vector3();
+const _bloomStrengths = new WeakMap(); // each bloom pass's own strength, while highlighting turns it off
 
-/** The pathways (their planes' indices) the mouse ray crosses, nearest first. */
+/** The first pathway (its plane's index) the mouse ray crosses: [index], or []. */
 function _pathwaysUnderMouse() {
     const planes = MC.scene.allPathwaysMesh;
-    if (!planes) return [];
-    const crossed = [];
-    for (const hit of raycaster.intersectObject(planes, false)) {
-        if (!crossed.includes(hit.instanceId)) crossed.push(hit.instanceId);
-    }
-    return crossed;
+    const hit = planes ? raycaster.intersectObject(planes, false)[0] : null;
+    return hit ? [hit.instanceId] : [];
 }
 
 /** The k-th hover ring, red and still: the selection rings' shape, made once per scene. */
@@ -134,25 +139,23 @@ function _pathwayHoverRing(k) {
     return ring;
 }
 
-/** Hover these pathways ([]: none); over no cube or link, their names by the mouse. */
-function _setPathwayHover(indices, overCube = false) {
+const _esc = (s) => String(s).replace(/[&<>]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;' })[c]);
+
+/**
+ * Hover these pathways ([]: none) — with reaction, only that reaction's cubes on them; tooltip:
+ * the pathway's name by the mouse (in the view, over no cube or link).
+ */
+function _setPathwayHover(indices, { tooltip = false, reaction = null } = {}) {
     indices = indices.filter((i) => MC.data.pathwayModels?.[i]);
-    const key = indices.join(',');
+    const key = `${indices.join(',')}|${reaction || ''}`;
     if (key !== _pathwayHover.key || _pathwayHover.suspended) {
         _pathwayHover.key = key;
         _pathwayHover.indices = indices;
+        _pathwayHover.reaction = reaction;
         _pathwayHover.suspended = false;
         _pathwayHover.applied = new WeakSet();
     }
-    if (!indices.length || overCube) return;
-    const esc = (s) => s.replace(/[&<>]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;' })[c]);
-    const names = indices.map((i) => esc(MC.data.pathwayModels[i].name));
-    if (names.length === 1) {
-        _tooltip.show(names[0], '', null, _lastMouseEvt);
-    } else {
-        const more = names.length > 12 ? `<br>… and ${names.length - 12} more` : '';
-        _tooltip.show(`${names.length} pathways`, names.slice(0, 12).join('<br>') + more, null, _lastMouseEvt);
-    }
+    if (indices.length && tooltip) _tooltip.show(_esc(MC.data.pathwayModels[indices[0]].name), '', null, _lastMouseEvt);
 }
 
 /** Orbit start (each press): the hover's look goes; the pathways under the mouse stay for the click. */
@@ -162,10 +165,11 @@ function _suspendPathwayHover() {
     _pathwayHover.applied = new WeakSet();
 }
 
-/** Each frame: the hovered pathways' flags on cubes and planes, the rest at 10%, a ring on each hovered plane. */
+/** Each frame: the hovered pathway's flags on cubes and planes, the rest at 10%, the rims, the bloom, its ring. */
 function _followPathwayHover() {
     const shown = _pathwayHover.suspended ? [] : _pathwayHover.indices;
     const hovered = new Set(shown);
+    const reaction = _pathwayHover.reaction;
     const flag = (attr, isHovered) => {
         if (!attr || _pathwayHover.applied.has(attr)) return;
         for (let i = 0; i < attr.count; i++) attr.array[i] = isHovered(i) ? 1 : 0;
@@ -175,16 +179,29 @@ function _followPathwayHover() {
     MC.scene.allReactionsInstancesMeshes?.children.forEach((grp) =>
         grp.children.forEach((im) => {
             const base = im.userData?.basePositions;
-            if (base) flag(im.geometry.getAttribute('instancedHover'), (i) => hovered.has(Math.round(base[i].y)));
+            const ids = im.userData?.rxIdList;
+            if (base) {
+                flag(im.geometry.getAttribute('instancedHover'), (i) =>
+                    hovered.has(Math.round(base[i].y)) && (!reaction || ids?.[i] === reaction));
+            }
         })
     );
     const planes = MC.scene.allPathwaysMesh;
     if (planes) flag(planes.geometry.getAttribute('instancedHover'), (i) => hovered.has(i));
 
-    // The rest at 10%: with a selection, what it dims is at its 10% already and what it lights stays lit
+    // The rest at 10%: with a selection, what it dims is at its 10% already and what it lights stays lit;
+    // while anything is hovered or selected, the others lose their white rim and the bloom is off
     const hasSelection = (MC.selection._selectionIndex?.size || 0) > 0;
-    _pathwayHover.uniforms.others.value = hovered.size && !hasSelection ? 0.1 : 1;
-    _pathwayHover.uniforms.planeLit.value = 0.1 * (MC_UI.settingsGUIParameters.pathways_opacity ?? 1);
+    const u = _pathwayHover.uniforms;
+    u.others.value = hovered.size && !hasSelection ? 0.1 : 1;
+    u.planeLit.value = 0.1 * (MC_UI.settingsGUIParameters.pathways_opacity ?? 1);
+    u.highlight.value = hovered.size || hasSelection ? 1 : 0;
+    u.selection.value = hasSelection ? 1 : 0;
+    u.rxOpacity.value = MC_UI.settingsGUIParameters.reactions_opacity ?? 1;
+    if (bloomPass) {
+        if (!_bloomStrengths.has(bloomPass)) _bloomStrengths.set(bloomPass, bloomPass.strength);
+        bloomPass.strength = u.highlight.value ? 0 : _bloomStrengths.get(bloomPass);
+    }
 
     // A ring on each hovered plane, following the scale sliders and the accordion
     shown.forEach((idx, k) => {
@@ -202,11 +219,38 @@ function _followPathwayHover() {
     }
 }
 
-/** A click on planes: select the crossed pathways, or unselect them when all already are. */
-function _togglePathways(tree, indices) {
-    const nodes = indices.map((i) => tree.getNodeByKey(MC.data.pathwayModels[i]?.id)).filter(Boolean);
-    const select = nodes.some((n) => !n.isSelected());
-    nodes.forEach((n) => n.setSelected(select));
+/** A click's mode: Shift adds, Alt removes, else it replaces the selection. */
+const _clickMode = (evt) => (evt?.shiftKey ? 'add' : evt?.altKey ? 'remove' : 'replace');
+
+/** The hidden tree's nodes for selection keys: a pathway's id, a reaction's pathway|sample|reaction. */
+const _nodesByKeys = (tree, keys) => keys.map((k) => k && tree.getNodeByKey(k)).filter(Boolean);
+
+/** Select these tree nodes: 'replace' (only them), 'add' or 'remove'. */
+function _applySelection(tree, nodes, mode) {
+    if (!nodes.length) return;
+    if (mode === 'remove') {
+        nodes.forEach((n) => n.setSelected(false));
+        return;
+    }
+    if (mode === 'replace') _unselectAll(tree);
+    nodes.forEach((n) => n.setSelected(true));
+}
+
+/** A pathway or reaction row clicked in PRISM's Outliner (mode: Shift adds, Alt removes). */
+export function selectFromOutliner(key, mode = 'replace') {
+    const tree = $("#sceneGraphTree").fancytree("getTree");
+    if (tree) _applySelection(tree, _nodesByKeys(tree, [key]), mode);
+}
+
+/** A pathway or reaction row hovered in PRISM's Outliner (entering) or left: the view highlights it. */
+export function hoverFromOutliner(key, type, entering) {
+    if (!entering) {
+        _setPathwayHover([]);
+        return;
+    }
+    const [pathwayId, , reactionId] = String(key).split('|');
+    const index = MC.scene.pathwaysMeshesMap?.[pathwayId];
+    if (Number.isInteger(index)) _setPathwayHover([index], { reaction: type === 'reaction' ? reactionId : null });
 }
 
 /** A click on empty space: unselect everything, the tree's nodes, then what PRISM's Outliner selected. */
@@ -221,6 +265,62 @@ function _unselectAll(tree) {
 // The camera's movement during the current left press on the MetaDAG view
 const _press = { down: false, firstMove: 0, lastMove: 0 };
 const _cameraMovedDuringPress = () => _press.lastMove - _press.firstMove >= 200;
+
+// What is selected, bottom left of the MetaDAG view: each selected pathway, each reaction selected apart
+let _selectionNotice = null;
+let _selectionNoticeKey = null;
+function _updateSelectionNotice() {
+    const keys = [...(MC.selection._selectionIndex?.keys() || [])];
+    const key = keys.join(',');
+    if (key === _selectionNoticeKey && _selectionNotice?.isConnected) return;
+    const host = metadagPanel?._contentEl;
+    if (!host) return;
+    _selectionNoticeKey = key;
+    if (!_selectionNotice?.isConnected) {
+        _selectionNotice = document.createElement('div');
+        _selectionNotice.className = 'mc-selection-notice';
+        Object.assign(_selectionNotice.style, {
+            position: 'absolute', left: '8px', bottom: '8px', maxWidth: '60%', padding: '6px 9px',
+            background: 'rgba(10, 14, 24, 0.85)', border: '1px solid rgba(255, 255, 255, 0.15)',
+            borderRadius: '4px', color: '#dde', font: '11px/1.4 monospace', pointerEvents: 'none', zIndex: 5,
+        });
+        host.appendChild(_selectionNotice);
+    }
+    const nameOf = (id) => MC.data.pathwayModels?.find((m) => m.id === id)?.name || id;
+    const pathways = keys.filter((k) => k.startsWith('pathway|')).map((k) => k.slice('pathway|'.length));
+    const whole = new Set(pathways);
+    const lines = pathways.map((id) => `${_esc(nameOf(id))} — ${MC.data.pathwayToReactionsMap?.[nameOf(id)]?.size ?? 0} reactions`);
+    const lone = new Map(); // a reaction selected apart → the pathways it is on
+    for (const k of keys) {
+        const [type, pathwayId, reactionId] = k.split('|');
+        if (type !== 'reaction' || whole.has(pathwayId)) continue;
+        if (!lone.has(reactionId)) lone.set(reactionId, []);
+        lone.get(reactionId).push(_esc(nameOf(pathwayId)));
+    }
+    for (const [reactionId, on] of lone) lines.push(`${_esc(reactionId)} — ${on.join(', ')}`);
+    _selectionNotice.style.display = lines.length ? '' : 'none';
+    const more = lines.length > 12 ? `<div>… and ${lines.length - 12} more</div>` : '';
+    _selectionNotice.innerHTML = `<b>Selected (${lines.length})</b>` + lines.slice(0, 12).map((l) => `<div>${l}</div>`).join('') + more;
+}
+
+// Shift (add) and Alt (remove): over the MetaDAG view, the pointer with a + or a −
+const _cursorSvg = (sign) => {
+    const badge = sign === '+' ? 'M15 18 H21 M18 15 V21' : 'M15 18 H21';
+    const svg = `<svg xmlns='http://www.w3.org/2000/svg' width='24' height='24'>` +
+        `<path d='M2 2 L2 17 L6 13 L9 20 L11.5 19 L8.5 12 L14 12 Z' fill='white' stroke='black' stroke-width='1.2' stroke-linejoin='round'/>` +
+        `<circle cx='18' cy='18' r='5.5' fill='${sign === '+' ? '#2e7d32' : '#c62828'}' stroke='white' stroke-width='1.2'/>` +
+        `<path d='${badge}' stroke='white' stroke-width='2' stroke-linecap='round'/></svg>`;
+    return `url("data:image/svg+xml,${encodeURIComponent(svg)}") 2 2`;
+};
+const _MODE_CURSORS = { add: `${_cursorSvg('+')}, copy`, remove: `${_cursorSvg('-')}, default` };
+function _modifierCursor(e) {
+    const canvas = renderer?.domElement;
+    if (!canvas) return;
+    const mode = e.shiftKey ? 'add' : e.altKey ? 'remove' : null;
+    canvas.style.cursor = mode ? _MODE_CURSORS[mode] : '';
+    // No browser menu when Alt is released over the view
+    if (e.type === 'keyup' && e.key === 'Alt' && metadagPanel?.mouseOver) e.preventDefault();
+}
 
 
 
@@ -391,6 +491,9 @@ function createBloomMaterial(originalMaterial) {
         bloomMat.onBeforeCompile = shader => {
             // The pathway hover's uniforms, shared by every sample's material
             shader.uniforms.uHoverOthers = _pathwayHover.uniforms.others;
+            shader.uniforms.uHighlight = _pathwayHover.uniforms.highlight;
+            shader.uniforms.uSelection = _pathwayHover.uniforms.selection;
+            shader.uniforms.uRxOpacity = _pathwayHover.uniforms.rxOpacity;
 
             // Keep your existing glow shader modifications
             shader.vertexShader = shader.vertexShader.replace(
@@ -443,6 +546,9 @@ varying vec3 vViewPosition;
 varying vec3 vNormal;
 varying float vHover;
 uniform float uHoverOthers;   // the other reactions' opacity factor while pathways are hovered (0.1, or 1)
+uniform float uHighlight;     // 1 while anything is hovered or selected
+uniform float uSelection;     // 1 while something is selected
+uniform float uRxOpacity;     // the Reactions opacity: what a selection lights its cubes to
 `
             ).replace(
                 '#include <dithering_fragment>',
@@ -465,12 +571,14 @@ glowFactor *= vGlowIntensity;
 vec3 whiteGlow = vec3(1.0, 1.0, 1.0) * glowFactor;
 vec3 finalColor = outgoingLight + whiteGlow/2.0; // Use additive blending for better bloom
 
-// Apply the final color along with the per-instance opacity; the hovered pathways'
-// reactions at the Reactions opacity, the others at uHoverOthers of theirs.
+// Apply the final color along with the per-instance opacity; the hovered pathway's reactions at
+// the Reactions opacity, the others at uHoverOthers of theirs. While anything is hovered or
+// selected, a cube neither hovered nor lit by the selection loses its white rim.
 float alpha = diffuseColor.a * vInstanceOpacity;
 if (vHover > 0.5) alpha = diffuseColor.a;
 else alpha *= uHoverOthers;
-gl_FragColor = vec4( finalColor, alpha );
+bool concerned = vHover > 0.5 || (uSelection > 0.5 && vInstanceOpacity > 0.5 * uRxOpacity);
+gl_FragColor = vec4( (uHighlight > 0.5 && !concerned) ? outgoingLight : finalColor, alpha );
 
 // This entire block replaces the default dithering fragment.
 
@@ -617,6 +725,12 @@ export function setupScenes() {
         const t = performance.now();
         if (!_press.firstMove) _press.firstMove = t;
         _press.lastMove = t;
+    });
+    // Shift / Alt held: the pointer with a + or a − over the view
+    window.addEventListener('keydown', _modifierCursor, true);
+    window.addEventListener('keyup', _modifierCursor, true);
+    window.addEventListener('blur', () => {
+        if (renderer?.domElement) renderer.domElement.style.cursor = '';
     });
 
     const sceneContainer = metadagPanel._contentEl;
@@ -1699,6 +1813,9 @@ export function updateReactions() {
             im.material.onBeforeCompile = shader => {
                 // The pathway hover's uniforms, shared by every sample's material
                 shader.uniforms.uHoverOthers = _pathwayHover.uniforms.others;
+                shader.uniforms.uHighlight = _pathwayHover.uniforms.highlight;
+                shader.uniforms.uSelection = _pathwayHover.uniforms.selection;
+                shader.uniforms.uRxOpacity = _pathwayHover.uniforms.rxOpacity;
 
                 // -- VERTEX SHADER MODIFICATIONS --
                 shader.vertexShader = shader.vertexShader.replace(
@@ -1751,6 +1868,9 @@ varying vec3 vViewPosition;
 /*varying vec3 vNormal;*/
 varying float vHover;
 uniform float uHoverOthers;   // the other reactions' opacity factor while pathways are hovered (0.1, or 1)
+uniform float uHighlight;     // 1 while anything is hovered or selected
+uniform float uSelection;     // 1 while something is selected
+uniform float uRxOpacity;     // the Reactions opacity: what a selection lights its cubes to
 `
                 ).replace(
                     '#include <dithering_fragment>',
@@ -1773,12 +1893,14 @@ glowFactor *= vGlowIntensity;
 vec3 whiteGlow = vec3(1.0, 1.0, 1.0) * glowFactor;
 vec3 finalColor = outgoingLight + whiteGlow;
 
-// Apply the final color along with the per-instance opacity; the hovered pathways'
-// reactions at the Reactions opacity, the others at uHoverOthers of theirs.
+// Apply the final color along with the per-instance opacity; the hovered pathway's reactions at
+// the Reactions opacity, the others at uHoverOthers of theirs. While anything is hovered or
+// selected, a cube neither hovered nor lit by the selection loses its white rim.
 float alpha = diffuseColor.a * vInstanceOpacity;
 if (vHover > 0.5) alpha = diffuseColor.a;
 else alpha *= uHoverOthers;
-gl_FragColor = vec4( finalColor, alpha );
+bool concerned = vHover > 0.5 || (uSelection > 0.5 && vInstanceOpacity > 0.5 * uRxOpacity);
+gl_FragColor = vec4( (uHighlight > 0.5 && !concerned) ? outgoingLight : finalColor, alpha );
 
 // This entire block replaces the default dithering fragment.
 
@@ -2334,7 +2456,7 @@ function getOrCreateReactionLabel(reactionId, reactionName, labelColor = null) {
 
 
             const n = nodes[0];
-            n.toggleSelected(); // fires your existing select handlers
+            _applySelection(tree, [n], _clickMode(evt)); // Shift adds, Alt removes, else only it
             n.render();         // immediate UI refresh
             highlightElement(n.key, 'reaction', null, false);
             /*
@@ -5965,8 +6087,9 @@ export function renderCube() {
 
 
 
-    if (_doRaycast && !_orbitBlock) _setPathwayHover(_crossed, hitFound);
+    if (_doRaycast && !_orbitBlock) _setPathwayHover(_crossed, { tooltip: !hitFound });
     _followPathwayHover();
+    _updateSelectionNotice();
 
     orbitControls.update();
 
@@ -6111,17 +6234,21 @@ function _installClickSelection() {
         const tree = $("#sceneGraphTree").fancytree("getTree");
         if (!tree) return;
 
+        // Shift adds to the selection, Alt removes from it, a plain click replaces it (Kaveh 2026-11-02)
+        const mode = _clickMode(evt);
+
         if (MC.hover._lastRayUuid == null) {
             const onMetaDAG = !!renderer && (path.includes(renderer.domElement) || evt.target === renderer.domElement);
-            // A click on planes: the pathways the ray crosses (as a click on a cube toggles its reaction)
+            // A click on a plane: the first pathway the ray crosses
             if (onMetaDAG && _pathwayHover.indices.length) {
-                if (quick) _togglePathways(tree, _pathwayHover.indices);
+                const ids = _pathwayHover.indices.map((i) => MC.data.pathwayModels[i]?.id);
+                if (quick) _applySelection(tree, _nodesByKeys(tree, ids), mode);
                 return;
             }
-            // Click on empty space: unlock cross-view if active, and unselect everything
+            // Click on empty space: unlock cross-view if active; a plain click unselects everything
             // unless the camera moved for 200 ms during this press (Kaveh 2026-11-02)
             if (quick && mcInteraction.isLocked) mcInteraction.unlockCrossView();
-            if (onMetaDAG && !_cameraMovedDuringPress()) _unselectAll(tree);
+            if (onMetaDAG && mode === 'replace' && !_cameraMovedDuringPress()) _unselectAll(tree);
             return;
         }
 
@@ -6133,7 +6260,7 @@ function _installClickSelection() {
         // ═══ FIX: Find the EXACT node using the full composite key ═══
         const exactNode = tree.getNodeByKey(MC.hover._lastRayUuid);
         if (exactNode) {
-            exactNode.toggleSelected(); // fires your existing select handlers
+            _applySelection(tree, [exactNode], mode); // fires your existing select handlers
             exactNode.render();         // immediate UI refresh
         } else {
             // Fallback: if exact node not found, try finding by reaction ID
@@ -6141,9 +6268,9 @@ function _installClickSelection() {
             const nodes = tree.findAll(parts[2]);
             if (nodes && nodes.length) {
 
+                _applySelection(tree, nodes, mode);
                 for (let i = 0; i < nodes.length; i++) {
                     const n = nodes[i];
-                    n.toggleSelected();
                     n.render();
                     highlightElement(n.key, 'reaction', null, false);
                 }

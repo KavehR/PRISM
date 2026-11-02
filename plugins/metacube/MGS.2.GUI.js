@@ -1556,7 +1556,10 @@ function _buildMetaDAGSubtree(children) {
     }));
 }
 
-/** MetaCube's project as the Outliner's tree: each sample, then its own children (a MetaDAG import's pathways → reactions) */
+/**
+ * MetaCube's project as the Outliner's tree: each sample, then its own children (a MetaDAG
+ * import's pathways → reactions), else its pathways and their reactions from its rows
+ */
 function _metaDAGHierarchy(project) {
     const hierarchy = [];
     for (const parent of project?.children || []) {
@@ -1567,11 +1570,42 @@ function _metaDAGHierarchy(project) {
                 name: child.name || child.title || 'Sample',
                 type: child.type || 'sample',
                 visible: true,
-                children: _buildMetaDAGSubtree(child.children),
+                children: child.children?.length
+                    ? _buildMetaDAGSubtree(child.children)
+                    : _rowsSubtree(child.data, parent.key),
             });
         }
     }
     return hierarchy;
+}
+
+/**
+ * A sample's rows ([pathway, EC, reaction]) as its pathways (in the view's order) and their reactions,
+ * keyed as the MetaDAG view's: a pathway's id, a reaction's pathway|sample|reaction
+ * (sampleKey: the sample's group, as the view's cubes name it)
+ */
+function _rowsSubtree(rows, sampleKey) {
+    if (!Array.isArray(rows) || !rows.length) return [];
+    const byPathway = new Map();
+    for (const [pw, , rx] of rows) {
+        if (!pw || !rx || pw.startsWith('unknown')) continue;
+        if (!byPathway.has(pw)) byPathway.set(pw, new Set());
+        byPathway.get(pw).add(rx);
+    }
+    const models = MC.data.pathwayModels || [];
+    const order = new Map(models.map((m, i) => [m.name, i]));
+    return [...byPathway]
+        .sort(([a], [b]) => (order.get(a) ?? Infinity) - (order.get(b) ?? Infinity))
+        .map(([pw, reactions]) => {
+            const id = models[order.get(pw)]?.id || pw;
+            return {
+                id,
+                name: pw,
+                type: 'pathway',
+                visible: true,
+                children: [...reactions].map((rx) => ({ id: `${id}|${sampleKey}|${rx}`, name: rx, type: 'reaction', visible: true, children: [] })),
+            };
+        });
 }
 
 /**

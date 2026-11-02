@@ -157,7 +157,7 @@ Scope: source files, bundled builds, addons, internal hooks, disguised overrides
 - `src/ui/components/ControlFactory.js` - Schema-to-UI factory (per-dataset controls)
 - `src/ui/DockManager.js` - Dockable panel layout coordinator (bottom/top panels respect left/right insets)
 - `src/ui/mixins/DockablePanelMixin.js` - Drag/resize/dock mixin for panels
-- `src/ui/panels/OutlinerPanel.js` - Dataset browser panel
+- `src/ui/panels/OutlinerPanel.js` - Dataset browser panel (a type's child rows: registration `outliner.activate(d, node, event)` when clicked, `outliner.hover(d, node, entering)` when hovered)
 - `src/ui/panels/HistoryPanel.js` - Undo/redo history panel
 - `src/ui/panels/SpinoffPanel.js` - Create Spin-off dialog (Phase 5: precision controls)
 - `src/ui/panels/TimelinePanel.js` - Animation timeline (dockable, auto-docks bottom)
