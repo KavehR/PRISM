@@ -54,6 +54,41 @@ class McInteraction {
         this._scenes.delete(name);
     }
 
+    /**
+     * A scene taken out of the hover lighting (the MetaSON view's lock, MGS.2.GUI.js): what the
+     * lighting did to it undone (its cubes' pulses and dims, its links' dim), then unregistered;
+     * the other scenes keep theirs.
+     */
+    releaseScene(name) {
+        const scene = this._scenes.get(name);
+        if (!scene) return;
+        const cubes = scene.cubes?.children || [];
+        this._targets = this._targets.filter((t) => {
+            if (!cubes.includes(t.mesh)) return true;
+            t.mesh.setColorAt(t.id, t.origColor);
+            t.mesh.instanceColor.needsUpdate = true;
+            return false;
+        });
+        if (scene.dimmed) {
+            for (const mesh of cubes) {
+                const attr = mesh.isInstancedMesh && mesh.geometry.getAttribute('instancedOpacity');
+                if (!attr) continue;
+                attr.array.fill(mesh.userData._baseOpacity ?? 1.0);
+                attr.needsUpdate = true;
+            }
+            for (const line of scene.lines?.children || []) {
+                if (line.material?._origOpacity !== undefined) line.material.opacity = line.material._origOpacity;
+                const origCol = line.userData?._origColors;
+                const colAttr = line.geometry?.getAttribute('color');
+                if (origCol && colAttr) {
+                    colAttr.array.set(origCol);
+                    colAttr.needsUpdate = true;
+                }
+            }
+        }
+        this._scenes.delete(name);
+    }
+
     // ── Breathe: set / clear / tick (color pulse — no geometry change) ────
     setBreatheTargets(targets, highlightCategory = null, highlightIds = null) {
         // targets: [{ mesh, id }]
@@ -303,6 +338,8 @@ class McInteraction {
                     }
                 }
             }
+            // Whether this dim reached the scene (releaseScene undoes it)
+            scene.dimmed = dim && _sceneParticipates;
         }
     }
 

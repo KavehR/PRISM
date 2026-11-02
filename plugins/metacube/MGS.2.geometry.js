@@ -265,6 +265,8 @@ const _nodesByKeys = (tree, keys) => keys.map((k) => k && tree.getNodeByKey(k)).
 /** Select these tree nodes: 'replace' (only them), 'add' or 'remove'. */
 function _applySelection(tree, nodes, mode) {
     if (!nodes.length) return;
+    // The selection shown again next frame, even unchanged: the MetaSON view's lock follows each click
+    _selectionNoticeKey = null;
     if (mode === 'remove') {
         nodes.forEach((n) => n.setSelected(false));
         return;
@@ -339,6 +341,11 @@ function _unselectAll(tree) {
         else if (s.type === 'reaction') selectElement(`${s.pathwayUUID}||${s.reactionId}`, 'reaction', null, false);
     }
 }
+// The MetaSON view's empty click unselects the MetaCube view's selection too (MGS.2.GUI.js)
+MC._unselectAll = () => {
+    const tree = $("#sceneGraphTree").fancytree("getTree");
+    if (tree) _unselectAll(tree);
+};
 
 // The camera's movement during the current left press on the MetaDAG view
 const _press = { down: false, firstMove: 0, lastMove: 0 };
@@ -354,6 +361,8 @@ function _updateSelectionNotice() {
     const host = metadagPanel?._contentEl;
     if (!host) return;
     _selectionNoticeKey = key;
+    // The MetaSON view locked on it, or unlocked once it is empty (MGS.2.GUI.js)
+    MC._sonFollowSelection?.(keys);
     if (!_selectionNotice?.isConnected) {
         _selectionNotice = document.createElement('div');
         _selectionNotice.className = 'mc-selection-notice';
@@ -1060,37 +1069,12 @@ export function setupScenes() {
         }
     });
 
-    // Node selection: cross-view highlighting from OutlinerPanel
-    eventBus.on('kegg:node:selected', ({ keggId, keggType }) => {
-        if (keggType === 'compound' || keggType === 'pathway') {
-            mcInteraction.selectEntity(keggId, MC.entityRegistry);
-        } else if (keggType === 'category') {
-            // Highlight all compounds in this category
-            const related = new Set();
-            if (MC.entityRegistry) {
-                for (const e of MC.entityRegistry.ofCategory(keggId)) {
-                    related.add(e.keggId);
-                    for (const relId of e.allRelated) related.add(relId);
-                }
-            }
-            const firstCube = MC.scene.keggCubes?.children?.[0];
-            if (firstCube?.isInstancedMesh) {
-                const cIds = firstCube.userData.compoundIds;
-                const cats = firstCube.userData.keggCategories;
-                let target = null;
-                if (cIds && cats) {
-                    for (let i = 0; i < cIds.length; i++) {
-                        if (cats[cIds[i]] === keggId) {
-                            target = { mesh: firstCube, id: i };
-                            break;
-                        }
-                    }
-                }
-                mcInteraction.setBreatheTargets(
-                    target ? [target] : [], keggId, related);
-            }
-        }
+    // A network row clicked in the Outliner: the MetaSON view locked on it, hovered: lit there
+    // (Kaveh 2026-11-02; MGS.2.GUI.js _sonLock, _sonHover)
+    eventBus.on('kegg:node:selected', ({ keggId, keggType, categoryId }) => {
+        MC._sonLock?.({ kind: keggType, id: keggId, categoryId, from: 'outliner' });
     });
+    eventBus.on('kegg:node:hover', (row) => MC._sonHover?.(row));
 
 }
 
@@ -6024,9 +6008,9 @@ export function renderCube() {
                     const expanded = _pathwayCompoundIds(related);
                     _setBreatheTargets(targets, keggCat, expanded);
 
-                    // Cross-tooltip: show in the KEGG panel what's being highlighted
+                    // Cross-tooltip: show in the KEGG panel what's being highlighted (locked: its own box there)
                     const keggPanel = MC.scene.keggPanel;
-                    if (keggPanel && related && targets.length > 1) {
+                    if (keggPanel && related && targets.length > 1 && !MC._sonLocked?.()) {
                         const crossCount = targets.length - 1;
                         const cleanM = entityId.match(/^(R\d{5})/);
                         const cleanRx = cleanM ? cleanM[1] : entityId;
@@ -6162,12 +6146,17 @@ export function renderCube() {
         ? _pathwaysUnderMouse()
         : [];
 
-    if (!hitFound && _doRaycast && !_orbitBlock && !mcInteraction.isLocked) {
+    if (!hitFound && _doRaycast && !_orbitBlock) {
+        // The mouse over nothing: what it was over is forgotten, so a click here is on empty space
+        // (it re-selected the last hovered reaction while the cross-view lock held, Kaveh
+        // 2026-11-02); that lock (a reaction selected) keeps its highlights
         if (!_crossed.length) _tooltip.hide();
-        _clearBreathe();
-        mcInteraction.hideCrossTooltip();
+        if (!mcInteraction.isLocked) {
+            _clearBreathe();
+            mcInteraction.hideCrossTooltip();
+            _cancelNeighborhood();
+        }
         MC.hover._hoveredReaction = null;
-        _cancelNeighborhood();
 
         if (MC.hover._lastRayUuid && typeof highlightElement === 'function') {
             const prev = MC.hover._lastRayUuid;
@@ -6350,6 +6339,9 @@ function _installClickSelection() {
 
         const path = (typeof evt.composedPath === 'function') ? evt.composedPath() : [];
         const clickedCanvas = path.length ? path.includes(canvas) : canvas.contains(evt.target);
+        // The MetaSON view's clicks are its own (MGS.2.GUI.js _onKeggPanelClick)
+        const sonCanvas = MC.scene.keggPanel?.canvas;
+        if (sonCanvas && (path.includes(sonCanvas) || evt.target === sonCanvas)) return;
 
         // Get the fancytree instance
         const tree = $("#sceneGraphTree").fancytree("getTree");
@@ -6369,7 +6361,10 @@ function _installClickSelection() {
             // Click on empty space: unlock cross-view if active; a plain click unselects everything
             // unless the camera moved for 200 ms during this press (Kaveh 2026-11-02)
             if (quick && mcInteraction.isLocked) mcInteraction.unlockCrossView();
-            if (onMetaDAG && mode === 'replace' && !_cameraMovedDuringPress()) _unselectAll(tree);
+            if (onMetaDAG && mode === 'replace' && !_cameraMovedDuringPress()) {
+                _unselectAll(tree);
+                MC._sonUnlock?.(); // the MetaSON view's lock too, whatever made it (Kaveh 2026-11-02)
+            }
             return;
         }
 

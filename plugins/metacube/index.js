@@ -26,13 +26,24 @@ typeRegistry.register({
     outliner: {
         icon: { char: '⬡', color: '#80cbc4' },
         tree: (ds) => (ds.keggMetadata?.hierarchy ? { children: keggChildren(ds), expanded: true } : null),
-        // KEGG node clicked — emit selection event for cross-view highlighting
+        // A network node clicked — the MetaSON view locks on it
         activate(d, node) {
             eventBus.emit('kegg:node:selected', {
                 datasetId: d.datasetId,
                 keggId: d.keggId,
                 keggType: d.isKEGGCategory ? 'category' : d.isKEGGPathway ? 'pathway' : 'compound',
+                categoryId: d.categoryId,
                 name: node.title,
+            });
+        },
+        // A network node hovered — the MetaSON view lights it (Kaveh 2026-11-02)
+        hover(d, node, entering) {
+            eventBus.emit('kegg:node:hover', {
+                datasetId: d.datasetId,
+                keggId: d.keggId,
+                keggType: d.isKEGGCategory ? 'category' : d.isKEGGPathway ? 'pathway' : 'compound',
+                categoryId: d.categoryId,
+                entering,
             });
         },
     },

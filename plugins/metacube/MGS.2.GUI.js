@@ -1713,38 +1713,50 @@ function _registerKEGGDataset(graph, label, network, restored = null) {
         });
     }
 
+    // Its Outliner folder: its source's, as the MetaSON view's header names it (Kaveh 2026-11-02);
+    // a row of an older file (every network then under "KEGG Metabolic Network") refiled
+    const folder = { group: SON_ENDPOINTS[network.source] || network.source, groupIcon: 'kegg' };
     const dataset = restored ?? new Dataset({
         name: label,
         dataSpec: DataSpec.KEGG_NETWORK,
-        dataMetadata: { group: 'KEGG Metabolic Network' },
+        dataMetadata: folder,
         // Node opacity is the row's opacity: the network's, not a dataset's 0.8
         visualization: { opacity: MC.scene.keggRenderer?.getCompoundOpacity() ?? 1 },
     });
+    if (restored) dataset.dataMetadata = { ...dataset.dataMetadata, ...folder };
     dataset.dataSource = { type: 'network', ...network };
     dataset.keggMetadata = { hierarchy };
 
     if (!restored) projectManager.addDataset(dataset);
+    else window.APP?.outlinerPanel?.refresh();
     MC.data._keggDatasetId = dataset.id;
 
     console.info(`[KEGGDataset] ${hierarchy.length} categories, ${graph.nodes.size} compounds registered`);
 }
 
-// ── KEGG panel click-to-lock handler ──────────────────────────────────────────
+// ── MetaSON view clicks (Kaveh 2026-11-02) ────────────────────────────────────
 
-/** Click in KEGG panel: toggle cross-view lock on the hovered compound/reaction */
+/**
+ * A click in the MetaSON view: on a node, it is selected and the view locked on it (a reaction
+ * of a neighbourhood: its own neighbourhood); on empty space, everything is unselected (the
+ * MetaCube view's selection too) and unlocked; nothing when the camera moved for 200 ms.
+ */
 function _onKeggPanelClick() {
-    if (!_keggLastHoverId) return;
-    if (mcInteraction.isLocked) {
-        // Already locked — unlock (deselect)
-        mcInteraction.unlockCrossView();
-        _keggLastHoverId = null;
-        mcInteraction.clearBreathe();
-        mcInteraction.hideCrossTooltip();
-        mcInteraction.hideTooltip();
+    const moved = _sonPress.last - _sonPress.first >= 200;
+    const id = _keggPressedId;
+    _sonPress.down = false;
+    _keggPressedId = null;
+    if (moved) return;
+    if (id) {
+        _sonLock({ kind: /^R\d{5}$/.test(id) ? 'reaction' : 'compound', id, from: 'metason' });
         return;
     }
-    // Lock: freeze current highlights, enable tooltip text selection
-    mcInteraction.lockCrossView();
+    MC._unselectAll?.();
+    _sonUnlock();
+    mcInteraction.unlockCrossView();
+    mcInteraction.clearBreathe();
+    mcInteraction.hideCrossTooltip();
+    mcInteraction.hideTooltip();
 }
 
 // ── Progress gauge — reusable RDS-adapter-shaped overlay ─────────────────────
@@ -1814,18 +1826,33 @@ async function _ensureKeggPanel(source = 'kegg') {
     // Wire with DockManager if available (once: its placement may have done it)
     makeDockable(_keggPanel, window.APP?.dockManager);
 
-    // Orbit suppression: clear hover state when orbit starts
+    // Orbit suppression: clear hover state when orbit starts (on every press: the press's node is
+    // kept apart for its click, _keggPressedId); a lock keeps its lighting
     _keggPanel.onOrbitStart = () => {
         if (_keggLastHoverId) {
             _keggLastHoverId = null;
-            mcInteraction.clearBreathe();
-            mcInteraction.hideCrossTooltip();
+            if (!_son.lock) {
+                mcInteraction.clearBreathe();
+                mcInteraction.hideCrossTooltip();
+            }
             mcInteraction.hideTooltip();
         }
     };
 
-    // KEGG panel click: toggle cross-view lock
+    // A click: a node selected and locked, empty space unselects and unlocks; the camera's
+    // movement during the press (moved for 200 ms: no click)
     _keggPanel.canvas.addEventListener('click', _onKeggPanelClick, { passive: true });
+    _keggPanel.canvas.addEventListener('pointerdown', (e) => {
+        if (e.button !== 0) return;
+        Object.assign(_sonPress, { down: true, first: 0, last: 0 });
+        _keggPressedId = _keggLastHoverId; // before the orbit's start forgets it
+    }, true);
+    _keggPanel.orbitControls?.addEventListener('change', () => {
+        if (!_sonPress.down) return;
+        const t = performance.now();
+        if (!_sonPress.first) _sonPress.first = t;
+        _sonPress.last = t;
+    });
 
     // KEGG panel has its own raycasting for hover interaction
     const _origRender = _keggPanel.render.bind(_keggPanel);
@@ -1841,6 +1868,7 @@ async function _ensureKeggPanel(source = 'kegg') {
 
 /** Per-frame KEGG raycast — hover highlight within the KEGG panel */
 let _keggLastHoverId = null;
+let _keggPressedId = null; // the node under the mouse when a left press began: its click's
 
 function _tickKeggRaycast(panel) {
     if (!MC.scene.keggCubes?.children?.length) return;
@@ -1849,8 +1877,9 @@ function _tickKeggRaycast(panel) {
     if (!panel.mouseOver) return;
     // Skip during orbit drag
     if (panel._orbiting) return;
-    // Skip if cross-view locked (user clicked in MetaDAG, highlights are frozen)
-    if (mcInteraction.isLocked) return;
+    // Skip if cross-view locked (user clicked in MetaDAG, highlights are frozen); with the
+    // MetaSON lock, its nodes still name themselves and take clicks
+    if (mcInteraction.isLocked && !_son.lock) return;
 
     const targets = [...MC.scene.keggCubes.children];
     const hits = panel.raycast(targets);
@@ -1862,6 +1891,11 @@ function _tickKeggRaycast(panel) {
             const compoundId = ids?.[h.instanceId];
             if (compoundId && compoundId !== _keggLastHoverId) {
                 _keggLastHoverId = compoundId;
+                // Locked: its name only, the view kept as the lock shows it
+                if (_son.lock) {
+                    mcInteraction.showTooltip(compoundId, h.object.userData.keggNames?.[compoundId] || '');
+                    return;
+                }
                 const keggCat = h.object.userData.keggCategories?.[compoundId] || null;
 
                 // Cross-view: gather all related entity IDs from EntityRegistry
@@ -1924,11 +1958,13 @@ function _tickKeggRaycast(panel) {
         }
     }
 
-    // No hit — clear hover (unless cross-view is locked)
-    if (_keggLastHoverId && !mcInteraction.isLocked) {
+    // No hit — clear hover (unless cross-view is locked; the MetaSON lock keeps its lighting)
+    if (_keggLastHoverId && (_son.lock || !mcInteraction.isLocked)) {
         _keggLastHoverId = null;
-        mcInteraction.clearBreathe();
-        mcInteraction.hideCrossTooltip();
+        if (!_son.lock) {
+            mcInteraction.clearBreathe();
+            mcInteraction.hideCrossTooltip();
+        }
         mcInteraction.hideTooltip();
     }
 }
@@ -1976,19 +2012,11 @@ async function _loadKEGGExample(mapId, label, restored = null, { keepVenn = fals
 
         console.info(`[KEGGExample] ${graph.nodes.size} compounds, ${graph.edges.length} reactions`);
 
-        // Save for restore-on-hover-miss
-        _fullKeggLabel = label;
-
         // Populate entity registry
         entityRegistry.populateFromKEGG(graph);
 
-        // Dispose previous renderers (full-map + any stale neighborhood)
-        if (_fullMapRenderer && _fullMapRenderer !== MC.scene.keggRenderer) {
-            _fullMapRenderer.dispose();
-        }
-        if (_neighborhoodRenderer) { _neighborhoodRenderer.dispose(); _neighborhoodRenderer = null; }
-        if (MC.scene.keggRenderer) MC.scene.keggRenderer.dispose();
-        _fullMapRenderer = null;
+        // The previous network gone: its full map, a neighbourhood shown, a lock
+        _disposeNetworkScene();
 
         const keggRenderer = new KEGGRenderer();
         MC.scene.keggRenderer = keggRenderer;
@@ -2012,6 +2040,7 @@ async function _loadKEGGExample(mapId, label, restored = null, { keepVenn = fals
             position: keggPanel.camera.position.clone(),
             target: keggPanel.orbitControls.target.clone()
         };
+        _sonNetwork(graph, 'kegg');
 
         // ── Register KEGG data as PRISM Dataset (OutlinerPanel auto-refreshes) ──
         _registerKEGGDataset(graph, label, { source: 'kegg', id: mapId }, restored);
@@ -2054,8 +2083,8 @@ async function _loadNetworkExample(source, params, label, restored = null) {
 
         console.info(`[Network] ${graph.nodes.size} nodes, ${graph.edges.length} edges`);
 
-        // Dispose previous network scene
-        if (MC.scene.keggRenderer) MC.scene.keggRenderer.dispose();
+        // The previous network gone: its full map, a neighbourhood shown, a lock
+        _disposeNetworkScene();
 
         // Create/reuse KEGG RenderPanel
         const keggPanel = await _ensureKeggPanel(source);
@@ -2074,6 +2103,13 @@ async function _loadNetworkExample(source, params, label, restored = null) {
                 center.x - 80, center.y + 60, center.z + 80);
             keggPanel.orbitControls.update();
         }
+        // The full map a lock comes back to, as a KEGG map's
+        _fullMapRenderer = netRenderer;
+        _fullMapCameraState = {
+            position: keggPanel.camera.position.clone(),
+            target: keggPanel.orbitControls.target.clone()
+        };
+        _sonNetwork(graph, source);
 
         _registerKEGGDataset(graph, label, { source, id: params }, restored);
         _computeOverlay();
@@ -2149,7 +2185,6 @@ function _loadMegaGraphFromFile() {
 // ── MegaGraph neighborhood rendering (triggered from MetaDAG hover) ──────────
 
 let _lastNeighborhoodRx = null;
-let _fullKeggLabel = '';
 let _fullMapRenderer = null;      // cached KEGGRenderer with live GPU objects
 let _fullMapCameraState = null;   // { position, target }
 let _neighborhoodRenderer = null; // current neighborhood (disposable)
@@ -2194,23 +2229,31 @@ function _buildStratifiedLayout(sub, mg) {
     return { nodes, edges: sub.edges, mapId: 'mega-neighborhood' };
 }
 
-MC._renderMegaGraphNeighborhood = function(cleanRNumber) {
-    if (cleanRNumber === _lastNeighborhoodRx) return;
-    _lastNeighborhoodRx = cleanRNumber;
+/**
+ * A reaction's neighbourhood (MegaGraph, 2 steps) in place of the full map, the header kept
+ * (Kaveh 2026-11-02): a KEGG map's only (MegaGraph is KEGG's), not while a lock holds the view.
+ * @param {string} cleanRNumber
+ * @param {{lock?: boolean}} [opts] - lock: the lock's own (_sonLock)
+ * @returns {boolean} Whether its neighbourhood is shown
+ */
+MC._renderMegaGraphNeighborhood = function(cleanRNumber, { lock = false } = {}) {
+    if ((_son.lock && !lock) || _son.source !== 'kegg') return false;
+    if (cleanRNumber === _lastNeighborhoodRx) return true;
 
     const mg = MC.megaGraph;
-    if (!mg?.hasReaction(cleanRNumber)) return;
-    if (!_keggPanel || _keggPanel._disposed) return;
+    if (!mg?.hasReaction(cleanRNumber)) return false;
+    if (!_keggPanel || _keggPanel._disposed) return false;
     const keggPanel = _keggPanel;
 
     // Lazy cache: compute once, reuse on re-hover
     let graph = _neighborhoodCache.get(cleanRNumber);
     if (!graph) {
         const sub = mg.getNeighborhood(cleanRNumber, 2);
-        if (!sub) return;
+        if (!sub) return false;
         graph = _buildStratifiedLayout(sub, mg);
         _neighborhoodCache.set(cleanRNumber, graph);
     }
+    _lastNeighborhoodRx = cleanRNumber;
 
     // Detach full-map objects from scene (keep alive for instant restore)
     if (_fullMapRenderer) {
@@ -2237,12 +2280,7 @@ MC._renderMegaGraphNeighborhood = function(cleanRNumber) {
 
     // Auto-frame: fit entire cycle in viewport (free zoom resumes after)
     _frameCycleInView(netRenderer, keggPanel);
-
-    const titleSpan = keggPanel.headerElement?.querySelector('span');
-    if (titleSpan) {
-        const desc = MC.data.reactionsDescription?.[cleanRNumber] || '';
-        titleSpan.textContent = `Neighborhood: ${cleanRNumber}${desc ? ' — ' + desc : ''}`;
-    }
+    return true;
 };
 
 // ── Center reaction pulse (3× scale + rainbow) ──────────────────────────────
@@ -2316,7 +2354,12 @@ function _frameCycleInView(renderer, panel) {
 
 // ── Restore full KEGG network (triggered from MetaDAG hover-miss) ────────────
 
-MC._restoreFullKeggNetwork = function() {
+/**
+ * The full map back after a neighbourhood (the header untouched), not while a lock holds the view.
+ * @param {{unlock?: boolean}} [opts] - unlock: the lock's own (_sonLock, _sonUnlock)
+ */
+MC._restoreFullKeggNetwork = function({ unlock = false } = {}) {
+    if (_son.lock && !unlock) return;
     if (!_lastNeighborhoodRx) return;
     if (!_fullMapRenderer || !_keggPanel || _keggPanel._disposed) return;
     _lastNeighborhoodRx = null;
@@ -2353,10 +2396,6 @@ MC._restoreFullKeggNetwork = function() {
         _keggPanel.orbitControls.update();
     }
 
-    // Restore panel title
-    const titleSpan = _keggPanel.headerElement?.querySelector('span');
-    if (titleSpan) titleSpan.textContent = `SON — ${_fullKeggLabel}`;
-
     // Force GPU buffer re-upload + immediate render so canvas updates this frame
     const im = _fullMapRenderer.cubesGroup?.children?.[0];
     if (im?.isInstancedMesh) {
@@ -2365,6 +2404,314 @@ MC._restoreFullKeggNetwork = function() {
     }
     _keggPanel.render();
 };
+
+// ── The MetaSON view's lock (Kaveh 2026-11-02) ───────────────────────────────
+// A selection (a click in the MetaSON view, the Outliner or the MetaCube view) stays shown until
+// an empty click in either view: one reaction, its neighbourhood (a KEGG map's); else the full
+// map, the selection and its neighbours lit, the rest dimmed. The box right below the header
+// names it, the header stays. Locked, the view is out of the hover lighting: hovering elsewhere
+// leaves it as it is.
+
+const _son = {
+    lock: null,       // { kind: 'reaction'|'reactions'|'compound'|'pathway'|'category', id?, ids?, categoryId?, title?, from }
+    source: 'kegg',   // the full network's source
+    graph: null,      // its graph (nodes, edges, subPathways)
+    adjacent: null,   // node → the nodes its links join it to (made when first asked)
+    byReaction: null, // reaction → the nodes of its links
+    lit: null,        // what lighting changed: { mesh, attr, values, base, lines, renderer }
+    box: null,        // the box below the header
+};
+const _sonPress = { down: false, first: 0, last: 0 }; // the camera's movement during a left press
+const _sonEsc = (s) => String(s).replace(/[&<>]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;' })[c]);
+
+/** The full network just built (a loader's), its source: the next lock's; the MetaCube view's selection locks it at once */
+function _sonNetwork(graph, source) {
+    Object.assign(_son, { graph, source, adjacent: null, byReaction: null });
+    const keys = [...(MC.selection._selectionIndex?.keys() || [])];
+    if (keys.length) _sonFollowSelection(keys);
+}
+
+/** The network window's scene emptied for another network: its full map, a neighbourhood, a lock */
+function _disposeNetworkScene() {
+    _son.lock = null;
+    _son.lit = null;
+    if (_son.box) _son.box.style.display = 'none';
+    _centerPulse = null;
+    _lastNeighborhoodRx = null;
+    for (const r of new Set([_fullMapRenderer, _neighborhoodRenderer, MC.scene.keggRenderer])) r?.dispose();
+    _fullMapRenderer = null;
+    _neighborhoodRenderer = null;
+}
+
+/** The network's links, by node and by reaction, made when a lock first asks */
+function _sonAdjacency() {
+    if (_son.adjacent || !_son.graph) return;
+    _son.adjacent = new Map();
+    _son.byReaction = new Map();
+    const add = (map, key, id) => (map.get(key) || map.set(key, new Set()).get(key)).add(id);
+    for (const e of _son.graph.edges || []) {
+        add(_son.adjacent, e.from, e.to);
+        add(_son.adjacent, e.to, e.from);
+        if (e.reactionId) {
+            add(_son.byReaction, e.reactionId, e.from);
+            add(_son.byReaction, e.reactionId, e.to);
+        }
+    }
+}
+
+/**
+ * The nodes a selection lights in the full map, and what its box says.
+ * @param {Object} target - _son.lock's shape
+ * @returns {{ids: Set<string>, title: string, detail: string}}
+ */
+function _sonLit({ kind, id, ids, categoryId, title }) {
+    _sonAdjacency();
+    const nodes = _son.graph?.nodes || new Map();
+    const lit = new Set();
+    // As a MetaCube-view hover's box says it: "what → its neighbours", then its name
+    const count = (n, what) => `${n} ${what}${n === 1 ? '' : 's'}`;
+    if (kind === 'compound') {
+        if (!nodes.has(id)) return { ids: lit, title: `${id} → not in this network`, detail: '' };
+        lit.add(id);
+        for (const n of _son.adjacent.get(id) || []) lit.add(n);
+        return { ids: lit, title: `${id} → ${count(lit.size - 1, 'neighbouring node')}`, detail: nodes.get(id).name || '' };
+    }
+    if (kind === 'pathway' || kind === 'category') {
+        for (const [nid, n] of nodes) {
+            const cat = n.category || 'Uncategorized';
+            const inIt = kind === 'category' ? cat === id
+                : (n.subPathway || 'unknown') === id && (!categoryId || cat === categoryId);
+            if (inIt) lit.add(nid);
+        }
+        const name = kind === 'pathway' ? _son.graph?.subPathways?.find((p) => p.id === id)?.name || id : id;
+        return { ids: lit, title: `${name} → ${count(lit.size, 'node')}`, detail: kind === 'pathway' ? categoryId || '' : '' };
+    }
+    // Reactions: the nodes their links join
+    const list = kind === 'reaction' ? [id] : [...(ids || [])];
+    for (const r of list) for (const n of _son.byReaction.get(r) || []) lit.add(n);
+    const where = lit.size ? `${count(lit.size, 'node')} in this network` : 'not in this network';
+    if (kind === 'reaction') return { ids: lit, title: `${id} → ${where}`, detail: _sonReactionName(id) };
+    return { ids: lit, title: `${title || count(list.length, 'reaction')} → ${where}`, detail: count(list.length, 'reaction') };
+}
+
+/** A reaction's name: the first part of its KEGG description (name; enzyme; equation) */
+const _sonReactionName = (id) => (MC.data.reactionsDescription?.[id] || '').split(';')[0].trim();
+
+/** The full map's nodes lit (these) and the rest dimmed, its links dimmed; undone by _sonUnlight */
+function _sonLight(ids) {
+    _sonUnlight();
+    const mesh = MC.scene.keggCubes?.children?.[0];
+    const attr = mesh?.geometry.getAttribute('instancedOpacity');
+    const list = mesh?.userData.compoundIds;
+    if (!attr || !list) return;
+    const base = mesh.userData._baseOpacity ?? 1;
+    _son.lit = { mesh, attr, values: attr.array.slice(), base, lines: [], renderer: MC.scene.keggRenderer };
+    for (let i = 0; i < list.length; i++) {
+        if (_son.lit.values[i] === 0) continue; // hidden by its Outliner eye
+        attr.array[i] = ids.has(list[i]) ? base : 0.08 * base;
+    }
+    attr.needsUpdate = true;
+    for (const line of MC.scene.keggPipes?.children || []) {
+        if (!line.material) continue;
+        _son.lit.lines.push([line.material, line.material.opacity]);
+        line.material.opacity *= 0.1;
+    }
+}
+
+/** The opacities lighting found, at the Node and Link opacity sliders' values now */
+function _sonUnlight() {
+    const s = _son.lit;
+    if (!s) return;
+    _son.lit = null;
+    const k = s.base ? (s.mesh.userData._baseOpacity ?? 1) / s.base : 1;
+    for (let i = 0; i < s.values.length; i++) s.attr.array[i] = s.values[i] * k;
+    s.attr.needsUpdate = true;
+    for (const [material, opacity] of s.lines) material.opacity = s.renderer?._pipeOpacity ?? opacity;
+}
+
+/** The locked node of the full map pulsing (as a neighbourhood's centre); _sonUnpulse puts it back */
+function _sonPulse(id) {
+    _setupCenterPulse(_fullMapRenderer, id);
+    if (!_centerPulse) return;
+    const { mesh, idx } = _centerPulse;
+    const matrix = new THREE.Matrix4();
+    const color = new THREE.Color();
+    mesh.getMatrixAt(idx, matrix);
+    mesh.getColorAt(idx, color);
+    _centerPulse.restore = { matrix, color };
+}
+
+function _sonUnpulse() {
+    const p = _centerPulse;
+    if (!p?.restore) return;
+    _centerPulse = null;
+    p.mesh.setMatrixAt(p.idx, p.restore.matrix);
+    p.mesh.setColorAt(p.idx, p.restore.color);
+    p.mesh.instanceMatrix.needsUpdate = true;
+    p.mesh.instanceColor.needsUpdate = true;
+}
+
+/** The box right below the header, where a hover's shows (mcInteraction.showCrossTooltip) */
+function _sonBoxShow(title, detail) {
+    const host = _keggPanel?._contentEl;
+    if (!host) return;
+    if (!_son.box?.isConnected) {
+        _son.box = document.createElement('div');
+        _son.box.className = 'mc-son-lock';
+        Object.assign(_son.box.style, {
+            position: 'absolute', top: '30px', left: '50%', transform: 'translateX(-50%)', zIndex: 5,
+            maxWidth: '80%', padding: '6px 10px', background: 'rgba(0,0,30,0.92)', color: '#adf',
+            border: '1px solid rgba(80,160,255,0.5)', borderRadius: '4px', font: '12px/1.4 monospace',
+            whiteSpace: 'normal', wordBreak: 'break-word', userSelect: 'text', cursor: 'text',
+        });
+        host.appendChild(_son.box);
+    }
+    _son.box.innerHTML = `<b style="color:#8cf">🔒 ${_sonEsc(title)}</b>`
+        + (detail ? `<br><span style="color:#8af">${_sonEsc(detail)}</span>` : '');
+    _son.box.style.display = '';
+}
+
+/**
+ * The MetaSON view locked on a selection (it replaces the one there).
+ * @param {Object} target - { kind, id?, ids?, categoryId?, title?, from: 'metason'|'outliner'|'metacube' }
+ */
+function _sonLock(target) {
+    if (!_keggPanel || _keggPanel._disposed || !_fullMapRenderer) return;
+    // The hover lighting off this view only (the MetaCube view keeps a selection's), then its own
+    mcInteraction.releaseScene('kegg');
+    mcInteraction.hideCrossTooltip();
+    _sonUnlight();
+    _sonUnpulse();
+    _son.lock = target;
+    if (target.kind === 'reaction' && MC._renderMegaGraphNeighborhood(target.id, { lock: true })) {
+        // One reaction: its neighbourhood, kept
+        const ids = [..._neighborhoodCache.get(target.id).nodes.keys()];
+        const reactions = ids.filter((id) => /^R\d{5}$/.test(id)).length;
+        _sonBoxShow(`${target.id} → ${reactions - 1} reactions, ${ids.length - reactions} compounds`,
+            _sonReactionName(target.id));
+    } else {
+        // The full map: the selection and its neighbours lit
+        MC._restoreFullKeggNetwork({ unlock: true });
+        const { ids, title, detail } = _sonLit(target);
+        _sonLight(ids);
+        if (target.kind === 'compound') _sonPulse(target.id);
+        _sonBoxShow(title, detail);
+    }
+    // Out of the hover lighting while locked
+    mcInteraction.unregisterScene('kegg');
+}
+
+/** The lock gone: the full map back as it was, in the hover lighting again */
+function _sonUnlock() {
+    if (!_son.lock) return;
+    _son.lock = null;
+    _sonUnlight();
+    _sonUnpulse();
+    if (_son.box) _son.box.style.display = 'none';
+    if (_lastNeighborhoodRx) MC._restoreFullKeggNetwork({ unlock: true });
+    else if (_fullMapRenderer?.cubesGroup) {
+        mcInteraction.registerScene('kegg', {
+            cubes: _fullMapRenderer.cubesGroup,
+            lines: _fullMapRenderer.pipesGroup,
+            idField: 'compoundIds'
+        });
+    }
+}
+
+const _sonAt = new THREE.Vector3();
+const _sonAtNode = new THREE.Vector3();
+const _sonAtMatrix = new THREE.Matrix4();
+/** On screen, the middle of these nodes in the MetaSON view (a tooltip's place), else null */
+function _sonScreenAt(ids) {
+    const mesh = MC.scene.keggCubes?.children?.[0];
+    const list = mesh?.userData.compoundIds;
+    if (!list || !_keggPanel?.camera || !_keggPanel.showing) return null;
+    _sonAt.set(0, 0, 0);
+    let n = 0;
+    for (let i = 0; i < list.length; i++) {
+        if (!ids.has(list[i])) continue;
+        mesh.getMatrixAt(i, _sonAtMatrix);
+        _sonAtMatrix.premultiply(mesh.matrixWorld);
+        _sonAt.add(_sonAtNode.setFromMatrixPosition(_sonAtMatrix));
+        n++;
+    }
+    if (!n) return null;
+    _sonAt.divideScalar(n).project(_keggPanel.camera);
+    const r = _keggPanel.canvas.getBoundingClientRect();
+    const within = (v, lo, hi) => Math.min(Math.max(v, lo), hi);
+    return {
+        clientX: within(r.left + ((_sonAt.x + 1) / 2) * r.width, r.left, r.right - 24),
+        clientY: within(r.top + ((1 - _sonAt.y) / 2) * r.height, r.top, r.bottom - 24),
+    };
+}
+
+/**
+ * A network row hovered in PRISM's Outliner (entering) or left: the MetaSON view lights it as a
+ * hover there would (a node pulsing, its neighbours lit; a pathway's or category's nodes lit), its
+ * tooltip by it; locked, only the tooltip (Kaveh 2026-11-02)
+ * @param {{keggType: string, keggId: string, categoryId?: string, entering: boolean}} row
+ */
+function _sonHover({ keggType, keggId, categoryId, entering }) {
+    if (!_keggPanel || _keggPanel._disposed || !_son.graph) return;
+    if (!entering) {
+        if (!_son.lock) {
+            _sonUnlight();
+            mcInteraction.clearBreathe();
+        }
+        mcInteraction.hideTooltip();
+        return;
+    }
+    const { ids, title, detail } = _sonLit({ kind: keggType, id: keggId, categoryId });
+    if (!_son.lock && !_lastNeighborhoodRx) {
+        const mesh = MC.scene.keggCubes?.children?.[0];
+        const index = keggType === 'compound' ? mesh?.userData.compoundIds?.indexOf(keggId) ?? -1 : -1;
+        if (index >= 0) mcInteraction.setBreatheTargets([{ mesh, id: index }], null, ids);
+        else _sonLight(ids);
+    }
+    const at = _sonScreenAt(keggType === 'compound' ? new Set([keggId]) : ids);
+    if (at) mcInteraction.showTooltip(_sonEsc(title), _sonEsc(detail), at);
+}
+
+// The MetaCube view's selection (its keys, MGS.2.geometry.js _updateSelectionNotice): one reaction
+// selected apart, its neighbourhood; pathways or several reactions, their nodes lit; emptied, a lock
+// it made goes
+function _sonFollowSelection(keys) {
+    if (!keys.length) {
+        if (_son.lock?.from === 'metacube') _sonUnlock();
+        return;
+    }
+    const clean = (rx) => /^(R\d{5})/.exec(rx || '')?.[1];
+    const reactions = new Set(); // every reaction selected, a pathway's all
+    const apart = new Set();     // the reactions selected apart (one on each pathway it is on)
+    const pathways = [];
+    const whole = new Set(keys.filter((k) => k.startsWith('pathway|')).map((k) => k.split('|')[1]));
+    for (const key of keys) {
+        const [type, pathwayId, reactionId] = key.split('|');
+        if (type === 'reaction' && clean(reactionId)) {
+            reactions.add(clean(reactionId));
+            if (!whole.has(pathwayId)) apart.add(clean(reactionId));
+        }
+        if (type !== 'pathway') continue;
+        const name = MC.data.pathwayModels?.find((m) => m.id === pathwayId)?.name || pathwayId;
+        pathways.push(name);
+        for (const rx of MC.data.pathwayToReactionsMap?.[name] || []) if (clean(rx)) reactions.add(clean(rx));
+    }
+    if (!pathways.length && apart.size === 1) {
+        _sonLock({ kind: 'reaction', id: [...apart][0], from: 'metacube' });
+        return;
+    }
+    const count = (n, what) => n && `${n} ${what}${n === 1 ? '' : 's'}`;
+    const title = pathways.length === 1 && !apart.size ? pathways[0]
+        : `${[count(pathways.length, 'pathway'), count(apart.size, 'reaction')].filter(Boolean).join(' + ')} selected`;
+    _sonLock({ kind: 'reactions', ids: reactions, title, from: 'metacube' });
+}
+
+// MGS.2.geometry.js's ways in: the MetaCube view, the Outliner's network rows
+MC._sonLock = _sonLock;
+MC._sonUnlock = _sonUnlock;
+MC._sonLocked = () => !!_son.lock;
+MC._sonHover = _sonHover;
+MC._sonFollowSelection = _sonFollowSelection;
 
 // ── Sample Overlay — cross-reference MetaDAG ↔ KEGG ─────────────────────────
 const OVERLAY_PALETTE = [
