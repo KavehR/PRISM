@@ -381,6 +381,23 @@ function _updateSelectionNotice() {
     _selectionNotice.innerHTML = `<b>Selected (${lines.length})</b>` + lines.slice(0, 12).map((l) => `<div>${l}</div>`).join('') + more;
 }
 
+// The MetaCube view's header: where its samples come from (Kaveh 2026-11-02) — a KEGG genome's
+// rows (the Venn examples, MetaCube > Create > Organism) carry their organism, a MetaDAG import's not
+let _viewTitle = null;
+function _updateViewTitle() {
+    const sources = [];
+    for (const parent of MC.data.currentProject?.children || []) {
+        for (const sample of parent.children || []) {
+            const source = sample.organism ? 'KEGG' : 'MetaDAG';
+            if (!sources.includes(source)) sources.push(source);
+        }
+    }
+    const title = sources.length ? `MetaCube view - sample source: ${sources.join(', ')}` : 'MetaCube view';
+    if (title === _viewTitle || !metadagPanel?.setTitle) return;
+    _viewTitle = title;
+    metadagPanel.setTitle(title);
+}
+
 // Shift (add) and Alt (remove): over the MetaDAG view, the pointer with a + or a −
 const _cursorSvg = (sign) => {
     const badge = sign === '+' ? 'M15 18 H21 M18 15 V21' : 'M15 18 H21';
@@ -747,7 +764,7 @@ export function setupScenes() {
     // ── MetaDAG RenderPanel — wraps renderer in a dockable panel ──
     metadagPanel = new RenderPanel({
         id: 'metadag',
-        title: 'MetaDAG — Pathway View',
+        title: 'MetaCube view', // with its samples' source once loaded (_updateViewTitle)
         width: 600,
         height: 450,
         labels: true,
@@ -6193,6 +6210,7 @@ export function renderCube() {
     if (_doRaycast && !_orbitBlock) _setPathwayHover(_crossed, { tooltip: !hitFound });
     _followPathwayHover();
     _updateSelectionNotice();
+    _updateViewTitle();
 
     orbitControls.update();
 

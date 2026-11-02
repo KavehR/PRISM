@@ -87,6 +87,15 @@ export class RenderPanel {
         this._handleResize();
     }
 
+    /** The header's title, and what hovering it says (hint). */
+    setTitle(title, hint = '') {
+        this.title = title;
+        if (this._titleSpan) {
+            this._titleSpan.textContent = title;
+            this._titleSpan.title = hint;
+        }
+    }
+
     hide() {
         if (this.panelElement) this.panelElement.style.display = 'none';
         this._visible = false;
@@ -197,6 +206,7 @@ export class RenderPanel {
         titleSpan.textContent = this.title;
         titleSpan.style.cssText = 'color: #ccc; font-size: 13px; font-weight: 500;';
         header.appendChild(titleSpan);
+        this._titleSpan = titleSpan;
         panel.appendChild(header);
 
         // Content area (holds canvas)

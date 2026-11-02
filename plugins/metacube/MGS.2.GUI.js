@@ -1779,23 +1779,31 @@ function _createProgressGauge(container) {
 // ── KEGG/SON RenderPanel — lazy-created, reused across loads ──────────────────
 let _keggPanel = null;
 
-async function _ensureKeggPanel() {
+// Its header (Kaveh 2026-11-02): the MetaSON view and its network's source endpoint
+const SON_ENDPOINTS = { kegg: 'KEGG', reactome: 'Reactome', string: 'STRING' };
+const SON_HINT = 'MetaSON: MetaCube Stratified Orthogonal Metabolic Networks';
+const _sonTitle = (source) => `MetaSON view - source endpoint: ${SON_ENDPOINTS[source] || source}`;
+
+/** The network window, cleared for a network from source ('kegg', 'reactome', 'string'). */
+async function _ensureKeggPanel(source = 'kegg') {
     if (_keggPanel && !_keggPanel._disposed) {
         // Clear previous scene objects but keep the panel
         while (_keggPanel.scene.children.length) {
             _keggPanel.scene.remove(_keggPanel.scene.children[0]);
         }
+        _keggPanel.setTitle(_sonTitle(source), SON_HINT);
         return _keggPanel;
     }
     _keggPanel = new RenderPanel({
         id: 'kegg-network',
-        title: 'SON — Network View',
+        title: _sonTitle(source),
         width: 600,
         height: 450,
         labels: false,
         clearColor: 0x1a1a2e
     });
     _keggPanel.mount(mcRoot());
+    _keggPanel.setTitle(_sonTitle(source), SON_HINT);
     RenderPanelManager.register(_keggPanel);
     RenderPanelManager.tile();
     MC.scene.keggPanel = _keggPanel;
@@ -2048,7 +2056,7 @@ async function _loadNetworkExample(source, params, label, restored = null) {
         if (MC.scene.keggRenderer) MC.scene.keggRenderer.dispose();
 
         // Create/reuse KEGG RenderPanel
-        const keggPanel = await _ensureKeggPanel();
+        const keggPanel = await _ensureKeggPanel(source);
 
         const netRenderer = new NetworkRenderer(categoryColors);
         MC.scene.keggRenderer = netRenderer;
