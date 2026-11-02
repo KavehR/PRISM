@@ -3119,6 +3119,7 @@ function _resetVennState() {
     MC.ui.venn.colors = []; // a project's own (its .mgp): the next one starts from the defaults
     _revertVennLayout();
     if (MC.ui.vennCtrl) MC.ui.vennCtrl.updateDisplay();
+    MC.functions._setVennControlsEnabled?.(false); // its rows greyed, as its switch turned off greys them
     MC.functions._refreshVennLevels?.();
     MC.ui.__wasVennTreeOnce = false;
 }
@@ -3851,6 +3852,7 @@ export function createSettingsGUI() {
     MC.functions._refreshVennSampleCheckboxes = _refreshVennSampleCheckboxes;
     MC.functions._refreshVennComboDropdown = _refreshVennComboDropdown;
     MC.functions._refreshVennLevels = _refreshVennLevels;
+    MC.functions._setVennControlsEnabled = _setVennControlsEnabled;
     MC.functions._showVennSettings = _showVennSettings;
 
     // An opened project's Venn settings (its .mgp; older files have none: Venn

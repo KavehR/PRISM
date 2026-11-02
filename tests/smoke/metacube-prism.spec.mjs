@@ -8,7 +8,8 @@
  * Plugin Manager… unloads it in use (what it follows through its scope comes
  * off); its next use brings it back. Boolean on turns the Venn off, its
  * choices kept: on again, its boxes come back, in the colours of its Levels
- * rows (one picked recolours its box). Tracked data only, off the network
+ * rows (one picked recolours its box); another example opened turns it off,
+ * its rows greyed. Tracked data only, off the network
  * (NCBI, which its samples' sampling sites come from, stood in).
  */
 import { test, expect } from '@playwright/test';
@@ -230,7 +231,7 @@ const operations = (page) =>
         };
     });
 
-test('Boolean on turns the Venn off, its choices kept: on again, its boxes come back in its Levels colours', async ({
+test('Boolean on turns the Venn off, its choices kept: on again, its boxes come back in its Levels colours; another example greys its rows', async ({
     page,
 }) => {
     const errors = await boot(page);
@@ -277,5 +278,29 @@ test('Boolean on turns the Venn off, its choices kept: on again, its boxes come 
     await expect.poll(() => operations(page)).toMatchObject({ boolean: true, venn: false, boxes: [] });
     await flip(page, 'Venn analysis');
     await expect.poll(() => operations(page)).toEqual(green);
+
+    // Another example opened while the Venn is on: its switch off, its rows greyed (they stayed bright)
+    await page.evaluate(() => {
+        [...document.querySelectorAll('[data-menu-id="metacube"] .prism-menu-dropdown-item')]
+            .find((el) => el.firstChild?.textContent === 'Prochlorococcus — 5 Ecotypes Venn')
+            .click();
+    });
+    await expect
+        .poll(() =>
+            page.evaluate(async () => {
+                const { MC } = await import('./plugins/metacube/MGS.2.state.js');
+                const mode = [...document.querySelectorAll('#settingsGUI .prism-control-row')]
+                    .find((r) => r.querySelector('.prism-control-label')?.textContent === 'Mode')
+                    ?.querySelector('select');
+                return {
+                    project: MC.data.currentProject?.title,
+                    venn: MC.ui.venn.enabled,
+                    samples: document.querySelector('#venn-sample-checkboxes')?.style.opacity,
+                    levels: document.querySelector('#venn-level-colors')?.style.opacity,
+                    mode: mode?.disabled,
+                };
+            })
+        )
+        .toEqual({ project: 'Prochlorococcus marinus', venn: false, samples: '0.4', levels: '0.4', mode: true });
     expect(filterKnownErrors(errors)).toEqual([]);
 });
