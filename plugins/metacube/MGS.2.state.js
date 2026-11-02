@@ -68,6 +68,7 @@ export const MC = {
             selectedSamples: [],      // sample group IDs currently checked
             displayMode: 'isolate',   // 'isolate' or 'highlight'
             exactCombo: null,         // signature string for exact-combination mode
+            colors: [],               // its levels' boxes, by N - k (0: in all N): '#rrggbb' picked, else the default
             _membership: null,        // cached membership result
             _boundingVolumes: [],     // THREE.Mesh[] for transparent cuboids
         },

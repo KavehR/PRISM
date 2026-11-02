@@ -258,7 +258,9 @@ export function projectPayload(name) {
         mode: venn.mode,
         k: venn.k,
         exactCombo: venn.exactCombo,
-        displayMode: venn.displayMode
+        displayMode: venn.displayMode,
+        // Its levels' colours picked (by N - k; null: the default)
+        colors: Array.from(venn.colors || [], (c) => c || null)
     };
 
     const payload = {
@@ -2432,16 +2434,29 @@ function _computeOverlay() {
 // VENN / N-SAMPLE OVERLAP ENGINE
 // ============================================================================
 
+// The Venn's boxes by default, one per level, by N - k: the box of the reactions
+// in all N samples first (the innermost), then in ≥ N-1 … in ≥ 1 (all of them)
 const VENN_LAYER_COLORS = [
-    0xff4444, // 1/N — unique (red)
-    0xff8844, // 2/N (orange)
-    0xffcc44, // 3/N (yellow)
-    0x44cc88, // 4/N (green)
-    0x4488ff, // 5/N — core (blue)
-    0xaa44ff, // 6+ (purple)
-    0x44cccc, // 7+ (cyan)
-    0xff44aa, // 8+ (magenta)
+    0xff4444, // in all N (red)
+    0xff8844, // in ≥ N-1 (orange)
+    0xffcc44, // in ≥ N-2 (yellow)
+    0x44cc88, // in ≥ N-3 (green)
+    0x4488ff, // in ≥ N-4 (blue): in ≥ 1 with 5 samples
+    0xaa44ff, // in ≥ N-5 (purple)
+    0x44cccc, // in ≥ N-6 (cyan)
+    0xff44aa, // in ≥ N-7 and below (magenta)
 ];
+
+/**
+ * A Venn level's colour: the one picked in its legend (Venn / Multi-sample >
+ * Levels, kept with the project), else its default.
+ * @param {number} i - The level, N - k (0: in all N)
+ * @returns {string} '#rrggbb'
+ */
+function _vennLevelColor(i) {
+    return MC.ui.venn.colors?.[i]
+        || '#' + VENN_LAYER_COLORS[Math.min(i, VENN_LAYER_COLORS.length - 1)].toString(16).padStart(6, '0');
+}
 
 /** Single authoritative predicate: Venn analysis is active */
 function _isVennActive() {
@@ -3074,13 +3089,14 @@ function _buildVennVolumes() {
         const sizeY = Math.max(2, (globalMaxY - globalMinY) + padSceneY * 2);
         const sizeZ = Math.max(minDim, halfSceneZ * 2 + padSceneZ * 2);
 
-        const color = VENN_LAYER_COLORS[Math.min(N - k, VENN_LAYER_COLORS.length - 1)];
+        const color = _vennLevelColor(N - k);
         const opacity = 0.06 + (k / N) * 0.10;
         const geom = new THREE.BoxGeometry(sizeX, sizeY, sizeZ);
         const mat = new THREE.MeshBasicMaterial({
             color, transparent: true, opacity, depthWrite: false, side: THREE.DoubleSide,
         });
         const mesh = new THREE.Mesh(geom, mat);
+        mesh.userData.vennLevel = N - k; // its legend row recolours it
         mesh.position.set(sceneCX, sceneCY, sceneCZ);
         mesh.renderOrder = -10 + k;
         scene.add(mesh);
@@ -3100,8 +3116,10 @@ function _resetVennState() {
     MC.ui.venn.mode = 'core';
     MC.ui.venn.k = 1;
     MC.ui.venn.exactCombo = null;
+    MC.ui.venn.colors = []; // a project's own (its .mgp): the next one starts from the defaults
     _revertVennLayout();
     if (MC.ui.vennCtrl) MC.ui.vennCtrl.updateDisplay();
+    MC.functions._refreshVennLevels?.();
     MC.ui.__wasVennTreeOnce = false;
 }
 
@@ -3665,10 +3683,11 @@ export function createSettingsGUI() {
     // Boolean switch
     const boolToggle = _mcToggle(opsBody, 'Boolean', (checked) => {
         MC.ui.booleans.booleans = checked;
-        // Mutual exclusivity: disable Venn when Boolean enabled
+        // Mutual exclusivity: Venn off as its own switch turns it off, its samples,
+        // mode, k and colours kept for its return (cleared, it came back without boxes)
         if (checked && MC.ui.venn.enabled) {
-            _resetVennState();
-            _setVennControlsEnabled(false);
+            vennToggle.checked = false;
+            _setVennOn(false);
         }
         updateOperandsEnabled(checked);
         try { updateRender.rebuildGeometry(); }
@@ -3749,6 +3768,13 @@ export function createSettingsGUI() {
     sampleContainer.style.cssText = 'max-height:210px; overflow-y:auto;';
     vennBody.appendChild(sampleContainer);
 
+    // Its levels: a box each (the reactions in all N samples, in ≥ k), its colour
+    // picked here (a click opens the picker), kept with the project
+    const levelsNote = _mcNote(vennBody, 'Levels', true);
+    const levelContainer = document.createElement('div');
+    levelContainer.id = 'venn-level-colors';
+    vennBody.appendChild(levelContainer);
+
     // Analysis mode
     const vennModeSel = _mcDropdown(vennBody, 'Mode', [
         ['Core (all selected)', 'core'],
@@ -3807,8 +3833,10 @@ export function createSettingsGUI() {
             _setRowEnabled(c.rowEl, enabled);
             if (c.selectEl) c.selectEl.disabled = !enabled;
         }
-        sampleContainer.style.opacity = enabled ? '1' : '0.4';
-        sampleContainer.style.pointerEvents = enabled ? 'auto' : 'none';
+        for (const el of [sampleContainer, levelContainer]) {
+            el.style.opacity = enabled ? '1' : '0.4';
+            el.style.pointerEvents = enabled ? 'auto' : 'none';
+        }
     }
     _setVennControlsEnabled(false);
 
@@ -3822,6 +3850,7 @@ export function createSettingsGUI() {
     // ── Venn helpers (closures over DOM created above) ─────────────────
     MC.functions._refreshVennSampleCheckboxes = _refreshVennSampleCheckboxes;
     MC.functions._refreshVennComboDropdown = _refreshVennComboDropdown;
+    MC.functions._refreshVennLevels = _refreshVennLevels;
     MC.functions._showVennSettings = _showVennSettings;
 
     // An opened project's Venn settings (its .mgp; older files have none: Venn
@@ -3834,6 +3863,9 @@ export function createSettingsGUI() {
             venn.k = Number.isFinite(saved.k) ? saved.k : 1;
             venn.exactCombo = saved.exactCombo ?? null;
             venn.displayMode = saved.displayMode || 'isolate';
+            venn.colors = Array.isArray(saved.colors)
+                ? saved.colors.map((c) => (typeof c === 'string' && /^#[0-9a-f]{6}$/i.test(c) ? c : null))
+                : [];
         }
         vennModeSel.selectEl.value = venn.mode;
         _updateVennKVisibility();
@@ -3870,6 +3902,7 @@ export function createSettingsGUI() {
                 const N = MC.ui.venn.selectedSamples.length;
                 kSlider.max = String(Math.max(1, N));
                 if (MC.ui.venn.k > N) { MC.ui.venn.k = Math.max(1, N); kSlider.value = String(MC.ui.venn.k); kVal.textContent = String(MC.ui.venn.k); }
+                _refreshVennLevels();
                 // _refreshVennUI handles N < 2 safely (A3)
                 if (MC.ui.venn.enabled) _refreshVennUI();
             });
@@ -3880,6 +3913,34 @@ export function createSettingsGUI() {
         const N = MC.ui.venn.selectedSamples.length;
         kSlider.max = String(Math.max(1, N));
         kVal.textContent = kSlider.value;
+        _refreshVennLevels();
+    }
+
+    // The levels of the samples picked, from "in all N" to "in ≥ 1" (none under 2
+    // samples: no Venn), each with its box's colour; a colour picked recolours its box
+    function _refreshVennLevels() {
+        const picked = new Set(MC.ui.venn.selectedSamples);
+        const N = (MC.data.currentProject?.children || []).filter((c) => picked.has(c.id || c.key)).length;
+        levelContainer.replaceChildren();
+        levelsNote.style.display = N >= 2 ? '' : 'none';
+        for (let k = N; k >= 1 && N >= 2; k--) {
+            const i = N - k;
+            const { rowEl, widgetEl } = _mcRow(levelContainer, k === N ? `in all ${N}` : `in ≥ ${k}`);
+            rowEl.dataset.level = String(i);
+            const input = document.createElement('input');
+            input.type = 'color';
+            input.className = 'prism-color-input';
+            input.value = _vennLevelColor(i);
+            input.title = 'Colour of this level\'s box';
+            input.addEventListener('input', () => {
+                const venn = MC.ui.venn;
+                (venn.colors ||= [])[i] = input.value;
+                for (const mesh of venn._boundingVolumes) {
+                    if (mesh.userData.vennLevel === i) mesh.material.color.set(input.value);
+                }
+            });
+            widgetEl.appendChild(input);
+        }
     }
 
     function _refreshVennComboDropdown() {

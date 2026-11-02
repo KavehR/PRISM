@@ -5,8 +5,9 @@
  * network row by source and id; File > New Project empties MetaCube; File >
  * Open brings both rows back (same ids), MetaCube opened, their control
  * values and Venn in place, the network fetched again. A .mgp saved alone
- * keeps the Venn too. MetaCube switched off: the rows are named in "could
- * not be loaded". Off the network: a stand-in KEGG map.
+ * keeps the Venn too, its levels' colours with it. MetaCube switched off:
+ * the rows are named in "could not be loaded". Off the network: a stand-in
+ * KEGG map.
  */
 import fs from 'node:fs';
 import { strFromU8, unzipSync } from 'fflate';
@@ -136,6 +137,16 @@ const venn = (page) =>
             k: v.k,
             displayMode: v.displayMode,
             samples: v.selectedSamples.length,
+        };
+    });
+
+/** The Venn's boxes' colours ("in all N" first) and its Levels pickers' (Venn / Multi-sample) */
+const levelColors = (page) =>
+    page.evaluate(async () => {
+        const { MC } = await import('./plugins/metacube/MGS.2.state.js');
+        return {
+            boxes: MC.ui.venn._boundingVolumes.map((m) => `#${m.material.color.getHexString()}`),
+            levels: [...document.querySelectorAll('#venn-level-colors input')].map((i) => i.value),
         };
     });
 
@@ -289,14 +300,19 @@ test('a project file brings MetaCube back: its project and network rows, their c
     expect(filterKnownErrors(errors)).toEqual([]);
 });
 
-test("a .mgp saved alone keeps MetaCube's Venn", async ({ page }) => {
+test("a .mgp saved alone keeps MetaCube's Venn, its levels' colours too", async ({ page }) => {
     const errors = await boot(page);
     await menu(page, 'Legionella — 5-Strain Venn Analysis');
     await page.waitForFunction(() => window.APP.projectManager.getActiveDataset()?.dataSpec === 'metagenome', null, {
         timeout: 60000,
     });
     await setVenn(page, { mode: 'exactK', k: 2, display: 'highlight' });
+    // "in ≥ 4" coloured through its picker (Venn / Multi-sample > Levels)
+    await page.locator('#venn-level-colors [data-level="1"] input').fill('#00ff66');
     const before = await venn(page);
+    const coloured = await levelColors(page);
+    const colours = ['#ff4444', '#00ff66', '#ffcc44', '#44cc88', '#4488ff'];
+    expect(coloured).toEqual({ boxes: colours, levels: colours });
 
     // MetaCube > Project > Save project as… (its browser download: the name asked first)
     page.once('dialog', (dialog) => dialog.accept('venn-alone'));
@@ -307,7 +323,13 @@ test("a .mgp saved alone keeps MetaCube's Venn", async ({ page }) => {
     await menu(page, 'Save project as...');
     const mgp = fs.readFileSync(await (await download).path());
     const envelope = JSON.parse(strFromU8(unzipSync(new Uint8Array(mgp))['venn-alone.json']));
-    expect(envelope.ui.venn).toMatchObject({ enabled: true, mode: 'exactK', k: 2, displayMode: 'highlight' });
+    expect(envelope.ui.venn).toMatchObject({
+        enabled: true,
+        mode: 'exactK',
+        k: 2,
+        displayMode: 'highlight',
+        colors: [null, '#00ff66'],
+    });
 
     // MetaCube > Project > New project, then MetaCube's reader (Load project… hands it the file)
     await menu(page, 'New project...');
@@ -320,6 +342,7 @@ test("a .mgp saved alone keeps MetaCube's Venn", async ({ page }) => {
         [...mgp]
     );
     expect(await venn(page)).toEqual(before);
+    expect(await levelColors(page)).toEqual(coloured);
     expect(filterKnownErrors(errors)).toEqual([]);
 });
 

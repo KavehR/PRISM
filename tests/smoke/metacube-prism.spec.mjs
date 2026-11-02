@@ -6,7 +6,9 @@
  * Visualization Controls under its type's (its group row's too; none in the
  * Data Analysis panel), PRISM's look as it was. Logo >
  * Plugin Manager… unloads it in use (what it follows through its scope comes
- * off); its next use brings it back. Tracked data only, off the network
+ * off); its next use brings it back. Boolean on turns the Venn off, its
+ * choices kept: on again, its boxes come back, in the colours of its Levels
+ * rows (one picked recolours its box). Tracked data only, off the network
  * (NCBI, which its samples' sampling sites come from, stood in).
  */
 import { test, expect } from '@playwright/test';
@@ -197,5 +199,83 @@ test('logo > Plugin Manager… unloads MetaCube in use, asked first; its next us
     expect(back).toMatchObject({ shown: true, edge: 'right' });
     expect(Math.abs(back.width - map / 2)).toBeLessThanOrEqual(1);
     expect(Math.abs(back.map - map / 2)).toBeLessThanOrEqual(1);
+    expect(filterKnownErrors(errors)).toEqual([]);
+});
+
+/** A switch of MetaCube's Boolean operations or Venn / Multi-sample folder, clicked */
+function flip(page, label) {
+    return page.evaluate((text) => {
+        [...document.querySelectorAll('#settingsGUI .prism-control-row')]
+            .find((r) => r.querySelector('.prism-control-label')?.textContent === text)
+            .querySelector('.prism-toggle')
+            .click();
+    }, label);
+}
+
+/** MetaCube's Boolean and Venn, on or off: the Venn's choices, its boxes' colours ("in all N" first), its Levels rows */
+const operations = (page) =>
+    page.evaluate(async () => {
+        const { MC } = await import('./plugins/metacube/MGS.2.state.js');
+        const venn = MC.ui.venn;
+        return {
+            boolean: MC.ui.booleans.booleans,
+            venn: venn.enabled,
+            samples: venn.selectedSamples.length,
+            mode: venn.mode,
+            k: venn.k,
+            boxes: venn._boundingVolumes.map((m) => `#${m.material.color.getHexString()}`),
+            levels: [...document.querySelectorAll('#venn-level-colors .prism-control-row')].map(
+                (r) => `${r.querySelector('.prism-control-label').textContent} ${r.querySelector('input').value}`
+            ),
+        };
+    });
+
+test('Boolean on turns the Venn off, its choices kept: on again, its boxes come back in its Levels colours', async ({
+    page,
+}) => {
+    const errors = await boot(page);
+    await openLegionella(page);
+    // Venn / Multi-sample > Levels: a colour per level of the 5 samples
+    const levels = ['in all 5 #ff4444', 'in ≥ 4 #ff8844', 'in ≥ 3 #ffcc44', 'in ≥ 2 #44cc88', 'in ≥ 1 #4488ff'];
+    expect((await operations(page)).levels).toEqual(levels);
+
+    // Venn on, shared by at least 3: a box per level, in its colour
+    await flip(page, 'Venn analysis');
+    await page.evaluate(() => {
+        const mode = [...document.querySelectorAll('#settingsGUI .prism-control-row')]
+            .find((r) => r.querySelector('.prism-control-label')?.textContent === 'Mode')
+            .querySelector('select');
+        mode.value = 'atLeastK';
+        mode.dispatchEvent(new Event('change'));
+        const k = document.querySelector('#venn-k-row input');
+        k.value = '3';
+        k.dispatchEvent(new Event('input'));
+    });
+    const on = {
+        boolean: false,
+        venn: true,
+        samples: 5,
+        mode: 'atLeastK',
+        k: 3,
+        boxes: ['#ff4444', '#ff8844', '#ffcc44', '#44cc88', '#4488ff'],
+        levels,
+    };
+    await expect.poll(() => operations(page)).toEqual(on);
+
+    // Boolean on: the Venn off, its boxes gone, its samples, mode and k kept
+    await flip(page, 'Boolean');
+    await expect.poll(() => operations(page)).toEqual({ ...on, boolean: true, venn: false, boxes: [] });
+    // Venn on again: Boolean off, its boxes back (none came back before)
+    await flip(page, 'Venn analysis');
+    await expect.poll(() => operations(page)).toEqual(on);
+
+    // "in all 5" coloured through its picker: its box at once, and after Boolean on and off
+    await page.locator('#venn-level-colors [data-level="0"] input').fill('#00ff66');
+    const green = { ...on, boxes: ['#00ff66', ...on.boxes.slice(1)], levels: ['in all 5 #00ff66', ...levels.slice(1)] };
+    await expect.poll(() => operations(page)).toEqual(green);
+    await flip(page, 'Boolean');
+    await expect.poll(() => operations(page)).toMatchObject({ boolean: true, venn: false, boxes: [] });
+    await flip(page, 'Venn analysis');
+    await expect.poll(() => operations(page)).toEqual(green);
     expect(filterKnownErrors(errors)).toEqual([]);
 });
