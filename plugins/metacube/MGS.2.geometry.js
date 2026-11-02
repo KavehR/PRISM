@@ -99,8 +99,9 @@ function _openNewHover(type, pathwayUUID, reactionId) {
 // unselects everything, unless the camera moved for 200 ms during the press.
 const _pathwayHover = {
     indices: [],
-    reaction: null, // a reaction row hovered in the Outliner: only its cubes on its pathway
+    reaction: null, // a reaction row hovered in the Outliner: that reaction's cubes, wherever it is
     key: null,
+    stackSig: null, // the cube meshes instancedStack was counted for
     suspended: false, // while orbiting: no look, the pathway under the mouse kept for the click
     applied: new WeakSet(), // the instancedHover attributes written for the current hover
     rings: [],
@@ -169,23 +170,53 @@ function _suspendPathwayHover() {
 function _followPathwayHover() {
     const shown = _pathwayHover.suspended ? [] : _pathwayHover.indices;
     const hovered = new Set(shown);
-    const reaction = _pathwayHover.reaction;
+    const reaction = shown.length ? _pathwayHover.reaction : null;
+    const meshes = [];
+    MC.scene.allReactionsInstancesMeshes?.children.forEach((grp) =>
+        grp.children.forEach((im) => {
+            if (im.userData?.basePositions) meshes.push(im);
+        })
+    );
+
+    // How many cubes share each one's spot (the samples' cubes of a reaction on a pathway coincide):
+    // the shader spreads a dimmed spot's 10% over them and their two faces
+    const sig = meshes.map((im) => im.uuid).join();
+    if (sig !== _pathwayHover.stackSig) {
+        _pathwayHover.stackSig = sig;
+        const spot = (im, i) => `${Math.round(im.userData.basePositions[i].y)}|${im.userData.rxIdList?.[i]}`;
+        const counts = new Map();
+        meshes.forEach((im) => im.userData.basePositions.forEach((_, i) => counts.set(spot(im, i), (counts.get(spot(im, i)) || 0) + 1)));
+        meshes.forEach((im) => {
+            const attr = im.geometry.getAttribute('instancedStack');
+            if (!attr) return;
+            for (let i = 0; i < attr.count; i++) attr.array[i] = counts.get(spot(im, i)) || 1;
+            attr.needsUpdate = true;
+        });
+    }
+
     const flag = (attr, isHovered) => {
         if (!attr || _pathwayHover.applied.has(attr)) return;
         for (let i = 0; i < attr.count; i++) attr.array[i] = isHovered(i) ? 1 : 0;
         attr.needsUpdate = true;
         _pathwayHover.applied.add(attr);
     };
-    MC.scene.allReactionsInstancesMeshes?.children.forEach((grp) =>
-        grp.children.forEach((im) => {
-            const base = im.userData?.basePositions;
-            const ids = im.userData?.rxIdList;
-            if (base) {
-                flag(im.geometry.getAttribute('instancedHover'), (i) =>
-                    hovered.has(Math.round(base[i].y)) && (!reaction || ids?.[i] === reaction));
-            }
-        })
-    );
+    // A hovered pathway's cubes; a hovered reaction's cubes on every pathway it is on
+    meshes.forEach((im) => {
+        const base = im.userData.basePositions;
+        const ids = im.userData.rxIdList;
+        flag(im.geometry.getAttribute('instancedHover'), (i) =>
+            reaction ? ids?.[i] === reaction : hovered.has(Math.round(base[i].y)));
+    });
+    // Their links (two vertices per link): a hovered pathway's reactions', a hovered reaction's
+    const onHovered = shown.map((i) => MC.data.pathwayToReactionsMap?.[MC.data.pathwayModels?.[i]?.name]).filter(Boolean);
+    MC.scene.allReactionsLines?.children.forEach((lines) => {
+        const ids = lines.userData?.rxIdList;
+        if (!ids) return;
+        flag(lines.geometry.getAttribute('hover'), (v) => {
+            const rx = ids[v >> 1];
+            return reaction ? rx === reaction : onHovered.some((set) => set.has(rx));
+        });
+    });
     const planes = MC.scene.allPathwaysMesh;
     if (planes) flag(planes.geometry.getAttribute('instancedHover'), (i) => hovered.has(i));
 
@@ -506,10 +537,12 @@ attribute float instancedOpacity;
 attribute float instancedGlowLength;
 attribute float instancedGlowIntensity;
 attribute float instancedHover;     // 1 on a hovered pathway's cubes (the pathway hover)
+attribute float instancedStack;     // how many cubes share its spot (the samples' cubes coincide)
 
 // Varyings to pass data from vertex to fragment shader
 varying float vInstanceOpacity;
 varying float vHover;
+varying float vStack;
 varying float vGlowLength;
 varying float vGlowIntensity;
 varying vec3 vViewPosition;
@@ -525,6 +558,7 @@ vInstanceOpacity = instancedOpacity;
 vGlowLength = instancedGlowLength;
 vGlowIntensity = instancedGlowIntensity;
 vHover = instancedHover;
+vStack = instancedStack;
 
 // Calculate vectors needed for glow calculation in world space
 vNormal = normalize( normalMatrix * normal );
@@ -549,6 +583,7 @@ uniform float uHoverOthers;   // the other reactions' opacity factor while pathw
 uniform float uHighlight;     // 1 while anything is hovered or selected
 uniform float uSelection;     // 1 while something is selected
 uniform float uRxOpacity;     // the Reactions opacity: what a selection lights its cubes to
+varying float vStack;
 `
             ).replace(
                 '#include <dithering_fragment>',
@@ -578,6 +613,8 @@ float alpha = diffuseColor.a * vInstanceOpacity;
 if (vHover > 0.5) alpha = diffuseColor.a;
 else alpha *= uHoverOthers;
 bool concerned = vHover > 0.5 || (uSelection > 0.5 && vInstanceOpacity > 0.5 * uRxOpacity);
+// A dimmed cube's opacity per face, so that its spot (vStack coinciding cubes, two faces each) shows it
+if (uHighlight > 0.5 && !concerned) alpha = 1.0 - pow(max(1.0 - alpha, 0.0), 1.0 / (2.0 * max(vStack, 1.0)));
 gl_FragColor = vec4( (uHighlight > 0.5 && !concerned) ? outgoingLight : finalColor, alpha );
 
 // This entire block replaces the default dithering fragment.
@@ -1828,10 +1865,12 @@ attribute float instancedOpacity;
 attribute float instancedGlowLength;
 attribute float instancedGlowIntensity;
 attribute float instancedHover;     // 1 on a hovered pathway's cubes (the pathway hover)
+attribute float instancedStack;     // how many cubes share its spot (the samples' cubes coincide)
 
 // Varyings to pass data from vertex to fragment shader
 varying float vInstanceOpacity;
 varying float vHover;
+varying float vStack;
 varying float vGlowLength;
 varying float vGlowIntensity;
 varying vec3 vViewPosition;
@@ -1847,6 +1886,7 @@ vInstanceOpacity = instancedOpacity;
 vGlowLength = instancedGlowLength;
 vGlowIntensity = instancedGlowIntensity;
 vHover = instancedHover;
+vStack = instancedStack;
 
 // Calculate vectors needed for glow calculation in world space
 vNormal = normalize( normalMatrix * normal );
@@ -1871,6 +1911,7 @@ uniform float uHoverOthers;   // the other reactions' opacity factor while pathw
 uniform float uHighlight;     // 1 while anything is hovered or selected
 uniform float uSelection;     // 1 while something is selected
 uniform float uRxOpacity;     // the Reactions opacity: what a selection lights its cubes to
+varying float vStack;
 `
                 ).replace(
                     '#include <dithering_fragment>',
@@ -1900,6 +1941,8 @@ float alpha = diffuseColor.a * vInstanceOpacity;
 if (vHover > 0.5) alpha = diffuseColor.a;
 else alpha *= uHoverOthers;
 bool concerned = vHover > 0.5 || (uSelection > 0.5 && vInstanceOpacity > 0.5 * uRxOpacity);
+// A dimmed cube's opacity per face, so that its spot (vStack coinciding cubes, two faces each) shows it
+if (uHighlight > 0.5 && !concerned) alpha = 1.0 - pow(max(1.0 - alpha, 0.0), 1.0 / (2.0 * max(vStack, 1.0)));
 gl_FragColor = vec4( (uHighlight > 0.5 && !concerned) ? outgoingLight : finalColor, alpha );
 
 // This entire block replaces the default dithering fragment.
@@ -1945,8 +1988,9 @@ gl_FragColor = vec4( (uHighlight > 0.5 && !concerned) ? outgoingLight : finalCol
             }
         }
         im.userData.basePositions = basePositions;
-        // 1 on a hovered pathway's cubes (the pathway hover writes it)
+        // 1 on a hovered pathway's cubes, and how many cubes share each one's spot (the pathway hover writes them)
         im.geometry.setAttribute('instancedHover', new THREE.InstancedBufferAttribute(new Float32Array(basePositions.length), 1));
+        im.geometry.setAttribute('instancedStack', new THREE.InstancedBufferAttribute(new Float32Array(basePositions.length).fill(1), 1));
         im.userData.rxIdList = rxIdList;
         im.instanceMatrix.needsUpdate = true;
         im.instanceColor.needsUpdate = true;
@@ -1960,18 +2004,24 @@ gl_FragColor = vec4( (uHighlight > 0.5 && !concerned) ? outgoingLight : finalCol
             const lineOpacities = new Float32Array(posArr.length / 3).fill(0.1);
             geo.setAttribute('opacity', new THREE.BufferAttribute(lineOpacities, 1));
             geo.userData.opacities = lineOpacities;
+            // 1 on a hovered pathway's or reaction's links (the pathway hover writes it)
+            geo.setAttribute('hover', new THREE.BufferAttribute(new Float32Array(posArr.length / 3), 1));
 
             const lines = new THREE.LineSegments(
                 geo,
                 new THREE.ShaderMaterial({
-                    uniforms: {},
+                    // The pathway hover's: the other links' opacity factor (0.1 while hovering without a selection)
+                    uniforms: { uHoverOthers: _pathwayHover.uniforms.others },
                     vertexShader: `
                         attribute float opacity;
                         attribute vec3 color;
+                        attribute float hover;
+                        uniform float uHoverOthers;
                         varying float vOpacity;
                         varying vec3 vColor;
                         void main() {
-                            vOpacity = opacity;
+                            // A hovered link at least at the usual 0.1, the others at uHoverOthers of theirs
+                            vOpacity = hover > 0.5 ? max(opacity, 0.1) : opacity * uHoverOthers;
                             vColor = color;
                             gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
                         }
@@ -1981,7 +2031,7 @@ gl_FragColor = vec4( (uHighlight > 0.5 && !concerned) ? outgoingLight : finalCol
                         varying vec3 vColor;
                         void main() {
                             gl_FragColor = vec4(vColor, vOpacity );
-                            if (gl_FragColor.a < 0.01) discard;
+                            if (gl_FragColor.a < 0.005) discard;
                         }
                     `,
                     transparent: true,
