@@ -98,10 +98,10 @@ async function openBoth(page) {
     );
 }
 
-/** Venn / Multi-sample in Visualization Controls (the project row selected): on, then its mode, k and display */
-function setVenn(page, { mode, k, display }) {
+/** Venn / Multi-sample in Visualization Controls (the project row selected): on, then its layout, mode, k and display */
+function setVenn(page, { layout, mode, k, display }) {
     return page.evaluate(
-        ({ mode, k, display }) => {
+        ({ layout, mode, k, display }) => {
             const row = (label) =>
                 [...document.querySelectorAll('#settingsGUI .prism-control-row')].find(
                     (r) => r.querySelector('.prism-control-label')?.textContent === label
@@ -112,13 +112,14 @@ function setVenn(page, { mode, k, display }) {
                 select.dispatchEvent(new Event('change'));
             };
             row('Venn analysis').querySelector('.prism-toggle').click();
+            if (layout) choose('Layout', layout);
             choose('Mode', mode);
             const slider = document.querySelector('#venn-k-row input');
             slider.value = String(k);
             slider.dispatchEvent(new Event('input'));
             choose('Display', display);
         },
-        { mode, k, display }
+        { layout, mode, k, display }
     );
 }
 
@@ -133,6 +134,7 @@ const venn = (page) =>
         return {
             enabled: v.enabled,
             switchOn: !!toggle?.classList.contains('active'),
+            layout: v.layout,
             mode: v.mode,
             k: v.k,
             displayMode: v.displayMode,
@@ -202,6 +204,7 @@ test('a project file brings MetaCube back: its project and network rows, their c
     expect(before).toEqual({
         enabled: true,
         switchOn: true,
+        layout: 'flower',
         mode: 'atLeastK',
         k: 3,
         displayMode: 'highlight',
@@ -223,7 +226,13 @@ test('a project file brings MetaCube back: its project and network rows, their c
     const mgp = unzipSync(zip[project.assets['project.mgp']]);
     const envelope = JSON.parse(strFromU8(mgp['project.json']));
     expect(envelope.project.children.length).toBe(5);
-    expect(envelope.ui.venn).toMatchObject({ enabled: true, mode: 'atLeastK', k: 3, displayMode: 'highlight' });
+    expect(envelope.ui.venn).toMatchObject({
+        enabled: true,
+        layout: 'flower',
+        mode: 'atLeastK',
+        k: 3,
+        displayMode: 'highlight',
+    });
     expect(entry('kegg-network')).toMatchObject({
         id: saved['kegg-network'].id,
         source: { dataSource: { type: 'network', source: 'kegg', id: 'map01200' } },
@@ -300,13 +309,14 @@ test('a project file brings MetaCube back: its project and network rows, their c
     expect(filterKnownErrors(errors)).toEqual([]);
 });
 
-test("a .mgp saved alone keeps MetaCube's Venn, its levels' colours too", async ({ page }) => {
+test("a .mgp saved alone keeps MetaCube's Venn, its layout and its levels' colours too", async ({ page }) => {
     const errors = await boot(page);
     await menu(page, 'Legionella — 5-Strain Venn Analysis');
     await page.waitForFunction(() => window.APP.projectManager.getActiveDataset()?.dataSpec === 'metagenome', null, {
         timeout: 60000,
     });
-    await setVenn(page, { mode: 'exactK', k: 2, display: 'highlight' });
+    // Nested: its in ≥ k boxes, one a level
+    await setVenn(page, { layout: 'nested', mode: 'exactK', k: 2, display: 'highlight' });
     // "in ≥ 4" coloured through its picker (Venn / Multi-sample > Levels)
     await page.locator('#venn-level-colors [data-level="1"] input').fill('#00ff66');
     const before = await venn(page);
@@ -325,6 +335,7 @@ test("a .mgp saved alone keeps MetaCube's Venn, its levels' colours too", async 
     const envelope = JSON.parse(strFromU8(unzipSync(new Uint8Array(mgp))['venn-alone.json']));
     expect(envelope.ui.venn).toMatchObject({
         enabled: true,
+        layout: 'nested',
         mode: 'exactK',
         k: 2,
         displayMode: 'highlight',

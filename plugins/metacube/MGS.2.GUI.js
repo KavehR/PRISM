@@ -1,5 +1,6 @@
 import * as THREE from 'three';
 import { RoundedBoxGeometry } from 'three/addons/geometries/RoundedBoxGeometry.js';
+import { CSS2DObject } from 'three/addons/renderers/CSS2DRenderer.js';
 import { MenuBar } from '../../src/ui/components/MenuBar.js';
 import { ControlFolder } from '../../src/ui/components/ControlPanel.js';
 
@@ -260,7 +261,9 @@ export function projectPayload(name) {
         exactCombo: venn.exactCombo,
         displayMode: venn.displayMode,
         // Its levels' colours picked (by N - k; null: the default)
-        colors: Array.from(venn.colors || [], (c) => c || null)
+        colors: Array.from(venn.colors || [], (c) => c || null),
+        // Flower or nested (older files have none: the flower)
+        layout: venn.layout === 'nested' ? 'nested' : 'flower'
     };
 
     const payload = {
@@ -3000,17 +3003,114 @@ function _revertVennLayout() {
         mesh.material?.dispose();
     }
     venn._boundingVolumes = [];
+    _removePetalLabels();
     // Clear derived position lookups and spatial metadata
     venn._derivedXZ = null;
     venn._bandBounds = null;
     venn._vennPitch = null;
     venn._vennCenter = null;
     venn._maxOuterR = null;
+    venn._flowerGroups = null;
+    venn._flowerSamples = null;
     // Clear per-instance derived positions
     if (MC.scene.allReactionsInstancesMeshes) {
         MC.scene.allReactionsInstancesMeshes.traverse(obj => {
             if (obj.isInstancedMesh) delete obj.userData.vennPositions;
         });
+    }
+}
+
+// ── The Venn flower (Kaveh 2026-11-02: "Rings and petals") ───────────────────
+// Each exact combination of samples (a signature) keeps its reactions together, in a disc;
+// the core (in all N) in the middle; around it a ring per number of samples sharing, fewer
+// farther out; each group toward the samples it holds (sample i's petal at angle 2πi/N, a
+// group at the mean of its samples' directions); a sample's own reactions at its petal's tip.
+// Pathways stay on Y (contract §6, docs/metacube-model-contract.md).
+
+const GOLDEN_ANGLE = Math.PI * (3 - Math.sqrt(5));
+const FLOWER_SPIRAL = 1 / Math.sqrt(Math.PI); // a sunflower spiral, one cell per reaction
+const FLOWER_GAP = 1.5;                       // cells between two discs
+
+/**
+ * The flower's offsets (cells, from the centre) of every reaction of the samples picked,
+ * from their full membership (a filter does not move them).
+ * @param {Object} mem - _computeVennMembership's
+ * @param {Map<string, number>} canonIdx - a reaction's place in the canonical order
+ * @param {Map<string, number[]>} out - reaction → [dx, dz], filled
+ * @returns {number} The flower's outer radius, in cells (its outer discs included)
+ */
+function _flowerOffsets(mem, canonIdx, out) {
+    const N = mem.N;
+    const order = [...mem.sampleNames.keys()];
+    const angleOf = new Map(order.map((s, i) => [s, -Math.PI / 2 + (2 * Math.PI * i) / N]));
+    const groups = [];
+    for (const entry of mem.nonEmptySignatures) {
+        if (!entry.reactions.size) continue;
+        const reactions = [...entry.reactions].sort((a, b) => (canonIdx.get(a) ?? 0) - (canonIdx.get(b) ?? 0));
+        let x = 0;
+        let z = 0;
+        for (const s of entry.samples) {
+            x += Math.cos(angleOf.get(s));
+            z += Math.sin(angleOf.get(s));
+        }
+        // Balanced between opposite samples (or the core): its first sample's direction, half a step on
+        const angle = Math.hypot(x, z) > 1e-6 ? Math.atan2(z, x) : angleOf.get(entry.samples[0]) + Math.PI / N;
+        groups.push({
+            sig: entry.sig, k: entry.k, samples: entry.samples, reactions, angle, cx: 0, cz: 0,
+            rho: FLOWER_SPIRAL * Math.sqrt(reactions.length) + 0.5,
+        });
+    }
+
+    // The rings, from the core outwards: far enough to clear the inner ones, long enough for
+    // their discs side by side
+    const core = groups.find((g) => g.k === N);
+    let inner = core ? core.rho : 0;
+    for (let k = N - 1; k >= 1; k--) {
+        const ring = groups.filter((g) => g.k === k).sort((a, b) => a.angle - b.angle);
+        if (!ring.length) continue;
+        const widest = Math.max(...ring.map((g) => g.rho));
+        const around = ring.reduce((sum, g) => sum + 2 * g.rho + FLOWER_GAP, 0);
+        const R = Math.max(inner + FLOWER_GAP + widest, around / (2 * Math.PI));
+        _spreadOnRing(ring, R);
+        for (const g of ring) {
+            g.cx = R * Math.cos(g.angle);
+            g.cz = R * Math.sin(g.angle);
+        }
+        inner = R + widest;
+    }
+
+    // Each group's reactions on a sunflower spiral around its centre
+    let extent = 0;
+    for (const g of groups) {
+        g.reactions.forEach((rx, i) => {
+            const r = FLOWER_SPIRAL * Math.sqrt(i + 0.5);
+            const t = i * GOLDEN_ANGLE;
+            out.set(rx, [g.cx + r * Math.cos(t), g.cz + r * Math.sin(t)]);
+        });
+        extent = Math.max(extent, Math.hypot(g.cx, g.cz) + g.rho);
+    }
+    MC.ui.venn._flowerGroups = groups.map(({ reactions, ...g }) => ({ ...g, size: reactions.length }));
+    MC.ui.venn._flowerSamples = order.map((id) => ({ id, name: mem.sampleNames.get(id) || id, angle: angleOf.get(id) }));
+    return extent;
+}
+
+/** A ring's discs (sorted by angle) pushed apart along it until none meet, each near its own angle */
+function _spreadOnRing(ring, R) {
+    if (ring.length < 2) return;
+    for (let pass = 0; pass < 500; pass++) {
+        let moved = false;
+        for (let i = 0; i < ring.length; i++) {
+            const a = ring[i];
+            const b = ring[(i + 1) % ring.length];
+            const apart = b.angle - a.angle + (i === ring.length - 1 ? 2 * Math.PI : 0);
+            const short = (a.rho + b.rho + FLOWER_GAP) / R - apart;
+            if (short > 1e-9) {
+                a.angle -= short / 2;
+                b.angle += short / 2;
+                moved = true;
+            }
+        }
+        if (!moved) break;
     }
 }
 
@@ -3066,14 +3166,16 @@ function _applyVennLayout() {
     }
     if (degreeGroups.length === 0) return;
 
-    // ── 3. Assign Chebyshev cells as (dx,dz) offsets from (0,0) ──
-    //    Track band boundaries for concentric volume construction.
-    //    Algorithm unchanged from A.1.3; centre shifted to origin.
+    // ── 3. Offsets (dx,dz) in cells from (0,0): the flower's (rings and petals, Kaveh
+    //    2026-11-02, _flowerOffsets), or the nested in ≥ k bands' Chebyshev cells, their band
+    //    boundaries kept for the concentric volumes (algorithm unchanged from A.1.3)
     const derivedOffsets = new Map();
     const bandBounds = new Map();
     let nextStartR = 0;
+    const flower = venn.layout !== 'nested';
+    const flowerExtent = flower ? _flowerOffsets(mem, canonIdx, derivedOffsets) : 0;
 
-    for (const group of degreeGroups) {
+    for (const group of flower ? [] : degreeGroups) {
         const startR = nextStartR;
         let assigned = 0;
         let r = startR;
@@ -3128,7 +3230,8 @@ function _applyVennLayout() {
 
     const CONTAINER_MARGIN = 4; // visual units reserved for container padding
     const usable = Math.min(visW, visH) - CONTAINER_MARGIN * 2;
-    const denom = 2 * maxOuterR + 1;
+    // The layout's width in cells: the nested bands' 2R + 1, the flower's outer diameter
+    const denom = flower ? 2 * flowerExtent : 2 * maxOuterR + 1;
     const pitch = denom > 0 ? Math.max(usable / denom, 0.5) : 1;
 
     // Grid centre in raw coords
@@ -3362,10 +3465,50 @@ function _applyVennLayout() {
 }
 
 /**
- * Build cumulative >=k bounding volumes from Chebyshev band boundaries.
- * Volumes are concentric around the grid visual centre, sized by the
- * outermost band radius for each cumulative >=k threshold.  Simple
- * BoxGeometry avoids rounded corners cutting into reaction footprints.
+ * A Venn volume (Kaveh 2026-11-02: rounded): a column through the pathways, its plan a rounded
+ * rectangle (half-sizes hx, hz; corner radius r, hx = hz = r makes it round), its caps softened
+ * by cap; centred on the origin, its height on Y
+ * @returns {THREE.BufferGeometry}
+ */
+function _vennShellGeometry(hx, hz, height, r, cap) {
+    cap = Math.max(0, Math.min(cap, hx / 2, hz / 2, height / 4));
+    const w = hx - cap;
+    const d = hz - cap;
+    const c = Math.max(1e-3, Math.min(r - cap, w, d));
+    const shape = new THREE.Shape();
+    shape.moveTo(-w + c, -d);
+    shape.lineTo(w - c, -d);
+    shape.absarc(w - c, -d + c, c, -Math.PI / 2, 0, false);
+    shape.lineTo(w, d - c);
+    shape.absarc(w - c, d - c, c, 0, Math.PI / 2, false);
+    shape.lineTo(-w + c, d);
+    shape.absarc(-w + c, d - c, c, Math.PI / 2, Math.PI, false);
+    shape.lineTo(-w, -d + c);
+    shape.absarc(-w + c, -d + c, c, Math.PI, 1.5 * Math.PI, false);
+    const depth = Math.max(height - 2 * cap, 0.01);
+    const geom = new THREE.ExtrudeGeometry(shape, {
+        depth, bevelEnabled: cap > 0, bevelThickness: cap, bevelSize: cap, bevelSegments: 3, curveSegments: 12,
+    });
+    geom.rotateX(-Math.PI / 2); // extruded up Y, the plan in X/Z
+    geom.translate(0, -depth / 2, 0);
+    return geom;
+}
+
+/** The flower's petal labels gone (its samples' names) */
+function _removePetalLabels() {
+    const venn = MC.ui.venn;
+    for (const label of venn._petalLabels || []) {
+        label.parent?.remove(label);
+        label.element?.remove();
+    }
+    venn._petalLabels = [];
+}
+
+/**
+ * Build the Venn's volumes, rounded (Kaveh 2026-11-02): the flower's, a column round a group's
+ * disc each, coloured by its level, the samples' names at their petals' tips; the nested ones,
+ * cumulative >=k rounded boxes, concentric around the grid visual centre, sized by the outermost
+ * band radius for each threshold, padded by their rounding so no corner cube pokes out.
  * Callable standalone (from scale hook) or from _applyVennLayout.
  */
 function _buildVennVolumes() {
@@ -3376,6 +3519,7 @@ function _buildVennVolumes() {
         mesh.material?.dispose();
     }
     venn._boundingVolumes = [];
+    _removePetalLabels();
 
     if (!_isVennActive()) return;
     const mem = venn._membership;
@@ -3410,6 +3554,55 @@ function _buildVennVolumes() {
     if (globalMinY > globalMaxY) { globalMinY = 0; globalMaxY = 10; }
     const sceneCY = (globalMinY + globalMaxY) / 2;
 
+    const shell = (geom, level, k, x, z) => {
+        const mat = new THREE.MeshBasicMaterial({
+            color: _vennLevelColor(level), transparent: true, opacity: 0.06 + (k / N) * 0.10,
+            depthWrite: false, side: THREE.DoubleSide,
+        });
+        const mesh = new THREE.Mesh(geom, mat);
+        mesh.userData.vennLevel = level; // its legend row recolours it
+        mesh.position.set(x, sceneCY, z);
+        mesh.renderOrder = -10 + k;
+        scene.add(mesh);
+        venn._boundingVolumes.push(mesh);
+    };
+    const toSceneX = (cx) => sceneCX + cx * pitch * xScale;
+    const toSceneZ = (cz) => sceneCZ + (cz * pitch / autoZ) * zScale;
+    const PAD_Y = 1.0;
+    const height = Math.max(2, (globalMaxY - globalMinY) + PAD_Y * 2);
+
+    // The flower: a round column per group (its disc and half a cell around), its level's colour
+    if (venn.layout !== 'nested' && venn._flowerGroups) {
+        for (const g of venn._flowerGroups) {
+            const halfVis = (g.rho + 0.5) * pitch;
+            const hx = halfVis * xScale;
+            const hz = (halfVis / autoZ) * zScale;
+            shell(_vennShellGeometry(hx, hz, height, Math.min(hx, hz), PAD_Y * 0.8), N - g.k, g.k,
+                toSceneX(g.cx), toSceneZ(g.cz));
+        }
+        // Each sample's name beyond its petal's tip (its own reactions' disc, else the rim), above the planes
+        const labels = updateRender.labelsScene;
+        const extent = Math.max(0, ...venn._flowerGroups.map((g) => Math.hypot(g.cx, g.cz) + g.rho));
+        for (const s of labels ? venn._flowerSamples || [] : []) {
+            const own = venn._flowerGroups.find((g) => g.k === 1 && g.samples[0] === s.id);
+            const angle = own ? Math.atan2(own.cz, own.cx) : s.angle;
+            const reach = (own ? Math.hypot(own.cx, own.cz) + own.rho : extent) + 2;
+            const div = document.createElement('div');
+            div.className = 'mc-venn-petal';
+            div.textContent = s.name;
+            Object.assign(div.style, {
+                padding: '2px 7px', borderRadius: '9px', background: 'rgba(10, 14, 24, 0.75)',
+                border: '1px solid rgba(255, 255, 255, 0.25)', color: '#eef', font: '12px/1.3 sans-serif',
+                whiteSpace: 'nowrap', pointerEvents: 'none',
+            });
+            const label = new CSS2DObject(div);
+            label.position.set(toSceneX(reach * Math.cos(angle)), globalMaxY + PAD_Y * 2, toSceneZ(reach * Math.sin(angle)));
+            labels.add(label);
+            venn._petalLabels.push(label);
+        }
+        return;
+    }
+
     // Cumulative >=k: outermost radius = max endR among degrees >= k.
     // Scene half-extents from visual pitch converted through the axis scales.
     for (let k = N; k >= 1; k--) {
@@ -3430,24 +3623,15 @@ function _buildVennVolumes() {
         // Proportional padding: half a visual pitch per axis, converted to scene
         const padSceneX = pitch * 0.5 * xScale;
         const padSceneZ = (pitch * 0.5 / autoZ) * zScale;
-        const padSceneY = 1.0;
         const minDim = pitch * 0.5 * Math.min(xScale, zScale / autoZ);
-        const sizeX = Math.max(minDim, halfSceneX * 2 + padSceneX * 2);
-        const sizeY = Math.max(2, (globalMaxY - globalMinY) + padSceneY * 2);
-        const sizeZ = Math.max(minDim, halfSceneZ * 2 + padSceneZ * 2);
+        const hx = Math.max(minDim, halfSceneX * 2 + padSceneX * 2) / 2;
+        const hz = Math.max(minDim, halfSceneZ * 2 + padSceneZ * 2) / 2;
 
-        const color = _vennLevelColor(N - k);
-        const opacity = 0.06 + (k / N) * 0.10;
-        const geom = new THREE.BoxGeometry(sizeX, sizeY, sizeZ);
-        const mat = new THREE.MeshBasicMaterial({
-            color, transparent: true, opacity, depthWrite: false, side: THREE.DoubleSide,
-        });
-        const mesh = new THREE.Mesh(geom, mat);
-        mesh.userData.vennLevel = N - k; // its legend row recolours it
-        mesh.position.set(sceneCX, sceneCY, sceneCZ);
-        mesh.renderOrder = -10 + k;
-        scene.add(mesh);
-        venn._boundingVolumes.push(mesh);
+        // Rounded corners (a quarter of its smaller side), the box grown by what they would cut
+        // off a corner cube: r (1 - 1/√2)
+        const r = 0.25 * Math.min(hx, hz);
+        const grow = r * (1 - Math.SQRT1_2);
+        shell(_vennShellGeometry(hx + grow, hz + grow, height, r, PAD_Y * 0.8), N - k, k, sceneCX, sceneCZ);
     }
 }
 
@@ -3464,6 +3648,7 @@ function _resetVennState() {
     MC.ui.venn.k = 1;
     MC.ui.venn.exactCombo = null;
     MC.ui.venn.colors = []; // a project's own (its .mgp): the next one starts from the defaults
+    MC.ui.venn.layout = 'flower';
     _revertVennLayout();
     if (MC.ui.vennCtrl) MC.ui.vennCtrl.updateDisplay();
     MC.functions._setVennControlsEnabled?.(false); // its rows greyed, as its switch turned off greys them
@@ -4106,8 +4291,22 @@ export function createSettingsGUI() {
         }
     }
     MC.ui.vennCtrl = {
-        updateDisplay() { vennToggle.checked = !!MC.ui.venn.enabled; }
+        updateDisplay() {
+            vennToggle.checked = !!MC.ui.venn.enabled;
+            layoutSel.selectEl.value = MC.ui.venn.layout;
+        }
     };
+
+    // Its layout (Kaveh 2026-11-02): the flower (rings and petals), chosen when it turns on, or
+    // the nested in ≥ k boxes
+    const layoutSel = _mcDropdown(vennBody, 'Layout', [
+        ['Flower', 'flower'],
+        ['Nested (in ≥ k)', 'nested'],
+    ], MC.ui.venn.layout, (v) => {
+        MC.ui.venn.layout = v;
+        _refreshVennLevels();
+        if (MC.ui.venn.enabled) _refreshVennUI();
+    });
 
     // Sample switches
     _mcNote(vennBody, 'Samples', true);
@@ -4175,7 +4374,7 @@ export function createSettingsGUI() {
     statsEl.id = 'venn-stats';
 
     // Venn controls: enable/disable helpers
-    const vennCtrls = [vennModeSel, { rowEl: kRow, selectEl: kSlider }, { rowEl: comboRow, selectEl: comboSel }];
+    const vennCtrls = [layoutSel, vennModeSel, { rowEl: kRow, selectEl: kSlider }, { rowEl: comboRow, selectEl: comboSel }];
     function _setVennControlsEnabled(enabled) {
         for (const c of vennCtrls) {
             _setRowEnabled(c.rowEl, enabled);
@@ -4215,7 +4414,9 @@ export function createSettingsGUI() {
             venn.colors = Array.isArray(saved.colors)
                 ? saved.colors.map((c) => (typeof c === 'string' && /^#[0-9a-f]{6}$/i.test(c) ? c : null))
                 : [];
+            venn.layout = saved.layout === 'nested' ? 'nested' : 'flower';
         }
+        layoutSel.selectEl.value = venn.layout;
         vennModeSel.selectEl.value = venn.mode;
         _updateVennKVisibility();
         _refreshVennSampleCheckboxes();
@@ -4272,9 +4473,12 @@ export function createSettingsGUI() {
         const N = (MC.data.currentProject?.children || []).filter((c) => picked.has(c.id || c.key)).length;
         levelContainer.replaceChildren();
         levelsNote.style.display = N >= 2 ? '' : 'none';
+        // The flower's volumes hold one level each (in k of N), the nested ones all from it out (in ≥ k)
+        const flower = MC.ui.venn.layout !== 'nested';
         for (let k = N; k >= 1 && N >= 2; k--) {
             const i = N - k;
-            const { rowEl, widgetEl } = _mcRow(levelContainer, k === N ? `in all ${N}` : `in ≥ ${k}`);
+            const { rowEl, widgetEl } = _mcRow(levelContainer,
+                k === N ? `in all ${N}` : flower ? `in ${k} of ${N}` : `in ≥ ${k}`);
             rowEl.dataset.level = String(i);
             const input = document.createElement('input');
             input.type = 'color';
