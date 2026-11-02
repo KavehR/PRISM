@@ -3033,23 +3033,26 @@ const _symPetals = (N, b, d, tau) => Array.from({ length: N }, (_, i) => {
     const phi = -Math.PI / 2 + (2 * Math.PI * i) / N;
     return { cx: d * Math.cos(phi), cz: d * Math.sin(phi), rot: phi + tau, b };
 });
+// Every template's combinations are each ONE region, one piece (Kaveh 2026-11-02: "One piece
+// each, rounded boxes"), checked by rasterising (4-neighbour pieces, specks under 0.01% aside)
 const _deg = (d) => (d * Math.PI) / 180;
 const PETAL_TEMPLATES = {
     2: [_symPetals(2, 0.85, 0.35, Math.PI / 3)],
     3: [_symPetals(3, 0.8, 0.4, Math.PI / 2)],
-    // No symmetric 4-set Venn exists: the classic 4-ellipse placement, two pairs turned ±40°
+    // No symmetric 4-set Venn exists: two pairs mirrored about the middle, turned ±45° (as the classic 4-ellipse one)
     4: [[
-        { cx: -0.408, cz: -0.139, rot: _deg(140), b: 0.625 },
-        { cx: -0.131, cz: 0.139, rot: _deg(140), b: 0.625 },
-        { cx: 0.131, cz: 0.139, rot: _deg(40), b: 0.625 },
-        { cx: 0.408, cz: -0.139, rot: _deg(40), b: 0.625 },
+        { cx: -0.4, cz: -0.1, rot: _deg(135), b: 0.5 },
+        { cx: -0.1, cz: 0.18, rot: _deg(135), b: 0.5 },
+        { cx: 0.1, cz: 0.18, rot: _deg(45), b: 0.5 },
+        { cx: 0.4, cz: -0.1, rot: _deg(45), b: 0.5 },
     ]],
     // Candidates: the one giving the data's overlaps their room in the smallest flower is taken
-    5: [[0.65, 0.15, 63], [0.7, 0.15, 63], [0.7, 0.15, 54], [0.75, 0.15, 45], [0.75, 0.1, 72]]
+    5: [[0.6, 0.2, 39], [0.6, 0.2, 42], [0.55, 0.25, 27], [0.55, 0.25, 30], [0.55, 0.25, 24]]
         .map(([b, d, t]) => _symPetals(5, b, d, _deg(t))),
 };
-const PETAL_MARGIN = 0.35; // cells a reaction keeps from any petal's edge: its cube stays in its overlap
-let _petalCache = null;    // the last sizing, by its groups' overlaps and sizes (a filter reuses it)
+const PETAL_MARGIN = 0.35;   // cells a reaction keeps from any petal's edge: its cube stays in its overlap
+const PETAL_MIN_PITCH = 1.2; // the cubes' spacing at least (unit cubes): the flower may reach past the grid
+let _petalCache = null;      // the last sizing, by its groups' overlaps and sizes (a filter reuses it)
 
 /** The petals (bits) holding the point (x, z), in cells */
 function _petalMask(petals, x, z) {
@@ -3071,18 +3074,45 @@ const _petalsAt = (template, s) => template.map((t) => ({
 }));
 const _petalsReach = (petals) => Math.max(...petals.map((p) => Math.hypot(p.cx, p.cz) + p.a));
 
-/** The lattice's cells (integer x, z) of each overlap (petal bits), PETAL_MARGIN clear of every petal's edge */
+/**
+ * Each overlap's room: its lattice cells (integer x, z) PETAL_MARGIN clear of every petal's edge,
+ * its largest connected piece of them (4-neighbours), so its group is one cluster
+ * @returns {Map<number, number[][]>} petal bits → cells
+ */
 function _petalCells(petals) {
     const R = Math.ceil(_petalsReach(petals));
+    const W = 2 * R + 1;
     const e = PETAL_MARGIN;
-    const cells = new Map();
+    const grid = new Int32Array(W * W);
     for (let z = -R; z <= R; z++) {
         for (let x = -R; x <= R; x++) {
             const m = _petalMask(petals, x, z);
             if (!m || _petalMask(petals, x - e, z - e) !== m || _petalMask(petals, x + e, z - e) !== m
                 || _petalMask(petals, x - e, z + e) !== m || _petalMask(petals, x + e, z + e) !== m) continue;
-            (cells.get(m) || cells.set(m, []).get(m)).push([x, z]);
+            grid[(z + R) * W + (x + R)] = m;
         }
+    }
+    const seen = new Uint8Array(W * W);
+    const cells = new Map();
+    for (let i = 0; i < grid.length; i++) {
+        const m = grid[i];
+        if (!m || seen[i]) continue;
+        const piece = [];
+        const stack = [i];
+        seen[i] = 1;
+        while (stack.length) {
+            const q = stack.pop();
+            const x = q % W;
+            const y = (q / W) | 0;
+            piece.push([x - R, y - R]);
+            for (const n of [x + 1 < W ? q + 1 : -1, x > 0 ? q - 1 : -1, y + 1 < W ? q + W : -1, y > 0 ? q - W : -1]) {
+                if (n >= 0 && !seen[n] && grid[n] === m) {
+                    seen[n] = 1;
+                    stack.push(n);
+                }
+            }
+        }
+        if (piece.length > (cells.get(m)?.length || 0)) cells.set(m, piece);
     }
     return cells;
 }
@@ -3151,14 +3181,31 @@ function _petalOffsets(mem, canonIdx, out) {
     }
     const { petals, cells } = _petalCache;
 
-    // Each group in its overlap, nearest its middle first
+    // Each group one cluster in its overlap, round: grown from the cell nearest its middle, a
+    // neighbouring cell at a time, the one nearest that seed first
     for (const g of groups) {
         const own = cells.get(g.mask);
         const mx = own.reduce((s, c) => s + c[0], 0) / own.length;
         const mz = own.reduce((s, c) => s + c[1], 0) / own.length;
-        own.sort((p, q) => Math.hypot(p[0] - mx, p[1] - mz) - Math.hypot(q[0] - mx, q[1] - mz)
-            || Math.atan2(p[1] - mz, p[0] - mx) - Math.atan2(q[1] - mz, q[0] - mx));
-        g.reactions.forEach((rx, i) => out.set(rx, own[i]));
+        const seed = own.reduce((best, c) => (Math.hypot(c[0] - mx, c[1] - mz) < Math.hypot(best[0] - mx, best[1] - mz) ? c : best));
+        const d2 = (c) => (c[0] - seed[0]) ** 2 + (c[1] - seed[1]) ** 2;
+        const free = new Map(own.map((c) => [`${c[0]},${c[1]}`, c]));
+        free.delete(`${seed[0]},${seed[1]}`);
+        const frontier = [seed];
+        const order = [];
+        while (order.length < g.reactions.length && frontier.length) {
+            let near = 0;
+            for (let i = 1; i < frontier.length; i++) if (d2(frontier[i]) < d2(frontier[near])) near = i;
+            const [x, z] = frontier.splice(near, 1)[0];
+            order.push([x, z]);
+            for (const key of [`${x + 1},${z}`, `${x - 1},${z}`, `${x},${z + 1}`, `${x},${z - 1}`]) {
+                const c = free.get(key);
+                if (!c) continue;
+                free.delete(key);
+                frontier.push(c);
+            }
+        }
+        g.reactions.forEach((rx, i) => out.set(rx, order[i]));
     }
     MC.ui.venn._flowerPetals = petals.map((p, i) => ({ ...p, sample: order[i], name: mem.sampleNames.get(order[i]) || order[i] }));
     return _petalCache.reach;
@@ -3376,9 +3423,11 @@ function _applyVennLayout() {
 
     const CONTAINER_MARGIN = 4; // visual units reserved for container padding
     const usable = Math.min(visW, visH) - CONTAINER_MARGIN * 2;
-    // The layout's width in cells: the nested bands' 2R + 1, the flower's outer diameter
+    // The layout's width in cells: the nested bands' 2R + 1, the flower's outer diameter; the petals
+    // keep their cubes apart (PETAL_MIN_PITCH), the flower reaching past the grid if need be
     const denom = flower ? 2 * flowerExtent : 2 * maxOuterR + 1;
-    const pitch = denom > 0 ? Math.max(usable / denom, 0.5) : 1;
+    const minPitch = flower && venn._flowerPetals ? PETAL_MIN_PITCH : 0.5;
+    const pitch = denom > 0 ? Math.max(usable / denom, minPitch) : 1;
 
     // Grid centre in raw coords
     const rawCX = W / 2;

@@ -356,16 +356,67 @@ const flower = (page) =>
                 const w = (dz * p.cos - dx * p.sin) / p.bw;
                 return u ** 4 + w ** 4 <= 1 ? m | (1 << i) : m;
             }, 0);
+        // Every reaction inside exactly its samples' petals; each group one cluster (cells, 4-neighbours)
         let exact = 0;
         let wrong = 0;
+        let splitGroups = 0;
+        const pieces = (cells) => {
+            const left = new Set(cells);
+            let n = 0;
+            while (left.size) {
+                n++;
+                const stack = [left.values().next().value];
+                left.delete(stack[0]);
+                while (stack.length) {
+                    const [x, z] = stack.pop().split(',').map(Number);
+                    for (const k of [`${x + 1},${z}`, `${x - 1},${z}`, `${x},${z + 1}`, `${x},${z - 1}`]) {
+                        if (left.delete(k)) stack.push(k);
+                    }
+                }
+            }
+            return n;
+        };
         for (const e of petals.length ? mem.nonEmptySignatures : []) {
             const want = e.samples.reduce((m, s) => m | (1 << order.indexOf(s)), 0);
+            const cells = [];
             for (const rx of e.reactions) {
                 const [rawX, rawZ] = venn._derivedXZ.get(rx);
                 const x = (rawX - venn._vennCenter.rawX) / venn._vennPitch;
                 const z = ((rawZ - venn._vennCenter.rawZ) * (MC.data.autoScaleZ || 1)) / venn._vennPitch;
                 if (maskAt(x, z) === want) exact++;
                 else wrong++;
+                cells.push(`${Math.round(x)},${Math.round(z)}`);
+            }
+            if (pieces(cells) > 1) splitGroups++;
+        }
+        // The petals' regions (a raster of them, specks under 0.01% aside): each combination one piece
+        const regions = new Map();
+        if (petals.length) {
+            const RES = 300;
+            const reach = Math.max(...petals.map((p) => Math.hypot(p.cx, p.cz) + p.a)) * 1.02;
+            const grid = new Int32Array(RES * RES);
+            for (let i = 0; i < grid.length; i++) {
+                grid[i] = maskAt(-reach + (2 * reach * ((i % RES) + 0.5)) / RES, -reach + (2 * reach * (((i / RES) | 0) + 0.5)) / RES);
+            }
+            const seen = new Uint8Array(grid.length);
+            for (let i = 0; i < grid.length; i++) {
+                if (!grid[i] || seen[i]) continue;
+                let size = 0;
+                const stack = [i];
+                seen[i] = 1;
+                while (stack.length) {
+                    const q = stack.pop();
+                    size++;
+                    const x = q % RES;
+                    const y = (q / RES) | 0;
+                    for (const n of [x + 1 < RES ? q + 1 : -1, x > 0 ? q - 1 : -1, y + 1 < RES ? q + RES : -1, y > 0 ? q - RES : -1]) {
+                        if (n >= 0 && !seen[n] && grid[n] === grid[i]) {
+                            seen[n] = 1;
+                            stack.push(n);
+                        }
+                    }
+                }
+                if (size >= RES * RES * 0.0001) regions.set(grid[i], (regions.get(grid[i]) || 0) + 1);
             }
         }
         let moved = 0;
@@ -378,20 +429,27 @@ const flower = (page) =>
             shells: venn._boundingVolumes.length,
             exact,
             wrong,
+            splitGroups,
+            regions: regions.size,
+            splitRegions: [...regions.values()].filter((n) => n > 1).length,
             names: (venn._petalLabels || []).map((l) => l.element.textContent).sort(),
             placed: venn._derivedXZ?.size ?? 0,
             moved: moved > 0,
         };
     });
 
-test("the Venn's flower: a rounded petal per strain, every reaction inside exactly its strains' petals; Nested, the in ≥ k boxes", async ({
+test("the Venn's flower: a rounded petal per strain, each combination one region, every reaction inside exactly its strains' petals; Nested, the in ≥ k boxes", async ({
     page,
 }) => {
     const errors = await boot(page);
     await openLegionella(page);
     await flip(page, 'Venn analysis');
     const names = ['Alcoy', 'Corby', 'Lens', 'Paris', 'Philadelphia'];
-    const flowered = { layout: 'flower', petals: 5, shells: 5, exact: 935, wrong: 0, names, placed: 935, moved: true };
+    // All 31 combinations each one region; Legionella's 11 groups each one cluster, inside exactly their strains' petals
+    const flowered = {
+        layout: 'flower', petals: 5, shells: 5, exact: 935, wrong: 0, splitGroups: 0, regions: 31, splitRegions: 0,
+        names, placed: 935, moved: true,
+    };
     await expect.poll(() => flower(page)).toEqual(flowered);
 
     // A filter (shared by at least 3) moves nothing
@@ -426,7 +484,10 @@ test("the Venn's flower: a rounded petal per strain, every reaction inside exact
     await flip(page, 'Venn analysis');
     await expect
         .poll(() => flower(page))
-        .toEqual({ layout: 'flower', petals: 0, shells: 0, exact: 0, wrong: 0, names: [], placed: 0, moved: false });
+        .toEqual({
+            layout: 'flower', petals: 0, shells: 0, exact: 0, wrong: 0, splitGroups: 0, regions: 0, splitRegions: 0,
+            names: [], placed: 0, moved: false,
+        });
     const labels = await page.evaluate(() => document.querySelectorAll('.mc-venn-petal').length);
     expect(labels).toBe(0);
     expect(filterKnownErrors(errors)).toEqual([]);
