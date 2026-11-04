@@ -54,6 +54,8 @@ class CoastlineLayer {
             r.setPlanarYOffset(metersToWorldY(STACK_OFFSET_M.coastHD));
             r.setOpacity(this._opacity);
             this.renderer = r;
+            // Drawn after the terrain (1) and its depth clear (2) until the Outliner orders it
+            this.setRenderOrder(100);
             this.ready = Promise.resolve(true);
         } else {
             /** Resolves true once the coastlines are drawn, false when they could not load. */

@@ -119,6 +119,8 @@ class TSLayer {
         this.host = host;
         this.root = new THREE.Group(); // carries the render order
         this.root.name = `ts-layer:${dataset.id}`;
+        // Drawn after the terrain (1) and its depth clear (2) until the Outliner orders it
+        this.root.renderOrder = 100;
         host.scene.add(this.root);
         this._visible = true;
         this._mode = host.projection();
