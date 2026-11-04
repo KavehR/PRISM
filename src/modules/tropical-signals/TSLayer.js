@@ -1,6 +1,7 @@
 /**
  * TSLayer.js - Layer of a Tropical Signals station: its water column, a
- * 1 × 1 × depth box from sea level down to the seafloor at the station,
+ * 1 × 1 × depth box from sea level down to the seafloor at the station, its
+ * footprint one size on screen for every station (Size on screen, px),
  * ray-marched through the temperatures (0..1 over the station's range) of
  * the period and frame of the timeline's shown date: the period started last
  * by then (else the first), the frame for the date (its last one after the
@@ -24,13 +25,17 @@ import { TS_BASE_PATH, describeStation } from './stations.js';
 
 const log = createLogger('TSLayer');
 
-const COLUMN_WIDTH = 0.008; // world units
+export const SCREEN_SIZE_PX = 10; // a column's footprint on screen
+const FALLBACK_WIDTH = 0.008; // world units at SCREEN_SIZE_PX, without a camera to measure by
 const SEAFLOOR_M = 20.9; // a station file without its seafloor depth
 const STATION_DEG = 0.02; // a station's point as a box, for the bounds
 
 // Stations reading their files at once: a project reopened holds hundreds,
 // and their requests started together run the browser out of connections
 const LOADING_MAX = 24;
+// The stations in the page: one added later takes their size on screen
+const live = new Set();
+const _at = new THREE.Vector3();
 let loading = 0;
 const waiting = [];
 
@@ -126,6 +131,11 @@ class TSLayer {
         this._mode = host.projection();
         this._view = null;
         this._exag = { surface: 1, depth: 1 };
+        // One size on screen for every station: one without its own takes theirs
+        const own = dataset.visualization?.screenSize;
+        this._sizePx = own ?? live.values().next().value?._sizePx ?? SCREEN_SIZE_PX;
+        if (own == null && this._sizePx !== SCREEN_SIZE_PX) (dataset.visualization ??= {}).screenSize = this._sizePx;
+        live.add(this);
         this._inView = true;
         this._abort = new AbortController();
         /** The station file: {station, depths, numDepths, temperature, periods, …} */
@@ -280,12 +290,29 @@ class TSLayer {
         if (!this.mesh) return;
         const seafloorM = st.seafloorDepth || SEAFLOOR_M;
         const yPerM = WORLD_Y_PER_METER * this._exag.depth;
-        this.mesh.scale.set(COLUMN_WIDTH, COLUMN_WIDTH, seafloorM * yPerM);
+        this.mesh.scale.z = seafloorM * yPerM;
         this.mesh.position.set(
             ((st.lon - v.lonMin) / lonRange - 0.5) * v.scaleX,
             (-seafloorM / 2) * yPerM,
             ((v.latMax - st.lat) / latRange - 0.5) * v.scaleZ
         );
+        this._applyScreenSize();
+    }
+
+    /** Its footprint: _sizePx across on screen, at its distance from the camera (perspective). */
+    _applyScreenSize() {
+        const cam = this.host.camera?.();
+        const canvas = this.host.canvas?.();
+        let perPx = FALLBACK_WIDTH / SCREEN_SIZE_PX;
+        if (cam?.isOrthographicCamera && canvas?.clientWidth) {
+            perPx = (cam.right - cam.left) / (cam.zoom * canvas.clientWidth);
+        } else if (cam?.isPerspectiveCamera && canvas?.clientHeight) {
+            const dist = cam.position.distanceTo(this.mesh.getWorldPosition(_at));
+            perPx = (2 * dist * Math.tan((cam.fov * Math.PI) / 360)) / canvas.clientHeight;
+        }
+        const width = this._sizePx * perPx;
+        this.mesh.scale.x = width;
+        this.mesh.scale.y = width;
     }
 
     _shown() {
@@ -300,6 +327,19 @@ class TSLayer {
     }
 
     // ── Contract ────────────────────────────────────────────────────────
+
+    /** Per frame: the footprint keeps its size on screen as the camera moves. */
+    tick() {
+        if (this.mesh?.visible) this._applyScreenSize();
+    }
+
+    /** Size on screen of its footprint, px (the stations share one: their bridges set them all). */
+    setScreenSize(px) {
+        (this.dataset.visualization ??= {}).screenSize = px;
+        this._sizePx = px;
+        if (this.mesh) this._applyScreenSize();
+        this.host.requestRender?.();
+    }
 
     setVisible(visible) {
         this._visible = !!visible;
@@ -439,6 +479,7 @@ class TSLayer {
 
     dispose() {
         this._disposed = true;
+        live.delete(this);
         this._abort.abort();
         this.host.timeline?.unregister(this);
         this.host.scene.remove(this.root);

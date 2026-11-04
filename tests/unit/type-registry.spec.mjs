@@ -221,7 +221,7 @@ const CONTROL_IDS = {
     '2d-field': [...EXAG, 'opacity', 'relief', 'color_ramp'],
     wms: [...EXAG, 'opacity'],
     sos: [...EXAG, 'placement', 'opacity', 'sos_point_size'],
-    'ts-water-column': [...EXAG, 'ts_render_mode', 'ts_opacity'],
+    'ts-water-column': [...EXAG, 'ts_render_mode', 'ts_opacity', 'ts_screen_size'],
     particles: [...EXAG, 'point_size', 'dead_size', 'trail_hours', 'trail_width', 'opacity'],
     'kegg-network': ['compound_opacity', 'pipe_opacity', 'grid_opacity', 'scale_x', 'scale_y', 'scale_z'],
     metagenome: [

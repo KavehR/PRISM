@@ -319,7 +319,7 @@ Scope: source files, bundled builds, addons, internal hooks, disguised overrides
 - **Timeline dates**: Epochs stored in SECONDS in JSON, multiplied by 1000 for JS Date. `snapToHour: true` passed to `setTimeRange()` for HH:00 display
 - **Outliner hierarchy**: "CIESM Tropical Signals" (🌴) → country folder (e.g., 🇮🇹 Italy) → station dataset → 8 period entries. Clicking a period calls `APP.setTSActivePeriod(idx)`
 - **Country sub-groups**: `dataMetadata.country` field → `_buildTreeData()` nests within group by country. `COUNTRY_CODES` maps to flag CSS classes (`dataspec-flag-it`, etc.)
-- **Controls**: Interpolation (nearest/linear), Opacity, Height Exaggeration (1-2000×) via `createTSBridge()`
+- **Controls**: Interpolation (nearest/linear), Opacity, Size on screen (1–2000 px, default 10: each column's footprint, kept per frame; one value for every station, both bridges set them all), Height Exaggeration (1-2000×) via `createTSBridge()`
 - **Multi-station registry**: `_tsStations[datasetId]` holds per-station state (meta, periods, mesh, material, texture, heightExag). `_switchTSStation(datasetId)` swaps active-station pointers. `_loadTSStation(jsonFile)` loads any station generically.
 - **Converters**: `tools/ts_convert.py` (La Spezia XLS), `tools/ts_convert_malta.py` (Malta CSV), `tools/ts_convert_cyprus.py` (Cyprus XLS/XLSX), `tools/ts_convert_turkey.py` (Turkey French HOBO CSV)
 - **10 stations**: Italy (La Spezia), Cyprus (Cavo Greco), Malta (Qawra, Marsalforn, Qbajjar), Turkey (Ayvalik, Bodrum, Gokceada, Keldag, Saros) — `data/TS/converted/`

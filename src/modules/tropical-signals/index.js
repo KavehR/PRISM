@@ -4,7 +4,7 @@
  */
 import { typeRegistry } from '../../types/TypeRegistry.js';
 import { GROUP_FIELDS, PLANAR, elevationEntries, pick } from '../../types/common.js';
-import { createTSLayer, tsLayerOf } from './TSLayer.js';
+import { SCREEN_SIZE_PX, createTSLayer, tsLayerOf } from './TSLayer.js';
 import { stationListEntries } from './stations.js';
 
 const INTERPOLATION = [
@@ -78,6 +78,17 @@ typeRegistry.register({
             lockable: true,
             default: 1.0,
         },
+        {
+            // One size for every station: their bridges set them all
+            id: 'ts_screen_size',
+            label: 'Size on screen',
+            type: 'slider',
+            group: 'Rendering',
+            valueKey: 'visualization.screenSize',
+            options: { min: 1, max: 2000, step: 1, unit: 'px' },
+            lockable: true,
+            default: SCREEN_SIZE_PX,
+        },
     ],
     bridge: createTSBridge,
     groupBridge: createTSGroupBridge,
@@ -88,6 +99,8 @@ typeRegistry.register({
     listEntries: stationListEntries,
     // Sting Ray-Probe depth profiles
     probe: true,
+    // Per frame: columns keep their size on screen
+    tick: true,
     outliner: {
         icon: { char: '▥', color: '#ff7043' },
         // Period entries; stations group by subgroup and country.
@@ -182,10 +195,22 @@ function applyToStation(app, datasetId, controlId, value) {
     }
 }
 
-/** Controls of a station: interpolation and opacity act on its layer. */
+/** Every station of the project at one size on screen (px). */
+function setStationsSize(app, px) {
+    for (const ds of app.projectManager?.getAllDatasets?.() ?? []) {
+        if (ds.dataSpec !== 'ts-water-column') continue;
+        const layer = tsLayerOf(app, ds.id);
+        if (layer?._sizePx === px && ds.visualization?.screenSize === px) continue;
+        if (layer) layer.setScreenSize(px);
+        else (ds.visualization ??= {}).screenSize = px;
+    }
+}
+
+/** Controls of a station: interpolation and opacity act on its layer, its size on every station. */
 function createTSBridge(app, datasetId) {
     return {
         applyValue(controlId, value) {
+            if (controlId === 'ts_screen_size') return setStationsSize(app, value);
             applyToStation(app, datasetId, controlId, value);
             // The probe graph steps between depths unless linear
             if (controlId === 'ts_render_mode') app.dataAnalysisPanel?.setStationInterpolation(value);
@@ -198,6 +223,7 @@ function createTSGroupBridge(app, childDatasets) {
     const ids = childDatasets.map((d) => d.id);
     return {
         applyValue(controlId, value) {
+            if (controlId === 'ts_screen_size') return setStationsSize(app, value);
             for (const id of ids) applyToStation(app, id, controlId, value);
             if (controlId === 'ts_render_mode') app.dataAnalysisPanel?.setStationInterpolation(value);
         },

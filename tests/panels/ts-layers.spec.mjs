@@ -3,7 +3,8 @@
  * timeline's shown date — the period holding it (else the last one started,
  * else the first), its frame for the date; a selected station sets the
  * timeline to all its periods, a group to the span of its stations; columns
- * stand at the shared depth exaggeration (K07); the probe reads a station's
+ * stand at the shared depth exaggeration (K07), their footprint one size on
+ * screen for every station (Size on screen); the probe reads a station's
  * column before the volume around it; a project file brings stations back
  * by reference with their eye and control values (K04).
  */
@@ -145,6 +146,77 @@ test('columns stand at the shared depth exaggeration (K07)', async ({ page }) =>
     expect(r.after.centre).toBeCloseTo(-10 * 500, 3);
 });
 
+test('columns keep their size on screen, one size for every station', async ({ page }) => {
+    const ids = await addStations(page);
+    const r = await page.evaluate(
+        async ({ ids, host }) => {
+            const THREE = await import('three');
+            const { createBridgeForDataset, createMergedBridge } = await import('./src/ui/bridges/ControlBridges.js');
+            const { loadStation } = await import('./src/modules/tropical-signals/stations.js');
+            const cam = APP.camera;
+            const canvas = APP.renderer.domElement;
+            // Pixels across a station's footprint, seen from straight above at height h
+            const across = (id, h) => {
+                const mesh = APP.layers.get(id).mesh;
+                const p = mesh.getWorldPosition(new THREE.Vector3());
+                cam.up.set(0, 0, -1);
+                cam.position.set(p.x, p.y + h, p.z);
+                cam.lookAt(p);
+                cam.updateMatrixWorld();
+                APP.layers.tick();
+                const w = mesh.scale.x;
+                const a = p
+                    .clone()
+                    .setX(p.x - w / 2)
+                    .project(cam);
+                const b = p
+                    .clone()
+                    .setX(p.x + w / 2)
+                    .project(cam);
+                return ((b.x - a.x) / 2) * canvas.clientWidth;
+            };
+            const sizes = () =>
+                projectManager
+                    .getAllDatasets()
+                    .filter((d) => d.dataSpec === 'ts-water-column')
+                    .map((d) => [d.visualization.screenSize ?? 'default', APP.layers.get(d.id)._sizePx]);
+            const start = { far: across(ids.c, 1), near: across(ids.c, 0.25), sizes: sizes() };
+            createBridgeForDataset(APP, projectManager.getDataset(ids.a)).applyValue('ts_screen_size', 25);
+            const set = { c: across(ids.c, 1), sizes: sizes() };
+            // A station added later takes their size
+            const b = await loadStation(APP, 'b_wc.json', 'Testland', host);
+            const added = sizes();
+            const group = [ids.a, ids.c, b].map((id) => projectManager.getDataset(id));
+            createMergedBridge(APP, group).applyValue('ts_screen_size', 40);
+            return { start, set, added, grouped: sizes() };
+        },
+        { ids, host: TS_HOST }
+    );
+    // 10 px across, near or far
+    expect(r.start.far).toBeCloseTo(10, 3);
+    expect(r.start.near).toBeCloseTo(10, 3);
+    expect(r.start.sizes).toEqual([
+        ['default', 10],
+        ['default', 10],
+    ]);
+    // One station's slider sets every station
+    expect(r.set.c).toBeCloseTo(25, 3);
+    expect(r.set.sizes).toEqual([
+        [25, 25],
+        [25, 25],
+    ]);
+    expect(r.added).toEqual([
+        [25, 25],
+        [25, 25],
+        [25, 25],
+    ]);
+    expect(r.grouped).toEqual([
+        [40, 40],
+        [40, 40],
+        [40, 40],
+    ]);
+});
+
 test('the probe reads a station column before the volume around it', async ({ page }) => {
     const ids = await addStations(page);
     const r = await page.evaluate(async (id) => {
@@ -166,6 +238,8 @@ test('the probe reads a station column before the volume around it', async ({ pa
         await APP.layers.create(volume).ready;
         projectManager.addDataset(volume);
         APP.viewportManager.setViewportFromGeo(9, 13, 42, 46);
+        // The layers take the view now (stations a and c apart: their columns are 10 px wide)
+        APP.viewportManager.onViewportChanged?.();
         // Straight down the column's axis, from above the volume
         const { top } = APP.layers.get(id).columnEnds();
         const panel = APP.dataAnalysisPanel;
@@ -220,6 +294,7 @@ function readStations(page) {
                 shown: layer.mesh.visible,
                 opacity: layer.mesh.material.uniforms.opacity.value,
                 blend: layer.texture.minFilter === THREE.LinearFilter ? 'linear' : 'nearest',
+                size: layer._sizePx,
                 periods: Object.keys(ds.tsMetadata.hierarchy),
             };
         }
@@ -234,11 +309,12 @@ test('a project file brings the stations back by reference, with their eye and s
         const bridge = createBridgeForDataset(APP, projectManager.getDataset(ids.a));
         bridge.applyValue('ts_opacity', 0.6);
         bridge.applyValue('ts_render_mode', 'linear');
+        bridge.applyValue('ts_screen_size', 40);
         projectManager.getDataset(ids.c).setVisible(false);
     }, ids);
     const before = await readStations(page);
-    expect(before['Station a']).toMatchObject({ visible: true, opacity: 0.6, blend: 'linear' });
-    expect(before['Station c']).toMatchObject({ visible: false, shown: false, periods: ['P1', 'P2'] });
+    expect(before['Station a']).toMatchObject({ visible: true, opacity: 0.6, blend: 'linear', size: 40 });
+    expect(before['Station c']).toMatchObject({ visible: false, shown: false, size: 40, periods: ['P1', 'P2'] });
 
     const file = await save(page);
     const manifest = JSON.parse(new TextDecoder().decode(unzipSync(new Uint8Array(file))['manifest.json']));
