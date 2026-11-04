@@ -1,0 +1,32 @@
+{
+  "format": "prism-project/v1",
+  "version": "1.0.0",
+  "metadata": {
+    "name": "CIESM Tropical Signals",
+    "description": "CIESM Tropical Signals: the water-column temperature of its 10 stations (Italy, Cyprus, Malta, Turkey; its 795 synthetic coastal stations, Projections, hidden) over GEBCO 2024 draped with NASA BlueMarble, with Coastlines and Coastlines HD.",
+    "author": "PRISM / CIESM"
+  },
+  "datasets": [],
+  "view": {
+    "viewport": {"lonMin": -6.241319444444457, "lonMax": 42.191319444444446, "latMin": 13.21319444444444, "latMax": 61.57847222222222}
+  },
+  "recipes": [
+    { "step": "loading.show", "message": "Loading CIESM Tropical Signals..." },
+    { "step": "bundle.coastlinesGebco" },
+    { "step": "bundle.nasaBlueMarble" },
+    { "step": "bundle.tropicalSignals" },
+
+    { "step": "dataset.setVisibility", "name": "La Spezia Water Column", "visible": true },
+    { "step": "dataset.setVisibility", "name": "Cavo Greco Water Column", "visible": true },
+    { "step": "dataset.setVisibility", "name": "Qawra Water Column", "visible": true },
+    { "step": "dataset.setVisibility", "name": "Marsalforn Water Column", "visible": true },
+    { "step": "dataset.setVisibility", "name": "Qbajjar Water Column", "visible": true },
+    { "step": "dataset.setVisibility", "name": "Ayvalik Water Column", "visible": true },
+    { "step": "dataset.setVisibility", "name": "Bodrum Orak Water Column", "visible": true },
+    { "step": "dataset.setVisibility", "name": "Gokceada Water Column", "visible": true },
+    { "step": "dataset.setVisibility", "name": "Keldag Water Column", "visible": true },
+    { "step": "dataset.setVisibility", "name": "Saros Gulf Water Column", "visible": true },
+
+    { "step": "loading.hide" }
+  ]
+}

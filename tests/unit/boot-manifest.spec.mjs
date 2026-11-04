@@ -75,6 +75,11 @@ test('the examples index is the Examples menu', () => {
                     leaf('examples-c2-s111', 'IHO S-111', 'iho-s111.prism'),
                     leaf('examples-c2-medsea-temp', 'MEDSEA Temperature (1987–2026)', 'medsea-temperature.prism'),
                     leaf('examples-c2-medsea-sal', 'MEDSEA Daily Salinity (2024–2025)', 'medsea-salinity.prism'),
+                    leaf(
+                        'examples-c2-tropical-signals',
+                        'Tropical Signals Dr. P. Moschella',
+                        'tropical-signals-moschella.prism'
+                    ),
                 ],
             },
             soon('examples-c3', 'Marine Biogeochemistry (C3)'),

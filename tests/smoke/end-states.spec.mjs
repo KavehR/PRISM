@@ -64,6 +64,13 @@ const END = {
         ...START,
         exag: [103, 250],
     },
+    'tropical-signals-moschella': {
+        selected: 'Coastlines',
+        project: UNTITLED,
+        cells: [347, 56, 98, 98],
+        ...START,
+        exag: [103, 250],
+    },
 };
 
 async function boot(page, mode) {
