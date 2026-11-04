@@ -28,6 +28,7 @@ import { ViewportManager } from './ViewportManager.js';
 import { readDataHome, setDataRoot } from '../utils/appUrls.js';
 // Modules: their dataset types and volume effects
 import '../modules/tropical-signals/index.js';
+import '../modules/geotraces/index.js';
 import '../modules/seismology/index.js';
 
 const root = document.getElementById('manifest')?.dataset.root;

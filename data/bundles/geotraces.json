@@ -1,0 +1,672 @@
+{
+  "format": "prism-bundle/v1",
+  "label": "GEOTRACES GA04N · MedBlack 2013 (RV Pelagia, NIOZ): bottle samples of each station",
+  "entries": [
+    {
+      "type": "geotraces-station",
+      "name": "Station 01 · 64PE370",
+      "source": {
+        "dataSource": {
+          "type": "geotraces-section",
+          "path": "data/GEOTRACES/GA04N/section.json",
+          "station": "64PE370-01"
+        },
+        "visualization": {
+          "opacity": 1,
+          "renderMode": "linear"
+        }
+      },
+      "state": {
+        "visible": true
+      }
+    },
+    {
+      "type": "geotraces-station",
+      "name": "Station 02 · 64PE370",
+      "source": {
+        "dataSource": {
+          "type": "geotraces-section",
+          "path": "data/GEOTRACES/GA04N/section.json",
+          "station": "64PE370-02"
+        },
+        "visualization": {
+          "opacity": 1,
+          "renderMode": "linear"
+        }
+      },
+      "state": {
+        "visible": true
+      }
+    },
+    {
+      "type": "geotraces-station",
+      "name": "Station 03 · 64PE370",
+      "source": {
+        "dataSource": {
+          "type": "geotraces-section",
+          "path": "data/GEOTRACES/GA04N/section.json",
+          "station": "64PE370-03"
+        },
+        "visualization": {
+          "opacity": 1,
+          "renderMode": "linear"
+        }
+      },
+      "state": {
+        "visible": true
+      }
+    },
+    {
+      "type": "geotraces-station",
+      "name": "Station 04 · 64PE370",
+      "source": {
+        "dataSource": {
+          "type": "geotraces-section",
+          "path": "data/GEOTRACES/GA04N/section.json",
+          "station": "64PE370-04"
+        },
+        "visualization": {
+          "opacity": 1,
+          "renderMode": "linear"
+        }
+      },
+      "state": {
+        "visible": true
+      }
+    },
+    {
+      "type": "geotraces-station",
+      "name": "Station 05 · 64PE370",
+      "source": {
+        "dataSource": {
+          "type": "geotraces-section",
+          "path": "data/GEOTRACES/GA04N/section.json",
+          "station": "64PE370-05"
+        },
+        "visualization": {
+          "opacity": 1,
+          "renderMode": "linear"
+        }
+      },
+      "state": {
+        "visible": true
+      }
+    },
+    {
+      "type": "geotraces-station",
+      "name": "Station 06 · 64PE370",
+      "source": {
+        "dataSource": {
+          "type": "geotraces-section",
+          "path": "data/GEOTRACES/GA04N/section.json",
+          "station": "64PE370-06"
+        },
+        "visualization": {
+          "opacity": 1,
+          "renderMode": "linear"
+        }
+      },
+      "state": {
+        "visible": true
+      }
+    },
+    {
+      "type": "geotraces-station",
+      "name": "Station 07 · 64PE370",
+      "source": {
+        "dataSource": {
+          "type": "geotraces-section",
+          "path": "data/GEOTRACES/GA04N/section.json",
+          "station": "64PE370-07"
+        },
+        "visualization": {
+          "opacity": 1,
+          "renderMode": "linear"
+        }
+      },
+      "state": {
+        "visible": true
+      }
+    },
+    {
+      "type": "geotraces-station",
+      "name": "Station 08 · 64PE370",
+      "source": {
+        "dataSource": {
+          "type": "geotraces-section",
+          "path": "data/GEOTRACES/GA04N/section.json",
+          "station": "64PE370-08"
+        },
+        "visualization": {
+          "opacity": 1,
+          "renderMode": "linear"
+        }
+      },
+      "state": {
+        "visible": true
+      }
+    },
+    {
+      "type": "geotraces-station",
+      "name": "Station 09 · 64PE370",
+      "source": {
+        "dataSource": {
+          "type": "geotraces-section",
+          "path": "data/GEOTRACES/GA04N/section.json",
+          "station": "64PE370-09"
+        },
+        "visualization": {
+          "opacity": 1,
+          "renderMode": "linear"
+        }
+      },
+      "state": {
+        "visible": true
+      }
+    },
+    {
+      "type": "geotraces-station",
+      "name": "Station 10 · 64PE370",
+      "source": {
+        "dataSource": {
+          "type": "geotraces-section",
+          "path": "data/GEOTRACES/GA04N/section.json",
+          "station": "64PE370-10"
+        },
+        "visualization": {
+          "opacity": 1,
+          "renderMode": "linear"
+        }
+      },
+      "state": {
+        "visible": true
+      }
+    },
+    {
+      "type": "geotraces-station",
+      "name": "Station 11 · 64PE370",
+      "source": {
+        "dataSource": {
+          "type": "geotraces-section",
+          "path": "data/GEOTRACES/GA04N/section.json",
+          "station": "64PE370-11"
+        },
+        "visualization": {
+          "opacity": 1,
+          "renderMode": "linear"
+        }
+      },
+      "state": {
+        "visible": true
+      }
+    },
+    {
+      "type": "geotraces-station",
+      "name": "Station 12 · 64PE370",
+      "source": {
+        "dataSource": {
+          "type": "geotraces-section",
+          "path": "data/GEOTRACES/GA04N/section.json",
+          "station": "64PE370-12"
+        },
+        "visualization": {
+          "opacity": 1,
+          "renderMode": "linear"
+        }
+      },
+      "state": {
+        "visible": true
+      }
+    },
+    {
+      "type": "geotraces-station",
+      "name": "Station 13 · 64PE370",
+      "source": {
+        "dataSource": {
+          "type": "geotraces-section",
+          "path": "data/GEOTRACES/GA04N/section.json",
+          "station": "64PE370-13"
+        },
+        "visualization": {
+          "opacity": 1,
+          "renderMode": "linear"
+        }
+      },
+      "state": {
+        "visible": true
+      }
+    },
+    {
+      "type": "geotraces-station",
+      "name": "Station 14 · 64PE370",
+      "source": {
+        "dataSource": {
+          "type": "geotraces-section",
+          "path": "data/GEOTRACES/GA04N/section.json",
+          "station": "64PE370-14"
+        },
+        "visualization": {
+          "opacity": 1,
+          "renderMode": "linear"
+        }
+      },
+      "state": {
+        "visible": true
+      }
+    },
+    {
+      "type": "geotraces-station",
+      "name": "Station 15 · 64PE370",
+      "source": {
+        "dataSource": {
+          "type": "geotraces-section",
+          "path": "data/GEOTRACES/GA04N/section.json",
+          "station": "64PE370-15"
+        },
+        "visualization": {
+          "opacity": 1,
+          "renderMode": "linear"
+        }
+      },
+      "state": {
+        "visible": true
+      }
+    },
+    {
+      "type": "geotraces-station",
+      "name": "Station 16 · 64PE370",
+      "source": {
+        "dataSource": {
+          "type": "geotraces-section",
+          "path": "data/GEOTRACES/GA04N/section.json",
+          "station": "64PE370-16"
+        },
+        "visualization": {
+          "opacity": 1,
+          "renderMode": "linear"
+        }
+      },
+      "state": {
+        "visible": true
+      }
+    },
+    {
+      "type": "geotraces-station",
+      "name": "Station 17 · 64PE370",
+      "source": {
+        "dataSource": {
+          "type": "geotraces-section",
+          "path": "data/GEOTRACES/GA04N/section.json",
+          "station": "64PE370-17"
+        },
+        "visualization": {
+          "opacity": 1,
+          "renderMode": "linear"
+        }
+      },
+      "state": {
+        "visible": true
+      }
+    },
+    {
+      "type": "geotraces-station",
+      "name": "Station 18 · 64PE370",
+      "source": {
+        "dataSource": {
+          "type": "geotraces-section",
+          "path": "data/GEOTRACES/GA04N/section.json",
+          "station": "64PE370-18"
+        },
+        "visualization": {
+          "opacity": 1,
+          "renderMode": "linear"
+        }
+      },
+      "state": {
+        "visible": true
+      }
+    },
+    {
+      "type": "geotraces-station",
+      "name": "Station 19 · 64PE370",
+      "source": {
+        "dataSource": {
+          "type": "geotraces-section",
+          "path": "data/GEOTRACES/GA04N/section.json",
+          "station": "64PE370-19"
+        },
+        "visualization": {
+          "opacity": 1,
+          "renderMode": "linear"
+        }
+      },
+      "state": {
+        "visible": true
+      }
+    },
+    {
+      "type": "geotraces-station",
+      "name": "Station 20 · 64PE370",
+      "source": {
+        "dataSource": {
+          "type": "geotraces-section",
+          "path": "data/GEOTRACES/GA04N/section.json",
+          "station": "64PE370-20"
+        },
+        "visualization": {
+          "opacity": 1,
+          "renderMode": "linear"
+        }
+      },
+      "state": {
+        "visible": true
+      }
+    },
+    {
+      "type": "geotraces-station",
+      "name": "Station 21 · 64PE370",
+      "source": {
+        "dataSource": {
+          "type": "geotraces-section",
+          "path": "data/GEOTRACES/GA04N/section.json",
+          "station": "64PE370-21"
+        },
+        "visualization": {
+          "opacity": 1,
+          "renderMode": "linear"
+        }
+      },
+      "state": {
+        "visible": true
+      }
+    },
+    {
+      "type": "geotraces-station",
+      "name": "Station 22 · 64PE370",
+      "source": {
+        "dataSource": {
+          "type": "geotraces-section",
+          "path": "data/GEOTRACES/GA04N/section.json",
+          "station": "64PE370-22"
+        },
+        "visualization": {
+          "opacity": 1,
+          "renderMode": "linear"
+        }
+      },
+      "state": {
+        "visible": true
+      }
+    },
+    {
+      "type": "geotraces-station",
+      "name": "Station 23 · 64PE370",
+      "source": {
+        "dataSource": {
+          "type": "geotraces-section",
+          "path": "data/GEOTRACES/GA04N/section.json",
+          "station": "64PE370-23"
+        },
+        "visualization": {
+          "opacity": 1,
+          "renderMode": "linear"
+        }
+      },
+      "state": {
+        "visible": true
+      }
+    },
+    {
+      "type": "geotraces-station",
+      "name": "Station 24 · 64PE370",
+      "source": {
+        "dataSource": {
+          "type": "geotraces-section",
+          "path": "data/GEOTRACES/GA04N/section.json",
+          "station": "64PE370-24"
+        },
+        "visualization": {
+          "opacity": 1,
+          "renderMode": "linear"
+        }
+      },
+      "state": {
+        "visible": true
+      }
+    },
+    {
+      "type": "geotraces-station",
+      "name": "Station 25 · 64PE370",
+      "source": {
+        "dataSource": {
+          "type": "geotraces-section",
+          "path": "data/GEOTRACES/GA04N/section.json",
+          "station": "64PE370-25"
+        },
+        "visualization": {
+          "opacity": 1,
+          "renderMode": "linear"
+        }
+      },
+      "state": {
+        "visible": true
+      }
+    },
+    {
+      "type": "geotraces-station",
+      "name": "Station 26 · 64PE370",
+      "source": {
+        "dataSource": {
+          "type": "geotraces-section",
+          "path": "data/GEOTRACES/GA04N/section.json",
+          "station": "64PE370-26"
+        },
+        "visualization": {
+          "opacity": 1,
+          "renderMode": "linear"
+        }
+      },
+      "state": {
+        "visible": true
+      }
+    },
+    {
+      "type": "geotraces-station",
+      "name": "Station 27 · 64PE370",
+      "source": {
+        "dataSource": {
+          "type": "geotraces-section",
+          "path": "data/GEOTRACES/GA04N/section.json",
+          "station": "64PE370-27"
+        },
+        "visualization": {
+          "opacity": 1,
+          "renderMode": "linear"
+        }
+      },
+      "state": {
+        "visible": true
+      }
+    },
+    {
+      "type": "geotraces-station",
+      "name": "Station 28 · 64PE370",
+      "source": {
+        "dataSource": {
+          "type": "geotraces-section",
+          "path": "data/GEOTRACES/GA04N/section.json",
+          "station": "64PE370-28"
+        },
+        "visualization": {
+          "opacity": 1,
+          "renderMode": "linear"
+        }
+      },
+      "state": {
+        "visible": true
+      }
+    },
+    {
+      "type": "geotraces-station",
+      "name": "Station 29 · 64PE370",
+      "source": {
+        "dataSource": {
+          "type": "geotraces-section",
+          "path": "data/GEOTRACES/GA04N/section.json",
+          "station": "64PE370-29"
+        },
+        "visualization": {
+          "opacity": 1,
+          "renderMode": "linear"
+        }
+      },
+      "state": {
+        "visible": true
+      }
+    },
+    {
+      "type": "geotraces-station",
+      "name": "Station 30 · 64PE370",
+      "source": {
+        "dataSource": {
+          "type": "geotraces-section",
+          "path": "data/GEOTRACES/GA04N/section.json",
+          "station": "64PE370-30"
+        },
+        "visualization": {
+          "opacity": 1,
+          "renderMode": "linear"
+        }
+      },
+      "state": {
+        "visible": true
+      }
+    },
+    {
+      "type": "geotraces-station",
+      "name": "Station 31 · 64PE370",
+      "source": {
+        "dataSource": {
+          "type": "geotraces-section",
+          "path": "data/GEOTRACES/GA04N/section.json",
+          "station": "64PE370-31"
+        },
+        "visualization": {
+          "opacity": 1,
+          "renderMode": "linear"
+        }
+      },
+      "state": {
+        "visible": true
+      }
+    },
+    {
+      "type": "geotraces-station",
+      "name": "Station 32 · 64PE370",
+      "source": {
+        "dataSource": {
+          "type": "geotraces-section",
+          "path": "data/GEOTRACES/GA04N/section.json",
+          "station": "64PE370-32"
+        },
+        "visualization": {
+          "opacity": 1,
+          "renderMode": "linear"
+        }
+      },
+      "state": {
+        "visible": true
+      }
+    },
+    {
+      "type": "geotraces-station",
+      "name": "Station 33 · 64PE370",
+      "source": {
+        "dataSource": {
+          "type": "geotraces-section",
+          "path": "data/GEOTRACES/GA04N/section.json",
+          "station": "64PE370-33"
+        },
+        "visualization": {
+          "opacity": 1,
+          "renderMode": "linear"
+        }
+      },
+      "state": {
+        "visible": true
+      }
+    },
+    {
+      "type": "geotraces-station",
+      "name": "Station 34 · 64PE370",
+      "source": {
+        "dataSource": {
+          "type": "geotraces-section",
+          "path": "data/GEOTRACES/GA04N/section.json",
+          "station": "64PE370-34"
+        },
+        "visualization": {
+          "opacity": 1,
+          "renderMode": "linear"
+        }
+      },
+      "state": {
+        "visible": true
+      }
+    },
+    {
+      "type": "geotraces-station",
+      "name": "Station 35 · 64PE370",
+      "source": {
+        "dataSource": {
+          "type": "geotraces-section",
+          "path": "data/GEOTRACES/GA04N/section.json",
+          "station": "64PE370-35"
+        },
+        "visualization": {
+          "opacity": 1,
+          "renderMode": "linear"
+        }
+      },
+      "state": {
+        "visible": true
+      }
+    },
+    {
+      "type": "geotraces-station",
+      "name": "Station 36 · 64PE370",
+      "source": {
+        "dataSource": {
+          "type": "geotraces-section",
+          "path": "data/GEOTRACES/GA04N/section.json",
+          "station": "64PE370-36"
+        },
+        "visualization": {
+          "opacity": 1,
+          "renderMode": "linear"
+        }
+      },
+      "state": {
+        "visible": true
+      }
+    },
+    {
+      "type": "geotraces-station",
+      "name": "Station 37 · 64PE370",
+      "source": {
+        "dataSource": {
+          "type": "geotraces-section",
+          "path": "data/GEOTRACES/GA04N/section.json",
+          "station": "64PE370-37"
+        },
+        "visualization": {
+          "opacity": 1,
+          "renderMode": "linear"
+        }
+      },
+      "state": {
+        "visible": true
+      }
+    }
+  ]
+}

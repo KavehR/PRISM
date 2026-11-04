@@ -33,11 +33,12 @@ const HEAVY = [
     'panels/currents-save-restore',
     'panels/terrain-pick',
     'panels/terrain-role',
-    // Layers in the app: their host, hover, Tropical Signals
+    // Layers in the app: their host, hover, Tropical Signals, GEOTRACES
     'panels/layer-lifecycle',
     'panels/layer-hover',
     'panels/volume-hover',
     'panels/ts-layers',
+    'panels/geotraces-layers',
     // Camera moves, exaggeration
     'camera/camera-transitions',
     'controls/exaggeration-sync',

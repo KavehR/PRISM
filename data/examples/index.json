@@ -42,7 +42,17 @@
         }
       ]
     },
-    { "id": "examples-c3", "label": "Marine Biogeochemistry (C3)", "hint": "Available soon" },
+    {
+      "id": "examples-c3",
+      "label": "Marine Biogeochemistry (C3)",
+      "items": [
+        {
+          "id": "examples-c3-geotraces",
+          "label": "GEOTRACES GA04N - MedBlack 2013 (Dr. M. Rijkenberg)",
+          "file": "geotraces-ga04n.prism"
+        }
+      ]
+    },
     { "id": "examples-c4", "label": "Marine Microbiology & Biotechnology (C4)", "hint": "Available soon" },
     {
       "id": "examples-c5",

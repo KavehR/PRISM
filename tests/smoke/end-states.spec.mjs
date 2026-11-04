@@ -71,6 +71,14 @@ const END = {
         ...START,
         exag: [103, 250],
     },
+    'geotraces-ga04n': {
+        selected: 'Station 01 · 64PE370',
+        project: UNTITLED,
+        cells: [327, 85, 118, 35],
+        position: [0, 0.9, 1.3],
+        target: [0, -0.05, 0.02],
+        exag: [103, 250],
+    },
 };
 
 async function boot(page, mode) {

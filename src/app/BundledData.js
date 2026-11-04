@@ -24,6 +24,8 @@ export const BUNDLED = Object.freeze({
     medseaCurrents3mo: by('dataSource', 'files', ['data/MEDSEA/converted_daily_cur_3mo/medsea_currents.json']),
     medseaCurrentsHiRes: by('dataSource', 'files', ['data/MEDSEA/converted_daily_cur_hires/medsea_currents.json']),
     blueMarble: by('wmsMetadata', 'layerName', 'BlueMarble_ShadedRelief_Bathymetry'),
+    // The first station of GEOTRACES GA04N (the others: by their own source)
+    geotraces: by('dataSource', 'station', '64PE370-01'),
     jellywatch: Object.freeze({
         particleMetadata: Object.freeze({
             runs: Object.freeze({

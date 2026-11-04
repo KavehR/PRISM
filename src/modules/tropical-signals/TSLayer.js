@@ -21,6 +21,13 @@ import {
     parseGradientCss,
 } from '../../utils/gradientRamp.js';
 import { datasetOpacity, shownDate, stepAt } from '../../layers/common.js';
+import {
+    COLUMN_HIT_BOX,
+    COLUMN_VERTEX_SHADER,
+    columnMesh,
+    planarSpot,
+    worldPerPx,
+} from '../../layers/stationColumn.js';
 import { TS_BASE_PATH, describeStation } from './stations.js';
 
 const log = createLogger('TSLayer');
@@ -35,7 +42,6 @@ const STATION_DEG = 0.02; // a station's point as a box, for the bounds
 const LOADING_MAX = 24;
 // The stations in the page: one added later takes their size on screen
 const live = new Set();
-const _at = new THREE.Vector3();
 let loading = 0;
 const waiting = [];
 
@@ -71,17 +77,6 @@ export function tsLayerOf(app, datasetId) {
     return layer instanceof TSLayer ? layer : null;
 }
 
-const VERTEX_SHADER = `
-    varying vec3 vOrigin;
-    varying vec3 vDirection;
-    void main() {
-        vec4 mvPos = modelViewMatrix * vec4(position, 1.0);
-        vOrigin = (inverse(modelMatrix) * vec4(cameraPosition, 1.0)).xyz;
-        vDirection = position - vOrigin;
-        gl_Position = projectionMatrix * mvPos;
-    }
-`;
-
 const FRAGMENT_SHADER = `
     precision highp float;
     precision highp sampler3D;
@@ -91,12 +86,7 @@ const FRAGMENT_SHADER = `
     uniform float raySteps;
     varying vec3 vOrigin;
     varying vec3 vDirection;
-    vec2 hitBox(vec3 orig, vec3 dir) {
-        vec3 invDir = 1.0 / dir;
-        vec3 t1 = min((vec3(-0.5) - orig) * invDir, (vec3(0.5) - orig) * invDir);
-        vec3 t2 = max((vec3(-0.5) - orig) * invDir, (vec3(0.5) - orig) * invDir);
-        return vec2(max(max(t1.x, t1.y), t1.z), min(min(t2.x, t2.y), t2.z));
-    }
+    ${COLUMN_HIT_BOX}
     void main() {
         vec3 rayDir = normalize(vDirection);
         vec2 bounds = hitBox(vOrigin, rayDir);
@@ -224,13 +214,10 @@ class TSLayer {
                 // Ribbon stations hold few depths: fewer steps
                 raySteps: { value: meta.ribbonStation ? 12 : 64 },
             },
-            vertexShader: VERTEX_SHADER,
+            vertexShader: COLUMN_VERTEX_SHADER,
             fragmentShader: FRAGMENT_SHADER,
         });
-        const mesh = new THREE.Mesh(new THREE.BoxGeometry(1, 1, 1), material);
-        mesh.name = 'ts-water-column';
-        mesh.frustumCulled = false;
-        mesh.rotation.x = Math.PI / 2; // texture depth (local z) runs from the top down
+        const mesh = columnMesh(material, 'ts-water-column');
         mesh.renderOrder = this.root.renderOrder;
         this.mesh = mesh;
         this.root.add(mesh);
@@ -283,33 +270,20 @@ class TSLayer {
         const st = this._station();
         const v = this._view;
         if (!st || !v) return;
-        const lonRange = v.lonMax - v.lonMin;
-        const latRange = v.latMax - v.latMin;
-        if (!(lonRange > 0 && latRange > 0)) return;
-        this._inView = st.lon >= v.lonMin && st.lon <= v.lonMax && st.lat >= v.latMin && st.lat <= v.latMax;
+        const spot = planarSpot(st, v);
+        if (!spot) return;
+        this._inView = spot.inView;
         if (!this.mesh) return;
         const seafloorM = st.seafloorDepth || SEAFLOOR_M;
         const yPerM = WORLD_Y_PER_METER * this._exag.depth;
         this.mesh.scale.z = seafloorM * yPerM;
-        this.mesh.position.set(
-            ((st.lon - v.lonMin) / lonRange - 0.5) * v.scaleX,
-            (-seafloorM / 2) * yPerM,
-            ((v.latMax - st.lat) / latRange - 0.5) * v.scaleZ
-        );
+        this.mesh.position.set(spot.x, (-seafloorM / 2) * yPerM, spot.z);
         this._applyScreenSize();
     }
 
     /** Its footprint: _sizePx across on screen, at its distance from the camera (perspective). */
     _applyScreenSize() {
-        const cam = this.host.camera?.();
-        const canvas = this.host.canvas?.();
-        let perPx = FALLBACK_WIDTH / SCREEN_SIZE_PX;
-        if (cam?.isOrthographicCamera && canvas?.clientWidth) {
-            perPx = (cam.right - cam.left) / (cam.zoom * canvas.clientWidth);
-        } else if (cam?.isPerspectiveCamera && canvas?.clientHeight) {
-            const dist = cam.position.distanceTo(this.mesh.getWorldPosition(_at));
-            perPx = (2 * dist * Math.tan((cam.fov * Math.PI) / 360)) / canvas.clientHeight;
-        }
+        const perPx = worldPerPx(this.host, this.mesh, FALLBACK_WIDTH / SCREEN_SIZE_PX);
         const width = this._sizePx * perPx;
         this.mesh.scale.x = width;
         this.mesh.scale.y = width;

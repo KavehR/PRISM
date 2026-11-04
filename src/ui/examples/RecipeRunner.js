@@ -45,6 +45,7 @@
  *   dataset.setOpacity { bundle | id | name, value }         — same lookup; its layer's opacity
  *   gebco.setOpacity   { value }                             — older form of dataset.setOpacity on the bundled GEBCO
  *   viewport.setGeo    { lat:{min,max}, lon:{min,max} }      — set viewport geographic bounds
+ *   timeline.setProgress { value }                           — the timeline's playhead (0..1); the layers on it follow
  *   loading.show       { message? }                          — global loading overlay
  *   loading.hide                                             — hide overlay
  *   delay              { ms }                                — sleep
@@ -187,6 +188,8 @@ async function dispatchStep(APP, step, settings = null) {
             return datasetSetVisibility(APP, step);
         case 'viewport.setGeo':
             return viewportSetGeo(APP, step);
+        case 'timeline.setProgress':
+            return timelineSetProgress(APP, step);
         case 'camera.animate':
             return cameraAnimate(APP, step);
         case 'camera.setOrtho':
@@ -445,6 +448,16 @@ function viewportSetGeo(APP, step) {
     vm.setViewportFromGeo(lon.min ?? -180, lon.max ?? 180, lat.min ?? -90, lat.max ?? 90);
     // Layers follow the new view
     if (vm.onViewportChanged) vm.onViewportChanged();
+}
+
+/** The timeline's playhead (0..1), e.g. at its end: every station already sampled; Play starts over. */
+function timelineSetProgress(APP, step) {
+    const progress = Math.min(1, Math.max(0, Number(step.value) || 0));
+    if (typeof APP.timelineAnimator?.setProgress !== 'function') {
+        log.warn('timeline.setProgress: no timeline');
+        return;
+    }
+    APP.timelineAnimator.setProgress(progress, true);
 }
 
 // ────────────────────────────────────────────────────────────────────

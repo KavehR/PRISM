@@ -119,6 +119,7 @@ test('Examples: every bundle step names bundle files; vggDem idempotent', async 
         'coastlinesGebco',
         'gebco',
         'geoTectonic',
+        'geotraces',
         'iho',
         'ihoS111',
         'maloGSA',

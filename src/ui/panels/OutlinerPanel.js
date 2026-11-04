@@ -22,7 +22,7 @@ import { ContextMenu } from '../components/ContextMenu.js';
 const log = createLogger('OutlinerPanel');
 
 /** The group icons a dataset's metadata may name (dataMetadata.groupIcon; CSS .dataspec-group-<name>). */
-const GROUP_ICONS = new Set(['satellite', 'globe', 'bird', 'palm', 'stream', 'anchor', 'kegg', 'metacube']);
+const GROUP_ICONS = new Set(['satellite', 'globe', 'bird', 'palm', 'stream', 'anchor', 'kegg', 'metacube', 'flask']);
 
 /** Icon of a dataset's type (registration outliner.icon), else a grey dot. */
 function typeIcon(dataSpec, dataset) {
@@ -360,6 +360,11 @@ export class OutlinerPanel {
             #outliner-tree .dataspec-group-anchor::before {
                 content: '\\2693';
                 color: #4fc3f7;
+            }
+
+            #outliner-tree .dataspec-group-flask::before {
+                content: '\\1F9EA';
+                color: #4dd0e1;
             }
 
             #outliner-tree .dataspec-group-kegg::before {
@@ -905,6 +910,7 @@ export class OutlinerPanel {
             if (tree && 'subgroup' in tree) node._subgroup = tree.subgroup || null;
             if (tree && 'country' in tree) node._country = tree.country || null;
             if (tree?.subgroupIcon) node._subgroupIcon = tree.subgroupIcon;
+            if (tree?.subgroupExpanded) node._subgroupExpanded = true;
             if (tree?.countryIcon) node._countryIcon = tree.countryIcon;
             return node;
         });
@@ -954,14 +960,17 @@ export class OutlinerPanel {
             for (const child of grp.children) {
                 const sg = child._subgroup;
                 const sgIcon = child._subgroupIcon;
+                const sgOpen = !!child._subgroupExpanded;
                 delete child._subgroup;
                 delete child._subgroupIcon;
+                delete child._subgroupExpanded;
                 if (sg) {
                     if (!subgroupMap[sg]) {
                         subgroupMap[sg] = {
                             title: sg,
                             key: `${grp.key}_sub_${sg}`,
-                            expanded: false,
+                            // Closed unless its datasets' type says so (e.g. a GEOTRACES section)
+                            expanded: sgOpen,
                             folder: true,
                             data: {
                                 isSubgroup: true,

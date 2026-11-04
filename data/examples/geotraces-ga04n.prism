@@ -1,0 +1,22 @@
+{
+  "format": "prism-project/v1",
+  "version": "1.0.0",
+  "metadata": {
+    "name": "GEOTRACES GA04N - MedBlack 2013",
+    "description": "GEOTRACES section GA04N (MedBlack), RV Pelagia, 2013, leg 1 (cruise 64PE370, Lisbon → Istanbul, 14 May – 5 June 2013): the bottle samples of its 37 full-depth stations as water columns over GEBCO 2024, coloured by the parameter chosen (CTD, optics, nutrients). On the timeline, each station fills from the surface down while it was sampled. Data: NIOZ (chief scientist M. J. A. Rijkenberg); cast positions and times: BODC.",
+    "author": "PRISM / CIESM"
+  },
+  "datasets": [],
+  "view": {
+    "viewport": {"lonMin": -16.0, "lonMax": 42.0, "latMin": 30.0, "latMax": 47.0},
+    "camera": {"position": [0, 0.9, 1.3], "target": [0, -0.05, 0.02], "up": [0, 1, 0]}
+  },
+  "select": "geotraces",
+  "recipes": [
+    { "step": "loading.show", "message": "Loading GEOTRACES GA04N..." },
+    { "step": "bundle.coastlinesGebco" },
+    { "step": "bundle.geotraces" },
+    { "step": "timeline.setProgress", "value": 1 },
+    { "step": "loading.hide" }
+  ]
+}

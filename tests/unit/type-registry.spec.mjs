@@ -45,12 +45,13 @@ test.beforeEach(async ({ page }) => {
 });
 
 // Types that came later: no older strings name them
-const NEWER_IDS = ['particles'];
+const NEWER_IDS = ['particles', 'geotraces-station'];
 
 test('every type id has one registration; old strings are aliases', async ({ page }) => {
     const r = await page.evaluate(async (oldToId) => {
         const { DataSpec } = await import('../../src/project/Dataset.js');
         await import('../../src/modules/tropical-signals/index.js');
+        await import('../../src/modules/geotraces/index.js');
         await import('../../plugins/metacube/index.js');
         const { typeRegistry } = await import('../../src/types/TypeRegistry.js');
         let duplicate = null;
@@ -85,6 +86,7 @@ test('old saved strings load as ids and saving writes ids', async ({ page }) => 
     const r = await page.evaluate(async (oldToId) => {
         const { Dataset, DataSpec } = await import('../../src/project/Dataset.js');
         await import('../../src/modules/tropical-signals/index.js');
+        await import('../../src/modules/geotraces/index.js');
         await import('../../plugins/metacube/index.js');
         const loaded = {};
         const saved = {};
@@ -125,6 +127,7 @@ const APTITUDES = {
     wms: [['overlay:Raster Overlay'], PS, false, false, false],
     sos: [['points:Station Points'], PS, false, false, true],
     'ts-water-column': [['nearest:Nearest', 'linear:Linear'], ['planar:Planar'], false, false, true],
+    'geotraces-station': [['linear:Linear', 'nearest:Nearest'], ['planar:Planar'], false, false, true],
     particles: [[], PS, false, false, true],
     'kegg-network': [[], [], false, false, false],
     metagenome: [[], [], false, false, false],
@@ -134,6 +137,7 @@ test('aptitudes come from the registrations', async ({ page }) => {
     const r = await page.evaluate(async () => {
         const { Dataset } = await import('../../src/project/Dataset.js');
         await import('../../src/modules/tropical-signals/index.js');
+        await import('../../src/modules/geotraces/index.js');
         await import('../../plugins/metacube/index.js');
         const { typeRegistry } = await import('../../src/types/TypeRegistry.js');
         const opt = (list) => list.map((o) => `${o.value}:${o.label}`);
@@ -222,6 +226,14 @@ const CONTROL_IDS = {
     wms: [...EXAG, 'opacity'],
     sos: [...EXAG, 'placement', 'opacity', 'sos_point_size'],
     'ts-water-column': [...EXAG, 'ts_render_mode', 'ts_opacity', 'ts_screen_size'],
+    'geotraces-station': [
+        ...EXAG,
+        'geotraces_parameter',
+        'geotraces_scale',
+        'geotraces_render_mode',
+        'geotraces_opacity',
+        'geotraces_screen_size',
+    ],
     particles: [...EXAG, 'point_size', 'dead_size', 'trail_hours', 'trail_width', 'opacity'],
     'kegg-network': ['compound_opacity', 'pipe_opacity', 'grid_opacity', 'scale_x', 'scale_y', 'scale_z'],
     metagenome: [
@@ -242,6 +254,7 @@ test('control schemas come from the registrations', async ({ page }) => {
     const r = await page.evaluate(async () => {
         const { Dataset } = await import('../../src/project/Dataset.js');
         await import('../../src/modules/tropical-signals/index.js');
+        await import('../../src/modules/geotraces/index.js');
         await import('../../plugins/metacube/index.js');
         const { typeRegistry } = await import('../../src/types/TypeRegistry.js');
         const schema = (opts) => new Dataset({ name: 'x', ...opts }).getControlSchema();
@@ -326,6 +339,7 @@ test('bridges dispatch through the registrations', async ({ page }) => {
     const r = await page.evaluate(async () => {
         const { Dataset } = await import('../../src/project/Dataset.js');
         await import('../../src/modules/tropical-signals/index.js');
+        await import('../../src/modules/geotraces/index.js');
         await import('../../plugins/metacube/index.js');
         const { typeRegistry } = await import('../../src/types/TypeRegistry.js');
         const { createBridgeForDataset, createMergedBridge } = await import('../../src/ui/bridges/ControlBridges.js');
@@ -439,6 +453,7 @@ test('Outliner order, icons, child trees and rows come from the registrations', 
     const r = await page.evaluate(async () => {
         const { Dataset } = await import('../../src/project/Dataset.js');
         await import('../../src/modules/tropical-signals/index.js');
+        await import('../../src/modules/geotraces/index.js');
         await import('../../plugins/metacube/index.js');
         const { typeRegistry } = await import('../../src/types/TypeRegistry.js');
         const { projectManager } = await import('../../src/project/ProjectManager.js');
@@ -565,6 +580,7 @@ test('Data Info rows, Raw Data tables and probe support come from the registrati
     const r = await page.evaluate(async () => {
         const { Dataset } = await import('../../src/project/Dataset.js');
         await import('../../src/modules/tropical-signals/index.js');
+        await import('../../src/modules/geotraces/index.js');
         await import('../../plugins/metacube/index.js');
         const { typeRegistry } = await import('../../src/types/TypeRegistry.js');
         const { NavigationHelpers } = await import('../../src/app/NavigationHelpers.js');
@@ -605,7 +621,7 @@ test('Data Info rows, Raw Data tables and probe support come from the registrati
     // No import profile: its words are the neutral ones
     expect(r.tracks).toEqual(['Name: x', 'Type: Tracking Data', 'Groups: 1', 'Individuals: 2', P]);
     expect(r.rawData).toEqual(['volume', 'dem', 'tracks', 'vector-field', 'vector-features', 'metagenome']);
-    expect(r.probe).toEqual(['volume', 'ts-water-column']);
+    expect(r.probe).toEqual(['volume', 'ts-water-column', 'geotraces-station']);
     expect(r.tracksRow).toEqual({
         _key: 'b1:0',
         id: 0,

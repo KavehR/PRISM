@@ -82,7 +82,18 @@ test('the examples index is the Examples menu', () => {
                     ),
                 ],
             },
-            soon('examples-c3', 'Marine Biogeochemistry (C3)'),
+            {
+                id: 'examples-c3',
+                label: 'Marine Biogeochemistry (C3)',
+                hasSubmenu: true,
+                items: [
+                    leaf(
+                        'examples-c3-geotraces',
+                        'GEOTRACES GA04N - MedBlack 2013 (Dr. M. Rijkenberg)',
+                        'geotraces-ga04n.prism'
+                    ),
+                ],
+            },
             soon('examples-c4', 'Marine Microbiology & Biotechnology (C4)'),
             {
                 id: 'examples-c5',

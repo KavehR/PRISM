@@ -39,6 +39,7 @@ export const DataSpec = {
     COASTLINES: 'coastlines',
     S111_CURRENT: 'vector-field',
     TS_WATER_COLUMN: 'ts-water-column', // module: tropical-signals
+    GEOTRACES_STATION: 'geotraces-station', // module: geotraces
     WMS_OVERLAY: 'wms',
     SOS_STATIONS: 'sos',
     OVERLAY_2D: '2d-field',
@@ -261,6 +262,9 @@ export class Dataset {
         // Particles (particles type): how their runs read and what their layer
         // found (groups, count, died, timeRange)
         this.particleMetadata = { ...options.particleMetadata };
+
+        // GEOTRACES station (module geotraces): its section, station and parameters
+        this.geotracesMetadata = { ...options.geotracesMetadata };
 
         // Comparison settings for curtain comparison
         this.comparison = {

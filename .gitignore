@@ -113,6 +113,8 @@ data/CoastlinesHD/
 data/MEDSEA/
 data/IHO/
 data/TS/
+# GEOTRACES sections (tools/geotraces_convert.py)
+data/GEOTRACES/
 data/Mascle/
 data/Malo_Rio/
 # JellyWatch simulation runs (C. Barrier, SPE UMR 6134), as delivered
