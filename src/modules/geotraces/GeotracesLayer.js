@@ -5,8 +5,8 @@
  * marched through the chosen parameter's values down its levels (its bottles
  * resampled, 0..1 over the parameter's range, linear or logarithmic; no
  * colour where no sample reaches). On the timeline the column fills with
- * colour from the surface down while the station was sampled (its first
- * cast to its last); before, it stands faint and grey. Every station of the
+ * colour from the surface down while the station was sampled; before, it
+ * stands faint and grey. Every station of the
  * page shows one parameter, scale, interpolation and size (the bridges set
  * them all; a station added later takes theirs). Planar only.
  */
@@ -38,6 +38,7 @@ import {
     parameterOf,
     readParameter,
     readSection,
+    sampled,
 } from './stations.js';
 
 const log = createLogger('GeotracesLayer');
@@ -46,17 +47,16 @@ export const SCREEN_SIZE_PX = 10; // a column's footprint on screen
 const FALLBACK_WIDTH = 0.008; // world units at SCREEN_SIZE_PX, without a camera to measure by
 const STATION_DEG = 0.02; // a station's point as a box, for the bounds
 const GHOST_ALPHA = 0.15; // a station not yet sampled at the shown date
-const CAST_MS = 3 * 3600e3; // the last cast's own length
 const FILL_SHARE = 0.015; // a column fills over at least this share of the timeline
 /** The settings every station shares: visualization key → default. */
 export const SHARED = Object.freeze({
     parameter: DEFAULT_PARAMETER,
-    scale: 'linear',
+    scale: 'auto',
     renderMode: 'linear',
     screenSize: SCREEN_SIZE_PX,
 });
 /** The values a shared setting can take, where they are few. */
-const CHOICES = Object.freeze({ scale: ['linear', 'log'], renderMode: ['linear', 'nearest'] });
+const CHOICES = Object.freeze({ scale: ['auto', 'linear', 'log'], renderMode: ['linear', 'nearest'] });
 
 // The stations in the page: one added later takes their settings
 const live = new Set();
@@ -248,7 +248,9 @@ class GeotracesLayer {
         const vis = this.dataset.visualization;
         const values = columnValues(this.bottles, this.station.maxDepth, vis.renderMode);
         this._linear = normalized(values, this.parameter.range, 'linear');
-        const shownValues = vis.scale === 'log' ? normalized(values, this.parameter.range, 'log') : this._linear;
+        // Auto: the parameter's own (logarithmic over more than two decades)
+        const scale = vis.scale === 'auto' ? this.parameter.scale || 'linear' : vis.scale;
+        const shownValues = scale === 'log' ? normalized(values, this.parameter.range, 'log') : this._linear;
         const data = this.texture.image.data;
         for (let k = 0; k < COLUMN_LEVELS; k++) {
             const v = shownValues[k];
@@ -267,7 +269,7 @@ class GeotracesLayer {
         return Promise.resolve();
     }
 
-    /** Colour scale over the parameter's range: 'linear' or 'log'. */
+    /** Colour scale over the parameter's range: 'auto' (the parameter's), 'linear' or 'log'. */
     setScale(scale) {
         this.dataset.visualization.scale = scale;
         this._fill();
@@ -289,7 +291,7 @@ class GeotracesLayer {
 
     /**
      * Timeline: how much of the column was sampled by the shown date. It
-     * fills from its first cast to 3 h after its last (at least 1.5 % of the
+     * fills while it was sampled (stations.js sampled; at least 1.5 % of the
      * timeline, to be seen playing), done by the timeline's end.
      */
     setProgress(progress) {
@@ -299,9 +301,8 @@ class GeotracesLayer {
         const own = this.timeSpan();
         const t = shownDate(shownRange, progress, own);
         const range = shownRange?.max > shownRange?.min ? shownRange : own;
-        const casts = this.station.casts?.length ? this.station.casts : [this.station.time];
-        const start = casts[0];
-        let fill = Math.max(casts[casts.length - 1] + CAST_MS - start, FILL_SHARE * (range.max - range.min));
+        const [start, end] = sampled(this.station);
+        let fill = Math.max(end - start, FILL_SHARE * (range.max - range.min));
         if (range.max > start) fill = Math.min(fill, range.max - start);
         this._shownTime = t;
         this._setRevealed(fill > 0 ? Math.min(1, Math.max(0, (t - start) / fill)) : t >= start ? 1 : 0);
@@ -427,10 +428,10 @@ class GeotracesLayer {
         const lines = [
             `<b>${esc(this.dataset.name)}</b>`,
             esc(leg?.label ?? st.leg),
-            `${esc(castTimes(st.casts))} · ${Math.abs(st.lat).toFixed(3)}°${st.lat >= 0 ? 'N' : 'S'} ${Math.abs(st.lon).toFixed(3)}°${st.lon >= 0 ? 'E' : 'W'}`,
+            `${esc(castTimes(st.span ?? st.casts))} · ${Math.abs(st.lat).toFixed(3)}°${st.lat >= 0 ? 'N' : 'S'} ${Math.abs(st.lon).toFixed(3)}°${st.lon >= 0 ? 'E' : 'W'}`,
         ];
         const p = this.parameter;
-        if (p && this._shownTime < st.casts?.[0]) {
+        if (p && this._shownTime < sampled(st)[0]) {
             lines.push('<i>Not sampled yet at the date shown</i>');
         } else if (p) {
             const depth = Math.min(st.maxDepth, Math.max(0, -hit.point.y / (WORLD_Y_PER_METER * this._exag.depth)));

@@ -16,6 +16,8 @@ const INTERPOLATION = [
 ];
 
 const SCALES = [
+    // Each parameter's own: logarithmic over more than two decades
+    { value: 'auto', label: 'Auto' },
     { value: 'linear', label: 'Linear' },
     { value: 'log', label: 'Logarithmic' },
 ];

@@ -152,7 +152,7 @@ export function columnValues(bottles, bottomM, mode, levels = COLUMN_LEVELS) {
 
 /**
  * Values to 0..1 over a range (NaN kept): linear, or by their logarithms
- * (the range's low end at least a thousandth of its high end).
+ * (a range from zero or below: from a ten-thousandth of its high end).
  * @param {Float32Array} values
  * @param {{min: number, max: number}} range
  * @param {'linear'|'log'} scale
@@ -161,7 +161,7 @@ export function columnValues(bottles, bottomM, mode, levels = COLUMN_LEVELS) {
 export function normalized(values, range, scale) {
     const out = new Float32Array(values.length);
     const log = scale === 'log' && range.max > 0;
-    const lo = log ? Math.log10(Math.max(range.min, range.max / 1000)) : range.min;
+    const lo = log ? Math.log10(range.min > 0 ? range.min : range.max / 1e4) : range.min;
     const hi = log ? Math.log10(range.max) : range.max;
     const span = hi - lo || 1;
     for (let i = 0; i < values.length; i++) {
@@ -179,6 +179,20 @@ export function normalized(values, range, scale) {
 /** The section's parameter entry of that id (else its first). */
 export function parameterOf(section, id) {
     return section?.parameters?.find((p) => p.id === id) ?? section?.parameters?.[0] ?? null;
+}
+
+/** A cast's own length (ms): a station known by its casts' starts ends 3 h after its last. */
+export const CAST_MS = 3 * 3600e3;
+
+/**
+ * When a station was sampled: its span (the IDP: its casts' middle ± half
+ * its duration), else its first cast to 3 h after its last.
+ * @returns {[number, number]} Epoch ms
+ */
+export function sampled(station) {
+    if (Array.isArray(station?.span) && station.span.length === 2) return station.span;
+    const casts = station?.casts?.length ? station.casts : [station?.time ?? 0];
+    return [casts[0], casts[casts.length - 1] + CAST_MS];
 }
 
 /** "27 May 2013 04:16–12:01 UTC" (one day) or "15 May 19:26 – 16 May 13:18 2013 UTC". */
@@ -229,7 +243,7 @@ function stationMetadata(section, station, leg) {
         groupIcon: GROUP_ICON,
         subgroup: section.label || section.name,
         leg: leg.label,
-        description: `${leg.label}: station ${station.number}, ${castTimes(station.casts)}, deepest sample ${Math.round(station.maxDepth).toLocaleString('en-US')} m`,
+        description: `${leg.label}: station ${station.number}, ${castTimes(station.span ?? station.casts)}, deepest sample ${Math.round(station.maxDepth).toLocaleString('en-US')} m`,
         credits: section.credits,
         // The whole section's span: every station reveals on one timeline
         timeRange: { ...section.timeRange },

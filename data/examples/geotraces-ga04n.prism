@@ -3,7 +3,7 @@
   "version": "1.0.0",
   "metadata": {
     "name": "GEOTRACES GA04N - MedBlack 2013",
-    "description": "GEOTRACES section GA04N (MedBlack), RV Pelagia, 2013, leg 1 (cruise 64PE370, Lisbon → Istanbul, 14 May – 5 June 2013): the bottle samples of its 37 full-depth stations as water columns over GEBCO 2024, coloured by the parameter chosen (CTD, optics, nutrients). On the timeline, each station fills from the surface down while it was sampled. Data: NIOZ (chief scientist M. J. A. Rijkenberg); cast positions and times: BODC.",
+    "description": "GEOTRACES section GA04N (MedBlack), RV Pelagia, 2013: the bottle samples of its 68 stations as water columns over GEBCO 2024: leg 1 (64PE370, Lisbon → Istanbul, 14 May – 5 June), leg 2 (64PE373, the Black Sea, 13–25 July), leg 3 (64PE374, Istanbul → Lisbon, 25 July – 11 August). Coloured by the parameter chosen: CTD, nutrients, dissolved trace metals (Fe, Al, Mn, Zn, Ni, Cd, Co, Pb, Y, La), iron-binding ligands, mercury, zinc and nickel isotopes. On the timeline, each station fills from the surface down while it was sampled. Data: GEOTRACES Intermediate Data Product Group (2025). The GEOTRACES Intermediate Data Product 2025 (IDP2025). NERC EDS British Oceanographic Data Centre NOC. doi:10.5285/42c92148-8d03-8be6-e063-7086abc09f0c (chief scientist M. J. A. Rijkenberg, NIOZ).",
     "author": "PRISM / CIESM"
   },
   "datasets": [],

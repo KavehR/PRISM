@@ -54,7 +54,8 @@ const FILES = {
                 lat: 44,
                 lon: 11,
                 time: T0 + 10 * DAY,
-                casts: [T0 + 10 * DAY, END],
+                // As the IDP gives a station: when it was sampled
+                span: [T0 + 10 * DAY, END],
                 maxDepth: 2000,
             },
         ],
@@ -74,6 +75,8 @@ const FILES = {
                 group: 'Nutrients',
                 file: 'NO3.json',
                 range: { min: 0.1, max: 10 },
+                // Its own scale (Colour scale Auto)
+                scale: 'log',
             },
         ],
     },
@@ -239,6 +242,9 @@ test('every station shows the parameter, scale and interpolation chosen on any o
     // 300 m: a third of the way from 10 m (0.1) to 1000 m (10)
     const z = ((Math.floor(0.3 * 512) + 0.5) / 512) * 1000;
     const no3 = 0.1 + ((z - 10) / 990) * 9.9;
+    // Colour scale Auto: nitrate's own, logarithmic
+    expect((await levelAt(page, ids['L1-01'], 300)).value).toBeCloseTo((Math.log10(no3) + 1) / 2, 4);
+    await set('geotraces_scale', 'linear');
     expect((await levelAt(page, ids['L1-01'], 300)).value).toBeCloseTo((no3 - 0.1) / 9.9, 4);
     // A station without nitrate: no colour down its column
     expect(await levelAt(page, ids['L1-02'], 250)).toEqual({ value: 0, covered: 0 });
