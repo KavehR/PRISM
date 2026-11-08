@@ -211,7 +211,10 @@ function placeBeside(app, panels) {
         dock.dockPanel(panel, 'right');
     }
     const docked = panels.filter(beside);
-    for (const panel of docked) panel.dockWidth = Math.floor(shared / 2 / docked.length);
+    for (const panel of docked) {
+        panel.dockWidth = Math.floor(shared / 2 / docked.length);
+        dock.setHome(panel, 'right');
+    }
     dock.recalculateLayout();
 }
 

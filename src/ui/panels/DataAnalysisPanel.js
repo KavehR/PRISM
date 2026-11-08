@@ -88,6 +88,7 @@ export class DataAnalysisPanel {
 
         // Dockable panel interface (same pattern as PerformanceMonitor)
         this.panelId = 'data-analysis';
+        this.windowTitle = 'Data Analysis';
         this.dockWidth = 300;
         this.dockHeight = 420;
         this.minWidth = 220;

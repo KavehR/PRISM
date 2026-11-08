@@ -336,6 +336,8 @@ export class TimelinePanel {
         this.panelId = 'timeline-panel';
         this.panelElement = this.panel;
         // headerElement set above
+        // The selected data shows and hides it: a minimized timeline stays so through that
+        this.followsSelection = true;
         this.dockWidth = 600;
         this.dockHeight = 140;
         this.minWidth = 400;

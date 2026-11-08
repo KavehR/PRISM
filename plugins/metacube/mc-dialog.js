@@ -31,6 +31,12 @@ export class McDialog {
     open() {
         this._wrapper.style.display = '';
         this._isOpen = true;
+        // Overlaps PRISM's floating windows and comes forward when pressed, as they do
+        const dock = window.APP?.dockManager;
+        if (dock) {
+            dock.addFreeWindow(this._wrapper, this._titlebar);
+            dock.raiseFreeWindow(this._wrapper);
+        }
         this._cb.open?.();
     }
     close() {

@@ -36,6 +36,7 @@ export class PerformanceMonitor {
 
         // Dockable panel interface
         this.panelId = 'perf-monitor';
+        this.windowTitle = 'Performance Monitor';
         this.dockWidth = 250;
         this.dockHeight = 200;
         this.minWidth = 180;

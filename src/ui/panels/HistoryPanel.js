@@ -40,6 +40,13 @@ export class HistoryPanel {
          */
         this.titleElement = null;
 
+        // Dockable panel interface (panelElement and headerElement made below)
+        this.panelId = 'history-panel';
+        this.dockWidth = 260;
+        this.dockHeight = 300;
+        this.minWidth = 200;
+        this.minHeight = 120;
+
         this._createPanel();
         this._bindEvents();
     }
@@ -136,15 +143,17 @@ export class HistoryPanel {
         header.appendChild(closeBtn);
 
         this.panel.appendChild(header);
+        this.panelElement = this.panel;
+        this.headerElement = header;
 
-        // Command list container
+        // Command list container: the window's height minus its header and footer
         this.listContainer = document.createElement('div');
         this.listContainer.className = 'history-list-container';
         this.listContainer.style.cssText = `
             flex: 1;
+            min-height: 0;
             overflow-y: auto;
             padding: 8px;
-            max-height: 340px;
         `;
         this.panel.appendChild(this.listContainer);
 

@@ -406,7 +406,17 @@ test('global rows and gradient editor follow the registrations', async ({ page }
             ]),
             loadGradientForDEM: (g) => gradients.push(g),
             switchVolumeGradient: (ds) => gradients.push(`volume:${ds.id}`),
-            gradientManager: { panelElement: document.createElement('div') },
+            gradientManager: {
+                panelElement: document.createElement('div'),
+                show() {
+                    this.panelElement.style.display = 'flex';
+                    app._gradientEditorVisible = true;
+                },
+                hide() {
+                    this.panelElement.style.display = 'none';
+                    app._gradientEditorVisible = false;
+                },
+            },
             currentProjection: 'planar',
         };
         const state = (ds) => {

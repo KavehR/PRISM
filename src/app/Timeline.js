@@ -573,6 +573,8 @@ function analysisPlayhead(app) {
 export function toggleTimeline(app) {
     const panel = app.timelinePanel;
     if (!panel) return;
+    // Minimized or covered, it comes forward instead
+    if (panel._dockMixin?.bringForward()) return;
     if (panel.visible) {
         panel.hide();
         return;

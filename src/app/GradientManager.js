@@ -602,7 +602,7 @@ export class GradientManager {
         // Zoom state
         this._zoom = 1;
         this._panOffset = 0; // 0-100 center position
-        this._initZoomControls(container);
+        this._initZoomControls();
 
         // Visibility toggle
         container.style.display = 'none';
@@ -615,19 +615,21 @@ export class GradientManager {
 
         // Expose toggle functions for ControlBridges
         APP.loadGradientForDEM = (dem) => {
-            container.style.display = 'flex';
-            APP._gradientEditorVisible = true;
+            this.show();
             this.loadGradientForDEM(dem);
-            if (APP.dockManager) APP.dockManager.recalculateLayout();
+            APP.dockManager?.recalculateLayout();
         };
-        // Window-menu toggle: opening the editor shows the selected layer's
-        // own ramp, as selecting it does; closing just hides the panel.
+        // Window-menu toggle: a minimized or covered editor comes forward;
+        // opening it shows the selected layer's own ramp, as selecting it
+        // does; closing just hides the panel.
         APP.restoreVolumeGradient = () => {
-            const opening = !APP._gradientEditorVisible;
-            container.style.display = opening ? 'flex' : 'none';
-            APP._gradientEditorVisible = opening;
-            if (opening) this._loadSelectedGradient();
-            if (APP.dockManager) APP.dockManager.recalculateLayout();
+            if (this._dockMixin?.bringForward()) return;
+            if (APP._gradientEditorVisible) {
+                this.hide();
+                return;
+            }
+            this.show();
+            this._loadSelectedGradient();
         };
         // ACTIVE_DATASET_CHANGED hook (Session 10): swap state without
         // toggling visibility. Called from ControlBridges.syncGlobalControls.
@@ -645,15 +647,31 @@ export class GradientManager {
         this.dockHeight = 120;
         this.minWidth = 300;
         this.minHeight = 80;
+        // The selected data shows and hides it: a minimized editor stays so through that
+        this.followsSelection = true;
 
         log.info('GradientManager initialized');
+    }
+
+    /** The editor opens (the dock keeps it minimized if it is) */
+    show() {
+        this.panelElement.style.display = 'flex';
+        this.APP._gradientEditorVisible = true;
+        this.APP.dockManager?.recalculateLayout();
+    }
+
+    /** The editor closes */
+    hide() {
+        this.panelElement.style.display = 'none';
+        this.APP._gradientEditorVisible = false;
+        this.APP.dockManager?.recalculateLayout();
     }
 
     // ====================================================================
     // ZOOM CONTROLS
     // ====================================================================
 
-    _initZoomControls(container) {
+    _initZoomControls() {
         const titleEl = document.getElementById('gradient-editor-title');
         if (!titleEl) return;
 
@@ -722,9 +740,7 @@ export class GradientManager {
         btnClose.style.cssText = panelBtnStyle;
         btnClose.addEventListener('click', (e) => {
             e.stopPropagation();
-            container.style.display = 'none';
-            this.APP._gradientEditorVisible = false;
-            if (this.APP.dockManager) this.APP.dockManager.recalculateLayout();
+            this.hide();
         });
 
         panelBtnGroup.appendChild(btnClose);

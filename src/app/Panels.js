@@ -107,6 +107,10 @@ export function createPanels(app, page = {}) {
         'window:timeline': () => toggleTimeline(app),
         ...(app.restoreVolumeGradient && { 'window:gradient': () => app.restoreVolumeGradient() }),
         'window:fullscreen': toggleFullscreen,
+        // The app's own start; a spin-off starts as its author left it
+        ...(!app.manifest?.spinoff && {
+            'window:reset-layout': () => app.dockManager?.resetLayout({ open: [app.outlinerPanel, app.controlPanel] }),
+        }),
         'about:prism': () => showAbout(app),
         'about:dialog': () => showAbout(app),
         ...(has.perfMonitor && { 'window:performance': () => app.perfMonitor.toggle() }),

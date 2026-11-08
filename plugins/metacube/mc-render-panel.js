@@ -353,7 +353,9 @@ class _RenderPanelManager {
     tile() {
         const panels = [];
         for (const p of this._panels.values()) {
-            if (!p._disposed && p._visible !== false && p.panelElement) panels.push(p);
+            // Minimized or maximized: not part of the tiling
+            if (!p.panelElement || !p.showing || p._dockMixin?.maximized) continue;
+            panels.push(p);
         }
         if (!panels.length) return;
         if (this._place) return this._place(panels);

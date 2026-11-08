@@ -288,6 +288,7 @@ export class LegendPanel {
         `;
         const closeBtn = document.createElement('span');
         closeBtn.textContent = '×';
+        closeBtn.className = 'outliner-close-btn';
         closeBtn.style.cssText = 'color:#888; font-size:18px; cursor:pointer; padding:0 4px;';
         closeBtn.addEventListener('click', () => this.hide());
         header.appendChild(closeBtn);

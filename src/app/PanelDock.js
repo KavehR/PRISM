@@ -15,8 +15,8 @@ import { OutlinerPanel } from '../ui/panels/OutlinerPanel.js';
 /**
  * Create the Outliner (app.outlinerPanel) and the dock (app.dockManager).
  * @param {Object} app - controlPanel, projectManager, layers, manifest;
- *   menuBar, gradientManager, perfMonitor, dataAnalysisPanel, legendPanel
- *   and rawDataPanel when the page has them
+ *   menuBar, gradientManager, perfMonitor, dataAnalysisPanel, legendPanel,
+ *   rawDataPanel and historyPanel when the page has them
  * @param {Object} page
  * @param {Function} page.resize - The 3-D view's new size (the docked panels changed)
  * @returns {{add: Function, restore: Function}}
@@ -38,14 +38,16 @@ export function createPanelDock(app, page) {
     });
 
     /**
-     * A panel joins the dock, docked to that edge or floating.
+     * A panel joins the dock, docked to that edge (its home, Reset Layout's) or floating.
      * @param {Object} panel - panelId, panelElement, dockWidth, dockHeight
      * @param {string} [edge] - 'left', 'right', 'top' or 'bottom'
      */
     const add = (panel, edge) => {
         dock.registerPanel(panel);
         applyDockableBehavior(panel, dock);
-        if (edge) dock.dockPanel(panel, edge);
+        if (!edge) return;
+        dock.dockPanel(panel, edge);
+        dock.setHome(panel, edge);
     };
 
     add(app.controlPanel, 'right');
@@ -53,7 +55,14 @@ export function createPanelDock(app, page) {
     app.outlinerPanel.show();
     // These two leave the dock when hidden
     for (const panel of [app.perfMonitor, app.dataAnalysisPanel]) if (panel) panel._dockManager = dock;
-    const made = [app.gradientManager, app.perfMonitor, app.dataAnalysisPanel, app.legendPanel, app.rawDataPanel];
+    const made = [
+        app.gradientManager,
+        app.perfMonitor,
+        app.dataAnalysisPanel,
+        app.legendPanel,
+        app.rawDataPanel,
+        app.historyPanel,
+    ];
     for (const panel of made.filter(Boolean)) add(panel);
 
     /**

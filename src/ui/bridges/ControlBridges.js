@@ -672,22 +672,17 @@ export function syncGlobalControls(app, dataset) {
     const gm = app.gradientManager;
     const gc = gm?.panelElement;
     if (hasGradient && gc) {
-        if (!app._gradientEditorVisible) {
-            gc.style.display = 'flex';
-            app._gradientEditorVisible = true;
-        }
-        // Ensure docked to bottom
+        if (!app._gradientEditorVisible) gm.show();
+        // Docked to the bottom by default; where the user put it, it stays
         if (app.dockManager && gm.panelId) {
             const entry = app.dockManager.panels.get(gm.panelId);
-            if (entry && entry.edge !== 'bottom') {
+            if (entry && entry.edge !== 'bottom' && !entry.userPlaced && !entry.maximized) {
                 app.dockManager.dockPanel(gm, 'bottom');
-            } else if (entry && entry.edge === 'bottom') {
+            } else if (entry) {
                 app.dockManager.recalculateLayout();
             }
         }
     } else if (!hasGradient && gc && app._gradientEditorVisible) {
-        gc.style.display = 'none';
-        app._gradientEditorVisible = false;
-        if (app.dockManager) app.dockManager.recalculateLayout();
+        gm.hide();
     }
 }
