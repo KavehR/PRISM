@@ -159,6 +159,7 @@ Scope: source files, bundled builds, addons, internal hooks, disguised overrides
 - `src/ui/mixins/DockablePanelMixin.js` - A panel's window behaviour: title-bar buttons, drag, resize, dock
 - `src/ui/panels/OutlinerPanel.js` - Dataset browser panel (a type's child rows: registration `outliner.activate(d, node, event)` when clicked, `outliner.hover(d, node, entering)` when hovered)
 - `src/ui/panels/HistoryPanel.js` - Undo/redo history panel
+- `src/ui/panels/ConsolePanel.js` - Console window (prism-app only): what the page logged, captured from its start by the script at the top of prism-app.html (`window.prismConsole`); status bar button, Windows > Console
 - `src/ui/panels/SpinoffPanel.js` - Create Spin-off dialog (Phase 5: precision controls)
 - `src/ui/panels/TimelinePanel.js` - Animation timeline (dockable, auto-docks bottom)
 - `src/ui/panels/RemoteDataPanel.js` - Remote Data Stream panel (multi-protocol, replaces ERDDAPConnectorPanel)

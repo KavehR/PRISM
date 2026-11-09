@@ -103,11 +103,12 @@ test("a spin-off: the panels its manifest keeps, its author's menus with only wh
     const shown = await menus(page);
     // No logo menu, File unticked, Create (Spin-off never) and Edit (nothing enabled) gone, Examples empty
     expect(Object.keys(shown)).toEqual(['windows', 'about']);
-    // No History (off), Console or Reset Layout (no page does them)
+    // No History (off) or Reset Layout (the app's own); the Console: this page has one (prism-app, not SpinoffPage.js)
     expect(shown.windows).toEqual([
         'window:outliner',
         'window:controls',
         'window:timeline',
+        'window:console',
         '|',
         'window:performance',
         'window:remote-data',

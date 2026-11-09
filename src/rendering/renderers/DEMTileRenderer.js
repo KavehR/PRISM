@@ -2683,12 +2683,15 @@ export class DEMTileRenderer extends BaseRenderer {
                 int lpt = int(atlasLayersPerTex);
                 int ti = layer / lpt;
                 vec3 c = vec3(puv, float(layer - ti * lpt));
-                if (ti == 0) return texture(tileAtlas0, c).r;
-                if (ti == 1) return texture(tileAtlas1, c).r;
-                if (ti == 2) return texture(tileAtlas2, c).r;
-                if (ti == 3) return texture(tileAtlas3, c).r;
-                if (ti == 4) return texture(tileAtlas4, c).r;
-                return texture(tileAtlas5, c).r;
+                // One return: Direct3D's compiler took early ones for a path without a value (Firefox shows its warnings)
+                float height;
+                if (ti == 0) height = texture(tileAtlas0, c).r;
+                else if (ti == 1) height = texture(tileAtlas1, c).r;
+                else if (ti == 2) height = texture(tileAtlas2, c).r;
+                else if (ti == 3) height = texture(tileAtlas3, c).r;
+                else if (ti == 4) height = texture(tileAtlas4, c).r;
+                else height = texture(tileAtlas5, c).r;
+                return height;
             }
 
             float sampleAtlas(vec2 mosaic) {
@@ -2925,12 +2928,15 @@ export class DEMTileRenderer extends BaseRenderer {
                 int lpt = int(atlasLayersPerTex);
                 int ti = layer / lpt;
                 vec3 c = vec3(puv, float(layer - ti * lpt));
-                if (ti == 0) return texture(tileAtlas0, c).r;
-                if (ti == 1) return texture(tileAtlas1, c).r;
-                if (ti == 2) return texture(tileAtlas2, c).r;
-                if (ti == 3) return texture(tileAtlas3, c).r;
-                if (ti == 4) return texture(tileAtlas4, c).r;
-                return texture(tileAtlas5, c).r;
+                // One return: Direct3D's compiler took early ones for a path without a value (Firefox shows its warnings)
+                float height;
+                if (ti == 0) height = texture(tileAtlas0, c).r;
+                else if (ti == 1) height = texture(tileAtlas1, c).r;
+                else if (ti == 2) height = texture(tileAtlas2, c).r;
+                else if (ti == 3) height = texture(tileAtlas3, c).r;
+                else if (ti == 4) height = texture(tileAtlas4, c).r;
+                else height = texture(tileAtlas5, c).r;
+                return height;
             }
 
             float sampleAtlasFrag(vec2 mosaic) {

@@ -769,8 +769,9 @@ export class PerformanceMonitor {
         this.gl = gl;
         if (threeRenderer) this.threeRenderer = threeRenderer;
 
-        // Get GPU info via debug extension
-        const debugInfo = gl.getExtension('WEBGL_debug_renderer_info');
+        // Get GPU info: Firefox names it in RENDERER (its debug extension is deprecated there), others via the extension
+        const debugInfo =
+            gl.getParameter(gl.RENDERER) === 'WebKit WebGL' && gl.getExtension('WEBGL_debug_renderer_info');
         if (debugInfo) {
             this.gpuVendor = gl.getParameter(debugInfo.UNMASKED_VENDOR_WEBGL) || 'Unknown';
             this.gpuRenderer = gl.getParameter(debugInfo.UNMASKED_RENDERER_WEBGL) || 'Unknown';
@@ -797,7 +798,8 @@ export class PerformanceMonitor {
             log.info('GPU timer queries enabled:', { queryPoolSize: this.gpuQueryPool.length });
         } else {
             this.gpuTimerSupported = false;
-            log.warn('GPU timer queries not supported - GPU usage will be estimated from render time');
+            // Not a fault: Firefox, for one, doesn't offer them
+            log.info('GPU timer queries not supported - GPU usage will be estimated from render time');
         }
 
         log.info('GPU detected:', { vendor: this.gpuVendor, renderer: this.gpuRenderer });
