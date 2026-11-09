@@ -16,12 +16,14 @@ import { typeRegistry } from '../../types/TypeRegistry.js';
 import { projectManager, ProjectEvents } from '../../project/ProjectManager.js';
 import { PrismDialog } from '../components/PrismDialog.js';
 import { depthLevelsKm, depthToTexFrac } from '../../utils/depthMapping.js';
+import { prismStorage } from '../../utils/PrismStorage.js';
 
 const log = createLogger('RawDataPanel');
 
 const ROW_HEIGHT = 26;       // px per row
 const WINDOW_SIZE = 500;     // rows rendered in DOM at once
 const HEADER_HEIGHT = 28;    // column header row height
+const AUTO_SCROLL_KEY = 'prism-raw-data-auto-scroll'; // this browser's choice ('false': unchecked)
 
 // ============================================================================
 // Data extraction — each type's registration provides rawData(APP, dataset)
@@ -75,6 +77,7 @@ export class RawDataPanel {
         this._startIdx = 0;
         this._rowHeight = ROW_HEIGHT;
         this._hoverRow = -1;          // transient hover highlight (the item under the pointer)
+        this._autoScroll = prismStorage.getItem(AUTO_SCROLL_KEY) !== 'false'; // a hover scrolls to its row
 
         this._createPanel();
         this._bindEvents();
@@ -137,7 +140,7 @@ export class RawDataPanel {
         this.headerElement = header;
         this.panel.appendChild(header);
 
-        // Toolbar (row count + export buttons)
+        // Toolbar (row count + auto-scroll + export buttons)
         const toolbar = document.createElement('div');
         toolbar.style.cssText = `
             display: flex; align-items: center; gap: 8px;
@@ -147,8 +150,29 @@ export class RawDataPanel {
         `;
 
         this._rowCountEl = document.createElement('span');
-        this._rowCountEl.style.cssText = 'color: #889; font-size: 12px; flex: 1;';
+        this._rowCountEl.style.cssText = 'color: #889; font-size: 12px;';
         toolbar.appendChild(this._rowCountEl);
+
+        // Unchecked, a hover in the 3-D scene leaves the table where it is
+        const autoScroll = document.createElement('label');
+        autoScroll.className = 'raw-data-auto-scroll';
+        autoScroll.title = 'Scroll to the row of the element hovered in the 3D scene';
+        autoScroll.style.cssText = `
+            display: flex; align-items: center; gap: 4px;
+            margin-left: 8px; margin-right: auto;
+            color: #889; font-size: 12px;
+            cursor: pointer; user-select: none;
+        `;
+        this._autoScrollBox = document.createElement('input');
+        this._autoScrollBox.type = 'checkbox';
+        this._autoScrollBox.checked = this._autoScroll;
+        this._autoScrollBox.style.cssText = 'margin: 0; cursor: pointer;';
+        this._autoScrollBox.addEventListener('change', () => {
+            this._autoScroll = this._autoScrollBox.checked;
+            prismStorage.setItem(AUTO_SCROLL_KEY, String(this._autoScroll));
+        });
+        autoScroll.append(this._autoScrollBox, 'Auto-scroll');
+        toolbar.appendChild(autoScroll);
 
         for (const fmt of ['CSV', 'XLS', 'XLSX']) {
             const btn = document.createElement('button');
@@ -403,7 +427,8 @@ export class RawDataPanel {
 
     /**
      * Where the rows sit now (after a sort), by their key (each type's rows
-     * carry one, `_key`): integer keys in an array, others in a map.
+     * carry one, `_key`): integer keys in an array, others in a map. A row's
+     * `_aliases` (keys several rows can share) lead to the first row having them.
      */
     _indexRows() {
         const rows = this._rows;
@@ -416,6 +441,9 @@ export class RawDataPanel {
             const key = rows[i]._key;
             if (isInt(key)) this._rowByInt[key] = i;
             else if (key != null) this._rowByKey.set(key, i);
+            for (const alias of rows[i]._aliases ?? []) {
+                if (!this._rowByKey.has(alias)) this._rowByKey.set(alias, i);
+            }
         }
     }
 
@@ -423,6 +451,18 @@ export class RawDataPanel {
     _rowOf(key) {
         const i = Number.isInteger(key) && key >= 0 ? this._rowByInt?.[key] : this._rowByKey?.get(key);
         return i ?? -1;
+    }
+
+    /**
+     * @param {*|Array} key - A row key, or several from the most exact to the broadest
+     * @returns {number} The index of the row of the first key the table has, -1 when none
+     */
+    _rowOfAny(key) {
+        for (const k of Array.isArray(key) ? key : [key]) {
+            const i = this._rowOf(k);
+            if (i >= 0) return i;
+        }
+        return -1;
     }
 
     /** Order the rows by the sort key and direction (none: their original order). */
@@ -481,15 +521,13 @@ export class RawDataPanel {
             const rowEl = document.createElement('div');
 
             const isGreyed = this._isOutOfThreshold(row);
-            const isSelected = this._selectedRows.has(i);
-            const isHover = i === this._hoverRow;
 
             rowEl.style.cssText = `
                 display: flex;
                 height: ${this._rowHeight}px;
                 border-bottom: 1px solid #111122;
                 ${isGreyed ? 'opacity: 0.35;' : ''}
-                ${isSelected ? 'background: rgba(80, 180, 220, 0.25);' : isHover ? 'background: rgba(80, 130, 170, 0.12);' : ''}
+                background: ${this._rowBackground(i)};
                 cursor: default;
             `;
             rowEl.dataset.rowIdx = i;
@@ -538,6 +576,18 @@ export class RawDataPanel {
         }
 
         this._statusBar.textContent = `Showing rows ${start + 1}\u2013${end} of ${this._rows.length.toLocaleString()}`;
+    }
+
+    /** A row's background: selected, hovered, or none */
+    _rowBackground(i) {
+        if (this._selectedRows.has(i)) return 'rgba(80, 180, 220, 0.25)';
+        return i === this._hoverRow ? 'rgba(80, 130, 170, 0.12)' : 'transparent';
+    }
+
+    /** One drawn row's background again, nothing rebuilt: a text selection or a cell being edited stays */
+    _paintRow(i) {
+        const rowEl = i >= 0 ? this._rowsContainer.children[i - this._startIdx] : null;
+        if (rowEl) rowEl.style.background = this._rowBackground(i);
     }
 
     // ========================================================================
@@ -732,27 +782,34 @@ export class RawDataPanel {
 
     /**
      * The item under the pointer (host service `hovered`): its row in the
-     * hovered layer's own table lights up and scrolls to the middle. This is
-     * a transient highlight — does not affect persistent selection.
+     * hovered layer's own table lights up and, with Auto-scroll checked,
+     * scrolls to the middle. This is a transient highlight — does not affect
+     * persistent selection.
      * @param {{datasetId: string, key: *}|null} item - Its layer's dataset and
-     *   row key; key null: that layer's item left the pointer; null: nothing
-     *   is under the pointer
+     *   row key (or several, from the most exact to the broadest: _rowOfAny);
+     *   key null: that layer's item left the pointer; null: nothing is under
+     *   the pointer
      */
     hovered(item) {
         if (!this.visible || !this._rows.length) return;
         if (item && item.datasetId !== this._tableId) return;
-        const rowIdx = item?.key != null ? this._rowOf(item.key) : -1;
+        const rowIdx = item?.key != null ? this._rowOfAny(item.key) : -1;
         if (rowIdx === this._hoverRow) return;
 
+        const previous = this._hoverRow;
         this._hoverRow = rowIdx;
-        if (rowIdx >= 0) {
+        if (rowIdx >= 0 && this._autoScroll) {
             // Scroll so the row is centered in the viewport
             const containerH = this._scrollContainer.clientHeight;
             const targetTop = rowIdx * this._rowHeight - containerH / 2 + this._rowHeight / 2;
             this._scrollContainer.scrollTop = Math.max(0, targetTop);
             this._onScroll();
+            this._renderVisibleRows();
+            return;
         }
-        this._renderVisibleRows();
+        // The table stays: only the two rows' backgrounds change
+        this._paintRow(previous);
+        this._paintRow(rowIdx);
     }
 
     /**

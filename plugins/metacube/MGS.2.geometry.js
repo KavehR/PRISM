@@ -41,6 +41,8 @@ import * as UI from './ui.js';
 import { MC, mcRoot } from './MGS.2.state.js';
 import { sampleClicked } from './mc-geo-markers.js';
 import { mcInteraction } from './mc-interaction.js';
+import { rowKeys } from './index.js';
+import { reportHover } from './mc-raw-hover.js';
 import { eventBus } from '../../src/utils/EventBus.js';
 import { RenderPanel, RenderPanelManager } from './mc-render-panel.js';
 
@@ -5895,7 +5897,10 @@ export function renderCube() {
         }
     }
     _wasOverMetaDAG = _doRaycast;
-    if (_resting) return;
+    if (_resting) {
+        reportHover('metacube', null);
+        return;
+    }
 
     // Always use the currently active camera if you sometimes swap it
     const _cam = (window.activeCamera && window.activeCamera.isCamera) ? window.activeCamera : camera;
@@ -6109,6 +6114,14 @@ export function renderCube() {
                 }
             }
         }
+    }
+
+    // PRISM's Raw Data table follows the reaction under the mouse (a link has no pathway)
+    {
+        const hr = hitFound ? MC.hover._hoveredReaction : null;
+        const pathway = hr?.basePosition ? MC.data.pathwayModels?.[Math.round(hr.basePosition.y)]?.name : undefined;
+        const sample = hr?.mesh?.isLineSegments ? hr.mesh.name : hr?.sampleKey;
+        reportHover('metacube', hr ? rowKeys(pathway, sample, hr.reactionId) : null);
     }
 
     // Tooltip: show on hit, hide on miss

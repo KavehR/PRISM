@@ -290,6 +290,20 @@ typeRegistry.registerControlSection({
 });
 
 /** Raw Data table: one row per sample reaction of the loaded MetaDAG project. */
+/**
+ * A reaction's keys in PRISM's Raw Data table, from the most exact to the
+ * broadest: a cube's (its pathway, sample and reaction), a link's (its sample
+ * and reaction), a reaction's wherever it is (a Venn or Boolean group's cube,
+ * a MetaSON node).
+ * @param {string} [pathway]
+ * @param {string} [sample]
+ * @param {string} reaction
+ * @returns {string[]}
+ */
+export function rowKeys(pathway, sample, reaction) {
+    return [`${pathway}|${sample}|${reaction}`, `${sample}|${reaction}`, reaction];
+}
+
 function metaCubeRawData(APP) {
     const mc = APP.mcState;
     const proj = mc?.data?.currentProject;
@@ -321,7 +335,10 @@ function metaCubeRawData(APP) {
                 const cleanId = reactionId.match?.(/^(R\d{5})/)?.[1] || reactionId.slice(0, 6);
                 const desc = rxDesc[cleanId] || '';
                 rows.push({
-                    id: id++,
+                    id,
+                    _key: id++,
+                    // What the views' hover asks for (rowKeys, mc-raw-hover.js): the first row answering
+                    _aliases: [...rowKeys(pathwayName, metagenome.key, reactionId), cleanId],
                     sample: sampleName,
                     pathway: pathwayName,
                     reaction: reactionId,

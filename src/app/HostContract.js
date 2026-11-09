@@ -28,8 +28,8 @@ export const HOST_SERVICES = Object.freeze({
     },
     requestRender: { kind: 'function' }, // (frames): frames for completions that come without input
     dataChanged: { kind: 'function' }, // (datasetId): a layer's values changed; their readers follow
-    // ({datasetId, key}): the item under the pointer, by its Raw Data row key (rawData rows' `_key`);
-    // key null: that layer's item left the pointer
+    // ({datasetId, key}): the item under the pointer, by its Raw Data row key (rawData rows' `_key`
+    // or `_aliases`; several from the most exact to the broadest); key null: that layer's item left the pointer
     hovered: { kind: 'function' },
     status: { kind: 'function' }, // (text, level): a status line
     camera: { kind: 'function' }, // () → the camera the user sees through (screen-space sizes)

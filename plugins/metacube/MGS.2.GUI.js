@@ -18,6 +18,7 @@ import { MegaGraph } from './kegg/MegaGraph.js';
 import { MegaGraphBuilder } from './kegg/MegaGraphBuilder.js';
 import { entityRegistry } from './mc-entity-registry.js';
 import { followSamples } from './mc-geo-markers.js';
+import { reportHover } from './mc-raw-hover.js';
 import { mcInteraction } from './mc-interaction.js';
 import { openOrganismPanel } from './mc-organism-panel.js';
 import { RenderPanel, RenderPanelManager, makeDockable } from './mc-render-panel.js';
@@ -1877,6 +1878,8 @@ let _keggPressedId = null; // the node under the mouse when a left press began: 
 function _tickKeggRaycast(panel) {
     if (!MC.scene.keggCubes?.children?.length) return;
     if (!panel._mouse) return;
+    // PRISM's Raw Data table: nothing of this view while the mouse is elsewhere or orbiting
+    if (!panel.mouseOver || panel._orbiting) reportHover('metason', null);
     // Only raycast when mouse is over THIS panel — prevents fighting with MetaDAG loop
     if (!panel.mouseOver) return;
     // Skip during orbit drag
@@ -1895,6 +1898,8 @@ function _tickKeggRaycast(panel) {
             const compoundId = ids?.[h.instanceId];
             if (compoundId && compoundId !== _keggLastHoverId) {
                 _keggLastHoverId = compoundId;
+                // A reaction node: its first row in PRISM's Raw Data table (a compound has none)
+                reportHover('metason', /^R\d{5}$/.test(compoundId) ? [compoundId] : null);
                 // Locked: its name only, the view kept as the lock shows it
                 if (_son.lock) {
                     mcInteraction.showTooltip(compoundId, h.object.userData.keggNames?.[compoundId] || '');
@@ -1961,6 +1966,8 @@ function _tickKeggRaycast(panel) {
             return; // hit found
         }
     }
+
+    reportHover('metason', null);
 
     // No hit — clear hover (unless cross-view is locked; the MetaSON lock keeps its lighting)
     if (_keggLastHoverId && (_son.lock || !mcInteraction.isLocked)) {
