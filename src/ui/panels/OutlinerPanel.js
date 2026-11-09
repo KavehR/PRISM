@@ -401,7 +401,7 @@ export class OutlinerPanel {
                 line-height: 1.4;
             }
 
-            /* Delete button (🗑️) */
+            /* Delete button (🗑) */
             .outliner-delete-btn {
                 flex-shrink: 0;
                 margin-left: auto;
@@ -416,7 +416,7 @@ export class OutlinerPanel {
                 opacity: 1;
             }
 
-            /* Visibility toggle (👁️ / 👁️‍🗨️) */
+            /* Visibility toggle (👁 / 👁‍🗨) */
             .outliner-visibility-toggle {
                 flex-shrink: 0;
                 margin-left: 4px;
@@ -575,7 +575,7 @@ export class OutlinerPanel {
 
                 // ── Helper: create eye toggle ──
                 const makeEye = (visible, title, onClick) => {
-                    const icon = visible ? '\uD83D\uDC41\uFE0F' : '\uD83D\uDC41\uFE0F\u200D\uD83D\uDDE8\uFE0F';
+                    const icon = visible ? '\uD83D\uDC41' : '\uD83D\uDC41\u200D\uD83D\uDDE8';
                     const $el = $(
                         `<span class="outliner-visibility-toggle ${visible ? 'visible' : ''}" title="${title}">${icon}</span>`
                     );
@@ -588,7 +588,7 @@ export class OutlinerPanel {
 
                 // ── Helper: create trash button ──
                 const makeTrash = (onClick) => {
-                    const $el = $(`<span class="outliner-delete-btn" title="Remove dataset">\uD83D\uDDD1\uFE0F</span>`);
+                    const $el = $(`<span class="outliner-delete-btn" title="Remove dataset">\uD83D\uDDD1</span>`);
                     $el.on('click', (e) => {
                         e.stopPropagation();
                         onClick();
@@ -810,8 +810,8 @@ export class OutlinerPanel {
                     color: ${dataset.visualization.visible ? '#4fc3f7' : '#666'};
                 `;
                 toggle.textContent = dataset.visualization.visible
-                    ? '\uD83D\uDC41\uFE0F'
-                    : '\uD83D\uDC41\uFE0F\u200D\uD83D\uDDE8\uFE0F';
+                    ? '\uD83D\uDC41'
+                    : '\uD83D\uDC41\u200D\uD83D\uDDE8';
                 toggle.title = 'Toggle visibility';
                 toggle.addEventListener('click', (e) => {
                     e.stopPropagation();
@@ -827,7 +827,7 @@ export class OutlinerPanel {
                     font-size: 12px;
                     opacity: 0.5;
                 `;
-                deleteBtn.textContent = '\uD83D\uDDD1\uFE0F';
+                deleteBtn.textContent = '\uD83D\uDDD1';
                 deleteBtn.title = 'Remove dataset';
                 deleteBtn.addEventListener('click', (e) => {
                     e.stopPropagation();

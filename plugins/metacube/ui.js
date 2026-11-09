@@ -7,15 +7,15 @@ const NODE_ICONS = {
     sceneRoot: "🧊",
     metagenome: "🌐",
     organism: "🦠",
-    metabolism: "♻️",
-    pathway: "🛤️",
-    reaction: "⚗️",
-    enzyme: "⚙️",
+    metabolism: "♻",
+    pathway: "🛤",
+    reaction: "⚗",
+    enzyme: "⚙",
     gene: "🧬",
     sample: "🧪",
     'kegg-map': "🧬",
-    'kegg-category': "🗂️",
-    'kegg-pathway': "🛤️",
+    'kegg-category': "🗂",
+    'kegg-pathway': "🛤",
     'kegg-compound': "⬡",
 };
 
@@ -260,7 +260,7 @@ export class UI {
             toggleBtn.addEventListener('dblclick', e => { e.stopPropagation(); e.preventDefault(); });
 
             const isHidden = node.data.isHidden || false;
-            toggleBtn.innerHTML = isHidden ? '❌' : '👁️';
+            toggleBtn.innerHTML = isHidden ? '❌' : '👁';
             title.classList.toggle('hidden-node-title', isHidden);
         };
 
@@ -348,7 +348,7 @@ export class UI {
                     toggleBtn.addEventListener('dblclick', e => { e.stopPropagation(); e.preventDefault(); });
 
                     const isHidden = node.data.isHidden || false;
-                    toggleBtn.innerHTML = isHidden ? '❌' : '👁️';
+                    toggleBtn.innerHTML = isHidden ? '❌' : '👁';
                     title.classList.toggle('hidden-node-title', isHidden);
                 },
 
@@ -568,7 +568,7 @@ export class UI {
             function toggleNodeVisibility(node) {
                 // 1) flip state & pick icon
                 const isHidden = !node.data.isHidden;
-                const icon = isHidden ? "❌" : "👁️";
+                const icon = isHidden ? "❌" : "👁";
 
                 //console.log("node.key, node.type, isHidden", node.key, node.type, isHidden)
 

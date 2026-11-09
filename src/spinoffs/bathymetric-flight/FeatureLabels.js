@@ -170,11 +170,11 @@ export class FeatureLabels {
 
     async load() {
         // Widths are measured with canvas measureText, which silently uses
-        // a fallback face until Play is loaded.
+        // a fallback face until Play is loaded (the ʻokina of some names is PRISM Symbols').
         if (document.fonts?.load) {
             await Promise.all([
-                document.fonts.load('400 12px Play'),
-                document.fonts.load('700 12px Play'),
+                document.fonts.load('400 12px Play', 'Aʻ'),
+                document.fonts.load('700 12px Play', 'Aʻ'),
             ]).catch(() => {});
         }
         const res = await fetch(this._dataUrl);

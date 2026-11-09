@@ -28,6 +28,7 @@ given.
 | [js-sha3](https://github.com/emn178/js-sha3) (MetaCube)                            | 0.9.3        | MIT                                         | header of `plugins/metacube/libs/sha3.min.js`                |
 | [jquery-ui-contextmenu](https://github.com/mar10/jquery-ui-contextmenu) (MetaCube) | 1.18.1       | MIT                                         | `plugins/metacube/libs/ui-contextmenu/LICENSE.txt`           |
 | [Play](https://fonts.google.com/specimen/Play) font (Jonas Hecksher)               | —            | SIL Open Font License 1.1                   | `fonts/OFL.txt`                                              |
+| PRISM Symbols font (this project's; a few glyphs reuse Play's outlines)            | 1.000        | SIL Open Font License 1.1                   | `fonts/PRISM-Symbols-OFL.txt`                                |
 
 h5wasm includes the HDF5 library (The HDF Group, BSD-style licence).
 
