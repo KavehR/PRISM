@@ -4,8 +4,9 @@
     <meta charset="utf-8">
     <meta name="viewport" content="width=device-width, initial-scale=1">
     <title>PRISM · Hello world</title>
+    <link rel="stylesheet" href="../../src/ui/styles/main.css">
     <style>
-        html, body { margin: 0; height: 100%; overflow: hidden; background: #0a0a15; font-family: system-ui, sans-serif; }
+        html, body { margin: 0; height: 100%; overflow: hidden; background: #0a0a15; }
         #canvas-container { position: fixed; inset: 0; }
         #caption { position: fixed; top: 10px; left: 12px; color: #9aa4b8; font-size: 13px; pointer-events: auto; }
         #caption a { color: #4fc3f7; }
@@ -13,7 +14,7 @@
             white-space: nowrap; background: rgba(10, 10, 21, 0.8); border: 1px solid #4fc3f7; border-radius: 4px; pointer-events: none; }
         .hello-label::after { content: ''; position: absolute; left: 50%; top: 100%; margin-left: -6px;
             border: 6px solid transparent; border-top-color: #4fc3f7; }
-        .corner-label, .center-label { color: #fff; font-size: 11px; font-family: monospace; background: rgba(0, 0, 0, 0.7);
+        .corner-label, .center-label { color: #fff; font-size: 11px; background: rgba(0, 0, 0, 0.7);
             padding: 3px 6px; border-radius: 3px; white-space: nowrap; pointer-events: none; }
         .center-label { color: #4fc3f7; }
     </style>

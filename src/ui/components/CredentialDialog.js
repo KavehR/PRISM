@@ -168,7 +168,7 @@ function _ensureStyles() {
         .prism-cred-input {
             background: #0f0f20; border: 1px solid #2a2a45; border-radius: 4px;
             padding: 7px 10px; font-size: 13px; color: #e0e0e0;
-            font-family: 'Consolas', 'Monaco', monospace;
+            font-family: 'Play', sans-serif;
             outline: none; transition: border-color 0.15s;
         }
         .prism-cred-input:focus { border-color: #4fc3f7; }

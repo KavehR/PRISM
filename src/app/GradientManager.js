@@ -686,7 +686,7 @@ export class GradientManager {
         const zoomBtnStyle =
             'background: none; border: 1px solid #4fc3f7; color: #4fc3f7; ' +
             'border-radius: 3px; cursor: pointer; font-size: 12px; padding: 0 5px; ' +
-            'margin-right: 4px; line-height: 16px; font-family: monospace;';
+            'margin-right: 4px; line-height: 16px; font-family: Play, sans-serif;';
         const panelBtnStyle =
             'background: none; border: none; color: #888; cursor: pointer; ' +
             'font-size: 14px; padding: 0 4px; line-height: 1; margin-left: 4px;';

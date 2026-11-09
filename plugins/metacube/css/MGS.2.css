@@ -1,16 +1,8 @@
-@font-face
-{
-    font-family: mainFont;
-    src: url(../../../fonts/Play-Regular.ttf) format('truetype');
-    font-weight: normal;
-    font-style: normal;
-}
-
 :where(.metacube) .reactionLabelDiv
 {
     position: relative;
     color: #5F5;
-    font-family: sans-serif;
+    font-family: 'Play', sans-serif;
     font-weight: normal;
     font-size: 11px;
     padding: 5px;
@@ -32,7 +24,7 @@
 {
     position: relative;
     color: #F55;
-    font-family: sans-serif;
+    font-family: 'Play', sans-serif;
     font-weight: normal;
     font-size: 12px;
     padding: 5px;
@@ -51,7 +43,7 @@
 {
     position: relative;
     color: #55F;
-    font-family: sans-serif;
+    font-family: 'Play', sans-serif;
     font-weight: normal;
     font-size: 12px;
     padding: 5px;
@@ -78,7 +70,7 @@
 {
     position: relative;
     color: #006;
-    font-family: sans-serif;
+    font-family: 'Play', sans-serif;
     font-size: 11px;
     padding: 5px;
     padding-left: 5px;
@@ -176,7 +168,7 @@
 :where(.metacube) .ui-menu
 {
     width: 150px;
-    font-family: 'mainFont';
+    font-family: 'Play', sans-serif;
 }
 
 
@@ -301,11 +293,10 @@
 
 body:where(.metacube)
 {
-    font-family: 'mainFont';
+    font-family: 'Play', sans-serif;
     margin: 0;
     background-color: #000;
     color: #f00;
-    font-family: Monospace;
     font-size: 13px;
     line-height: 24px;
     overscroll-behavior: none;
@@ -342,7 +333,7 @@ body:where(.metacube)
 
 :where(.metacube) .pathway-label-text
 {
-    font-family: 'Arial', sans-serif;
+    font-family: 'Play', sans-serif;
     font-size: 14px;
     color: #ffffff;
     background-color: rgba(0, 0, 0, 0.6);

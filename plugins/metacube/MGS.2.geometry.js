@@ -371,7 +371,7 @@ function _updateSelectionNotice() {
         Object.assign(_selectionNotice.style, {
             position: 'absolute', left: '8px', bottom: '8px', maxWidth: '60%', padding: '6px 9px',
             background: 'rgba(10, 14, 24, 0.85)', border: '1px solid rgba(255, 255, 255, 0.15)',
-            borderRadius: '4px', color: '#dde', font: '11px/1.4 monospace', pointerEvents: 'none', zIndex: 5,
+            borderRadius: '4px', color: '#dde', font: "11px/1.4 'Play', sans-serif", pointerEvents: 'none', zIndex: 5,
         });
         host.appendChild(_selectionNotice);
     }
@@ -2464,7 +2464,7 @@ function ensureReactionLabelCSS() {
       border-radius: 4px;
       background: rgba(0,0,0,1.0);
       border: 1px solid;
-      font-family: mainFont !important;
+      font-family: 'Play' !important;
       font-size: 10px;
       line-height: 1em;
       white-space: nowrap;
@@ -2722,7 +2722,7 @@ function ensurePathwayLabelCSS() {
     border-radius: 20px;
     background: rgba(0,0,0,0.5);
     border: 1px solid;                 /* your code may tint borders elsewhere */
-    font-family: mainFont !important;
+    font-family: 'Play' !important;
     font-size: 10px;
     line-height: 1em;
     white-space: nowrap;

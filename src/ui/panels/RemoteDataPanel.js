@@ -363,7 +363,7 @@ export class RemoteDataPanel {
         this._customUrlInput.style.cssText = `
             width: 100%; box-sizing: border-box; margin: 4px 0; padding: 6px 8px;
             background: #252540; border: 1px solid #333355; border-radius: 3px;
-            color: #e0e0e0; font-family: monospace; font-size: 11px; display: none;
+            color: #e0e0e0; font-family: 'Play', sans-serif; font-size: 11px; display: none;
         `;
         this._customUrlInput.addEventListener('keydown', (e) => {
             if (e.key === 'Enter') this._onCustomServerConfirmed();
@@ -417,7 +417,7 @@ export class RemoteDataPanel {
         this._voxelEstEl = document.createElement('div');
         this._voxelEstEl.style.cssText =
             'padding: 4px 6px; margin: 4px 0; font-size: 10px; color: #4fc3f7; ' +
-            'background: rgba(79, 195, 247, 0.08); border-radius: 3px; display: none; font-family: monospace;';
+            'background: rgba(79, 195, 247, 0.08); border-radius: 3px; display: none; font-family: Play, sans-serif;';
         content.appendChild(this._voxelEstEl);
 
         // ── Status line ──
@@ -2674,7 +2674,7 @@ export class RemoteDataPanel {
         if (bounds?.max) input.max = bounds.max;
         input.style.cssText = `
             flex: 1; padding: 4px 6px; background: #252540; border: 1px solid #333355;
-            border-radius: 3px; color: #e0e0e0; font-family: monospace; font-size: 11px;
+            border-radius: 3px; color: #e0e0e0; font-family: 'Play', sans-serif; font-size: 11px;
         `;
         container.appendChild(input);
 
@@ -5384,7 +5384,7 @@ export class RemoteDataPanel {
                 font-weight: 500;
             }
             .erddap-connector-panel .rds-extent-value {
-                color: #4fc3f7; font-family: 'Consolas', 'Monaco', monospace; font-size: 10px;
+                color: #4fc3f7; font-family: 'Play', sans-serif; font-size: 10px;
             }
             .erddap-connector-panel .rds-extent-controls {
                 display: flex; align-items: center; gap: 8px;
@@ -5393,7 +5393,7 @@ export class RemoteDataPanel {
                 width: 56px; box-sizing: border-box;
                 padding: 4px 6px;
                 background: #252540; border: 1px solid #333355; border-radius: 3px;
-                color: #e0e0e0; font-family: 'Consolas', 'Monaco', monospace; font-size: 11px;
+                color: #e0e0e0; font-family: 'Play', sans-serif; font-size: 11px;
                 text-align: center;
             }
             .erddap-connector-panel .rds-extent-slider-wrap {
@@ -5521,7 +5521,7 @@ export class RemoteDataPanel {
                 width: 34px; box-sizing: border-box;
                 padding: 4px 4px;
                 background: #252540; border: 1px solid #333355; border-radius: 3px;
-                color: #e0e0e0; font-family: 'Consolas', 'Monaco', monospace; font-size: 11px;
+                color: #e0e0e0; font-family: 'Play', sans-serif; font-size: 11px;
                 text-align: center;
             }
         `;

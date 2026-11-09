@@ -340,7 +340,7 @@ export class PerformanceMonitor {
             }
             stat.querySelector('.label').style.cssText = 'color: #888; font-size: 10px; flex-shrink: 0;';
             const val = stat.querySelector('.value');
-            val.style.cssText = 'font-family: monospace; font-size: 12px;';
+            val.style.cssText = 'font-family: Play, sans-serif; font-size: 12px;';
             if (val.classList.contains('good')) val.style.color = '#4caf50';
             else if (val.classList.contains('warn')) val.style.color = '#ff9800';
             else if (val.classList.contains('bad')) val.style.color = '#f44336';

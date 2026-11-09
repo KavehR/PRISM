@@ -17,7 +17,7 @@ export class DepthRuler {
             Object.assign(div.style, {
                 color: '#fff',
                 fontSize: '10px',
-                fontFamily: 'monospace',
+                fontFamily: "'Play', sans-serif",
                 textShadow: '1px 1px 3px rgba(0,0,0,0.9)',
                 padding: '1px 4px',
                 backgroundColor: 'rgba(0,0,0,0.55)',

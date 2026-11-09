@@ -394,7 +394,7 @@ class McInteraction {
             position: 'fixed', display: 'none', pointerEvents: 'none',
             background: 'rgba(0,0,30,0.92)', color: '#adf', borderRadius: '4px',
             padding: '6px 10px', fontSize: '12px', lineHeight: '1.4',
-            fontFamily: 'monospace', zIndex: '10001', maxWidth: '260px',
+            fontFamily: "'Play', sans-serif", zIndex: '10001', maxWidth: '260px',
             border: '1px solid rgba(80,160,255,0.5)',
             whiteSpace: 'normal', wordBreak: 'break-word',
             transform: 'translate(-50%, 0)'
@@ -410,7 +410,7 @@ class McInteraction {
             position: 'fixed', display: 'none', pointerEvents: 'none',
             background: 'rgba(0,0,20,0.92)', color: '#ddf', borderRadius: '4px',
             padding: '6px 10px', fontSize: '12px', lineHeight: '1.4',
-            fontFamily: 'monospace', zIndex: '10000', maxWidth: '300px',
+            fontFamily: "'Play', sans-serif", zIndex: '10000', maxWidth: '300px',
             border: '1px solid rgba(100,120,255,0.3)',
             whiteSpace: 'normal', wordBreak: 'break-word'
         });

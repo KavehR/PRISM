@@ -23,10 +23,6 @@
 /* Form controls do not inherit the page font by default. */
 input, select, option, button, textarea { font-family: inherit; }
 
-/* Performance Monitor is a shared component with inline monospace values;
-   Play has two weights, so its 600s resolve to Bold. */
-.prism-perf-monitor, .prism-perf-monitor * { font-family: 'Play', sans-serif !important; }
-
 html, body {
     width: 100%; height: 100%;
     overflow: hidden;

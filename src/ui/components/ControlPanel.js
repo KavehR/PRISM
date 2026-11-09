@@ -241,7 +241,7 @@ export class ControlPanel {
                 min-width: 40px;
                 flex-shrink: 0;
                 text-align: right;
-                font-family: monospace;
+                font-family: 'Play', sans-serif;
                 font-size: 11px;
                 color: #4fc3f7;
             }
@@ -330,7 +330,7 @@ export class ControlPanel {
                 border: 1px solid #333355;
                 border-radius: 3px;
                 color: #e0e0e0;
-                font-family: monospace;
+                font-family: 'Play', sans-serif;
                 font-size: 11px;
                 text-align: right;
             }

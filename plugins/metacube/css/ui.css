@@ -10,19 +10,10 @@
     border-radius: 3px;
 }
 
-@font-face
-{
-    font-family: mainFont;
-    src: url(../../../fonts/Play-Regular.ttf) format('truetype');
-    font-weight: normal;
-    font-style: normal;
-}
-
-
 /* Set the desired font-family for all jQuery UI widgets */
 :where(.metacube) .ui-widget
 {
-    font-family: mainFont;
+    font-family: 'Play', sans-serif;
 }
 
 :where(.metacube) .ui-widget,
@@ -31,14 +22,14 @@
 :where(.metacube) .ui-widget textarea,
 :where(.metacube) .ui-widget button
 {
-    font-family: mainFont;
+    font-family: 'Play', sans-serif;
 }
 
-/* Apply mainFont to all elements within .ui-widget */
+/* Apply Play to all elements within .ui-widget */
 :where(.metacube) .ui-widget,
 :where(.metacube) .ui-widget *
 {
-    font-family: mainFont !important;
+    font-family: 'Play' !important;
 }
 
 :where(.metacube) .ui-dialog .ui-dialog-content
@@ -76,7 +67,7 @@
 
 :where(.metacube) ul.fancytree-container
 {
-    font-family: tahoma, arial, helvetica;
+    font-family: 'Play', sans-serif;
     font-size: 10pt;
     white-space: nowrap;
     padding: 10px;

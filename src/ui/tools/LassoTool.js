@@ -567,7 +567,7 @@ export class LassoTool {
         div.style.cssText = `
             color: #00ff00;
             font-size: 12px;
-            font-family: monospace;
+            font-family: 'Play', sans-serif;
             background: rgba(0,0,0,0.8);
             padding: 3px 8px;
             border-radius: 4px;
@@ -2335,7 +2335,7 @@ export class LassoTool {
             div.style.cssText = `
                 color: white;
                 font-size: 11px;
-                font-family: monospace;
+                font-family: 'Play', sans-serif;
                 background: rgba(0,0,0,0.7);
                 padding: 2px 5px;
                 border-radius: 3px;

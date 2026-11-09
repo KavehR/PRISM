@@ -1,7 +1,7 @@
 /**
  * PRISM Main UI Styles
  *
- * Custom font: Play-Regular.ttf
+ * Typeface: Play, regular and bold (the only one)
  * Theme: Dark scientific visualization
  */
 
@@ -13,6 +13,14 @@
     font-family: 'Play';
     src: url('../../../fonts/Play-Regular.ttf') format('truetype');
     font-weight: normal;
+    font-style: normal;
+    font-display: swap;
+}
+
+@font-face {
+    font-family: 'Play';
+    src: url('../../../fonts/Play-Bold.ttf') format('truetype');
+    font-weight: bold;
     font-style: normal;
     font-display: swap;
 }
@@ -109,7 +117,7 @@
 .prism-dialog-details {
     background: #0f0f20; border: 1px solid #252540; border-radius: 4px;
     padding: 8px 10px; margin-bottom: 16px;
-    font-family: 'Consolas', 'Monaco', monospace; font-size: 11px;
+    font-family: 'Play', sans-serif; font-size: 11px;
     color: #aabbdd; line-height: 1.4;
     max-height: 180px; overflow: auto;
     white-space: pre-wrap; word-break: break-all;
@@ -177,6 +185,8 @@
     margin: 0;
     padding: 0;
     box-sizing: border-box;
+    /* Every element starts in Play: form controls and <code>, <pre>, <kbd> don't inherit the page's */
+    font-family: 'Play', sans-serif;
 }
 
 body {

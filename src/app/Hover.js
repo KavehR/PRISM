@@ -363,7 +363,7 @@ export function createHover(app) {
     const demCursorLabel = document.createElement('div');
     demCursorLabel.style.cssText =
         'position:fixed;pointer-events:none;z-index:10001;display:none;' +
-        'background:rgba(0,0,0,0.75);color:#8cf;font:9px monospace;padding:3px 5px;' +
+        'background:rgba(0,0,0,0.75);color:#8cf;font:9px Play,sans-serif;padding:3px 5px;' +
         'border-radius:3px;line-height:1.3;white-space:nowrap;';
     document.body.appendChild(demCursorLabel);
 

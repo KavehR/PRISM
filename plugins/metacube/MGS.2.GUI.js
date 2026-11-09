@@ -2572,7 +2572,7 @@ function _sonBoxShow(title, detail) {
         Object.assign(_son.box.style, {
             position: 'absolute', top: '30px', left: '50%', transform: 'translateX(-50%)', zIndex: 5,
             maxWidth: '80%', padding: '6px 10px', background: 'rgba(0,0,30,0.92)', color: '#adf',
-            border: '1px solid rgba(80,160,255,0.5)', borderRadius: '4px', font: '12px/1.4 monospace',
+            border: '1px solid rgba(80,160,255,0.5)', borderRadius: '4px', font: "12px/1.4 'Play', sans-serif",
             whiteSpace: 'normal', wordBreak: 'break-word', userSelect: 'text', cursor: 'text',
         });
         host.appendChild(_son.box);
@@ -3824,7 +3824,7 @@ function _buildVennVolumes() {
         div.textContent = name;
         Object.assign(div.style, {
             padding: '2px 7px', borderRadius: '9px', background: 'rgba(10, 14, 24, 0.75)',
-            border: '1px solid rgba(255, 255, 255, 0.25)', color: '#eef', font: '12px/1.3 sans-serif',
+            border: '1px solid rgba(255, 255, 255, 0.25)', color: '#eef', font: "12px/1.3 'Play', sans-serif",
             whiteSpace: 'nowrap', pointerEvents: 'none',
         });
         const label = new CSS2DObject(div);

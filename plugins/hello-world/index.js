@@ -67,7 +67,7 @@ function createHelloLayer(dataset, host) {
     const element = document.createElement('div');
     element.className = 'hello-world-label';
     element.style.cssText =
-        'margin-bottom: 8px; padding: 4px 10px; color: #fff; font: 600 18px system-ui, sans-serif; white-space: nowrap;' +
+        'margin-bottom: 8px; padding: 4px 10px; color: #fff; font: 600 18px Play, sans-serif; white-space: nowrap;' +
         ' background: rgba(10, 10, 21, 0.8); border: 1px solid #4fc3f7; border-radius: 4px; pointer-events: none;';
     element.textContent = text;
     const label = new CSS2DObject(element);

@@ -413,6 +413,7 @@ Both prism-app.html and spin-offs import the same shared modules — zero code d
 - `CornerLabels.js` — 4 CSS2DObject corner labels with geographic coordinates
 
 ## Panel Font Sizes
+- **Typeface**: Play only, regular or bold (`fonts/`). Both faces are declared in `src/ui/styles/main.css`, whose `*` rule starts every element in Play (form controls and `<code>`, `<pre>`, `<kbd>` don't inherit the page's; libraries' fonts lose to it on what they contain); a page without main.css declares them itself (`flight.css`). MetaCube uses the same Play. What Play has no glyph for (▶, ▲, ⏱, ↻, emoji) falls back to the system's. `tests/unit/play-font.spec.mjs` rejects any other font in the sources, `tests/smoke/play-font.spec.mjs` reads what Chrome draws
 - Global +2px bump via CSS rules in prism-app.html `<style>` block (targets `.prism-panel`, `.spinoff-panel`, etc.)
 - Panel headers: 16px, folder titles/labels: 13px, base content: 14px
 - Top menu bar excluded from bump
