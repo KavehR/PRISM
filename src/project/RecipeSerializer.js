@@ -89,10 +89,7 @@ export function resolveBundleKey(dataset) {
             if (dataset.wfsMetadata?.typeName) return null;
             const grp = dataset.dataMetadata?.group || '';
             if (/USGS/i.test(grp)) return 'usgsEarthquakes';
-            if (/Malo Rio/i.test(grp)) {
-                if (/Squalus/i.test(dataset.name)) return 'maloSqualus';
-                return 'maloGSA';
-            }
+            if (/Malo Rio/i.test(grp)) return 'maloGSA';
             if (src.type === 'geopackage' || src.type === 'local') return 'geoTectonic';
             return 'geoTectonic';
         }

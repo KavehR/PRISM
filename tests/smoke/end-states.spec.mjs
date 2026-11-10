@@ -42,7 +42,6 @@ const END = {
         exag: [103, 250],
     },
     'malo-gsa': { selected: 'Coastlines', project: UNTITLED, cells: WORLD, ...START, exag: [103, 250] },
-    'malo-squalus': { selected: 'Coastlines', project: UNTITLED, cells: WORLD, ...START, exag: [103, 250] },
     'med-showcase': {
         selected: 'MEDSEA Daily Salinity (2024-2025)',
         project: 'UU-P07 Sample',

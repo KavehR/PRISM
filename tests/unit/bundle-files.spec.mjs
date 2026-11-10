@@ -75,7 +75,7 @@ test('every bundle step of older files and the examples names bundle files', () 
         ...fs.readdirSync(examples).flatMap((f) => (f.endsWith('.prism') ? exampleSteps(path.join(examples, f)) : [])),
         // Older project files (RecipeSerializer.resolveBundleKey)
         ...['medsea', 'medseaDaily', 'medseaDailySalinity', 'gebco', 'iho', 'tropicalSignals'],
-        ...['medseaCurrents', 'medseaCurrents3mo', 'medseaCurrentsHiRes', 'usgsEarthquakes', 'maloGSA', 'maloSqualus'],
+        ...['medseaCurrents', 'medseaCurrents3mo', 'medseaCurrentsHiRes', 'usgsEarthquakes', 'maloGSA'],
     ]);
     for (const step of steps) {
         for (const key of OLDER_STEPS[step]?.bundles || [step]) expect(bundles[key], `bundle.${step}`).toBeDefined();

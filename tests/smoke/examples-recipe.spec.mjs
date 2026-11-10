@@ -123,7 +123,6 @@ test('Examples: every bundle step names bundle files; vggDem idempotent', async 
         'iho',
         'ihoS111',
         'maloGSA',
-        'maloSqualus',
         'medsea',
         'medseaCurrents',
         'medseaCurrents3mo',

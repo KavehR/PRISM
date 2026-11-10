@@ -63,7 +63,6 @@
           "label": "CIESM Highly Migratory Species (Dr. L. Mendez)",
           "file": "ciesm-hms.prism"
         },
-        { "id": "examples-c5-squalus", "label": "Squalus acanthias (M. Rio)", "file": "malo-squalus.prism" },
         {
           "id": "examples-c5-jellywatch",
           "label": "Jellywatch - Simulation (Dr. C. Barrier)",
