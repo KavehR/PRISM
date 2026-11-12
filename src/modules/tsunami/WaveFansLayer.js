@@ -179,13 +179,14 @@ class WaveFansLayer {
     async _load() {
         const path = this.dataset.dataSource?.path;
         if (!path) return false;
-        const res = await fetch(dataUrl(path));
+        // Asked again each time: waves.json and fronts.bin are rebuilt together, a cached old one would not match
+        const res = await fetch(dataUrl(path), { cache: 'no-cache' });
         if (!res.ok) throw new Error(`HTTP ${res.status} for ${path}`);
         const json = await res.json();
         if (json.format !== FORMAT) throw new Error(`${path}: not ${FORMAT}`);
         // The rasters, beside it
         const file = path.replace(/[^/]*$/, json.fronts.file);
-        const bin = await fetch(dataUrl(file));
+        const bin = await fetch(dataUrl(file), { cache: 'no-cache' });
         if (!bin.ok) throw new Error(`HTTP ${bin.status} for ${file}`);
         const buffer = await inflate(bin);
         if (buffer.byteLength !== json.fronts.bytes)

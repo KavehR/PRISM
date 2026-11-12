@@ -1,6 +1,6 @@
 {
   "format": "prism-bundle/v1",
-  "label": "NASA Blue Marble shaded relief and bathymetry (GIBS WMS)",
+  "label": "NASA Blue Marble shaded relief and bathymetry (PRISM's copy of NASA GIBS's tiles)",
   "entries": [
     {
       "type": "wms",
@@ -8,8 +8,8 @@
       "source": {
         "dataSource": {
           "type": "wms",
-          "path": "https://gibs.earthdata.nasa.gov/wms/epsg4326/best/wms.cgi",
-          "format": "wms"
+          "path": "data/BlueMarble/tiles.json",
+          "format": "tiles"
         },
         "dataMetadata": {
           "bounds": {
@@ -18,15 +18,20 @@
             "depth": [0, 0]
           },
           "group": "NASA GIBS (Global Imagery)",
-          "groupIcon": "satellite"
+          "groupIcon": "satellite",
+          "description": "NASA's Blue Marble with shaded relief and bathymetry, about 500 m a pixel: PRISM's own copy of the tiles NASA's Global Imagery Browse Services (GIBS) serve (tools/bluemarble.mjs)",
+          "references": [
+            {
+              "text": "We acknowledge the use of imagery provided by services from NASA's Global Imagery Browse Services (GIBS), part of NASA's Earth Science Data and Information System (ESDIS).",
+              "url": "https://nasa-gibs.github.io/gibs-api-docs/"
+            }
+          ]
         },
         "wmsMetadata": {
-          "serverUrl": "https://gibs.earthdata.nasa.gov/wms/epsg4326/best/wms.cgi",
           "layerName": "BlueMarble_ShadedRelief_Bathymetry",
-          "version": "1.1.1",
-          "styles": [],
-          "dimensions": {},
-          "formats": ["image/jpeg", "image/png"],
+          "formats": ["image/jpeg"],
+          "tileGrid": "data/BlueMarble/tiles.json",
+          "maxZoom": 8,
           "tileMode": true,
           "drapeOnTerrain": true
         }

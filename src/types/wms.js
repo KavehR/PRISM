@@ -20,6 +20,8 @@ const service = serviceEntry('wmsMetadata', [
     'tileIndex',
     'maxZoom',
     'transparent',
+    // A tile set kept on another grid (its tiles.json: NASA's Blue Marble, tileGrid.js)
+    'tileGrid',
 ]);
 
 /** OGC WMS raster overlay (server-rendered map tiles; or a picture imported from a file). */

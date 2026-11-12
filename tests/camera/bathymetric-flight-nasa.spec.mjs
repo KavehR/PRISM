@@ -1,7 +1,9 @@
 /**
  * Browser integration tests for NASA imagery overlay on the bathymetric
  * flight spinoff.  Loads the actual entry at ?imagery=nasa with real
- * GEBCO tiles and intercepted / live NASA GIBS WMS tiles.
+ * GEBCO tiles and intercepted / live tiles of PRISM's own copy of NASA's
+ * Blue Marble (data/BlueMarble, cut into the overlay grid in the page;
+ * Kaveh 2026-11-12, "Our own copy": NASA's map server no longer asked).
  *
  * Tests verify WMS scheduling, cache and compositor behaviour through
  * the real flight entry point.  Each test clearly labels whether it uses
@@ -80,7 +82,7 @@ test('default local mode: no WMS, zero NASA requests', async ({ page }) => {
     const nasaRequests = [];
     page.on('request', req => {
         try {
-            if (new URL(req.url()).hostname === 'gibs.earthdata.nasa.gov') {
+            if (new URL(req.url()).hostname === 'gibs.earthdata.nasa.gov' || req.url().includes('/data/BlueMarble/')) {
                 nasaRequests.push(req.url());
             }
         } catch { /* ignore non-URL requests */ }
@@ -154,7 +156,7 @@ test('[simulated] flight scenario: motion decode, zoom, held arrivals, stop sett
     // Track request failures/cancellations via page events
     page.on('requestfailed', req => {
         try {
-            if (new URL(req.url()).hostname !== 'gibs.earthdata.nasa.gov') return;
+            if (!req.url().includes('/data/BlueMarble/500m/')) return;
             const url = req.url();
             activeUrls.delete(url);
             if (req.failure()?.errorText?.includes('aborted') ||
@@ -166,7 +168,7 @@ test('[simulated] flight scenario: motion decode, zoom, held arrivals, stop sett
         } catch { /* ignore non-URL */ }
     });
 
-    await page.route('**/gibs.earthdata.nasa.gov/**', async route => {
+    await page.route('**/data/BlueMarble/500m/**', async route => {
         requestCount++;
         const url = route.request().url();
         urlAttempts.set(url, (urlAttempts.get(url) || 0) + 1);
@@ -531,7 +533,7 @@ test('[simulated] stable compositor: uniform geographic alignment, single width 
         'content-type': 'image/png',
         'access-control-allow-origin': '*',
     };
-    await page.route('**/gibs.earthdata.nasa.gov/**', async route => {
+    await page.route('**/data/BlueMarble/500m/**', async route => {
         await route.fulfill({ body: pngBytes, headers: corsHeaders });
     });
 

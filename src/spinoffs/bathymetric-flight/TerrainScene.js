@@ -34,6 +34,7 @@
 import * as THREE from 'three';
 import { DEMTileRenderer } from '../../rendering/renderers/DEMTileRenderer.js';
 import { WMSOverlayRenderer } from '../../rendering/renderers/WMSOverlayRenderer.js';
+import { readTileGrid } from '../../rendering/renderers/tileGrid.js';
 import { dataUrl } from '../../utils/appUrls.js';
 import { demPyramid } from '../../utils/demPyramid.js';
 import { DemSync } from './DemSync.js';
@@ -500,7 +501,22 @@ export class TerrainScene {
             formats: im.formats,
             tileMode: true,
             yPosition: 0,
+            ...(Number.isFinite(im.maxZoom) ? { maxZoom: im.maxZoom } : {}),
         });
+        // A tile set kept on another grid (NASA's Blue Marble, PRISM's own copy, Kaveh 2026-11-12 "Our own
+        // copy"): no tile asked for before its description is read, then the view's tiles at once
+        if (im.tileGrid) {
+            wms.tileExists = () => false;
+            readTileGrid(im.tileGrid).then(
+                (grid) => {
+                    if (this.wms !== wms || this._disposed) return;
+                    wms.tileGrid = grid;
+                    wms.tileExists = null;
+                    if (this._tilesRendered && wms._datasetVisible) wms.tilesKnown();
+                },
+                (err) => console.warn(`Flight imagery: ${im.tileGrid} not read (${err.message})`)
+            );
+        }
         // Drape mode: no separate mesh — texture composited onto DEM
         wms.planarMesh.visible = false;
         wms.sphereMesh.visible = false;

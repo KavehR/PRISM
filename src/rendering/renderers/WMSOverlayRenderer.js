@@ -37,6 +37,7 @@ import { NETWORK, CACHE_CAPS, MEMORY_CAPS } from '../../utils/EngineConfig.js';
 import { eventBus } from '../../utils/EventBus.js';
 import { credentialManager } from '../../utils/CredentialManager.js';
 import { PictureSource } from '../PictureSource.js';
+import { gridPieces } from './tileGrid.js';
 
 const log = createLogger('WMSOverlayRenderer');
 
@@ -77,6 +78,9 @@ const TRAVEL_FETCH_THROTTLE_MS = 500; // min interval between fetch rounds durin
 
 // Draped on the globe: one image of the layer's box, at most GEBCO's globe texture a side
 const GLOBE_IMAGE_MAX = MEMORY_CAPS.demTexturePx;
+// A tile set kept on another grid (tileGrid): its last tiles kept for the overlay tiles that share them
+// (compressed in the browser, tens of KB each: a whole flight's without asking one twice)
+const GRID_SOURCE_CACHE = 256;
 const GLOBE_REDRAW_MS = 100; // tile arrivals gathered into one redraw (each uploads the whole image)
 
 const DEFAULT_TRANSPARENT_PIXEL =
@@ -272,6 +276,10 @@ export class WMSOverlayRenderer {
             : TILE_MAX_ZOOM;
         // Clear where it has no pixels (a picture, a transparent pyramid): what lies under it shows
         this.transparent = !!options.transparent || !!this.picture;
+        // A tile set kept on another grid (tileGrid.js; NASA's Blue Marble as GIBS serves it, Kaveh 2026-11-12
+        // "Our own copy"): each overlay tile cut from its tiles, `url(level, row, col)`
+        this.tileGrid = options.tileGrid?.matrices ? options.tileGrid : null;
+        this._gridCache = new Map();
         // Callback for drape-on-terrain mode: called with the CanvasTexture
         // after each tile composite so the DEM shader can use it as an overlay.
         this.onTileComposite = null;
@@ -1428,11 +1436,16 @@ export class WMSOverlayRenderer {
     async _runTileLoad(key, tile) {
         const signal = this._tileAbort?.signal;
         try {
-            const url = this.tileUrl
-                ? this.tileUrl(tile.z, tile.x, tile.y)
-                : this._buildGetMapUrl(tile.bbox, TILE_SIZE_PX, TILE_SIZE_PX);
-            if (!url) return;
-            const img = await this._loadImage(url, signal);
+            let img;
+            if (this.tileGrid) {
+                img = await this._loadGridTile(tile);
+            } else {
+                const url = this.tileUrl
+                    ? this.tileUrl(tile.z, tile.x, tile.y)
+                    : this._buildGetMapUrl(tile.bbox, TILE_SIZE_PX, TILE_SIZE_PX);
+                if (!url) return;
+                img = await this._loadImage(url, signal);
+            }
             if (this._disposed) return;
             if (signal?.aborted) return;
             this._tileCache.set(key, img);
@@ -1495,6 +1508,42 @@ export class WMSOverlayRenderer {
             }
             this._pumpQueue();
         }
+    }
+
+    /**
+     * An overlay tile cut from the tile set it keeps (tileGrid): the set's tiles under it, at the coarsest level
+     * as fine as its pixels, drawn on a canvas of its size. Its own fetch is never aborted (others may share its
+     * tiles); _runTileLoad drops it if the view moved on. @private
+     */
+    async _loadGridTile(tile) {
+        const pieces = gridPieces(this.tileGrid, tile.bbox, TILE_SIZE_PX, TILE_SIZE_PX);
+        const images = await Promise.all(pieces.map((p) => this._gridSource(p.level, p.row, p.col)));
+        const canvas = document.createElement('canvas');
+        canvas.width = TILE_SIZE_PX;
+        canvas.height = TILE_SIZE_PX;
+        const ctx = canvas.getContext('2d');
+        ctx.imageSmoothingQuality = 'high';
+        pieces.forEach((p, i) => ctx.drawImage(images[i], p.x, p.y, p.w, p.h));
+        return canvas;
+    }
+
+    /** One tile of the kept set, loaded once for the overlay tiles that share it (the last few kept). @private */
+    _gridSource(level, row, col) {
+        const key = `${level}/${row}/${col}`;
+        let image = this._gridCache.get(key);
+        if (image) {
+            // The latest used last out
+            this._gridCache.delete(key);
+            this._gridCache.set(key, image);
+            return image;
+        }
+        image = this._loadImage(this.tileGrid.url(level, row, col)).catch((err) => {
+            this._gridCache.delete(key);
+            throw err;
+        });
+        this._gridCache.set(key, image);
+        if (this._gridCache.size > GRID_SOURCE_CACHE) this._gridCache.delete(this._gridCache.keys().next().value);
+        return image;
     }
 
     /** A tile its own pyramid does not have (tileExists): nothing there to draw or fetch. @private */

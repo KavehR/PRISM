@@ -740,7 +740,8 @@ test.describe('Bathymetric Flight', () => {
         const gibsRequests = [];
         page.on('request', req => {
             try {
-                if (new URL(req.url()).hostname === 'gibs.earthdata.nasa.gov') {
+                // NASA's server, or PRISM's own copy of its Blue Marble (the imagery drape, off by default)
+                if (new URL(req.url()).hostname === 'gibs.earthdata.nasa.gov' || req.url().includes('/data/BlueMarble/')) {
                     gibsRequests.push(req.url());
                 }
             } catch { /* ignore non-URL requests */ }
@@ -803,13 +804,16 @@ test.describe('Bathymetric Flight', () => {
         expect(rampCheck.surfaceMode).toBe('ramp');
     });
 
-    test('?imagery=nasa enables WMS overlay and makes GIBS requests', async ({ page }) => {
+    test("?imagery=nasa enables WMS overlay and reads PRISM's copy of NASA's Blue Marble, not NASA", async ({ page }) => {
+        // Kaveh 2026-11-12, "Our own copy": the drape's tiles from data/BlueMarble, none from NASA's server
         const gibsRequests = [];
+        const ownRequests = [];
         page.on('request', req => {
             try {
                 if (new URL(req.url()).hostname === 'gibs.earthdata.nasa.gov') {
                     gibsRequests.push(req.url());
                 }
+                if (req.url().includes('/data/BlueMarble/500m/')) ownRequests.push(req.url());
             } catch { /* ignore non-URL requests */ }
         });
 
@@ -829,8 +833,9 @@ test.describe('Bathymetric Flight', () => {
         expect(wmsCheck.hasWms).toBe(true);
         expect(wmsCheck.surfaceMode).toBe('imagery');
 
-        // GIBS requests should have been made during init/rendering
-        expect(gibsRequests.length, `Expected GIBS requests with ?imagery=nasa`).toBeGreaterThan(0);
+        // Its tiles read from PRISM's copy during init/rendering, none from NASA
+        await expect.poll(() => ownRequests.length, { timeout: 15000 }).toBeGreaterThan(0);
+        expect(gibsRequests, `Expected zero GIBS requests with ?imagery=nasa`).toHaveLength(0);
     });
 
     test('depth precision: near=0.02 reduces distant steep-terrain artifacts vs 0.0001', async ({ page }, testInfo) => {

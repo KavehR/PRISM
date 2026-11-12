@@ -40,12 +40,13 @@ test("the flight page's manifest: GEBCO, the NASA drape, the start pose, both na
             tileFolder: null,
             description: 'GEBCO 2024 bathymetry and elevation data',
         },
+        // PRISM's own copy of NASA's Blue Marble (Kaveh 2026-11-12, "Our own copy"): its tile set, not NASA's server
         imagery: {
             name: 'NASA Blue Marble',
-            serverUrl: 'https://gibs.earthdata.nasa.gov/wms/epsg4326/best/wms.cgi',
             layerName: 'BlueMarble_ShadedRelief_Bathymetry',
-            version: '1.1.1',
-            formats: ['image/jpeg', 'image/png'],
+            formats: ['image/jpeg'],
+            tileGrid: 'data/BlueMarble/tiles.json',
+            maxZoom: 8,
         },
         // Heading SE in radians (3π/4), as the flight started before its manifest
         start: { lat: 42.9, lon: 5.9, heading: (3 * Math.PI) / 4, scale: 30 },
@@ -60,7 +61,7 @@ test("the flight page's manifest: GEBCO, the NASA drape, the start pose, both na
         ],
         credits: [
             'Data: GEBCO 2024 — 15 arc-second global bathymetry.',
-            'Imagery: NASA Blue Marble (GIBS WMS).',
+            "Imagery: NASA Blue Marble, from the tiles of NASA's Global Imagery Browse Services (GIBS), kept by PRISM.",
             'Feature names: IHO-IOC GEBCO Gazetteer of Undersea Feature Names; mud volcanoes: EMODnet Geology (CC BY 4.0).',
             'Countries & cities: Natural Earth (public domain).',
         ],
@@ -129,4 +130,34 @@ test('what a manifest leaves out: no drape, no name files, no credits, neutral s
     expect(content.labels.map((l) => l.details)).toEqual([null, null]);
     expect(content.credits).toEqual(['Line one', 'Line two']);
     expect(warnings).toEqual(['Flight manifest: name files of kind "stars" are not drawn']);
+});
+
+test("a draped WMS server's entry flies as a server's, a tile set's as a tile set's (Kaveh 2026-11-12, \"Our own copy\")", async () => {
+    const { flightContent } = await flightModule();
+    const drape = (wmsMetadata) => ({
+        entries: [
+            {
+                type: 'wms',
+                name: 'Drape',
+                source: { wmsMetadata: { drapeOnTerrain: true, layerName: 'L', ...wmsMetadata } },
+            },
+            DEM,
+        ],
+    });
+    const server = flightContent(drape({ serverUrl: 'https://x/wms' })).imagery;
+    expect(server).toEqual(
+        expect.objectContaining({ name: 'Drape', layerName: 'L', serverUrl: 'https://x/wms', version: '1.1.1' })
+    );
+    expect(server.tileGrid).toBeUndefined();
+    expect(server.formats.length).toBeGreaterThan(0);
+    const kept = flightContent(drape({ tileGrid: 'data/Set/tiles.json', maxZoom: 6, formats: ['image/jpeg'] })).imagery;
+    expect(kept).toEqual({
+        name: 'Drape',
+        layerName: 'L',
+        formats: ['image/jpeg'],
+        tileGrid: 'data/Set/tiles.json',
+        maxZoom: 6,
+    });
+    // Neither a server nor a tile set: no drape
+    expect(flightContent(drape({})).imagery).toBeNull();
 });

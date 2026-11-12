@@ -5,4 +5,13 @@
 <IfModule mod_headers.c>
     Header always set Access-Control-Allow-Origin "*"
     Header always set Access-Control-Allow-Headers "Range"
+    # PRISM's descriptions of its data (bundles, examples, settings, the
+    # indexes of tile sets) and the waves' rasters (rebuilt with their
+    # waves.json) are re-checked on every visit, as src/ is: changed in place,
+    # a cached old copy would point at what is no longer there (Blue Marble's
+    # bundle, 2026-11-12); unchanged, the answer is 304 Not Modified. Tiles
+    # keep the browser's own caching.
+    <FilesMatch "\.(json|prism)$|^fronts\.bin$">
+        Header set Cache-Control "no-cache"
+    </FilesMatch>
 </IfModule>

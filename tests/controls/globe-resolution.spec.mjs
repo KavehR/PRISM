@@ -14,6 +14,8 @@ test('the globe and its drape follow Data Resolution: a level picked in planar, 
     prismPage: page,
 }) => {
     await page.route('**/gibs.earthdata.nasa.gov/**', (route) => route.abort());
+    // Nor PRISM's own copy of its tiles (its tiles.json read, the images not)
+    await page.route('**/data/BlueMarble/500m/**', (route) => route.abort());
     await page.waitForFunction(() => !!APP.terrainDem?.(), null, { timeout: 60000 });
     const r = await page.evaluate(async () => {
         const THREE = await import('three');

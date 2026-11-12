@@ -17,6 +17,7 @@
  */
 import * as THREE from 'three';
 import { WMSOverlayRenderer } from '../rendering/renderers/WMSOverlayRenderer.js';
+import { readTileGrid } from '../rendering/renderers/tileGrid.js';
 import { datasetBBox, datasetOpacity } from './common.js';
 import { dataUrl } from '../utils/appUrls.js';
 import { createLogger } from '../utils/Logger.js';
@@ -193,7 +194,7 @@ function tilePath(template, z, x, y) {
  * @returns {Promise<(z: number, x: number, y: number) => boolean>} Whether it has that tile
  */
 async function readTileIndex(path) {
-    const res = await fetch(dataUrl(path));
+    const res = await fetch(dataUrl(path), { cache: 'no-cache' });
     if (!res.ok) throw new Error(`${path}: HTTP ${res.status}`);
     const index = await res.json();
     if (index.format !== TILE_INDEX_FORMAT) throw new Error(`${path} is not a ${TILE_INDEX_FORMAT} file`);
@@ -262,6 +263,24 @@ class WmsLayer {
                 },
                 (err) => {
                     log.warn(`${dataset.name}: tile index not read (${err.message})`);
+                    return false;
+                }
+            );
+        }
+        // A tile set kept on another grid (wmsMetadata.tileGrid, its tiles.json: NASA's Blue Marble, Kaveh
+        // 2026-11-12 "Our own copy"): none asked for before it is read
+        if (wm.tileGrid) {
+            this.renderer.tileExists = () => false;
+            this.ready = readTileGrid(wm.tileGrid).then(
+                (grid) => {
+                    if (this._disposed) return false;
+                    this.renderer.tileGrid = grid;
+                    this.renderer.tileExists = null;
+                    if (!this.draped || this.paintsTerrain) this.renderer.tilesKnown();
+                    return true;
+                },
+                (err) => {
+                    log.warn(`${dataset.name}: tile set not read (${err.message})`);
                     return false;
                 }
             );

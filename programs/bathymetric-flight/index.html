@@ -186,14 +186,14 @@
                 "source": {
                     "dataSource": {
                         "type": "wms",
-                        "path": "https://gibs.earthdata.nasa.gov/wms/epsg4326/best/wms.cgi",
-                        "format": "wms"
+                        "path": "data/BlueMarble/tiles.json",
+                        "format": "tiles"
                     },
                     "wmsMetadata": {
-                        "serverUrl": "https://gibs.earthdata.nasa.gov/wms/epsg4326/best/wms.cgi",
                         "layerName": "BlueMarble_ShadedRelief_Bathymetry",
-                        "version": "1.1.1",
-                        "formats": ["image/jpeg", "image/png"],
+                        "formats": ["image/jpeg"],
+                        "tileGrid": "data/BlueMarble/tiles.json",
+                        "maxZoom": 8,
                         "tileMode": true,
                         "drapeOnTerrain": true
                     }
@@ -208,7 +208,7 @@
         "spinoff": {
             "app": "flight",
             "about": {
-                "credits": "Data: GEBCO 2024 — 15 arc-second global bathymetry.\nImagery: NASA Blue Marble (GIBS WMS).\nFeature names: IHO-IOC GEBCO Gazetteer of Undersea Feature Names; mud volcanoes: EMODnet Geology (CC BY 4.0).\nCountries & cities: Natural Earth (public domain)."
+                "credits": "Data: GEBCO 2024 — 15 arc-second global bathymetry.\nImagery: NASA Blue Marble, from the tiles of NASA's Global Imagery Browse Services (GIBS), kept by PRISM.\nFeature names: IHO-IOC GEBCO Gazetteer of Undersea Feature Names; mud volcanoes: EMODnet Geology (CC BY 4.0).\nCountries & cities: Natural Earth (public domain)."
             },
             "labels": [
                 { "kind": "undersea", "path": "data/UnderseaFeatures/features.json", "details": "data/UnderseaFeatures/details.json" },

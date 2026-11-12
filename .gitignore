@@ -121,6 +121,8 @@ data/Malo_Rio/
 data/JellyWatch/
 # World Tsunami Risk (Examples > C6): the risk map's tiles, people counted (tools/tsunami/)
 data/Tsunami/
+# NASA Blue Marble, PRISM's own copy of GIBS's tiles (tools/bluemarble.mjs)
+data/BlueMarble/
 data/coastlines.json
 data/sat_world.bin
 data/all-datasets-yelkouans_latest.csv

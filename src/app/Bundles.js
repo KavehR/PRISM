@@ -59,7 +59,8 @@ export function bootMode(manifest, mode) {
 
 /** @returns {Promise<Object>} The boot mode, read from the boot manifest */
 export async function readBootMode(mode) {
-    const res = await fetch(dataUrl(BOOT_FILE));
+    // Asked again each time (an unchanged file answers 304): a cached old copy would load what is no longer there
+    const res = await fetch(dataUrl(BOOT_FILE), { cache: 'no-cache' });
     if (!res.ok) throw new Error(`${BOOT_FILE}: HTTP ${res.status}`);
     const manifest = await res.json();
     if (manifest.format !== BOOT_FORMAT) throw new Error(`${BOOT_FILE} is not a ${BOOT_FORMAT} file`);
@@ -75,7 +76,7 @@ export async function readBootMode(mode) {
  */
 export async function readBundle(key) {
     if (!/^[A-Za-z0-9_-]+$/.test(key)) throw new Error(`Not a bundle name: ${key}`);
-    const res = await fetch(dataUrl(`${BUNDLES_PATH}${key}.json`));
+    const res = await fetch(dataUrl(`${BUNDLES_PATH}${key}.json`), { cache: 'no-cache' });
     if (!res.ok) throw new Error(`No bundle "${key}" (HTTP ${res.status})`);
     const file = await res.json();
     if (file.format !== BUNDLE_FORMAT) throw new Error(`${key}.json is not a ${BUNDLE_FORMAT} file`);
@@ -92,7 +93,7 @@ async function listEntries(list) {
         return [];
     }
     try {
-        const res = await fetch(dataUrl(list.path));
+        const res = await fetch(dataUrl(list.path), { cache: 'no-cache' });
         if (!res.ok) throw new Error(`HTTP ${res.status}`);
         return type.listEntries(await res.json(), list);
     } catch (err) {

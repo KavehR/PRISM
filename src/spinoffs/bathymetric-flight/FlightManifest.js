@@ -38,7 +38,8 @@ export function readFlightManifest(selector = '#manifest') {
 /**
  * @param {Object} manifest - A prism-manifest/v1 manifest
  * @returns {{dem: {name: string, metadataPath: string, tileFolder: string|null, description: string},
- *   imagery: {name: string, serverUrl: string, layerName: string, version: string, formats: string[]}|null,
+ *   imagery: {name: string, layerName: string, serverUrl?: string, version?: string, formats: string[],
+ *     tileGrid?: string, maxZoom?: number}|null,
  *   start: {lat: number, lon: number, heading: number, scale: number},
  *   exaggeration: {surface: number, depth: number},
  *   labels: {kind: string, path: string, details: string|null}[],
@@ -60,13 +61,16 @@ export function flightContent(manifest) {
     const drape = entries.find((e) => e?.type === 'wms' && e.source?.wmsMetadata?.drapeOnTerrain);
     const wm = drape?.source.wmsMetadata;
     let imagery = null;
-    if (wm?.serverUrl && wm.layerName) {
+    // A WMS server's, or a tile set kept on another grid (tileGrid: its tiles.json; NASA's Blue Marble, PRISM's
+    // own copy, Kaveh 2026-11-12 "Our own copy")
+    if (wm?.layerName && (wm.serverUrl || wm.tileGrid)) {
         imagery = {
             name: drape.name || wm.layerName,
-            serverUrl: wm.serverUrl,
             layerName: wm.layerName,
-            version: wm.version || '1.1.1',
             formats: Array.isArray(wm.formats) && wm.formats.length ? [...wm.formats] : [...DEFAULT_FORMATS],
+            ...(wm.tileGrid
+                ? { tileGrid: wm.tileGrid, ...(Number.isFinite(wm.maxZoom) ? { maxZoom: wm.maxZoom } : {}) }
+                : { serverUrl: wm.serverUrl, version: wm.version || '1.1.1' }),
         };
     }
 
