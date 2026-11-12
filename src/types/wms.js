@@ -15,6 +15,11 @@ const service = serviceEntry('wmsMetadata', [
     'tileMode',
     'drapeOnTerrain',
     'wmts',
+    // A tile pyramid of PRISM's data (WmsLayer.js)
+    'tiles',
+    'tileIndex',
+    'maxZoom',
+    'transparent',
 ]);
 
 /** OGC WMS raster overlay (server-rendered map tiles; or a picture imported from a file). */

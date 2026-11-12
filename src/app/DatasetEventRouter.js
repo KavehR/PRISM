@@ -466,7 +466,9 @@ export class DatasetEventRouter {
             const terrain = visible ? APP.layers.get(datasetId).renderer : null;
             for (const [wmsId, layer] of terrain ? APP.layers : []) {
                 if (layer.drapeTerrain === terrain && layer.paintsTerrain) {
-                    const opacity = projectManager.getDataset(wmsId)?.visualization?.opacity ?? 1.0;
+                    // A stack of draped layers carries every layer's opacity in its image
+                    const opacity =
+                        layer.terrainOverlayOpacity ?? projectManager.getDataset(wmsId)?.visualization?.opacity ?? 1.0;
                     terrain.setOverlayOpacity(opacity);
                     break;
                 }

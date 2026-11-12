@@ -5,6 +5,9 @@
  * Theme: Dark scientific visualization
  */
 
+/* Name labels over the 3-D view (Names layers), shared with the Bathymetric Flight */
+@import url('./labels.css');
+
 /* ============================================================================
    FONT FACE
    ============================================================================ */

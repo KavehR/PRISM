@@ -114,8 +114,8 @@ export function outlinerIcon(type, dataset) {
     return (typeof icon === 'function' ? icon(dataset) : icon) || { char: '●', color: '#888' };
 }
 
-/** A dataset's Outliner group as its metadata gives it: name, icon, fold (saved with it). */
-export const GROUP_FIELDS = Object.freeze(['group', 'groupIcon', 'groupFlatten']);
+/** A dataset's Outliner group as its metadata gives it: name, icon, fold, its sub-folder (saved with it). */
+export const GROUP_FIELDS = Object.freeze(['group', 'groupIcon', 'groupFlatten', 'subgroup']);
 
 /** @returns {Object} The listed fields of `obj` that are set */
 export function pick(obj, keys) {

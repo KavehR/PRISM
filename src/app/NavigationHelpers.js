@@ -363,10 +363,49 @@ export class NavigationHelpers {
         const src = dataset.dataSource;
         if (src?.path) add('Source', src.path);
         else if (src?.metadataPath) add('Source', src.metadataPath);
-        // Type-specific rows (registration infoRows)
+        // Type-specific rows (registration infoRows), then the dataset's own (dataMetadata.infoRows: [[label, value], …])
         const rows = typeRegistry.get(dataset.dataSpec)?.infoRows?.(dataset) || [];
         for (const [label, value] of rows) add(label, value);
+        const own = dataset.dataMetadata?.infoRows;
+        if (Array.isArray(own)) for (const r of own) if (Array.isArray(r)) add(r[0], r[1]);
         add('Projection', dataset.visualization?.projection);
+        this._addReferences(folder.contentElement, dataset.dataMetadata?.references);
+    }
+
+    /**
+     * Data Info's references: dataMetadata.references, [{text, url?, note?}],
+     * each a line (a link when its url is a web address) and its short note.
+     */
+    _addReferences(parent, references) {
+        if (!Array.isArray(references) || !references.length) return;
+        const head = document.createElement('div');
+        head.style.cssText = 'padding: 6px 15px 2px; color: #cde; font-size: 11px;';
+        head.textContent = 'References';
+        parent.appendChild(head);
+        for (const ref of references) {
+            if (!ref?.text) continue;
+            const row = document.createElement('div');
+            row.className = 'data-info-reference';
+            row.style.cssText = 'padding: 2px 15px 4px 23px; color: #9ab; font-size: 11px;';
+            if (/^https?:\/\//i.test(ref.url || '')) {
+                const a = document.createElement('a');
+                a.href = ref.url;
+                a.target = '_blank';
+                a.rel = 'noopener noreferrer';
+                a.style.color = '#4fc3f7';
+                a.textContent = ref.text;
+                row.appendChild(a);
+            } else {
+                row.appendChild(document.createTextNode(ref.text));
+            }
+            if (ref.note) {
+                const note = document.createElement('div');
+                note.style.cssText = 'color: #789; margin-top: 1px;';
+                note.textContent = ref.note;
+                row.appendChild(note);
+            }
+            parent.appendChild(row);
+        }
     }
 
     attachElevationSyncCheckbox() {

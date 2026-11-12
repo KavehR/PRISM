@@ -1,0 +1,248 @@
+{
+  "format": "prism-bundle/v1",
+  "label": "Names: places and seafloor features",
+  "entries": [
+    {
+      "type": "names",
+      "id": "names-countries",
+      "name": "Countries",
+      "source": {
+        "dataSource": {
+          "type": "names",
+          "path": "data/PlaceLabels/places.json",
+          "show": "country"
+        },
+        "dataMetadata": {
+          "group": "Places",
+          "groupIcon": "globe",
+          "description": "Countries at their label points (Natural Earth 1:50m)."
+        }
+      },
+      "state": {
+        "visible": true
+      }
+    },
+    {
+      "type": "names",
+      "id": "names-capitals",
+      "name": "Capitals",
+      "source": {
+        "dataSource": {
+          "type": "names",
+          "path": "data/PlaceLabels/places.json",
+          "show": "capital",
+          "people": "data/Tsunami/people.json"
+        },
+        "dataMetadata": {
+          "group": "Places",
+          "groupIcon": "globe",
+          "description": "National capitals (Natural Earth 1:10m populated places)."
+        }
+      },
+      "state": {
+        "visible": true
+      }
+    },
+    {
+      "type": "names",
+      "id": "names-cities",
+      "name": "Cities",
+      "source": {
+        "dataSource": {
+          "type": "names",
+          "path": "data/PlaceLabels/places.json",
+          "show": "city",
+          "people": "data/Tsunami/people.json"
+        },
+        "dataMetadata": {
+          "group": "Places",
+          "groupIcon": "globe",
+          "description": "Cities of at least 357,693 people, Toulon's population (Natural Earth 1:10m populated places)."
+        }
+      },
+      "state": {
+        "visible": true
+      }
+    },
+    {
+      "type": "names",
+      "id": "names-seamounts",
+      "name": "Seamounts & guyots",
+      "source": {
+        "dataSource": {
+          "type": "names",
+          "path": "data/UnderseaFeatures/features.json",
+          "show": "seamounts"
+        },
+        "dataMetadata": {
+          "group": "Seafloor features",
+          "groupIcon": "anchor",
+          "description": "Named seamounts, guyots, tablemounts, peaks, calderas and cones."
+        }
+      },
+      "state": {
+        "visible": true
+      }
+    },
+    {
+      "type": "names",
+      "id": "names-ridges",
+      "name": "Ridges & fracture zones",
+      "source": {
+        "dataSource": {
+          "type": "names",
+          "path": "data/UnderseaFeatures/features.json",
+          "show": "ridges"
+        },
+        "dataMetadata": {
+          "group": "Seafloor features",
+          "groupIcon": "anchor",
+          "description": "Named ridges, rises, spurs, fracture zones, rifts and escarpments."
+        }
+      },
+      "state": {
+        "visible": true
+      }
+    },
+    {
+      "type": "names",
+      "id": "names-canyons",
+      "name": "Canyons & channels",
+      "source": {
+        "dataSource": {
+          "type": "names",
+          "path": "data/UnderseaFeatures/features.json",
+          "show": "canyons"
+        },
+        "dataMetadata": {
+          "group": "Seafloor features",
+          "groupIcon": "anchor",
+          "description": "Named canyons, valleys, channels, gaps, passages, fans and levees."
+        }
+      },
+      "state": {
+        "visible": true
+      }
+    },
+    {
+      "type": "names",
+      "id": "names-hills",
+      "name": "Hills & knolls",
+      "source": {
+        "dataSource": {
+          "type": "names",
+          "path": "data/UnderseaFeatures/features.json",
+          "show": "hills"
+        },
+        "dataMetadata": {
+          "group": "Seafloor features",
+          "groupIcon": "anchor",
+          "description": "Named abyssal hills and knolls."
+        }
+      },
+      "state": {
+        "visible": true
+      }
+    },
+    {
+      "type": "names",
+      "id": "names-mud-volcanoes",
+      "name": "Mud volcanoes & seeps",
+      "source": {
+        "dataSource": {
+          "type": "names",
+          "path": "data/UnderseaFeatures/features.json",
+          "show": "mud-volcanoes"
+        },
+        "dataMetadata": {
+          "group": "Seafloor features",
+          "groupIcon": "anchor",
+          "description": "Mud volcanoes, fluid emissions, vents, pockmarks, seeps, pingos, mounds and salt domes."
+        }
+      },
+      "state": {
+        "visible": true
+      }
+    },
+    {
+      "type": "names",
+      "id": "names-banks",
+      "name": "Banks, shoals & reefs",
+      "source": {
+        "dataSource": {
+          "type": "names",
+          "path": "data/UnderseaFeatures/features.json",
+          "show": "banks"
+        },
+        "dataMetadata": {
+          "group": "Seafloor features",
+          "groupIcon": "anchor",
+          "description": "Named banks, shoals, reefs, bars and grounds."
+        }
+      },
+      "state": {
+        "visible": true
+      }
+    },
+    {
+      "type": "names",
+      "id": "names-basins",
+      "name": "Basins & plains",
+      "source": {
+        "dataSource": {
+          "type": "names",
+          "path": "data/UnderseaFeatures/features.json",
+          "show": "basins"
+        },
+        "dataMetadata": {
+          "group": "Seafloor features",
+          "groupIcon": "anchor",
+          "description": "Named basins, abyssal plains and seabights."
+        }
+      },
+      "state": {
+        "visible": true
+      }
+    },
+    {
+      "type": "names",
+      "id": "names-trenches",
+      "name": "Trenches & troughs",
+      "source": {
+        "dataSource": {
+          "type": "names",
+          "path": "data/UnderseaFeatures/features.json",
+          "show": "trenches"
+        },
+        "dataMetadata": {
+          "group": "Seafloor features",
+          "groupIcon": "anchor",
+          "description": "Named trenches, troughs, deeps, holes and depressions."
+        }
+      },
+      "state": {
+        "visible": true
+      }
+    },
+    {
+      "type": "names",
+      "id": "names-plateaus",
+      "name": "Plateaus, shelves & slopes",
+      "source": {
+        "dataSource": {
+          "type": "names",
+          "path": "data/UnderseaFeatures/features.json",
+          "show": "plateaus"
+        },
+        "dataMetadata": {
+          "group": "Seafloor features",
+          "groupIcon": "anchor",
+          "description": "Named plateaus, terraces, shelves, slopes, borderlands, aprons, sills, saddles and other forms."
+        }
+      },
+      "state": {
+        "visible": true
+      }
+    }
+  ]
+}

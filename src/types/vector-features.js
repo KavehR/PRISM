@@ -97,8 +97,11 @@ function saveVectorFeatures(ds, embed, { portable } = {}) {
             'remoteQuery',
             'ownHeights',
             'pointSize',
+            'lineStyle',
             'taxon',
             'picture',
+            'infoRows',
+            'references',
         ]),
     };
 }

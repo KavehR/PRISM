@@ -3,9 +3,12 @@
  * setOverlayTexture / setGlobeOverlay; Kaveh, GeoTIFF step 6 [5/8]–[6/8] and
  * the globe-drape pass): a draped picture is drawn on the terrain's overlay
  * whole, clear around it, the terrain keeping its colours there (no tile
- * fetched); the terrain takes one draped overlay, painted by the shown draped
- * layer highest in the Outliner (the latest made among equals), on the plane
- * and on the globe; on the globe a draped layer is one image of its whole box
+ * fetched); the terrain stacks the shown draped layers (C6 tsunami example,
+ * phase 2): one alone paints it as before, several are drawn into one image
+ * bottom to top in the Outliner (the latest made above among equals), each at
+ * its opacity, on the plane and on the globe; a tile pyramid of PRISM's data
+ * reads its own paths, only the tiles its index lists, up to its deepest
+ * level, clear where it has none; on the globe a draped layer is one image of its whole box
  * at the terrain's globe level (a picture its own pixels), placed by the
  * globe's shader at its longitude and latitude, and has no segment of its
  * own. An undraped layer's globe segment draws its outward faces only (its
@@ -85,6 +88,54 @@ test.beforeEach(async ({ page }) => {
             layer.setVisible(true);
             return layer;
         };
+        /**
+         * A draped tile layer on that terrain, its tiles one colour drawn here, every path asked
+         * for recorded (layer.requested): a transparent pyramid of PRISM's data (its index at
+         * data/test-pyramid/<id>/index.json), or with `wms` an opaque WMS layer
+         */
+        window.drapedPyramid = async (id, terrain, { maxZoom = 3, colour = [0, 200, 0, 255], wms = false } = {}) => {
+            const { createWmsLayer } = await import('../../src/layers/WmsLayer.js');
+            const wmsMetadata = wms
+                ? {
+                      serverUrl: 'https://wms.example.test/wms',
+                      layerName: id,
+                      drapeOnTerrain: true,
+                      tileMode: true,
+                      maxZoom,
+                  }
+                : {
+                      layerName: id,
+                      drapeOnTerrain: true,
+                      tileMode: true,
+                      transparent: true,
+                      maxZoom,
+                      tiles: `data/test-pyramid/${id}/{z}/{x}/{y}.png`,
+                      tileIndex: `data/test-pyramid/${id}/index.json`,
+                  };
+            const dataset = {
+                id,
+                name: id,
+                dataMetadata: { bounds: { lon: [-180, 180], lat: [-90, 90] } },
+                wmsMetadata,
+                visualization: { opacity: 1 },
+            };
+            const host = { scene: { add() {}, remove() {} }, terrain, projection: () => 'planar', requestRender() {} };
+            const layer = createWmsLayer(dataset, host);
+            layer.requested = [];
+            layer.renderer._loadImage = async (url) => {
+                layer.requested.push(url);
+                const tile = document.createElement('canvas');
+                tile.width = tile.height = 256;
+                const ctx = tile.getContext('2d');
+                ctx.fillStyle = `rgba(${colour[0]}, ${colour[1]}, ${colour[2]}, ${colour[3] / 255})`;
+                ctx.fillRect(0, 0, 256, 256);
+                return tile;
+            };
+            layer.setProjection('planar');
+            layer.setViewport({ lonMin: -1, lonMax: 6, latMin: 6, latMax: 12, scaleX: 1, scaleZ: 1 });
+            layer.setVisible(true);
+            return layer;
+        };
     });
 });
 
@@ -141,38 +192,53 @@ test('a draped picture is drawn on the terrain whole, clear around it; the terra
     });
 });
 
-test('the terrain takes one draped overlay: the shown one highest in the Outliner, the latest among equals', async ({
+test('the terrain stacks the shown draped layers: bottom to top in the Outliner, each at its opacity; one alone as before', async ({
     page,
 }) => {
     const r = await page.evaluate(async () => {
         const { dem, terrain } = window.terrain();
         const a = await window.drapedPicture('a', terrain, () => [255, 0, 0, 255]);
         const b = await window.drapedPicture('b', terrain, () => [0, 0, 255, 255]);
-        const state = () => [a.paintsTerrain, b.paintsTerrain, dem.calls.at(-1).tex];
-        const steps = {};
         // Their composites, named (a removed layer's renderer forgets its own)
         const [ta, tb] = [a.renderer._compositeTexture, b.renderer._compositeTexture];
-        const named = ([pa, pb, tex]) => [pa, pb, tex === ta ? 'a' : tex === tb ? 'b' : tex];
-        steps.made = named(state());
+        // Who paints, whose image the terrain shows, its pixel at 2°E 9°N (inside both), opacity, ground kept
+        const seen = () => {
+            const last = dem.calls.at(-1);
+            const painting = [a.paintsTerrain, b.paintsTerrain];
+            if (!last.tex) return [...painting, null];
+            const canvas = last.tex.image;
+            const bx = last.bounds;
+            const x = Math.floor(((2 - bx.west) / (bx.east - bx.west)) * canvas.width);
+            const y = Math.floor(((9 - bx.south) / (bx.north - bx.south)) * canvas.height);
+            const who = last.tex === ta ? 'a' : last.tex === tb ? 'b' : 'stack';
+            const px = [...canvas.getContext('2d').getImageData(x, y, 1, 1).data];
+            return [...painting, who, px, last.opacity, last.keepGround];
+        };
+        const steps = { made: seen() };
         a.setRenderOrder(300); // dragged above b
-        steps.raised = named(state());
+        steps.raised = seen();
+        a.setOpacity(0.5); // half over b
+        steps.half = seen();
         a.setVisible(false);
-        steps.hidden = named(state());
+        steps.hidden = seen();
         b.dispose();
-        steps.removed = named([a.paintsTerrain, false, dem.calls.at(-1).tex]);
+        steps.removed = seen();
         a.setVisible(true);
-        steps.shown = named([a.paintsTerrain, false, dem.calls.at(-1).tex]);
+        steps.shown = seen();
         a.dispose();
         return steps;
     });
-    expect(r).toEqual({
-        made: [false, true, 'b'],
-        raised: [true, false, 'a'],
-        hidden: [false, true, 'b'],
-        // Neither shown: the terrain bare; shown again: its composite at once
-        removed: [false, false, null],
-        shown: [true, false, 'a'],
-    });
+    // Both shown: one image of both, b (made later) above a; the opacity is in the image
+    expect(r.made).toEqual([true, true, 'stack', [0, 0, 255, 255], 1, true]);
+    expect(r.raised).toEqual([true, true, 'stack', [255, 0, 0, 255], 1, true]);
+    // a at half opacity over b: half red, half blue
+    expect(r.half.slice(0, 3)).toEqual([true, true, 'stack']);
+    r.half[3].forEach((v, i) => expect(Math.abs(v - [128, 0, 128, 255][i]), `channel ${i}`).toBeLessThanOrEqual(2));
+    // One shown: its own composite, its opacity on the terrain's uniform, as before stacks
+    expect(r.hidden).toEqual([false, true, 'b', [0, 0, 255, 255], 1, true]);
+    // Neither shown: the terrain bare; shown again: its composite at once
+    expect(r.removed).toEqual([false, false, null]);
+    expect(r.shown).toEqual([true, false, 'a', [255, 0, 0, 255], 0.5, true]);
 });
 
 test("on the globe a draped picture paints the terrain's globe: its own pixels over its box, the ground kept", async ({
@@ -300,7 +366,7 @@ test("on the globe a draped WMS layer paints one image of its whole box at the t
     });
 });
 
-test('the globe takes one draped overlay too: the shown one highest in the Outliner; none shown, the globe bare', async ({
+test('the globe stacks them too: bottom to top in the Outliner; one alone its own image; none shown, the globe bare', async ({
     page,
 }) => {
     const r = await page.evaluate(async () => {
@@ -309,11 +375,17 @@ test('the globe takes one draped overlay too: the shown one highest in the Outli
         const b = await window.drapedPicture('b', terrain, () => [0, 0, 255, 255]);
         a.setProjection('spherical');
         b.setProjection('spherical');
-        // Whose image the globe shows (a layer's globe image is made when it first paints)
+        // Whose image the globe shows, and its pixel at 2°E 9°N, north up (a layer's globe image is made when it first paints)
         const shown = () => {
-            const tex = dem.globeCalls.at(-1).tex;
-            if (!tex) return null;
-            return tex === a.renderer._globeTexture ? 'a' : tex === b.renderer._globeTexture ? 'b' : 'other';
+            const last = dem.globeCalls.at(-1);
+            if (!last.tex) return null;
+            const own =
+                last.tex === a.renderer._globeTexture ? 'a' : last.tex === b.renderer._globeTexture ? 'b' : null;
+            const canvas = last.tex.image;
+            const bx = last.bounds;
+            const x = Math.floor(((2 - bx.west) / (bx.east - bx.west)) * canvas.width);
+            const y = Math.floor(((bx.north - 9) / (bx.north - bx.south)) * canvas.height);
+            return [own ?? 'stack', [...canvas.getContext('2d').getImageData(x, y, 1, 1).data]];
         };
         const steps = { made: shown() };
         a.setRenderOrder(300); // dragged above b
@@ -326,7 +398,109 @@ test('the globe takes one draped overlay too: the shown one highest in the Outli
         b.dispose();
         return steps;
     });
-    expect(r).toEqual({ made: 'b', raised: 'a', hidden: 'b', none: null });
+    expect(r).toEqual({
+        made: ['stack', [0, 0, 255, 255]],
+        raised: ['stack', [255, 0, 0, 255]],
+        hidden: ['b', [0, 0, 255, 255]],
+        none: null,
+    });
+});
+
+test("a tile pyramid of PRISM's data: tiles from its own paths, only those its index lists, never past its deepest level; clear where it has none", async ({
+    page,
+}) => {
+    await page.route('**/data/test-pyramid/p/index.json', (route) =>
+        // Level 3: only tile x 4, y 1 (0°E–45°E, 0°N–45°N): id y × 2^3 + x
+        route.fulfill({ json: { format: 'prism-tile-index/v1', zooms: { 3: [1 * 8 + 4] } } })
+    );
+    const r = await page.evaluate(async () => {
+        const { dem, terrain } = window.terrain();
+        const layer = await window.drapedPyramid('p', terrain, { maxZoom: 3 });
+        const ready = await layer.ready;
+        await new Promise((done) => setTimeout(done, 50));
+        const last = () => dem.calls.at(-1);
+        const at = (call, lon, lat) => {
+            const canvas = call.tex.image;
+            const bx = call.bounds;
+            const x = Math.floor(((lon - bx.west) / (bx.east - bx.west)) * canvas.width);
+            const y = Math.floor(((lat - bx.south) / (bx.north - bx.south)) * canvas.height);
+            return [...canvas.getContext('2d').getImageData(x, y, 1, 1).data];
+        };
+        const first = last();
+        const out = {
+            ready,
+            requested: layer.requested.map((u) => u.slice(u.indexOf('data/'))),
+            keepGround: first.keepGround,
+            // Its tile where it has one; clear in the tile its index lacks (1°W)
+            inside: at(first, 2, 9),
+            lacking: at(first, -0.5, 9),
+        };
+        // A view over tiles it lacks only: published clear, not the last image
+        const calls = dem.calls.length;
+        terrain.bounds = () => ({ west: -40, east: -33, south: 6, north: 12 });
+        layer.renderer.refreshFromDEM(terrain.bounds());
+        await new Promise((done) => setTimeout(done, 400));
+        out.emptyView = [dem.calls.length > calls, at(last(), -36, 9)];
+        out.requestedAfter = layer.requested.length;
+        layer.dispose();
+        return out;
+    });
+    expect(r).toEqual({
+        ready: true,
+        // Level 3, not the view's 8: its deepest; tile x 3 (45°W–0°) not asked for
+        requested: ['data/test-pyramid/p/3/4/1.png'],
+        keepGround: true,
+        inside: [0, 200, 0, 255],
+        lacking: [0, 0, 0, 0],
+        emptyView: [true, [0, 0, 0, 0]],
+        requestedAfter: 1,
+    });
+});
+
+test('an opaque draped layer under a transparent pyramid: black under the bottom one, the pyramid over it, its clear pixels showing the layer below', async ({
+    page,
+}) => {
+    await page.route('**/data/test-pyramid/q/index.json', (route) =>
+        route.fulfill({ json: { format: 'prism-tile-index/v1', zooms: { 3: [1 * 8 + 4] } } })
+    );
+    const r = await page.evaluate(async () => {
+        const { dem, terrain } = window.terrain();
+        // Below: an opaque WMS layer, blue tiles everywhere (made first: under the pyramid)
+        const base = await window.drapedPyramid('base', terrain, {
+            maxZoom: 3,
+            colour: [0, 0, 255, 255],
+            wms: true,
+        });
+        const top = await window.drapedPyramid('q', terrain, { maxZoom: 3 });
+        await top.ready;
+        await new Promise((done) => setTimeout(done, 50));
+        const last = dem.calls.at(-1);
+        const canvas = last.tex.image;
+        const bx = last.bounds;
+        const at = (lon, lat) => {
+            const x = Math.floor(((lon - bx.west) / (bx.east - bx.west)) * canvas.width);
+            const y = Math.floor(((lat - bx.south) / (bx.north - bx.south)) * canvas.height);
+            return [...canvas.getContext('2d').getImageData(x, y, 1, 1).data];
+        };
+        const out = {
+            stacked: last.tex !== base.renderer._compositeTexture && last.tex !== top.renderer._compositeTexture,
+            opacity: last.opacity,
+            keepGround: last.keepGround,
+            // The pyramid's tile over the blue; blue where the pyramid has none
+            pyramid: at(2, 9),
+            below: at(-0.5, 9),
+        };
+        base.dispose();
+        top.dispose();
+        return out;
+    });
+    expect(r).toEqual({
+        stacked: true,
+        opacity: 1,
+        keepGround: false,
+        pyramid: [0, 200, 0, 255],
+        below: [0, 0, 255, 255],
+    });
 });
 
 test("a globe segment's faces all face outward and only they are drawn: the globe's far side never shows", async ({

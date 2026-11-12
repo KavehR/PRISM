@@ -70,6 +70,7 @@ const END = {
         ...START,
         exag: [103, 250],
     },
+    'tsunami-world': { selected: 'Coastlines', project: UNTITLED, cells: WORLD, ...START, exag: [103, 250] },
     'geotraces-ga04n': {
         selected: 'Station 01 · 64PE370',
         project: UNTITLED,

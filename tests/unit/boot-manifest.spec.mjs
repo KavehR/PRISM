@@ -108,7 +108,12 @@ test('the examples index is the Examples menu', () => {
                     ),
                 ],
             },
-            soon('examples-c6', 'Coastal Systems & Marine Policies (C6)'),
+            {
+                id: 'examples-c6',
+                label: 'Coastal Systems & Marine Policies (C6)',
+                hasSubmenu: true,
+                items: [leaf('examples-c6-tsunami', 'World Tsunami Risk', 'tsunami-world.prism')],
+            },
         ],
     });
 });

@@ -119,6 +119,8 @@ data/Mascle/
 data/Malo_Rio/
 # JellyWatch simulation runs (C. Barrier, SPE UMR 6134), as delivered
 data/JellyWatch/
+# World Tsunami Risk (Examples > C6): the risk map's tiles, people counted (tools/tsunami/)
+data/Tsunami/
 data/coastlines.json
 data/sat_world.bin
 data/all-datasets-yelkouans_latest.csv

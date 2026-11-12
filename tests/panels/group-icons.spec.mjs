@@ -1,6 +1,6 @@
 /**
  * Group metadata (H11): a group's Outliner icon and fold travel with its
- * datasets (dataMetadata.groupIcon, groupFlatten), set by the bundle files,
+ * datasets (dataMetadata.groupIcon, groupFlatten; a sub-folder: subgroup), set by the bundle files,
  * import profiles, importers, streams and modules; the Outliner holds no
  * group names (an unknown or missing icon is a plain folder). The full boot
  * shows the groups as before, and projects saved before keep their icons.
@@ -46,6 +46,12 @@ const ICON_BEFORE = {
     'USGS Earthquake Hazards': 'globe',
     'Remote Streams': 'stream',
     'CIESM JellyWatch': 'globe',
+    // Names layers (2026-11-10)
+    Places: 'globe',
+    'Seafloor features': 'anchor',
+    // World Tsunami Risk's layers (2026-11-10; recorded apart from potential 2026-11-11)
+    'Recorded tsunamis': 'stream',
+    'Potential tsunamis': 'stream',
 };
 const FOLDED_BEFORE = ['IHO S-111', 'IHO S-102', 'IHO S-104'];
 
@@ -96,6 +102,37 @@ test("a group's icon and fold come from its datasets, not its name", async ({ pr
         'CIESM C2': ['dataspec-group', false],
         'Test: folded': ['dataspec-group-anchor', true],
     });
+});
+
+test("a dataset's own sub-folder (dataMetadata.subgroup): its rows inside, one eye for them all", async ({
+    prismPage: page,
+}) => {
+    const r = await page.evaluate(async () => {
+        const { Dataset } = await import('./src/project/Dataset.js');
+        const add = (name, dataMetadata) =>
+            projectManager.addDataset(new Dataset({ name, dataSpec: 'vector-features', dataMetadata }));
+        add('Colours', { group: 'Test: flood', subgroup: 'Flood risk' });
+        add('Edges', { group: 'Test: flood', subgroup: 'Flood risk' });
+        add('Apart', { group: 'Test: flood' });
+        await new Promise((resolve) => setTimeout(resolve, 500));
+        const group = APP.outlinerPanel.fancytree.getRootNode().children.find((n) => n.data.groupKey === 'Test: flood');
+        const tree = group.children.map((n) => [n.title, n.data.isSubgroup ? n.children.map((c) => c.title) : null]);
+        // The sub-folder's eye
+        group.children
+            .find((n) => n.data.isSubgroup)
+            .span.querySelector('.outliner-visibility-toggle')
+            .click();
+        await new Promise((resolve) => setTimeout(resolve, 300));
+        const shown = (name) => projectManager.getAllDatasets().find((d) => d.name === name).visualization.visible;
+        return { tree, shown: ['Colours', 'Edges', 'Apart'].map(shown) };
+    });
+    expect(new Map(r.tree)).toEqual(
+        new Map([
+            ['Apart', null],
+            ['Flood risk', ['Colours', 'Edges']],
+        ])
+    );
+    expect(r.shown).toEqual([false, false, true]);
 });
 
 test('projects saved before keep the icons and folds of their groups', async ({ prismPage: page }) => {

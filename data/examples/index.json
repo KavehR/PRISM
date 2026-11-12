@@ -70,6 +70,10 @@
         }
       ]
     },
-    { "id": "examples-c6", "label": "Coastal Systems & Marine Policies (C6)", "hint": "Available soon" }
+    {
+      "id": "examples-c6",
+      "label": "Coastal Systems & Marine Policies (C6)",
+      "items": [{ "id": "examples-c6-tsunami", "label": "World Tsunami Risk", "file": "tsunami-world.prism" }]
+    }
   ]
 }

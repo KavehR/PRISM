@@ -5,7 +5,8 @@
  * {shp, dbf, prj} files or {geomType, features}; `_geoJsonFeatures` already
  * fetched) or from where it points: an OGC WFS feature type (wfsMetadata),
  * a REST query (dataMetadata.remoteQuery), a GeoJSON on the user's disk
- * (host.localGeoJson), a bundled GeoPackage layer or shapefile. WFS feature
+ * (host.localGeoJson), a bundled GeoPackage layer, shapefile or GeoJSON file
+ * (dataSource {type: 'geojson', path}: PRISM's data, the data home). WFS feature
  * types keep their own look: thin lines, square points, drawn on top. The
  * features stand where the dataset's Placement says (default: the surface;
  * earthquakes at their depth; points with their own altitude, metres as
@@ -213,7 +214,8 @@ class VectorFeaturesLayer {
 
     /**
      * The look a dataset sets itself: its points' own altitudes (ownHeights), their size (pointSize, px),
-     * the picture its tooltips show (picture: {url, page, credit, licence, source}).
+     * the picture its tooltips show (picture: {url, page, credit, licence, source}), its lines' look
+     * (lineStyle: {color '#rrggbb', decor: a decoration GeoTectonicRenderer draws along them, decorSpacing °}).
      */
     _ownStyle() {
         const md = this.dataset.dataMetadata;
@@ -221,6 +223,12 @@ class VectorFeaturesLayer {
         if (md.ownHeights) style.ownHeights = true;
         if (Number.isFinite(md.pointSize)) style.pointSize = md.pointSize;
         if (md.picture?.url) style.picture = md.picture;
+        const line = md.lineStyle;
+        if (line) {
+            if (typeof line.color === 'string') style.color = parseInt(line.color.replace('#', ''), 16);
+            if (line.decor) style.decor = line.decor;
+            if (Number.isFinite(line.decorSpacing)) style.decorSpacing = line.decorSpacing;
+        }
         return Object.keys(style).length ? style : null;
     }
 
@@ -264,6 +272,7 @@ class VectorFeaturesLayer {
             return features ? { features } : null;
         }
         if (src.type === 'geopackage' && src.file && src.layer) return readGpkgLayer(dataUrl(src.file), src.layer);
+        if (src.type === 'geojson' && src.path) return readGeoJson(dataUrl(src.path));
         return null;
     }
 
@@ -480,6 +489,16 @@ function readGpkgLayer(url, layer) {
     });
     gpkgQueue = job.catch(() => {});
     return job;
+}
+
+/** A bundled GeoJSON file's features (a FeatureCollection, or a list of features). */
+async function readGeoJson(url) {
+    const res = await fetch(url);
+    if (!res.ok) throw new Error(`HTTP ${res.status} for ${url}`);
+    const json = await res.json();
+    const features = Array.isArray(json) ? json : json?.features;
+    if (!Array.isArray(features)) throw new Error(`${url}: no features`);
+    return { features };
 }
 
 const MIN_SPAN_DEG = 0.1; // a single point still has an area to frame

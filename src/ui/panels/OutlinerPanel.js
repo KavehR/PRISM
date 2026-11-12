@@ -906,8 +906,10 @@ export class OutlinerPanel {
                 _groupIcon: dataset.dataMetadata?.groupIcon || null,
                 _groupFlatten: !!dataset.dataMetadata?.groupFlatten,
             };
-            // Types that pivot their datasets into sub-group / country folders
+            // Types that pivot their datasets into sub-group / country folders; else the dataset's own
+            // sub-folder (dataMetadata.subgroup: a bundle's rows shown and hidden by one eye)
             if (tree && 'subgroup' in tree) node._subgroup = tree.subgroup || null;
+            else if (dataset.dataMetadata?.subgroup) node._subgroup = dataset.dataMetadata.subgroup;
             if (tree && 'country' in tree) node._country = tree.country || null;
             if (tree?.subgroupIcon) node._subgroupIcon = tree.subgroupIcon;
             if (tree?.subgroupExpanded) node._subgroupExpanded = true;

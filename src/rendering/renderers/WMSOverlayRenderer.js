@@ -263,6 +263,15 @@ export class WMSOverlayRenderer {
         this.authContext = options.authContext && options.authContext.serviceId ? options.authContext : null;
         this.wmts = options.wmts?.matrices?.length ? options.wmts : null;
         this.picture = options.picture ? new PictureSource(options.picture) : null;
+        // Its own tile pyramid (local: data/…/{z}/{x}/{y}.png): tiles from tileUrl(z, x, y), only
+        // those tileExists(z, x, y) says it has (the others known empty), never past maxZoom
+        this.tileUrl = typeof options.tileUrl === 'function' ? options.tileUrl : null;
+        this.tileExists = typeof options.tileExists === 'function' ? options.tileExists : null;
+        this.maxZoom = Number.isFinite(options.maxZoom)
+            ? Math.max(TILE_MIN_ZOOM, Math.min(TILE_MAX_ZOOM, Math.floor(options.maxZoom)))
+            : TILE_MAX_ZOOM;
+        // Clear where it has no pixels (a picture, a transparent pyramid): what lies under it shows
+        this.transparent = !!options.transparent || !!this.picture;
         // Callback for drape-on-terrain mode: called with the CanvasTexture
         // after each tile composite so the DEM shader can use it as an overlay.
         this.onTileComposite = null;
@@ -515,6 +524,36 @@ export class WMSOverlayRenderer {
     }
 
     /**
+     * The tiles its pyramid has are known now (tileExists): composite and
+     * fetch again for the current view, past the same-zoom fast path of
+     * refreshFromDEM (its view did not move, its tiles did).
+     */
+    tilesKnown() {
+        if (this._disposed || !this._datasetVisible) return;
+        if (this._onGlobe()) {
+            this.refreshGlobe(true);
+            return;
+        }
+        const bounds = this.isDrapeMode ? this._getDrapeGeoBounds?.() : null;
+        if (!bounds) {
+            this.forceRefresh();
+            return;
+        }
+        const clip = this._clipWithLatWrap(bounds.west, bounds.east, bounds.south, bounds.north);
+        if (!clip) return;
+        const lonRange = clip._totalLonSpan || clip.east - clip.west;
+        if (lonRange <= 0) return;
+        const z =
+            this._userZoom != null
+                ? Math.max(TILE_MIN_ZOOM, Math.min(this.maxZoom, this._userZoom))
+                : this._tileZoom(lonRange);
+        this._lastTileZoom = z;
+        const tiles = this._tilesForClip(z, clip);
+        this._compositeTiles(tiles, bounds);
+        this._fetchMissingTiles(z, tiles, bounds);
+    }
+
+    /**
      * DEM-driven refresh for drape-mode overlays. Called by the host on
      * every DEM render complete. Composites immediately using the DEM's
      * geographic bounds — the overlay texture always matches the mesh UV
@@ -542,7 +581,7 @@ export class WMSOverlayRenderer {
 
         const z =
             this._userZoom != null
-                ? Math.max(TILE_MIN_ZOOM, Math.min(TILE_MAX_ZOOM, this._userZoom))
+                ? Math.max(TILE_MIN_ZOOM, Math.min(this.maxZoom, this._userZoom))
                 : this._tileZoom(lonRange);
 
         const zoomChanged = this._lastTileZoom !== undefined && this._lastTileZoom !== z;
@@ -682,7 +721,7 @@ export class WMSOverlayRenderer {
         // Tiled layers drape, as on the plane
         const level = this.tileMode ? this._getGlobeLevel?.() : null;
         if (level == null) return;
-        const z = Math.max(TILE_MIN_ZOOM, Math.min(TILE_MAX_ZOOM, level));
+        const z = Math.max(TILE_MIN_ZOOM, Math.min(this.maxZoom, level));
         const box = {
             west: Math.max(-180, this.bbox.west),
             east: Math.min(180, this.bbox.east),
@@ -716,7 +755,13 @@ export class WMSOverlayRenderer {
         if (!this.picture) {
             const z = this._globeLevel;
             const draws = [];
-            for (const tile of this._tilesForBounds(z, box.west, box.east, box.south, box.north)) {
+            const tiles = this._tilesForBounds(z, box.west, box.east, box.south, box.north);
+            let empty = 0; // tiles its pyramid knows empty
+            for (const tile of tiles) {
+                if (this._knownEmpty(tile)) {
+                    empty++;
+                    continue;
+                }
                 const key = this._tileKey(tile.z, tile.x, tile.y);
                 const img = this._tileCache.get(key);
                 if (img) {
@@ -731,7 +776,7 @@ export class WMSOverlayRenderer {
                 // Finer cached tiles over the coarser one
                 for (const d of this._findCachedDescendants(tile.z, tile.x, tile.y, tile.bbox)) draws.push(d);
             }
-            if (draws.length === 0 && this._globeTexture) return;
+            if (draws.length === 0 && this._globeTexture && empty < tiles.length) return;
 
             const pxPerDeg = (TILE_SIZE_PX * (1 << z)) / 360;
             const side = (deg) => Math.max(1, Math.min(GLOBE_IMAGE_MAX, Math.round(deg * pxPerDeg)));
@@ -745,8 +790,7 @@ export class WMSOverlayRenderer {
                 this._globeCanvas = canvas;
             }
             const ctx = canvas.getContext('2d');
-            ctx.fillStyle = '#000000';
-            ctx.fillRect(0, 0, w, h);
+            this._ground(ctx, w, h);
             const sx = w / (box.east - box.west);
             const sy = h / (box.north - box.south);
             for (const { img, src, bbox } of draws) {
@@ -1106,7 +1150,7 @@ export class WMSOverlayRenderer {
         if (lonRange <= 0) return TILE_MIN_ZOOM;
         const raw = Math.log2(360 / lonRange) + 3;
         const z = Math.floor(raw);
-        const clamped = Math.max(TILE_MIN_ZOOM, Math.min(TILE_MAX_ZOOM, z));
+        const clamped = Math.max(TILE_MIN_ZOOM, Math.min(this.maxZoom, z));
 
         if (this._lastTileZoom !== undefined && clamped !== this._lastTileZoom) {
             const delta = clamped - this._lastTileZoom;
@@ -1384,7 +1428,9 @@ export class WMSOverlayRenderer {
     async _runTileLoad(key, tile) {
         const signal = this._tileAbort?.signal;
         try {
-            const url = this._buildGetMapUrl(tile.bbox, TILE_SIZE_PX, TILE_SIZE_PX);
+            const url = this.tileUrl
+                ? this.tileUrl(tile.z, tile.x, tile.y)
+                : this._buildGetMapUrl(tile.bbox, TILE_SIZE_PX, TILE_SIZE_PX);
             if (!url) return;
             const img = await this._loadImage(url, signal);
             if (this._disposed) return;
@@ -1448,6 +1494,21 @@ export class WMSOverlayRenderer {
                 }
             }
             this._pumpQueue();
+        }
+    }
+
+    /** A tile its own pyramid does not have (tileExists): nothing there to draw or fetch. @private */
+    _knownEmpty(tile) {
+        return !!this.tileExists && !this.tileExists(tile.z, tile.x, tile.y);
+    }
+
+    /** A composite's ground before its tiles: black, or clear for a transparent layer. @private */
+    _ground(ctx, w, h) {
+        if (this.transparent) {
+            ctx.clearRect(0, 0, w, h);
+        } else {
+            ctx.fillStyle = '#000000';
+            ctx.fillRect(0, 0, w, h);
         }
     }
 
@@ -1554,7 +1615,7 @@ export class WMSOverlayRenderer {
 
         const z =
             this._userZoom != null
-                ? Math.max(TILE_MIN_ZOOM, Math.min(TILE_MAX_ZOOM, this._userZoom))
+                ? Math.max(TILE_MIN_ZOOM, Math.min(this.maxZoom, this._userZoom))
                 : this._tileZoom(lonRange);
 
         if (this._lastTileZoom !== undefined && this._lastTileZoom !== z) {
@@ -1624,6 +1685,8 @@ export class WMSOverlayRenderer {
 
         const now = Date.now();
         const needed = tiles.filter((t) => {
+            // A tile its pyramid does not have: known empty, never asked for
+            if (this._knownEmpty(t)) return false;
             const key = this._tileKey(t.z, t.x, t.y);
             if (this._tileCache.has(key) || this._tilePending.has(key)) return false;
             // Failed-tile cooldown: skip tiles still in backoff window.
@@ -1718,6 +1781,7 @@ export class WMSOverlayRenderer {
         // will skip publication — a pending GPU upload would otherwise
         // pick up black pixels instead of the previous valid composite.
         let drawn = 0;
+        let empty = 0; // tiles its pyramid knows empty
         let canvasCleared = false;
         // A picture in memory: drawn whole, clear around it, every time (no tiles)
         if (this.picture) {
@@ -1725,6 +1789,10 @@ export class WMSOverlayRenderer {
             canvasCleared = true;
         }
         for (const tile of this.picture ? [] : tiles) {
+            if (this._knownEmpty(tile)) {
+                empty++;
+                continue;
+            }
             const key = this._tileKey(tile.z, tile.x, tile.y);
             let img = this._tileCache.get(key);
             let srcRect = null;
@@ -1748,8 +1816,7 @@ export class WMSOverlayRenderer {
             // intersects the canvas (coarse zoom canvases span many periods).
             if (img) {
                 if (!canvasCleared) {
-                    ctx.fillStyle = '#000000';
-                    ctx.fillRect(0, 0, cw, ch);
+                    this._ground(ctx, cw, ch);
                     canvasCleared = true;
                 }
                 drawn += this._drawTileCopies(
@@ -1766,8 +1833,7 @@ export class WMSOverlayRenderer {
                 const descs = this._findCachedDescendants(tile.z, tile.x, tile.y, tile.bbox);
                 if (descs.length > 0) {
                     if (!canvasCleared) {
-                        ctx.fillStyle = '#000000';
-                        ctx.fillRect(0, 0, cw, ch);
+                        this._ground(ctx, cw, ch);
                         canvasCleared = true;
                     }
                     for (const d of descs) {
@@ -1780,17 +1846,17 @@ export class WMSOverlayRenderer {
             }
         }
 
-        // A picture's composite is published even empty: the picture lies elsewhere
-        if (drawn === 0 && !this.picture && !this.isDrapeMode) return;
-        if (drawn === 0 && !this.picture && this._compositeTexture) return;
+        // A picture's composite is published even empty: the picture lies elsewhere;
+        // so is a view its pyramid knows empty (nothing there: clear)
+        const allEmpty = tiles.length > 0 && empty === tiles.length;
+        if (drawn === 0 && !this.picture && !allEmpty && !this.isDrapeMode) return;
+        if (drawn === 0 && !this.picture && !allEmpty && this._compositeTexture) return;
 
-        // Initial black publication (drape mode, no tiles cached yet):
-        // canvas was not cleared above because no tiles were drawable.
-        // Black fallback is the user's chosen placeholder for missing imagery.
-        if (!canvasCleared) {
-            ctx.fillStyle = '#000000';
-            ctx.fillRect(0, 0, cw, ch);
-        }
+        // Initial publication (drape mode, no tiles cached yet): canvas was
+        // not cleared above because no tiles were drawable. Black is the
+        // user's chosen placeholder for missing imagery; clear for a
+        // transparent layer.
+        if (!canvasCleared) this._ground(ctx, cw, ch);
 
         // Persistent texture: create once, reuse forever. Only the canvas
         // content changes — `needsUpdate` triggers GPU re-upload without

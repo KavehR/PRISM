@@ -1,0 +1,20 @@
+{
+  "format": "prism-project/v1",
+  "version": "1.0.0",
+  "metadata": {
+    "name": "World Tsunami Risk",
+    "description": "Where the tsunamis of the largest earthquake on record in each of 51 zones would flood the land, and how deep (red 2 m and more, yellow 1 m, green 0.3 m), over GEBCO 2024 and NASA Blue Marble, with countries, capitals, cities and named seafloor features. Being built: the tsunamis on a timeline.",
+    "author": "PRISM / CIESM"
+  },
+  "datasets": [],
+  "recipes": [
+    { "step": "loading.show", "message": "Loading World Tsunami Risk..." },
+    { "step": "bundle.coastlinesGebco" },
+    { "step": "bundle.nasaBlueMarble" },
+    { "step": "bundle.tsunami" },
+    { "step": "bundle.names" },
+    { "step": "viewport.setGeo", "lat": { "min": -90, "max": 90 }, "lon": { "min": -180, "max": 180 } },
+    { "step": "dataset.setVisibility", "bundle": "coastlines", "visible": false },
+    { "step": "loading.hide" }
+  ]
+}

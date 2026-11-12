@@ -344,72 +344,14 @@ html, body {
 
 /* ── Undersea feature labels ────────────────────────────────────────── */
 
-/* Positioned by FeatureLabels.js: each label's origin is its anchor point;
-   only transform and opacity change per frame. */
+/* The labels themselves: src/ui/styles/labels.css (shared with PRISM's Names
+   layers). Here the flight's layer: the whole window. */
 .uf-layer {
     position: fixed;
     inset: 0;
     overflow: hidden;
     pointer-events: none;
     z-index: 5;
-}
-
-.uf-label {
-    --uf-color: #cfd8e3;
-    position: absolute;
-    left: 0;
-    top: 0;
-    width: 0;
-    height: 0;
-    will-change: transform;
-    color: var(--uf-color);
-    line-height: 1;
-    white-space: nowrap;
-}
-
-.uf-dot {
-    position: absolute;
-    left: -2.5px;
-    top: -2.5px;
-    width: 5px;
-    height: 5px;
-    border-radius: 50%;
-    background: var(--uf-color);
-    box-shadow: 0 0 0 1px rgba(0, 0, 0, 0.7);
-}
-
-.uf-stem {
-    position: absolute;
-    left: -0.5px;
-    bottom: 0;
-    width: 1px;
-    height: 14px;
-    background: var(--uf-color);
-    opacity: 0.55;
-}
-
-.uf-text {
-    position: absolute;
-    left: 0;
-    bottom: 14px;
-    transform: translateX(-50%);
-    padding: 0 2px 2px;
-    letter-spacing: 0.3px;
-    text-shadow: 0 0 3px #000, 0 1px 2px #000;
-    pointer-events: auto;
-    cursor: pointer;
-}
-
-.uf-text:hover,
-.uf-label.selected .uf-text {
-    color: #fff;
-    text-decoration: underline;
-    text-decoration-color: var(--uf-color);
-    text-underline-offset: 2px;
-}
-
-.uf-label.selected .uf-dot {
-    box-shadow: 0 0 0 2px #fff, 0 0 8px var(--uf-color);
 }
 
 /* The card root is transparent: head and body carry the panel, so the spy
@@ -574,34 +516,6 @@ body.spy-full #hud-resolution,
 body.spy-full #hud-debug,
 body.spy-full #hud-labels,
 body.spy-full #hud-places { display: none; }
-
-/* Countries: centred on the label point, no pin, tracked capitals. */
-.uf-country .uf-dot,
-.uf-country .uf-stem { display: none; }
-
-.uf-country .uf-text {
-    bottom: auto;
-    top: 0;
-    transform: translate(-50%, -50%);
-    letter-spacing: 1.5px;
-    opacity: 0.8;
-}
-
-/* Capitals: ringed dot.  Cities: small plain dot, fainter pin. */
-.uf-capital .uf-dot {
-    background: #060612;
-    box-shadow: 0 0 0 2px var(--uf-color), 0 0 0 3px rgba(0, 0, 0, 0.7);
-}
-
-.uf-city .uf-dot {
-    left: -2px;
-    top: -2px;
-    width: 4px;
-    height: 4px;
-}
-
-.uf-city .uf-stem,
-.uf-capital .uf-stem { opacity: 0.35; }
 
 /* ── Status overlay (PAUSED etc.) ───────────────────────────────────── */
 

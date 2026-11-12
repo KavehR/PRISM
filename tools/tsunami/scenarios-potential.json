@@ -1,0 +1,2103 @@
+{
+  "format": "prism-tsunami-scenarios/v1",
+  "about": "Potential tsunamis (Kaveh 2026-11-11: \"represent most, if not all, zones subjected to deadly flooding, based on theoretical seismic movement of most unstable faults nearby\"; \"Largest credible per zone\"; \"As listed. But keep cautious value just below in the tooltip.\"): per tsunami-making zone, the largest earthquake the expert hazard studies consider credible, from (1) a national or regional hazard model, else (2) a peer-reviewed zone study, else (3) GEM's subduction characterisation (Berryman et al. 2015, preferred value); never below the recorded event. `cautious`: the value of the studies that dispute it. Gathered by three literature searches on 2026-11-11; reviewed on the page \"Potential Tsunami Earthquakes\". Subduction segments take the slip of Japan’s Tsunami Recipe (HERP 2017) where their mean slip is 10 m or less (Kaveh 2026-11-12: \"Recipe, potential only\").",
+  "references": {
+    "slab2": {
+      "text": "Hayes, G. P., et al. (2018). Slab2, a comprehensive subduction zone geometry model. Science 362, 58–61",
+      "url": "https://doi.org/10.1126/science.aat4723"
+    },
+    "slab2data": {
+      "text": "Hayes, G. (2018). Slab2 – A Comprehensive Subduction Zone Geometry Model. U.S. Geological Survey data release",
+      "url": "https://doi.org/10.5066/F7PV6JNV"
+    },
+    "thingbaijam2017": {
+      "text": "Thingbaijam, K. K. S., Mai, P. M., & Goda, K. (2017). New empirical earthquake source-scaling laws. Bull. Seismol. Soc. Am. 107(5), 2225–2246",
+      "url": "https://doi.org/10.1785/0120170017"
+    },
+    "efsm20": {
+      "text": "Basili, R., et al. (2024). The European Fault-Source Model 2020 (EFSM20): geologic input data for the European Seismic Hazard Model 2020. Nat. Hazards Earth Syst. Sci. 24, 3945–3976",
+      "url": "https://doi.org/10.5194/nhess-24-3945-2024"
+    },
+    "efsm20data": {
+      "text": "Basili, R., et al. (2022). European Fault-Source Model 2020 (EFSM20): online data on fault geometry and activity parameters. INGV (CC BY 4.0)",
+      "url": "https://doi.org/10.13127/efsm20"
+    },
+    "leonard2014": {
+      "text": "Leonard, M. (2014). Self-consistent earthquake fault-scaling relations: update and extension to stable continental strike-slip faults. Bull. Seismol. Soc. Am. 104(6), 2953–2965",
+      "url": "https://doi.org/10.1785/0120140087"
+    },
+    "barkan2009": {
+      "text": "Barkan, R., ten Brink, U. S., & Lin, J. (2009). Far field tsunami simulations of the 1755 Lisbon earthquake: implications for tsunami hazard to the U.S. East Coast and the Caribbean. Mar. Geol. 264, 109–122",
+      "url": "https://doi.org/10.1016/j.margeo.2008.10.010"
+    },
+    "gailler2015": {
+      "text": "Gailler, A., et al. (2015). Tsunami scenarios and hazard assessment along the northern coast of Haiti. Geophys. J. Int. 203, 2287–2302",
+      "url": "https://doi.org/10.1093/gji/ggv428"
+    },
+    "cao20": {
+      "text": "Japan Cabinet Office (2020). Japan Trench and Kuril Trench giant earthquake models, summary report, 21 April 2020",
+      "url": "https://www.bousai.go.jp/jishin/nihonkaiko_chishima/model/pdf/honbun.pdf"
+    },
+    "cao12": {
+      "text": "Japan Cabinet Office (2012). Nankai Trough giant earthquake model, second report (tsunami)",
+      "url": "https://www.bousai.go.jp/jishin/nankai/model/pdf/20120829_2nd_report01.pdf"
+    },
+    "cao13": {
+      "text": "Japan Cabinet Office (2013). Kanto (Sagami Trough) earthquake models, as quoted by Kanagawa Prefecture",
+      "url": "https://www.pref.kanagawa.jp/docs/f4i/cnt/f300010/p757005.html"
+    },
+    "oki15": {
+      "text": "Okinawa Prefecture (2015). Tsunami inundation assumptions, explanatory notes",
+      "url": "https://www.pref.okinawa.jp/_res/projects/default_project/_page_/001/020/541/kaisetu.pdf"
+    },
+    "berryman2015": {
+      "text": "Berryman, K., et al. (2015). The GEM Faulted Earth Subduction Interface Characterisation Project, v2.0",
+      "url": "https://oceanexpert.net/downloadFile/56415"
+    },
+    "ptha18": {
+      "text": "Davies, G., & Griffin, J. (2018). The 2018 Australian Probabilistic Tsunami Hazard Assessment. Geoscience Australia Record 2018/41",
+      "url": "https://doi.org/10.11636/Record.2018.041"
+    },
+    "power2013": {
+      "text": "Power, W. (comp.) (2013). Review of Tsunami Hazard in New Zealand (2013 Update). GNS Science Consultancy Report 2013/131",
+      "url": "https://www.civildefence.govt.nz/assets/Archive/GNS-CR2013-131-Tsunami-Report-5-Defining-Tsunami-Sources.pdf"
+    },
+    "butler2014": {
+      "text": "Butler, R., Burney, D., & Walsh, D. (2014). Paleotsunami evidence on Kauaʻi. Geophys. Res. Lett. 41, 6795",
+      "url": "https://doi.org/10.1002/2014GL061232"
+    },
+    "kirby2013": {
+      "text": "Kirby, S., et al. (2013). SAFRR tsunami scenario: the Alaska source. USGS Open-File Report 2013-1170-B",
+      "url": "https://doi.org/10.3133/ofr20131170B"
+    },
+    "witter2013": {
+      "text": "Witter, R. C., et al. (2013). Geosphere 9, 1783",
+      "url": "https://doi.org/10.1130/GES00899.1"
+    },
+    "brizuela2014": {
+      "text": "Brizuela, B., Armigliato, A., & Tinti, S. (2014). Nat. Hazards Earth Syst. Sci. 14, 1889",
+      "url": "https://doi.org/10.5194/nhess-14-1889-2014"
+    },
+    "villegas2016": {
+      "text": "Villegas-Lanza, J. C., et al. (2016). J. Geophys. Res. 121, 7371",
+      "url": "https://doi.org/10.1002/2016JB013080"
+    },
+    "gonzalez2019": {
+      "text": "González, G., et al. (2019). Natural Hazards",
+      "url": "https://doi.org/10.1007/s11069-019-03809-8"
+    },
+    "klein2018": {
+      "text": "Klein, E., et al. (2018). Geophys. J. Int. 213, 1924",
+      "url": "https://doi.org/10.1093/gji/ggy094"
+    },
+    "carvajal2017": {
+      "text": "Carvajal, M., Cisternas, M., & Catalán, P. A. (2017). J. Geophys. Res. 122, 3648",
+      "url": "https://doi.org/10.1002/2017JB014063"
+    },
+    "megawati2009": {
+      "text": "Megawati, K., et al. (2009). J. Asian Earth Sci. 36, 13",
+      "url": "https://doi.org/10.1016/j.jseaes.2008.11.012"
+    },
+    "hsu2016": {
+      "text": "Hsu, Y.-J., et al. (2016). J. Geophys. Res. 121, 7639",
+      "url": "https://doi.org/10.1002/2016JB013082"
+    },
+    "phivolcs2026": {
+      "text": "PHIVOLCS, as reported by Philstar (12 June 2026): the Philippine Trench maximum credible earthquake (a news report)",
+      "url": "https://www.philstar.com/bansa/2026/06/12/2534547/phivolcs-higher-magnitude-81-quake-possible"
+    },
+    "pusgen2017": {
+      "text": "Irsyam, M., et al. (2017). Peta Sumber dan Bahaya Gempa Indonesia 2017. PuSGeN",
+      "url": "https://luk.tsipil.ugm.ac.id/gempa/pdf/Pusgen2017PetaGempaIndonesia.pdf"
+    },
+    "schafer2019": {
+      "text": "Schäfer, A. M., & Wenzel, F. (2019). Global megathrust earthquake hazard. Front. Earth Sci. 7, 136",
+      "url": "https://doi.org/10.3389/feart.2019.00136"
+    },
+    "okal2008": {
+      "text": "Okal, E. A., & Synolakis, C. E. (2008). Far-field tsunami hazard from mega-thrust earthquakes in the Indian Ocean. Geophys. J. Int. 172, 995",
+      "url": "https://doi.org/10.1111/j.1365-246X.2007.03674.x"
+    },
+    "natawidjaja2006": {
+      "text": "Natawidjaja, D. H., et al. (2006). Source parameters of the great Sumatran megathrust earthquakes. J. Geophys. Res. 111, B06403",
+      "url": "https://doi.org/10.1029/2005JB004025"
+    },
+    "widiyantoro2020": {
+      "text": "Widiyantoro, S., et al. (2020). Implications for megathrust earthquakes and tsunamis from seismic gaps south of Java. Sci. Rep. 10, 15274",
+      "url": "https://doi.org/10.1038/s41598-020-72142-z"
+    },
+    "liu2014": {
+      "text": "Liu, Z. Y.-C., & Harris, R. A. (2014). Discovery of possible mega-thrust earthquake along the Seram Trough. Nat. Hazards 72, 1311",
+      "url": "https://doi.org/10.1007/s11069-013-0597-y"
+    },
+    "wang2013": {
+      "text": "Wang, Y., et al. (2013). Permanent upper plate deformation in western Myanmar. J. Geophys. Res. 118, 1277",
+      "url": "https://doi.org/10.1002/jgrb.50121"
+    },
+    "cummins2007": {
+      "text": "Cummins, P. R. (2007). The potential for giant tsunamigenic earthquakes in the northern Bay of Bengal. Nature 449, 75",
+      "url": "https://doi.org/10.1038/nature06088"
+    },
+    "smith2013": {
+      "text": "Smith, G. L., et al. (2013). Thermal structure and megathrust seismogenic potential of the Makran subduction zone. Geophys. Res. Lett. 40, 1528",
+      "url": "https://doi.org/10.1002/grl.50374"
+    },
+    "frohling2016": {
+      "text": "Frohling, E., & Szeliga, W. (2016). GPS constraints on interplate locking within the Makran subduction zone. Geophys. J. Int. 205, 67",
+      "url": "https://doi.org/10.1093/gji/ggw001"
+    },
+    "hoechner2016": {
+      "text": "Hoechner, A., et al. (2016). Probabilistic tsunami hazard assessment for the Makran region. Nat. Hazards Earth Syst. Sci. 16, 1339",
+      "url": "https://doi.org/10.5194/nhess-16-1339-2016"
+    },
+    "elhussain2018": {
+      "text": "El-Hussain, I., et al. (2018). Probabilistic and deterministic estimates of near-field tsunami hazards in northeast Oman. Geosci. Lett. 5, 30",
+      "url": "https://doi.org/10.1186/s40562-018-0129-4"
+    },
+    "heidarzadeh2009": {
+      "text": "Heidarzadeh, M., et al. (2009). Modeling the near-field effects of the worst-case tsunami in the Makran. Ocean Eng. 36, 368",
+      "url": "https://doi.org/10.1016/j.oceaneng.2009.01.004"
+    },
+    "rashidi2020": {
+      "text": "Rashidi, A., et al. (2020). Tsunami hazard assessment in the Makran subduction zone. Nat. Hazards 100, 861",
+      "url": "https://doi.org/10.1007/s11069-019-03848-1"
+    },
+    "rajendran2020": {
+      "text": "Rajendran, C. P., et al. (2020). The orphan tsunami of 1524 on the Konkan coast. Pure Appl. Geophys.",
+      "url": "https://doi.org/10.1007/s00024-020-02575-0"
+    },
+    "basili2024": {
+      "text": "Basili, R., et al. (2024). The European Fault-Source Model 2020 (EFSM20). Nat. Hazards Earth Syst. Sci. 24, 3945",
+      "url": "https://doi.org/10.5194/nhess-24-3945-2024"
+    },
+    "basili2021": {
+      "text": "Basili, R., et al. (2021). The Making of the NEAM Tsunami Hazard Model 2018 (NEAMTHM18). Front. Earth Sci. 8, 616594",
+      "url": "https://doi.org/10.3389/feart.2020.616594"
+    },
+    "valle2014": {
+      "text": "Valle, B. L., et al. (2014). Plausible megathrust tsunamis in the eastern Mediterranean Sea. Proc. ICE Eng. Comput. Mech. 167, 99",
+      "url": "https://doi.org/10.1680/eacm.13.00027"
+    },
+    "shaw2008": {
+      "text": "Shaw, B., et al. (2008). Nature Geoscience 1, 268",
+      "url": "https://doi.org/10.1038/ngeo151"
+    },
+    "salamon2007": {
+      "text": "Salamon, A., et al. (2007). Bull. Seismol. Soc. Am. 97, 705",
+      "url": "https://doi.org/10.1785/0120060147"
+    },
+    "elias2007": {
+      "text": "Elias, A., et al. (2007). Geology 35, 755",
+      "url": "https://doi.org/10.1130/G23631A.1"
+    },
+    "matias2013": {
+      "text": "Matias, L. M., et al. (2013). Nat. Hazards Earth Syst. Sci. 13, 1",
+      "url": "https://doi.org/10.5194/nhess-13-1-2013"
+    },
+    "gutscher2006": {
+      "text": "Gutscher, M.-A., et al. (2006). Tectonophysics 426, 153",
+      "url": "https://doi.org/10.1016/j.tecto.2006.02.025"
+    },
+    "alvarez2011": {
+      "text": "Álvarez-Gómez, J. A., et al. (2011). Nat. Hazards Earth Syst. Sci. 11, 227",
+      "url": "https://doi.org/10.5194/nhess-11-227-2011"
+    },
+    "grilli2010": {
+      "text": "Grilli, S. T., et al. (2010). Nat. Hazards Earth Syst. Sci. 10, 2109",
+      "url": "https://doi.org/10.5194/nhess-10-2109-2010"
+    },
+    "tenbrink2023": {
+      "text": "ten Brink, U. (2023). USGS invited short talks, slides",
+      "url": "https://earthquake.usgs.gov/static/lfs/szs/2023invited-short-talks/"
+    },
+    "cordrie2022": {
+      "text": "Cordrie, L., et al. (2022). Earth-Science Reviews 228, 104018",
+      "url": "https://doi.org/10.1016/j.earscirev.2022.104018"
+    },
+    "ciesm2011": {
+      "text": "CIESM (2011). Marine geo-hazards in the Mediterranean. CIESM Workshop Monographs 42 (Nicosia)"
+    },
+    "herp2017": {
+      "text": "The Headquarters for Earthquake Research Promotion, Earthquake Research Committee (2017). Tsunami prediction method for earthquakes with characterized source faults (Tsunami Recipe), in Japanese",
+      "url": "https://jishin.go.jp/main/tsunami/17jan_tsunami-recipe.pdf"
+    }
+  },
+  "scenarios": [
+    {
+      "id": "japan-trench-north-potential",
+      "zone": "Japan Trench, north (Sanriku–Hidaka)",
+      "year": null,
+      "mw": 9.1,
+      "tier": "model",
+      "lon": 144.613,
+      "lat": 40.55,
+      "coasts": "NE Honshu, S Hokkaido; across the Pacific",
+      "source": {
+        "kind": "slab",
+        "slab": "kur",
+        "path": [
+          [
+            144,
+            38.8
+          ],
+          [
+            144.7,
+            40.8
+          ],
+          [
+            143.8,
+            42.2
+          ]
+        ],
+        "options": {
+          "length": 403,
+          "slip": "herp2017"
+        },
+        "refs": [
+          "cao20",
+          "berryman2015",
+          "slab2",
+          "slab2data",
+          "herp2017"
+        ],
+        "note": "the whole segment, 403 km along Slab2 kur; North of the 2011 rupture, off Sanriku to off Hidaka"
+      }
+    },
+    {
+      "id": "nankai-trough-potential",
+      "zone": "Nankai Trough",
+      "year": null,
+      "mw": 9.1,
+      "tier": "model",
+      "lon": 135.2,
+      "lat": 33.1,
+      "coasts": "Tokai, Kii, Shikoku, Kyushu",
+      "source": {
+        "kind": "slab",
+        "slab": "ryu",
+        "path": [
+          [
+            138.6,
+            35
+          ],
+          [
+            131.8,
+            31.2
+          ]
+        ],
+        "options": {
+          "length": 761,
+          "slip": "herp2017"
+        },
+        "refs": [
+          "cao12",
+          "berryman2015",
+          "slab2",
+          "slab2data",
+          "herp2017"
+        ],
+        "note": "the whole segment, 761 km along Slab2 ryu; Japan's maximum-class model"
+      }
+    },
+    {
+      "id": "sagami-trough-potential",
+      "zone": "Sagami Trough",
+      "year": null,
+      "mw": 8.7,
+      "tier": "model",
+      "lon": 140.65,
+      "lat": 34.55,
+      "coasts": "Kanto, Izu, Boso",
+      "source": {
+        "kind": "fault",
+        "refs": [
+          "cao13",
+          "berryman2015"
+        ],
+        "faults": [
+          {
+            "lon": 140.65,
+            "lat": 34.55,
+            "at": "top-centre",
+            "depth": 5,
+            "depthAt": "top",
+            "strike": 295,
+            "dip": 15,
+            "rake": 90,
+            "length": 270,
+            "width": 100,
+            "slip": 13.1
+          }
+        ],
+        "note": "A plane along the Sagami Trough from Sagami Bay to the Boso triple junction, dipping north-north-east under Kanto, the extent of the Cabinet Office's maximum class as quoted (its own geometry not read; Slab2 ends at Sagami Bay): 270 × 100 km, dip 15, slip for Mw 8.7"
+      }
+    },
+    {
+      "id": "ryukyu-potential",
+      "zone": "Ryukyu",
+      "year": null,
+      "mw": 9,
+      "cautious": 8.5,
+      "tier": "model",
+      "lon": 126.235,
+      "lat": 24.39,
+      "coasts": "Ryukyu Islands, E Taiwan",
+      "source": {
+        "kind": "slab",
+        "slab": "ryu",
+        "path": [
+          [
+            123.7,
+            23.4
+          ],
+          [
+            125.5,
+            23.9
+          ],
+          [
+            128.5,
+            25.9
+          ]
+        ],
+        "options": {
+          "length": 567,
+          "slip": "herp2017"
+        },
+        "refs": [
+          "oki15",
+          "berryman2015",
+          "slab2",
+          "slab2data",
+          "herp2017"
+        ],
+        "note": "the whole segment, 567 km along Slab2 ryu; Okinawa's three linked planes, 675 km; the national model keeps M8–8.5"
+      }
+    },
+    {
+      "id": "izu-bonin-potential",
+      "zone": "Izu-Bonin",
+      "year": null,
+      "mw": 8.2,
+      "tier": "global",
+      "lon": 142.5,
+      "lat": 29.5,
+      "coasts": "Ogasawara, Izu Islands",
+      "source": {
+        "kind": "slab",
+        "slab": "izu",
+        "path": [
+          [
+            142,
+            34
+          ],
+          [
+            143,
+            25
+          ]
+        ],
+        "refs": [
+          "berryman2015",
+          "slab2",
+          "slab2data",
+          "thingbaijam2017",
+          "herp2017"
+        ],
+        "note": "Slab2 izu, sized by the subduction scaling around the segment's middle; Weakly coupled",
+        "options": {
+          "slip": "herp2017"
+        }
+      }
+    },
+    {
+      "id": "mariana-potential",
+      "zone": "Mariana",
+      "year": null,
+      "mw": 8.3,
+      "tier": "global",
+      "lon": 144,
+      "lat": 17.75,
+      "coasts": "Guam, Northern Mariana Islands",
+      "source": {
+        "kind": "slab",
+        "slab": "izu",
+        "path": [
+          [
+            145.5,
+            24
+          ],
+          [
+            142.5,
+            11.5
+          ]
+        ],
+        "refs": [
+          "berryman2015",
+          "slab2",
+          "slab2data",
+          "thingbaijam2017",
+          "herp2017"
+        ],
+        "note": "Slab2 izu, sized by the subduction scaling around the segment's middle; Weakly coupled",
+        "options": {
+          "slip": "herp2017"
+        }
+      }
+    },
+    {
+      "id": "kuril-tokachi-nemuro-potential",
+      "zone": "Kuril Trench (Tokachi–Nemuro)",
+      "year": null,
+      "mw": 9.3,
+      "tier": "model",
+      "lon": 146.5,
+      "lat": 42.9,
+      "coasts": "E Hokkaido, S Kurils",
+      "source": {
+        "kind": "slab",
+        "slab": "kur",
+        "path": [
+          [
+            144,
+            41.5
+          ],
+          [
+            149,
+            44.3
+          ]
+        ],
+        "options": {
+          "length": 512,
+          "slip": "herp2017"
+        },
+        "refs": [
+          "cao20",
+          "berryman2015",
+          "slab2",
+          "slab2data",
+          "herp2017"
+        ],
+        "note": "the whole segment, 512 km along Slab2 kur; From paleotsunami deposits"
+      }
+    },
+    {
+      "id": "kamchatka-potential",
+      "zone": "Kamchatka",
+      "year": null,
+      "mw": 9.3,
+      "cautious": 9,
+      "tier": "global",
+      "lon": 160,
+      "lat": 52.5,
+      "coasts": "Kamchatka; across the Pacific",
+      "source": {
+        "kind": "slab",
+        "slab": "kur",
+        "path": [
+          [
+            156.5,
+            49.5
+          ],
+          [
+            163.5,
+            55.5
+          ]
+        ],
+        "refs": [
+          "berryman2015",
+          "power2013",
+          "slab2",
+          "slab2data",
+          "thingbaijam2017",
+          "herp2017"
+        ],
+        "note": "Slab2 kur, sized by the subduction scaling around the segment's middle; An Mw 8.8 struck in July 2025",
+        "options": {
+          "slip": "herp2017"
+        }
+      }
+    },
+    {
+      "id": "aleutians-east-potential",
+      "zone": "Aleutians, east",
+      "year": null,
+      "mw": 9.25,
+      "tier": "study",
+      "lon": -167.5,
+      "lat": 52.75,
+      "coasts": "Aleutians, Hawaii, US west coast",
+      "source": {
+        "kind": "slab",
+        "slab": "alu",
+        "path": [
+          [
+            -163,
+            54
+          ],
+          [
+            -172,
+            51.5
+          ]
+        ],
+        "refs": [
+          "butler2014",
+          "berryman2015",
+          "slab2",
+          "slab2data",
+          "thingbaijam2017",
+          "herp2017"
+        ],
+        "note": "Slab2 alu, sized by the subduction scaling around the segment's middle; Basis of Honolulu's extreme evacuation maps",
+        "options": {
+          "slip": "herp2017"
+        }
+      }
+    },
+    {
+      "id": "aleutians-central-west-potential",
+      "zone": "Aleutians, central and west",
+      "year": null,
+      "mw": 9.4,
+      "cautious": 8.8,
+      "tier": "global",
+      "lon": 179.5,
+      "lat": 52,
+      "coasts": "Aleutians, Komandorski, Hawaii",
+      "source": {
+        "kind": "slab",
+        "slab": "alu",
+        "path": [
+          [
+            -172,
+            51.5
+          ],
+          [
+            -189,
+            52.5
+          ]
+        ],
+        "refs": [
+          "berryman2015",
+          "slab2",
+          "slab2data",
+          "thingbaijam2017",
+          "herp2017"
+        ],
+        "note": "Slab2 alu, sized by the subduction scaling around the segment's middle; One segment in GEM",
+        "options": {
+          "slip": "herp2017"
+        }
+      }
+    },
+    {
+      "id": "alaska-kodiak-shumagin-potential",
+      "zone": "Alaska, Kodiak–Shumagin",
+      "year": null,
+      "mw": 9.1,
+      "tier": "model",
+      "lon": -157.5,
+      "lat": 55.25,
+      "coasts": "Kodiak, Alaska Peninsula; California",
+      "source": {
+        "kind": "slab",
+        "slab": "alu",
+        "path": [
+          [
+            -155,
+            56
+          ],
+          [
+            -160,
+            54.5
+          ]
+        ],
+        "options": {
+          "length": 358,
+          "slip": "herp2017"
+        },
+        "refs": [
+          "kirby2013",
+          "slab2",
+          "slab2data",
+          "herp2017"
+        ],
+        "note": "the whole segment, 358 km along Slab2 alu; The USGS SAFRR planning scenario"
+      }
+    },
+    {
+      "id": "cascadia-potential",
+      "zone": "Cascadia",
+      "year": null,
+      "mw": 9.2,
+      "tier": "model",
+      "lon": -126.5,
+      "lat": 45.15,
+      "coasts": "N California, Oregon, Washington, British Columbia; Japan",
+      "source": {
+        "kind": "slab",
+        "slab": "cas",
+        "path": [
+          [
+            -125,
+            40.3
+          ],
+          [
+            -128,
+            50
+          ]
+        ],
+        "options": {
+          "length": 1104,
+          "slip": "herp2017"
+        },
+        "refs": [
+          "witter2013",
+          "power2013",
+          "berryman2015",
+          "slab2",
+          "slab2data",
+          "herp2017"
+        ],
+        "note": "the whole segment, 1104 km along Slab2 cas; Oregon's evacuation basis"
+      }
+    },
+    {
+      "id": "central-america-potential",
+      "zone": "Central America",
+      "year": null,
+      "mw": 8.7,
+      "cautious": 8.3,
+      "tier": "study",
+      "lon": -88.75,
+      "lat": 11.25,
+      "coasts": "Guatemala to Panama",
+      "source": {
+        "kind": "slab",
+        "slab": "cam",
+        "path": [
+          [
+            -94.5,
+            15
+          ],
+          [
+            -83,
+            7.5
+          ]
+        ],
+        "refs": [
+          "brizuela2014",
+          "berryman2015",
+          "slab2",
+          "slab2data",
+          "thingbaijam2017",
+          "herp2017"
+        ],
+        "note": "Slab2 cam, sized by the subduction scaling around the segment's middle",
+        "options": {
+          "slip": "herp2017"
+        }
+      }
+    },
+    {
+      "id": "ecuador-colombia-potential",
+      "zone": "Ecuador–Colombia",
+      "year": null,
+      "mw": 9.1,
+      "cautious": 8.8,
+      "tier": "global",
+      "lon": -79.5,
+      "lat": 1.75,
+      "coasts": "Ecuador, Colombia",
+      "source": {
+        "kind": "slab",
+        "slab": "sam",
+        "path": [
+          [
+            -81,
+            -1
+          ],
+          [
+            -78,
+            4.5
+          ]
+        ],
+        "refs": [
+          "berryman2015",
+          "brizuela2014",
+          "slab2",
+          "slab2data",
+          "thingbaijam2017",
+          "herp2017"
+        ],
+        "note": "Slab2 sam, sized by the subduction scaling around the segment's middle",
+        "options": {
+          "slip": "herp2017"
+        }
+      }
+    },
+    {
+      "id": "peru-north-potential",
+      "zone": "Peru, north",
+      "year": null,
+      "mw": 9,
+      "cautious": 8.6,
+      "tier": "study",
+      "lon": -80.3,
+      "lat": -6.5,
+      "coasts": "N Peru",
+      "source": {
+        "kind": "slab",
+        "slab": "sam",
+        "path": [
+          [
+            -81.3,
+            -3.5
+          ],
+          [
+            -79.3,
+            -9.5
+          ]
+        ],
+        "refs": [
+          "villegas2016",
+          "slab2",
+          "slab2data",
+          "thingbaijam2017",
+          "herp2017"
+        ],
+        "note": "Slab2 sam, sized by the subduction scaling around the segment's middle; Slip deficit for Mw 8.6–9.0 in about 1,000 years",
+        "options": {
+          "slip": "herp2017"
+        }
+      }
+    },
+    {
+      "id": "peru-central-potential",
+      "zone": "Peru, central (Lima)",
+      "year": null,
+      "mw": 9,
+      "tier": "study",
+      "lon": -78.25,
+      "lat": -12.35,
+      "coasts": "Lima, Callao",
+      "source": {
+        "kind": "slab",
+        "slab": "sam",
+        "path": [
+          [
+            -80.2,
+            -9.5
+          ],
+          [
+            -76.3,
+            -15.2
+          ]
+        ],
+        "options": {
+          "length": 762,
+          "slip": "herp2017"
+        },
+        "refs": [
+          "villegas2016",
+          "slab2",
+          "slab2data",
+          "herp2017"
+        ],
+        "note": "the whole segment, 762 km along Slab2 sam; 1746 was Mw 8.8–9.0"
+      }
+    },
+    {
+      "id": "peru-south-potential",
+      "zone": "Peru, south",
+      "year": null,
+      "mw": 8.8,
+      "tier": "study",
+      "lon": -73.45,
+      "lat": -17,
+      "coasts": "Arequipa to Arica",
+      "source": {
+        "kind": "slab",
+        "slab": "sam",
+        "path": [
+          [
+            -75.5,
+            -15.5
+          ],
+          [
+            -71.4,
+            -18.5
+          ]
+        ],
+        "options": {
+          "length": 549,
+          "slip": "herp2017"
+        },
+        "refs": [
+          "villegas2016",
+          "slab2",
+          "slab2data",
+          "herp2017"
+        ],
+        "note": "the whole segment, 549 km along Slab2 sam; 1868 itself was Mw 8.8"
+      }
+    },
+    {
+      "id": "chile-north-potential",
+      "zone": "Chile, north",
+      "year": null,
+      "mw": 9,
+      "tier": "study",
+      "lon": -71.2,
+      "lat": -21,
+      "coasts": "Arica to Antofagasta",
+      "source": {
+        "kind": "slab",
+        "slab": "sam",
+        "path": [
+          [
+            -71.4,
+            -18.5
+          ],
+          [
+            -71,
+            -23.5
+          ]
+        ],
+        "options": {
+          "length": 558,
+          "slip": "herp2017"
+        },
+        "refs": [
+          "gonzalez2019",
+          "berryman2015",
+          "slab2",
+          "slab2data",
+          "herp2017"
+        ],
+        "note": "the whole segment, 558 km along Slab2 sam"
+      }
+    },
+    {
+      "id": "atacama-potential",
+      "zone": "Atacama",
+      "year": null,
+      "mw": 8.6,
+      "tier": "study",
+      "lon": -71.5,
+      "lat": -26.5,
+      "coasts": "Taltal to Coquimbo",
+      "source": {
+        "kind": "slab",
+        "slab": "sam",
+        "path": [
+          [
+            -71,
+            -23
+          ],
+          [
+            -72,
+            -30
+          ]
+        ],
+        "refs": [
+          "klein2018",
+          "slab2",
+          "slab2data",
+          "thingbaijam2017",
+          "herp2017"
+        ],
+        "note": "Slab2 sam, sized by the subduction scaling around the segment's middle; About 9.0 if joined with the north",
+        "options": {
+          "slip": "herp2017"
+        }
+      }
+    },
+    {
+      "id": "chile-central-potential",
+      "zone": "Chile, central (Valparaíso)",
+      "year": null,
+      "mw": 9.3,
+      "tier": "study",
+      "lon": -72.8,
+      "lat": -33.25,
+      "coasts": "Valparaíso; Peru, Japan",
+      "source": {
+        "kind": "slab",
+        "slab": "sam",
+        "path": [
+          [
+            -71.8,
+            -30
+          ],
+          [
+            -73.8,
+            -36.5
+          ]
+        ],
+        "options": {
+          "length": 746,
+          "slip": "herp2017"
+        },
+        "refs": [
+          "carvajal2017",
+          "slab2",
+          "slab2data",
+          "herp2017"
+        ],
+        "note": "the whole segment, 746 km along Slab2 sam; 600–800 km rupture"
+      }
+    },
+    {
+      "id": "kermadec-potential",
+      "zone": "Kermadec",
+      "year": null,
+      "mw": 9.4,
+      "tier": "model",
+      "lon": -177.15,
+      "lat": -31.5,
+      "coasts": "N New Zealand, Kermadec Islands",
+      "source": {
+        "kind": "slab",
+        "slab": "ker",
+        "path": [
+          [
+            -178.5,
+            -37
+          ],
+          [
+            -175.8,
+            -26
+          ]
+        ],
+        "options": {
+          "length": 1249,
+          "slip": "herp2017"
+        },
+        "refs": [
+          "power2013",
+          "berryman2015",
+          "slab2",
+          "slab2data",
+          "herp2017"
+        ],
+        "note": "the whole segment, 1249 km along Slab2 ker; Fits the ~1450 AD paleotsunami"
+      }
+    },
+    {
+      "id": "tonga-potential",
+      "zone": "Tonga",
+      "year": null,
+      "mw": 8.6,
+      "tier": "global",
+      "lon": -174.4,
+      "lat": -20.75,
+      "coasts": "Tonga, Samoa",
+      "source": {
+        "kind": "slab",
+        "slab": "ker",
+        "path": [
+          [
+            -175.8,
+            -26
+          ],
+          [
+            -173,
+            -15.5
+          ]
+        ],
+        "refs": [
+          "berryman2015",
+          "power2013",
+          "slab2",
+          "slab2data",
+          "thingbaijam2017",
+          "herp2017"
+        ],
+        "note": "Slab2 ker, sized by the subduction scaling around the segment's middle",
+        "options": {
+          "slip": "herp2017"
+        }
+      }
+    },
+    {
+      "id": "hikurangi-potential",
+      "zone": "Hikurangi",
+      "year": null,
+      "mw": 9,
+      "tier": "model",
+      "lon": 177.25,
+      "lat": -39.75,
+      "coasts": "East coast of the North Island",
+      "source": {
+        "kind": "slab",
+        "slab": "ker",
+        "path": [
+          [
+            175.5,
+            -42
+          ],
+          [
+            179,
+            -37.5
+          ]
+        ],
+        "options": {
+          "length": 583,
+          "slip": "herp2017"
+        },
+        "refs": [
+          "power2013",
+          "berryman2015",
+          "slab2",
+          "slab2data",
+          "herp2017"
+        ],
+        "note": "the whole segment, 583 km along Slab2 ker"
+      }
+    },
+    {
+      "id": "puysegur-potential",
+      "zone": "Puysegur",
+      "year": null,
+      "mw": 8.4,
+      "tier": "global",
+      "lon": 165.25,
+      "lat": -47.5,
+      "coasts": "Fiordland; SE Australia",
+      "source": {
+        "kind": "slab",
+        "slab": "puy",
+        "path": [
+          [
+            164,
+            -49.5
+          ],
+          [
+            166.5,
+            -45.5
+          ]
+        ],
+        "refs": [
+          "berryman2015",
+          "ptha18",
+          "slab2",
+          "slab2data",
+          "thingbaijam2017",
+          "herp2017"
+        ],
+        "note": "Slab2 puy, sized by the subduction scaling around the segment's middle",
+        "options": {
+          "slip": "herp2017"
+        }
+      }
+    },
+    {
+      "id": "vanuatu-potential",
+      "zone": "Vanuatu",
+      "year": null,
+      "mw": 8.8,
+      "tier": "model",
+      "lon": 169,
+      "lat": -16.65,
+      "coasts": "Vanuatu, New Caledonia",
+      "source": {
+        "kind": "slab",
+        "slab": "van",
+        "path": [
+          [
+            166,
+            -10.5
+          ],
+          [
+            172,
+            -22.8
+          ]
+        ],
+        "refs": [
+          "power2013",
+          "berryman2015",
+          "slab2",
+          "slab2data",
+          "thingbaijam2017",
+          "herp2017"
+        ],
+        "note": "Slab2 van, sized by the subduction scaling around the segment's middle",
+        "options": {
+          "slip": "herp2017"
+        }
+      }
+    },
+    {
+      "id": "solomon-islands-potential",
+      "zone": "Solomon Islands",
+      "year": null,
+      "mw": 8.7,
+      "tier": "global",
+      "lon": 158.5,
+      "lat": -8.35,
+      "coasts": "Solomons, Bougainville",
+      "source": {
+        "kind": "slab",
+        "slab": "sol",
+        "path": [
+          [
+            154,
+            -5.5
+          ],
+          [
+            163,
+            -11.2
+          ]
+        ],
+        "refs": [
+          "berryman2015",
+          "slab2",
+          "slab2data",
+          "thingbaijam2017",
+          "herp2017"
+        ],
+        "note": "Slab2 sol, sized by the subduction scaling around the segment's middle",
+        "options": {
+          "slip": "herp2017"
+        }
+      }
+    },
+    {
+      "id": "new-britain-potential",
+      "zone": "New Britain",
+      "year": null,
+      "mw": 8.4,
+      "tier": "global",
+      "lon": 150.5,
+      "lat": -6.25,
+      "coasts": "New Britain, New Ireland",
+      "source": {
+        "kind": "slab",
+        "slab": "sol",
+        "path": [
+          [
+            147.5,
+            -7
+          ],
+          [
+            153.5,
+            -5.5
+          ]
+        ],
+        "refs": [
+          "berryman2015",
+          "slab2",
+          "slab2data",
+          "thingbaijam2017",
+          "herp2017"
+        ],
+        "note": "Slab2 sol, sized by the subduction scaling around the segment's middle; On the Solomon Sea slab",
+        "options": {
+          "slip": "herp2017"
+        }
+      }
+    },
+    {
+      "id": "new-guinea-north-potential",
+      "zone": "New Guinea, north",
+      "year": null,
+      "mw": 8.8,
+      "tier": "global",
+      "lon": 138.75,
+      "lat": -1.5,
+      "coasts": "N Papua, Biak",
+      "source": {
+        "kind": "slab",
+        "slab": "png",
+        "path": [
+          [
+            134.5,
+            0
+          ],
+          [
+            143,
+            -3
+          ]
+        ],
+        "refs": [
+          "berryman2015",
+          "slab2",
+          "slab2data",
+          "thingbaijam2017",
+          "herp2017"
+        ],
+        "note": "Slab2 png, sized by the subduction scaling around the segment's middle",
+        "options": {
+          "slip": "herp2017"
+        }
+      }
+    },
+    {
+      "id": "philippine-trench-potential",
+      "zone": "Philippine Trench",
+      "year": null,
+      "mw": 8.5,
+      "tier": "model",
+      "lon": 126.25,
+      "lat": 9.75,
+      "coasts": "E Mindanao, Samar",
+      "source": {
+        "kind": "slab",
+        "slab": "phi",
+        "path": [
+          [
+            127,
+            5.5
+          ],
+          [
+            125.5,
+            14
+          ]
+        ],
+        "refs": [
+          "phivolcs2026",
+          "berryman2015",
+          "slab2",
+          "slab2data",
+          "thingbaijam2017",
+          "herp2017"
+        ],
+        "note": "Slab2 phi, sized by the subduction scaling around the segment's middle; From a news report of PHIVOLCS",
+        "options": {
+          "slip": "herp2017"
+        }
+      }
+    },
+    {
+      "id": "manila-trench-potential",
+      "zone": "Manila Trench",
+      "year": null,
+      "mw": 9,
+      "cautious": 8.4,
+      "tier": "study",
+      "lon": 120.2,
+      "lat": 17.9,
+      "coasts": "W Luzon, Taiwan, S China, Vietnam",
+      "source": {
+        "kind": "slab",
+        "slab": "man",
+        "path": [
+          [
+            119.8,
+            14
+          ],
+          [
+            120.6,
+            21.8
+          ]
+        ],
+        "options": {
+          "length": 871,
+          "slip": "herp2017"
+        },
+        "refs": [
+          "megawati2009",
+          "hsu2016",
+          "berryman2015",
+          "slab2",
+          "slab2data",
+          "herp2017"
+        ],
+        "note": "the whole segment, 871 km along Slab2 man; GPS shows weak coupling"
+      }
+    },
+    {
+      "id": "molucca-halmahera-potential",
+      "zone": "Molucca Sea and Halmahera",
+      "year": null,
+      "mw": 8.4,
+      "tier": "global",
+      "lon": 126.25,
+      "lat": 1,
+      "coasts": "Halmahera, Sangihe",
+      "source": {
+        "kind": "mechanism",
+        "lon": 126.25,
+        "lat": 1,
+        "strike": 26,
+        "dip": 38,
+        "rake": 108,
+        "refs": [
+          "berryman2015",
+          "thingbaijam2017"
+        ],
+        "note": "The recorded 1889 entry's plane (the USGS model of the 2007 Mw 7.5 Molucca Sea earthquake) at Mw 8.4, sized by the subduction scaling; Slab2 has no Molucca interface there"
+      }
+    },
+    {
+      "id": "north-sulawesi-potential",
+      "zone": "North Sulawesi",
+      "year": null,
+      "mw": 8.4,
+      "tier": "global",
+      "lon": 122.75,
+      "lat": 1.55,
+      "coasts": "Minahassa, Gorontalo",
+      "source": {
+        "kind": "slab",
+        "slab": "sul",
+        "path": [
+          [
+            121,
+            1.3
+          ],
+          [
+            124.5,
+            1.8
+          ]
+        ],
+        "refs": [
+          "berryman2015",
+          "ptha18",
+          "slab2",
+          "slab2data",
+          "thingbaijam2017",
+          "herp2017"
+        ],
+        "note": "Slab2 sul, sized by the subduction scaling around the segment's middle",
+        "options": {
+          "slip": "herp2017"
+        }
+      }
+    },
+    {
+      "id": "nias-simeulue-potential",
+      "zone": "Nias–Simeulue",
+      "year": null,
+      "mw": 8.9,
+      "tier": "model",
+      "lon": 97.2,
+      "lat": 1,
+      "coasts": "Simeulue, Nias, NW Sumatra",
+      "source": {
+        "kind": "slab",
+        "slab": "sum",
+        "path": [
+          [
+            96,
+            2.5
+          ],
+          [
+            98.4,
+            -0.5
+          ]
+        ],
+        "options": {
+          "length": 427,
+          "slip": "herp2017"
+        },
+        "refs": [
+          "pusgen2017",
+          "slab2",
+          "slab2data",
+          "herp2017"
+        ],
+        "note": "the whole segment, 427 km along Slab2 sum"
+      }
+    },
+    {
+      "id": "mentawai-potential",
+      "zone": "Mentawai (Siberut and Pagai)",
+      "year": null,
+      "mw": 9,
+      "tier": "model",
+      "lon": 99.95,
+      "lat": -2.6,
+      "coasts": "Padang, Bengkulu; Madagascar, Mascarenes",
+      "source": {
+        "kind": "slab",
+        "slab": "sum",
+        "path": [
+          [
+            98.4,
+            -0.6
+          ],
+          [
+            101.5,
+            -4.6
+          ]
+        ],
+        "options": {
+          "length": 562,
+          "slip": "herp2017"
+        },
+        "refs": [
+          "pusgen2017",
+          "natawidjaja2006",
+          "slab2",
+          "slab2data",
+          "herp2017"
+        ],
+        "note": "the whole segment, 562 km along Slab2 sum; Siberut has not broken since 1797"
+      }
+    },
+    {
+      "id": "sumatra-south-sunda-strait-potential",
+      "zone": "S Sumatra and Sunda Strait",
+      "year": null,
+      "mw": 9,
+      "tier": "model",
+      "lon": 103.5,
+      "lat": -6.15,
+      "coasts": "Bengkulu, Lampung, Banten; NW Australia",
+      "source": {
+        "kind": "slab",
+        "slab": "sum",
+        "path": [
+          [
+            101.5,
+            -4.6
+          ],
+          [
+            105.5,
+            -7.7
+          ]
+        ],
+        "options": {
+          "length": 561,
+          "slip": "herp2017"
+        },
+        "refs": [
+          "pusgen2017",
+          "okal2008",
+          "slab2",
+          "slab2data",
+          "herp2017"
+        ],
+        "note": "the whole segment, 561 km along Slab2 sum; A 9.3 worst case is published"
+      }
+    },
+    {
+      "id": "java-potential",
+      "zone": "Java",
+      "year": null,
+      "mw": 9.1,
+      "cautious": 8.8,
+      "tier": "study",
+      "lon": 110,
+      "lat": -8.95,
+      "coasts": "S Java, Bali, Christmas Island, NW Australia",
+      "source": {
+        "kind": "slab",
+        "slab": "sum",
+        "path": [
+          [
+            105.5,
+            -7.7
+          ],
+          [
+            114.5,
+            -10.2
+          ]
+        ],
+        "options": {
+          "length": 1027,
+          "slip": "herp2017"
+        },
+        "refs": [
+          "widiyantoro2020",
+          "pusgen2017",
+          "slab2",
+          "slab2data",
+          "herp2017"
+        ],
+        "note": "the whole segment, 1027 km along Slab2 sum; No great thrust on record; up to 20 m modelled"
+      }
+    },
+    {
+      "id": "bali-sumba-potential",
+      "zone": "Bali to Sumba",
+      "year": null,
+      "mw": 9,
+      "cautious": 8.7,
+      "tier": "model",
+      "lon": 117.5,
+      "lat": -10.35,
+      "coasts": "Bali, Lombok, Sumbawa, Sumba; NW Australia",
+      "source": {
+        "kind": "slab",
+        "slab": "sum",
+        "path": [
+          [
+            114.5,
+            -10.2
+          ],
+          [
+            120.5,
+            -10.5
+          ]
+        ],
+        "options": {
+          "length": 657,
+          "slip": "herp2017"
+        },
+        "refs": [
+          "pusgen2017",
+          "ptha18",
+          "slab2",
+          "slab2data",
+          "herp2017"
+        ],
+        "note": "the whole segment, 657 km along Slab2 sum; Never observed as a thrust"
+      }
+    },
+    {
+      "id": "seram-trough-potential",
+      "zone": "Seram Trough",
+      "year": null,
+      "mw": 8.8,
+      "cautious": 7.9,
+      "tier": "study",
+      "lon": 129.65,
+      "lat": -3.85,
+      "coasts": "Seram, Ambon, Banda Islands",
+      "source": {
+        "kind": "slab",
+        "slab": "sum",
+        "path": [
+          [
+            131.9,
+            -5.3
+          ],
+          [
+            127.4,
+            -2.4
+          ]
+        ],
+        "options": {
+          "length": 594,
+          "slip": "herp2017"
+        },
+        "refs": [
+          "liu2014",
+          "schafer2019",
+          "pusgen2017",
+          "slab2",
+          "slab2data",
+          "herp2017"
+        ],
+        "note": "the whole segment, 594 km along Slab2 sum; From the 1629 tsunami; Indonesia's model keeps 7.9"
+      }
+    },
+    {
+      "id": "arakan-potential",
+      "zone": "Arakan (Myanmar–Bangladesh)",
+      "year": null,
+      "mw": 8.7,
+      "cautious": 8.5,
+      "tier": "study",
+      "lon": 93.3,
+      "lat": 20.45,
+      "coasts": "Rakhine, Chittagong, Bengal, Odisha, Sri Lanka",
+      "source": {
+        "kind": "slab",
+        "slab": "sum",
+        "path": [
+          [
+            94.3,
+            18.5
+          ],
+          [
+            92.3,
+            22.4
+          ]
+        ],
+        "options": {
+          "length": 481,
+          "slip": "herp2017"
+        },
+        "refs": [
+          "wang2013",
+          "okal2008",
+          "cummins2007",
+          "slab2",
+          "slab2data",
+          "herp2017"
+        ],
+        "note": "the whole segment, 481 km along Slab2 sum; The 1762 earthquake's segment"
+      }
+    },
+    {
+      "id": "makran-potential",
+      "zone": "Makran",
+      "year": null,
+      "mw": 9,
+      "cautious": 8.8,
+      "tier": "study",
+      "lon": 61.55,
+      "lat": 26.325,
+      "coasts": "Pakistan, Iran, Oman, UAE, western India, Maldives",
+      "source": {
+        "kind": "slab",
+        "slab": "mak",
+        "path": [
+          [
+            56.8,
+            26.45
+          ],
+          [
+            66.3,
+            26.2
+          ]
+        ],
+        "options": {
+          "length": 947,
+          "slip": "herp2017"
+        },
+        "refs": [
+          "hoechner2016",
+          "smith2013",
+          "frohling2016",
+          "elhussain2018",
+          "heidarzadeh2009",
+          "rashidi2020",
+          "rajendran2020",
+          "slab2",
+          "slab2data",
+          "herp2017"
+        ],
+        "note": "the whole segment, 947 km along Slab2 mak; The whole margin; the cautious 8.8 is its eastern half"
+      }
+    },
+    {
+      "id": "hellenic-arc-west-potential",
+      "zone": "Hellenic Arc, west (Crete)",
+      "year": null,
+      "mw": 8.8,
+      "cautious": 8.4,
+      "tier": "model",
+      "lon": 22.82,
+      "lat": 35.685,
+      "coasts": "Crete, Peloponnese, Cyrenaica, Nile Delta",
+      "source": {
+        "kind": "slab",
+        "slab": "hel",
+        "path": [
+          [
+            19.54,
+            37.37
+          ],
+          [
+            26.1,
+            34
+          ]
+        ],
+        "options": {
+          "length": 701,
+          "slip": "herp2017"
+        },
+        "refs": [
+          "basili2024",
+          "valle2014",
+          "shaw2008",
+          "slab2",
+          "slab2data",
+          "herp2017"
+        ],
+        "note": "the whole segment, 701 km along Slab2 hel; The interface 8.8 (8.5–9.2); the 365 AD splay fault 8.4"
+      }
+    },
+    {
+      "id": "hellenic-arc-east-potential",
+      "zone": "Hellenic Arc, east (Rhodes)",
+      "year": null,
+      "mw": 8.5,
+      "tier": "study",
+      "lon": 27.115,
+      "lat": 34.76,
+      "coasts": "E Crete, Rhodes, SW Turkey, Cyprus, Nile Delta, Levant",
+      "source": {
+        "kind": "slab",
+        "slab": "hel",
+        "path": [
+          [
+            26.1,
+            34
+          ],
+          [
+            28.13,
+            35.52
+          ]
+        ],
+        "options": {
+          "length": 251,
+          "slip": "herp2017"
+        },
+        "refs": [
+          "valle2014",
+          "slab2",
+          "slab2data",
+          "herp2017"
+        ],
+        "note": "the whole segment, 251 km along Slab2 hel; About 3 m off Rosetta"
+      }
+    },
+    {
+      "id": "cyprus-arc-potential",
+      "zone": "Cyprus Arc",
+      "year": null,
+      "mw": 8.3,
+      "cautious": 7.8,
+      "tier": "model",
+      "lon": 33.25,
+      "lat": 34.65,
+      "coasts": "Cyprus, S Turkey, Syria, Lebanon, Israel, Egypt",
+      "source": {
+        "kind": "slab",
+        "slab": "hel",
+        "path": [
+          [
+            31.6,
+            34.7
+          ],
+          [
+            34.9,
+            34.6
+          ]
+        ],
+        "options": {
+          "length": 302,
+          "slip": "herp2017"
+        },
+        "refs": [
+          "basili2024",
+          "basili2021",
+          "valle2014",
+          "salamon2007",
+          "ciesm2011",
+          "slab2",
+          "slab2data",
+          "herp2017"
+        ],
+        "note": "the whole segment, 302 km along Slab2 hel; EFSM20 range 7.9–8.7; south of Cyprus"
+      }
+    },
+    {
+      "id": "levant-mount-lebanon-potential",
+      "zone": "Levant, Mount Lebanon thrust",
+      "year": null,
+      "mw": 7.5,
+      "tier": "study",
+      "lon": 35.465,
+      "lat": 34.05,
+      "coasts": "Lebanon, Syria, Israel, Cyprus",
+      "source": {
+        "kind": "efsm20",
+        "fault": "LBCF003",
+        "lon": 35.465,
+        "lat": 34.05,
+        "refs": [
+          "elias2007",
+          "salamon2007",
+          "basili2024",
+          "efsm20",
+          "efsm20data",
+          "leonard2014"
+        ],
+        "note": "EFSM20 fault LBCF003; The 551 AD earthquake"
+      }
+    },
+    {
+      "id": "calabrian-arc-potential",
+      "zone": "Calabrian Arc",
+      "year": null,
+      "mw": 8.3,
+      "cautious": 8,
+      "tier": "model",
+      "lon": 17.721,
+      "lat": 38.228,
+      "coasts": "Calabria, E Sicily, W Greece, Libya",
+      "source": {
+        "kind": "slab",
+        "slab": "cal",
+        "path": [
+          [
+            15.97,
+            37.15
+          ],
+          [
+            18,
+            38.4
+          ],
+          [
+            16.83,
+            39.56
+          ]
+        ],
+        "options": {
+          "length": 390,
+          "slip": "herp2017"
+        },
+        "refs": [
+          "basili2024",
+          "slab2",
+          "slab2data",
+          "herp2017"
+        ],
+        "note": "the whole segment, 390 km along Slab2 cal; Whether it is locked is debated"
+      }
+    },
+    {
+      "id": "gulf-of-cadiz-potential",
+      "zone": "Gulf of Cadiz",
+      "year": null,
+      "mw": 8.7,
+      "tier": "study",
+      "lon": -11.467,
+      "lat": 36.015,
+      "coasts": "Portugal, SW Spain, Morocco, Madeira, Canaries",
+      "source": {
+        "kind": "fault",
+        "refs": [
+          "matias2013",
+          "gutscher2006",
+          "basili2024",
+          "barkan2009"
+        ],
+        "faults": [
+          {
+            "lon": -11.467,
+            "lat": 36.015,
+            "at": "centroid",
+            "depth": 5,
+            "depthAt": "top",
+            "strike": 345,
+            "dip": 40,
+            "rake": 90,
+            "length": 200,
+            "width": 80,
+            "slip": 22.1
+          }
+        ],
+        "note": "The 1755 plane of Barkan et al. (2009) (the recorded set's), its slip raised to Mw 8.7: the size Matias et al. (2013) give a 1755-like rupture of several faults"
+      }
+    },
+    {
+      "id": "north-algeria-potential",
+      "zone": "North Algeria margin",
+      "year": null,
+      "mw": 7.5,
+      "tier": "model",
+      "lon": 4.015,
+      "lat": 37.035,
+      "coasts": "Algeria, Balearics, SE Spain, Sardinia",
+      "source": {
+        "kind": "efsm20",
+        "fault": "DZCF001",
+        "lon": 4.015,
+        "lat": 37.035,
+        "refs": [
+          "basili2024",
+          "alvarez2011",
+          "efsm20",
+          "efsm20data",
+          "leonard2014"
+        ],
+        "note": "EFSM20 fault DZCF001"
+      }
+    },
+    {
+      "id": "alboran-potential",
+      "zone": "Alboran Sea",
+      "year": null,
+      "mw": 7.1,
+      "tier": "study",
+      "lon": -3.141,
+      "lat": 35.804,
+      "coasts": "S Spain, N Morocco",
+      "source": {
+        "kind": "efsm20",
+        "lon": -3.141,
+        "lat": 35.804,
+        "refs": [
+          "alvarez2011",
+          "basili2024",
+          "efsm20",
+          "efsm20data",
+          "leonard2014"
+        ],
+        "note": "the EFSM20 fault nearest; Near the Alboran Ridge"
+      }
+    },
+    {
+      "id": "adriatic-albania-potential",
+      "zone": "Adriatic, Albanian coast",
+      "year": null,
+      "mw": 7.5,
+      "tier": "model",
+      "lon": 20.005,
+      "lat": 39.985,
+      "coasts": "Albania, Montenegro, Croatia, E Italy",
+      "source": {
+        "kind": "efsm20",
+        "fault": "ALCF00B",
+        "lon": 20.005,
+        "lat": 39.985,
+        "refs": [
+          "basili2024",
+          "efsm20",
+          "efsm20data",
+          "leonard2014"
+        ],
+        "note": "EFSM20 fault ALCF00B"
+      }
+    },
+    {
+      "id": "black-sea-turkey-potential",
+      "zone": "Black Sea, Turkish margin",
+      "year": null,
+      "mw": 7.3,
+      "tier": "model",
+      "lon": 40.635,
+      "lat": 41.815,
+      "coasts": "N Turkey, Georgia",
+      "source": {
+        "kind": "efsm20",
+        "fault": "TRCF009",
+        "lon": 40.635,
+        "lat": 41.815,
+        "refs": [
+          "basili2024",
+          "efsm20",
+          "efsm20data",
+          "leonard2014"
+        ],
+        "note": "EFSM20 fault TRCF009"
+      }
+    },
+    {
+      "id": "lesser-antilles-north-potential",
+      "zone": "Lesser Antilles, north",
+      "year": null,
+      "mw": 9,
+      "cautious": 8.5,
+      "tier": "study",
+      "lon": -60.65,
+      "lat": 16.45,
+      "coasts": "Guadeloupe, Antigua, Barbuda, Martinique",
+      "source": {
+        "kind": "slab",
+        "slab": "car",
+        "path": [
+          [
+            -59.5,
+            14
+          ],
+          [
+            -61.8,
+            18.9
+          ]
+        ],
+        "options": {
+          "length": 597,
+          "slip": "herp2017"
+        },
+        "refs": [
+          "cordrie2022",
+          "slab2",
+          "slab2data",
+          "herp2017"
+        ],
+        "note": "the whole segment, 597 km along Slab2 car; Magnitude-9 class from 500–800-year-old deposits"
+      }
+    },
+    {
+      "id": "puerto-rico-trench-potential",
+      "zone": "Puerto Rico Trench",
+      "year": null,
+      "mw": 9.1,
+      "cautious": 8.1,
+      "tier": "study",
+      "lon": -66,
+      "lat": 19.5,
+      "coasts": "Puerto Rico, Virgin Islands, N Lesser Antilles; US east coast",
+      "source": {
+        "kind": "fault",
+        "refs": [
+          "grilli2010",
+          "tenbrink2023",
+          "cordrie2022"
+        ],
+        "faults": [
+          {
+            "lon": -66,
+            "lat": 19.5,
+            "at": "centroid",
+            "depth": 5,
+            "depthAt": "top",
+            "strike": 92,
+            "dip": 15,
+            "rake": 50,
+            "length": 600,
+            "width": 150,
+            "slip": 11.9
+          }
+        ],
+        "note": "Grilli et al. (2010) extreme source: 600 × 150 km centred at 66°W 19.5°N, strike 92, dip 15, rake 50, slip 11.9 m (their Mw 9.1); its top at 5 km (assumed)"
+      }
+    },
+    {
+      "id": "hispaniola-north-potential",
+      "zone": "Hispaniola, north",
+      "year": null,
+      "mw": 8.7,
+      "cautious": 8.1,
+      "tier": "study",
+      "lon": -74.009,
+      "lat": 20.587,
+      "coasts": "N Haiti, Dominican Republic, E Cuba",
+      "source": {
+        "kind": "fault",
+        "refs": [
+          "gailler2015"
+        ],
+        "faults": [
+          {
+            "lon": -74.009,
+            "lat": 20.587,
+            "at": "top-centre",
+            "depth": 10.572,
+            "depthAt": "centroid",
+            "strike": 111,
+            "dip": 21,
+            "rake": 90,
+            "length": 109,
+            "width": 59,
+            "slip": 10
+          },
+          {
+            "lon": -72.602,
+            "lat": 20.302,
+            "at": "top-centre",
+            "depth": 10.572,
+            "depthAt": "centroid",
+            "strike": 98,
+            "dip": 21,
+            "rake": 90,
+            "length": 192,
+            "width": 59,
+            "slip": 10
+          },
+          {
+            "lon": -70.208,
+            "lat": 19.876,
+            "at": "top-centre",
+            "depth": 10.572,
+            "depthAt": "centroid",
+            "strike": 102,
+            "dip": 21,
+            "rake": 90,
+            "length": 317,
+            "width": 59,
+            "slip": 10
+          }
+        ],
+        "note": "Gailler et al. (2015) Table 3 scenario 3, the worst case of the 2013 IOC experts’ meeting: three segments, 618 × 59 km, slip 10 m; points read as the top edges’ middles (as the recorded 1842)"
+      }
+    }
+  ]
+}

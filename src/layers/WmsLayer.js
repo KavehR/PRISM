@@ -4,43 +4,201 @@
  * reference terrain's overlay (no mesh of its own), following the role to
  * whichever DEM holds it: on the plane its tile composite, on the globe one
  * image of its box at the terrain's globe level, raised with the relief
- * (Kaveh, globe-drape pass). The terrain takes one draped overlay: the shown
- * draped layer highest in the Outliner paints it, the others show nowhere
- * (GeoTIFF step 6 [6/8]). A picture imported from a file (the dataset's local
- * data) takes the server's place; draped, the terrain keeps its colours
- * around it and under its clear pixels ([5/8]).
+ * (Kaveh, globe-drape pass). The terrain takes the shown draped layers
+ * stacked (C6 tsunami example, phase 2; before it, the highest one alone):
+ * one shown paints it as it always did; several are drawn into one image,
+ * plane and globe, bottom to top in Outliner order (the latest made above
+ * among equals), each at its opacity (DrapeStack). A picture imported from a
+ * file (the dataset's local data) takes the server's place; draped, the
+ * terrain keeps its colours around it and under its clear pixels ([5/8]); so
+ * does a transparent tile pyramid of PRISM's data (wmsMetadata.tiles: a path
+ * with {z}, {x}, {y} on the overlay grid; tileIndex: the tiles it has;
+ * maxZoom: its deepest level; transparent).
  */
 import * as THREE from 'three';
 import { WMSOverlayRenderer } from '../rendering/renderers/WMSOverlayRenderer.js';
 import { datasetBBox, datasetOpacity } from './common.js';
+import { dataUrl } from '../utils/appUrls.js';
+import { createLogger } from '../utils/Logger.js';
+
+const log = createLogger('WmsLayer');
+
+const TILE_INDEX_FORMAT = 'prism-tile-index/v1';
 
 /** The draped layers, in the order they were made */
 const draped = new Set();
 
 /**
- * The draped layer that paints a terrain renderer: of those shown on it, the
- * highest in render order (the Outliner's top), the latest made among
- * equals; null when none shows.
+ * The draped layers shown on a terrain renderer, bottom to top: render order
+ * (the Outliner's), the latest made above among equals.
  */
-function painterOf(dem) {
-    let top = null;
-    for (const layer of draped) {
-        if (layer._dem !== dem || !layer.shown) continue;
-        if (!top || layer.root.renderOrder >= top.root.renderOrder) top = layer;
-    }
-    return top;
+function stackOf(dem) {
+    const made = [...draped];
+    return made
+        .filter((layer) => layer._dem === dem && layer.shown)
+        .sort((a, b) => a.root.renderOrder - b.root.renderOrder || made.indexOf(a) - made.indexOf(b));
 }
 
-/** Give a terrain renderer's overlays (plane and globe) to its painter, or none. */
+/** Each terrain renderer's stack, while several draped layers show on it */
+const stacks = new WeakMap();
+
+/**
+ * Give a terrain renderer's overlays (plane and globe) to the draped layers
+ * shown on it: one alone paints them, several are stacked, none leaves the
+ * terrain bare.
+ */
 function repaint(dem) {
     if (!dem) return;
-    const painter = painterOf(dem);
-    if (painter) {
-        painter._publish();
+    const shown = stackOf(dem);
+    if (shown.length > 1) {
+        let stack = stacks.get(dem);
+        if (!stack) stacks.set(dem, (stack = new DrapeStack(dem)));
+        stack.draw(shown);
+        return;
+    }
+    stacks.get(dem)?.dispose();
+    stacks.delete(dem);
+    if (shown.length === 1) {
+        shown[0]._publish();
     } else {
         dem.setOverlayTexture(null);
         dem.setGlobeOverlay(null);
     }
+}
+
+/**
+ * Several draped layers shown on one terrain renderer: their latest images
+ * drawn into one, plane and globe, bottom to top, each at its opacity; black
+ * under the bottom one, as one opaque layer alone, unless it is transparent
+ * (the terrain then keeps its colours under the clear pixels). The terrain
+ * still takes one overlay.
+ */
+class DrapeStack {
+    constructor(dem) {
+        this.dem = dem;
+        this.plane = new StackImage(true); // rows from the south, as the plane's composites
+        this.globe = new StackImage(false); // north up, as the globe's images
+    }
+
+    /** Both images from the layers' latest, then each layer's own for the current view (each arrival redraws). */
+    draw(shown) {
+        this.drawPlane(shown);
+        this.drawGlobe(shown);
+        for (const layer of shown) layer._refreshOwn();
+    }
+
+    drawPlane(shown) {
+        const out = this.plane.draw(
+            shown.map((l) => ({
+                image: l.renderer._compositeTexture?.image,
+                box: l.renderer._compositeBounds,
+                opacity: l._drapeOpacity(),
+                clear: l.renderer.transparent,
+            }))
+        );
+        if (out) this.dem.setOverlayTexture(out.texture, 1.0, out.box, out.keepGround);
+        else this.dem.setOverlayTexture(null);
+    }
+
+    drawGlobe(shown) {
+        const out = this.globe.draw(
+            shown.map((l) => ({
+                image: l.renderer._globeTexture?.image,
+                box: l.renderer._globeBox,
+                opacity: l._drapeOpacity(),
+                clear: l.renderer.transparent,
+            }))
+        );
+        if (out) this.dem.setGlobeOverlay(out.texture, 1.0, out.box, out.keepGround);
+        else this.dem.setGlobeOverlay(null);
+    }
+
+    dispose() {
+        this.plane.dispose();
+        this.globe.dispose();
+    }
+}
+
+/** One stacked image: a canvas and its texture, at the size of the bottom image drawn. */
+class StackImage {
+    /** @param {boolean} southUp - Rows from the south (the plane's composites), else north up (the globe's) */
+    constructor(southUp) {
+        this.southUp = southUp;
+        this.canvas = null;
+        this.texture = null;
+    }
+
+    /**
+     * @param {{image: HTMLCanvasElement|undefined, box: Object|undefined, opacity: number, clear: boolean}[]} parts
+     *   The layers' images and boxes (degrees), bottom to top
+     * @returns {{texture: THREE.CanvasTexture, box: Object, keepGround: boolean}|null} Null while none has an image
+     */
+    draw(parts) {
+        const live = parts.filter((p) => p.image?.width > 0 && p.box);
+        if (!live.length) return null;
+        const frame = live[0].box;
+        const w = live[0].image.width;
+        const h = live[0].image.height;
+        if (!this.canvas || this.canvas.width !== w || this.canvas.height !== h) {
+            this.texture?.dispose();
+            this.canvas = document.createElement('canvas');
+            this.canvas.width = w;
+            this.canvas.height = h;
+            this.texture = new THREE.CanvasTexture(this.canvas);
+            this.texture.minFilter = THREE.LinearFilter;
+            this.texture.magFilter = THREE.LinearFilter;
+            this.texture.generateMipmaps = false;
+            // The terrain's shader takes the bytes as drawn, as the layers' own images
+            this.texture.colorSpace = THREE.NoColorSpace;
+            if (this.southUp) this.texture.flipY = false;
+        }
+        const ctx = this.canvas.getContext('2d');
+        // Under the bottom layer: black, as one opaque layer alone; clear under a transparent one
+        const keepGround = !!parts[0].clear;
+        ctx.globalAlpha = 1;
+        ctx.clearRect(0, 0, w, h);
+        if (!keepGround) {
+            ctx.fillStyle = '#000000';
+            ctx.fillRect(0, 0, w, h);
+        }
+        const sx = w / (frame.east - frame.west);
+        const sy = h / (frame.north - frame.south);
+        for (const p of live) {
+            if (!(p.opacity > 0)) continue;
+            ctx.globalAlpha = Math.min(1, p.opacity);
+            const x = (p.box.west - frame.west) * sx;
+            const y = this.southUp ? (p.box.south - frame.south) * sy : (frame.north - p.box.north) * sy;
+            ctx.drawImage(p.image, x, y, (p.box.east - p.box.west) * sx, (p.box.north - p.box.south) * sy);
+        }
+        ctx.globalAlpha = 1;
+        this.texture.needsUpdate = true;
+        return { texture: this.texture, box: { ...frame }, keepGround };
+    }
+
+    dispose() {
+        this.texture?.dispose();
+        this.texture = null;
+        this.canvas = null;
+    }
+}
+
+/** A tile pyramid's path for one tile. */
+function tilePath(template, z, x, y) {
+    return template.replace('{z}', z).replace('{x}', x).replace('{y}', y);
+}
+
+/**
+ * A tile pyramid's index (prism-tile-index/v1: `zooms`, by level, the ids
+ * y × 2^z + x of the tiles it has).
+ * @returns {Promise<(z: number, x: number, y: number) => boolean>} Whether it has that tile
+ */
+async function readTileIndex(path) {
+    const res = await fetch(dataUrl(path));
+    if (!res.ok) throw new Error(`${path}: HTTP ${res.status}`);
+    const index = await res.json();
+    if (index.format !== TILE_INDEX_FORMAT) throw new Error(`${path} is not a ${TILE_INDEX_FORMAT} file`);
+    const zooms = new Map(Object.entries(index.zooms || {}).map(([z, ids]) => [Number(z), new Set(ids)]));
+    return (z, x, y) => zooms.get(z)?.has(y * 2 ** z + x) ?? false;
 }
 
 /**
@@ -56,6 +214,8 @@ class WmsLayer {
         const wm = dataset.wmsMetadata || {};
         this.dataset = dataset;
         this.shown = true;
+        this._opacity = datasetOpacity(dataset, 1.0);
+        this._disposed = false;
         this.root = new THREE.Group(); // carries the render order
         this.root.name = `wms-layer:${dataset.id}`;
         // Drawn after the terrain (1) and its depth clear (2) until the Outliner orders it
@@ -71,7 +231,7 @@ class WmsLayer {
             activeStyle: wm.activeStyle || '',
             activeTime: wm.activeTime || '',
             activeElevation: wm.activeElevation || '',
-            opacity: datasetOpacity(dataset, 1.0),
+            opacity: this._opacity,
             projection: host.projection(),
             tileMode: !!wm.tileMode,
             yPosition: 0,
@@ -81,10 +241,31 @@ class WmsLayer {
             wmts: wm.wmts || null,
             // A picture imported from a file (GeoTIFF): drawn whole, nothing fetched
             picture: dataset._localData?.picture ?? null,
+            // A tile pyramid of PRISM's data, read from the data home when the install has no copy
+            tileUrl: wm.tiles ? (z, x, y) => dataUrl(tilePath(wm.tiles, z, x, y)) : null,
+            maxZoom: wm.maxZoom,
+            transparent: !!wm.transparent,
         });
         // Images arrive after the input that asked for them: the idle loop must draw them
         this.renderer.onDrawn = () => host.requestRender?.(2);
         if (this.renderer.picture) this.renderer.onDrawn();
+        // The tiles its pyramid has (wmsMetadata.tileIndex): none asked for before the index is read
+        if (wm.tileIndex) {
+            this.renderer.tileExists = () => false;
+            this.ready = readTileIndex(wm.tileIndex).then(
+                (has) => {
+                    if (this._disposed) return false;
+                    this.renderer.tileExists = has;
+                    // Its view did not move, its tiles did: drawn and fetched again
+                    if (!this.draped || this.paintsTerrain) this.renderer.tilesKnown();
+                    return true;
+                },
+                (err) => {
+                    log.warn(`${dataset.name}: tile index not read (${err.message})`);
+                    return false;
+                }
+            );
+        }
 
         this.draped = !!wm.drapeOnTerrain;
         this._dem = null; // the terrain renderer the overlay is painted on
@@ -113,28 +294,43 @@ class WmsLayer {
         return this._dem;
     }
 
-    /** Whether this layer paints its terrain now: the shown draped layer highest in the Outliner. */
+    /** Whether this layer paints its terrain now: shown and draped on it, alone or stacked with others. */
     get paintsTerrain() {
-        return !!this._dem && painterOf(this._dem) === this;
+        return !!this._dem && stackOf(this._dem).includes(this);
     }
 
-    /** Paint on another terrain renderer (null: none); the previous one goes to its next painter. */
+    /** The overlay opacity its terrain should carry: its own alone; a stack's image has every layer's in it. */
+    get terrainOverlayOpacity() {
+        return this._dem && stackOf(this._dem).length > 1 ? 1 : this._drapeOpacity();
+    }
+
+    /** Paint on another terrain renderer (null: none); the previous one goes to the layers left on it. */
     _paintOn(dem) {
         if (dem === this._dem) return;
         const before = this._dem;
         this._dem = dem;
         this._composited = false;
-        // Its images reach the terrain while this layer paints it, the plane's
-        // composite and the globe's image; a picture keeps the ground's colours
-        const keepGround = !!this.renderer.picture;
+        // Its images reach the terrain while it shows there: alone, as they are
+        // (a transparent one keeps the ground's colours); with others, stacked
+        const keepGround = !!this.renderer.transparent;
         this.renderer.onTileComposite = dem
             ? (tex, bounds) => {
-                  if (this.paintsTerrain) dem.setOverlayTexture(tex, this._drapeOpacity(), bounds, keepGround);
+                  const shown = stackOf(dem);
+                  if (shown.length === 1 && shown[0] === this) {
+                      dem.setOverlayTexture(tex, this._drapeOpacity(), bounds, keepGround);
+                  } else if (shown.length > 1 && shown.includes(this)) {
+                      stacks.get(dem)?.drawPlane(shown);
+                  }
               }
             : null;
         this.renderer.onGlobeComposite = dem
             ? (tex, bounds) => {
-                  if (this.paintsTerrain) dem.setGlobeOverlay(tex, this._drapeOpacity(), bounds, keepGround);
+                  const shown = stackOf(dem);
+                  if (shown.length === 1 && shown[0] === this) {
+                      dem.setGlobeOverlay(tex, this._drapeOpacity(), bounds, keepGround);
+                  } else if (shown.length > 1 && shown.includes(this)) {
+                      stacks.get(dem)?.drawGlobe(shown);
+                  }
               }
             : null;
         repaint(before);
@@ -142,13 +338,13 @@ class WmsLayer {
     }
 
     /**
-     * This layer paints its terrain now: its last images at once, the
+     * This layer alone paints its terrain now: its last images at once, the
      * plane's composite and the globe's image (no flash of an empty terrain;
      * none yet: the terrain bare), then ones of the current view.
      */
     _publish() {
         const r = this.renderer;
-        const keepGround = !!r.picture;
+        const keepGround = !!r.transparent;
         if (r._compositeTexture && r._compositeBounds) {
             this._dem.setOverlayTexture(r._compositeTexture, this._drapeOpacity(), r._compositeBounds, keepGround);
         } else {
@@ -159,9 +355,14 @@ class WmsLayer {
         } else {
             this._dem.setGlobeOverlay(null);
         }
+        this._refreshOwn();
+    }
+
+    /** Its own images for the current view: the plane's composite (once it has a view), the globe's image. */
+    _refreshOwn() {
         if (this._view) this._firstComposite();
         // On the globe: its image at the terrain's globe level
-        r.refreshGlobe();
+        this.renderer.refreshGlobe();
     }
 
     /**
@@ -193,13 +394,21 @@ class WmsLayer {
     }
 
     _drapeOpacity() {
-        return this.shown ? datasetOpacity(this.dataset, 1.0) : 0;
+        return this.shown ? this._opacity : 0;
     }
 
-    /** Re-apply the drape opacity, plane and globe, keeping the cached textures (no tile-fetch flash). */
-    _applyDrapeOpacity(opacity) {
+    /** Re-apply the drape opacity, plane and globe, keeping the images (no tile-fetch flash). */
+    _applyDrapeOpacity() {
         const dem = this.drapeTerrain;
-        if (dem && this.paintsTerrain) dem.setOverlayOpacity(opacity);
+        if (!dem || !this.paintsTerrain) return;
+        const shown = stackOf(dem);
+        if (shown.length > 1) {
+            const stack = stacks.get(dem);
+            stack?.drawPlane(shown);
+            stack?.drawGlobe(shown);
+        } else {
+            dem.setOverlayOpacity(this._drapeOpacity());
+        }
     }
 
     setVisible(visible) {
@@ -234,8 +443,9 @@ class WmsLayer {
     setExaggeration() {}
 
     setOpacity(opacity) {
+        this._opacity = opacity;
         this.renderer.setOpacity(opacity);
-        if (this.draped) this._applyDrapeOpacity(this.shown ? opacity : 0);
+        if (this.draped) this._applyDrapeOpacity();
     }
 
     setRenderOrder(order) {
@@ -248,6 +458,7 @@ class WmsLayer {
     }
 
     dispose() {
+        this._disposed = true;
         this._offTerrain?.();
         draped.delete(this);
         repaint(this._dem);

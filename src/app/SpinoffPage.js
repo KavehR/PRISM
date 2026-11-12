@@ -30,6 +30,8 @@ import { readDataHome, setDataRoot } from '../utils/appUrls.js';
 import '../modules/tropical-signals/index.js';
 import '../modules/geotraces/index.js';
 import '../modules/seismology/index.js';
+import '../modules/names/index.js';
+import '../modules/tsunami/index.js';
 
 const root = document.getElementById('manifest')?.dataset.root;
 if (root !== undefined) setDataRoot(new URL(root, location.href).href);
