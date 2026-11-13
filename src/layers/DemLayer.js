@@ -373,7 +373,8 @@ class DemLayer {
         const scaleZ = view.scaleZ * (covLat / latRange);
         const geoSize = r._geoPhysSize ?? r.planeSize;
         r.planeMesh.scale.set(scaleX / geoSize, scaleZ / geoSize, 1.0);
-        r.setMeshGeoBounds?.(this.planeBounds());
+        // The mesh slides after the view until the next commit; a draped overlay stays on the
+        // committed ground, placed by the renderer (commitMeshGeo), never on this view's box
         const delta = r.getOffsetDelta();
         r.planeMesh.position.set(
             delta.dx * (scaleX / r.planeSize),

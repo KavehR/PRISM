@@ -218,6 +218,7 @@ test('[simulated] flight scenario: motion decode, zoom, held arrivals, stop sett
             motionPubs: 0,
             stopPubs: 0,
             changedSizePubs: 0,
+            coherenceCheckedPubs: 0,
             maxCanvasCoherenceError: 0,
             initialZoom: dem._renderedZoom,
             zoomChanged: false,
@@ -296,18 +297,20 @@ test('[simulated] flight scenario: motion decode, zoom, held arrivals, stop sett
             origRender(scene, camera);
         };
 
-        // Publication tracking with changed-size canvas coherence check
+        // Publication tracking.  Every publication must find the mesh box
+        // uniform already describing the mosaic it drapes: the renderer sets
+        // it at each commit (commitMeshGeo, Kaveh 2026-11-13: the drape on
+        // the committed ground, never a stale box), zoom transitions too.
+        // Each publication's bounds must match the actual _compositeTiles
+        // canvas geography (texture/bounds coherence).
         const origComposite = wms.onTileComposite;
         wms.onTileComposite = (tex, bounds) => {
             const log = window._renderLog;
             if (log.phase === 'motion') log.motionPubs++;
             else if (log.phase === 'stop') log.stopPubs++;
 
-            // Detect changed-size publications: callback bounds differ
-            // from current mesh bounds (legitimate during zoom transitions).
-            // Validate callback bounds match the actual _compositeTiles
-            // canvas geography — tests texture/bounds coherence without
-            // forbidding wider valid coverage.
+            // A stale mesh box: callback bounds of another size than the
+            // mesh-box uniform at publication time
             const u2 = dem.planeMaterial?.uniforms;
             if (u2?.meshGeoBounds) {
                 const mb = u2.meshGeoBounds.value;
@@ -317,16 +320,17 @@ test('[simulated] flight scenario: motion decode, zoom, held arrivals, stop sett
                 const olH = bounds.north - bounds.south;
                 if (Math.abs(meshW - olW) >= 0.01 || Math.abs(meshH - olH) >= 0.01) {
                     log.changedSizePubs++;
-                    const cg = window._lastCanvasGeo;
-                    if (cg) {
-                        const coherenceErr = Math.abs(bounds.west - cg.west)
-                            + Math.abs(bounds.east - cg.east)
-                            + Math.abs(bounds.south - cg.south)
-                            + Math.abs(bounds.north - cg.north);
-                        log.maxCanvasCoherenceError = Math.max(
-                            log.maxCanvasCoherenceError, coherenceErr);
-                    }
                 }
+            }
+            const cg = window._lastCanvasGeo;
+            if (cg) {
+                log.coherenceCheckedPubs++;
+                const coherenceErr = Math.abs(bounds.west - cg.west)
+                    + Math.abs(bounds.east - cg.east)
+                    + Math.abs(bounds.south - cg.south)
+                    + Math.abs(bounds.north - cg.north);
+                log.maxCanvasCoherenceError = Math.max(
+                    log.maxCanvasCoherenceError, coherenceErr);
             }
 
             if (origComposite) origComposite(tex, bounds);
@@ -459,6 +463,7 @@ test('[simulated] flight scenario: motion decode, zoom, held arrivals, stop sett
             motionPubs: log.motionPubs,
             stopPubs: log.stopPubs,
             changedSizePubs: log.changedSizePubs,
+            coherenceCheckedPubs: log.coherenceCheckedPubs,
             maxCanvasCoherenceError: log.maxCanvasCoherenceError,
             motionCheckedFrames: log.motionCheckedFrames,
             stopCheckedFrames: log.stopCheckedFrames,
@@ -490,9 +495,12 @@ test('[simulated] flight scenario: motion decode, zoom, held arrivals, stop sett
     expect(final.stopCheckedFrames).toBeGreaterThan(0);
     // Strict equal-size shader alignment below 1e-6
     expect(final.maxMappingError).toBeLessThan(1e-6);
-    // Changed-size publications: proves zoom transitions occurred
-    expect(final.changedSizePubs).toBeGreaterThan(0);
-    // Canvas coherence: callback bounds match compositor canvas geography
+    // No publication against a stale mesh box, zoom transitions included
+    // (the zoom change itself: zoomChanged below)
+    expect(final.changedSizePubs).toBe(0);
+    // Canvas coherence on every publication: callback bounds match the
+    // compositor's canvas geography
+    expect(final.coherenceCheckedPubs).toBeGreaterThanOrEqual(final.motionPubs + final.stopPubs);
     expect(final.maxCanvasCoherenceError).toBe(0);
     // Actual scale/zoom change occurred
     expect(final.zoomChanged).toBe(true);

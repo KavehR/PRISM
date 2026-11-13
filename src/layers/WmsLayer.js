@@ -408,7 +408,6 @@ class WmsLayer {
         const bounds = this.terrain.bounds();
         if (!bounds) return;
         this._composited = true;
-        this._dem.setMeshGeoBounds(bounds);
         this.renderer.refreshFromDEM(bounds);
     }
 

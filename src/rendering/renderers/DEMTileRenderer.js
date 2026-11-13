@@ -38,6 +38,81 @@ const DEFAULT_PLANE_SIZE = 2048;
 const MAX_SEGMENTS_PER_TILE = 1024;
 
 /**
+ * The ground a planar material now shows, recorded where its mosaic is committed (atlas origin, CPU snapshot):
+ * its centre and size in degrees, from the mosaic pixel at the plane's corner (alignment removed). The draped
+ * overlay is placed on it, never on the view: between commits the view runs ahead and the mesh only slides
+ * after it (getOffsetDelta), so an overlay placed on the view drifts off the relief until the next commit
+ * (Kaveh 2026-11-13, NASA's Blue Marble off GEBCO's Cyprus while the arrows pan). Plain functions, not
+ * methods: unit tests run the commits on stand-ins that copy only some of the renderer's methods.
+ * @param {Object} dem - The renderer (metadata, tileSize, planeSize)
+ * @param {Object} mat - The material just committed
+ * @param {number} left - Mosaic pixel at the plane's corner (u = 0), x
+ * @param {number} top - Mosaic pixel at the plane's corner (v = 0), y
+ * @param {number} zoom - The committed zoom
+ */
+function commitMeshGeo(dem, mat, left, top, zoom) {
+    const md = dem.metadata;
+    if (!md || !mat?.uniforms) return;
+    const ps = dem.planeSize;
+    const mosaic = dem.tileSize * (1 << zoom);
+    const ms = mosaic / md.width; // mosaic pixels per source column
+    const covLon = (ps / ms) * md.resX;
+    const covLat = (ps / ms) * Math.abs(md.resY);
+    if (!(covLon > 0 && covLat > 0)) return;
+    mat.userData ??= {};
+    mat.userData.meshGeo = {
+        lon: md.minX + ((left + ps / 2) / ms) * md.resX,
+        lat: md.maxY + ((top + ps / 2 - (mosaic - md.height * ms) / 2) / ms) * md.resY,
+        covLon,
+        covLat,
+    };
+    applyMeshGeo(dem, mat);
+}
+
+/**
+ * Place the overlay on a material's committed ground: meshGeoBounds (the geographic branch of the drape) and
+ * overlayPanOffset (its equal-size branch), both from that ground and the overlay's centre, in the overlay's
+ * frame (the nearest copy across the date line; latitude too when it wraps). Before any commit the pan offset
+ * goes back to 0, as it always did.
+ * @param {Object} dem - The renderer (_overlayCompositeGeoCenter, _wrapLatitude)
+ * @param {Object} mat - One of its planar materials
+ */
+function applyMeshGeo(dem, mat) {
+    const u = mat?.uniforms;
+    if (!u) return;
+    const g = mat.userData?.meshGeo;
+    if (!g) {
+        if (u.overlayPanOffset) u.overlayPanOffset.value.x = u.overlayPanOffset.value.y = 0;
+        return;
+    }
+    let { lon, lat } = g;
+    const c = dem._overlayCompositeGeoCenter;
+    if (c) {
+        let dLon = lon - c.lon;
+        while (dLon > 180) dLon -= 360;
+        while (dLon < -180) dLon += 360;
+        let dLat = lat - c.lat;
+        if (dem._wrapLatitude) {
+            while (dLat > 90) dLat -= 180;
+            while (dLat < -90) dLat += 180;
+        }
+        lon = c.lon + dLon;
+        lat = c.lat + dLat;
+        if (u.overlayPanOffset) {
+            u.overlayPanOffset.value.x = dLon / g.covLon;
+            u.overlayPanOffset.value.y = dLat / g.covLat;
+        }
+    }
+    const b = u.meshGeoBounds?.value;
+    if (b) {
+        b.x = lon - g.covLon / 2; // west
+        b.y = lat - g.covLat / 2; // south
+        b.z = lon + g.covLon / 2; // east
+        b.w = lat + g.covLat / 2; // north
+    }
+}
+
+/**
  * DEMTileRenderer - Streaming tiled DEM visualization
  */
 export class DEMTileRenderer extends BaseRenderer {
@@ -881,35 +956,8 @@ export class DEMTileRenderer extends BaseRenderer {
         u.mosaicOrigin.value.x = moX;
         u.mosaicOrigin.value.y = moY;
 
-        // Track mesh geographic shift since last overlay composite so the
-        // overlay UV tracks the atlas remapping during pan.  Derives the
-        // current mesh centre from mosaicOrigin (just set above) via
-        // metadata, avoiding both stale meshGeoBounds (set after this call)
-        // and cross-zoom mosaic pixel mismatches.
-        // Y is NOT negated: overlay UV y increases northward (v=0 south),
-        // matching geographic latitude.
-        if (u.overlayPanOffset && this._overlayCompositeGeoCenter) {
-            const mosaicSize = ts * (1 << z);
-            const oY_pad = (mosaicSize - this.metadata.height * ms) / 2;
-            const cpx = (u.mosaicOrigin.value.x - ax) + ps / 2;
-            const cpy = (u.mosaicOrigin.value.y - ay) + ps / 2;
-            const meshLon = this.metadata.minX + (cpx / ms) * this.metadata.resX;
-            const meshLat = this.metadata.maxY + ((cpy - oY_pad) / ms) * this.metadata.resY;
-            const covLon = (ps / ms) * this.metadata.resX;
-            const covLat = (ps / ms) * Math.abs(this.metadata.resY);
-            if (covLon > 0 && covLat > 0) {
-                let dLon = meshLon - this._overlayCompositeGeoCenter.lon;
-                while (dLon > 180) dLon -= 360;
-                while (dLon < -180) dLon += 360;
-                let dLat = meshLat - this._overlayCompositeGeoCenter.lat;
-                if (this._wrapLatitude) {
-                    while (dLat > 90) dLat -= 180;
-                    while (dLat < -90) dLat += 180;
-                }
-                u.overlayPanOffset.value.x = dLon / covLon;
-                u.overlayPanOffset.value.y = dLat / covLat;
-            }
-        }
+        // The draped overlay follows the ground just committed, in the same task (commitMeshGeo)
+        commitMeshGeo(this, this.planeMaterial, moX - ax, moY - ay, z);
 
         // Sync shared uniforms (mean, stdDev, rescaleY, etc.)
         if (this._updateMaterialUniforms) this._updateMaterialUniforms();
@@ -1113,42 +1161,9 @@ export class DEMTileRenderer extends BaseRenderer {
             this._renderedViewportRange = { ...this._currentViewportRange };
         }
 
-        // Overlay pan offset: track mesh geographic shift since last
-        // composite.  Uses the committed CPU origin as the equivalent of
-        // atlas mosaicOrigin: moX = ax - _renderedOffset.x.
-        if (this._overlayCompositeGeoCenter && this.metadata) {
-            const ts = this.tileSize;
-            const ps = this.planeSize;
-            const md = this.metadata;
-            const ms = (ts * (1 << renderZoom)) / md.width;
-            const ax = Math.round((this.alignmentOffset?.x || 0) * ms);
-            const ay = Math.round((this.alignmentOffset?.y || 0) * ms);
-            const moX = ax - this._renderedOffset.x;
-            const moY = ay - this._renderedOffset.y;
-            const mosaicSize = ts * (1 << renderZoom);
-            const oY_pad = (mosaicSize - md.height * ms) / 2;
-            const cpx = (moX - ax) + ps / 2;
-            const cpy = (moY - ay) + ps / 2;
-            const meshLon = md.minX + (cpx / ms) * md.resX;
-            const meshLat = md.maxY + ((cpy - oY_pad) / ms) * md.resY;
-            const covLon = (ps / ms) * md.resX;
-            const covLat = (ps / ms) * Math.abs(md.resY);
-            if (covLon > 0 && covLat > 0) {
-                let dLon = meshLon - this._overlayCompositeGeoCenter.lon;
-                while (dLon > 180) dLon -= 360;
-                while (dLon < -180) dLon += 360;
-                let dLat = meshLat - this._overlayCompositeGeoCenter.lat;
-                if (this._wrapLatitude) {
-                    while (dLat > 90) dLat -= 180;
-                    while (dLat < -90) dLat += 180;
-                }
-                const mat = this.planeMaterial;
-                if (mat?.uniforms?.overlayPanOffset) {
-                    mat.uniforms.overlayPanOffset.value.x = dLon / covLon;
-                    mat.uniforms.overlayPanOffset.value.y = dLat / covLat;
-                }
-            }
-        }
+        // The draped overlay follows the ground just committed: the CPU
+        // snapshot's corner is mosaic pixel -_renderedOffset (commitMeshGeo)
+        commitMeshGeo(this, this.planeMaterial, -this._renderedOffset.x, -this._renderedOffset.y, renderZoom);
 
         // Sync shared uniforms (mean, stdDev, rescaleY, etc.)
         if (this._updateMaterialUniforms) this._updateMaterialUniforms();
@@ -3303,32 +3318,17 @@ export class DEMTileRenderer extends BaseRenderer {
      *     black; unchanged when not given, off without a texture.
      */
     setOverlayTexture(texture, opacity = 1.0, bounds = null, keepGround = undefined) {
-        const mats = [this.planeMaterial, this._cpuMaterial, this._atlasMaterial];
-        for (const mat of mats) {
-            if (!mat?.uniforms) continue;
-            if (mat.uniforms.overlayTexture) mat.uniforms.overlayTexture.value = texture;
-            if (mat.uniforms.overlayOpacity) mat.uniforms.overlayOpacity.value = texture ? opacity : 0.0;
-            if (mat.uniforms.overlayKeepsGround && (keepGround !== undefined || !texture)) {
-                mat.uniforms.overlayKeepsGround.value = texture && keepGround ? 1.0 : 0.0;
-            }
-            if (bounds && mat.uniforms.overlayBounds) {
-                mat.uniforms.overlayBounds.value.set(bounds.west, bounds.south, bounds.east, bounds.north);
-            }
-            // Reset pan offset — the new composite matches the current mosaic
-            if (mat.uniforms.overlayPanOffset) mat.uniforms.overlayPanOffset.value.set(0, 0);
-        }
-        // Snapshot the geographic centre of the mesh at composite time so
-        // updateAtlasView and _renderTilesAtlas can compute a zoom-independent
-        // pan offset.  Using geographic coordinates avoids mixing mosaic pixel
-        // values from different zoom levels during zoom transitions.
+        // The image's geographic centre, from which commits place it on the
+        // ground shown (applyMeshGeo): its box's, as composited (the view's
+        // box, ahead of the mosaic while panning, never assumed to match it).
+        // Without bounds (an opacity change) the image and its box stay.
         if (bounds) {
             this._overlayCompositeGeoCenter = {
                 lon: (bounds.west + bounds.east) / 2,
                 lat: (bounds.south + bounds.north) / 2,
             };
-        } else if (this.metadata) {
-            // No explicit bounds — derive the composite geographic centre
-            // from the current mosaicOrigin at the committed zoom level.
+        } else if (!this._overlayCompositeGeoCenter && this.metadata) {
+            // No box ever given: centred on the mosaic committed, at its zoom
             const mo = this.planeMaterial?.uniforms?.mosaicOrigin?.value;
             if (mo) {
                 const zc = this._renderedZoom ?? this.zoom;
@@ -3343,6 +3343,20 @@ export class DEMTileRenderer extends BaseRenderer {
                     lat: this.metadata.maxY + ((cpyc - oYc) / msc) * this.metadata.resY,
                 };
             }
+        }
+        const mats = [this.planeMaterial, this._cpuMaterial, this._atlasMaterial];
+        for (const mat of mats) {
+            if (!mat?.uniforms) continue;
+            if (mat.uniforms.overlayTexture) mat.uniforms.overlayTexture.value = texture;
+            if (mat.uniforms.overlayOpacity) mat.uniforms.overlayOpacity.value = texture ? opacity : 0.0;
+            if (mat.uniforms.overlayKeepsGround && (keepGround !== undefined || !texture)) {
+                mat.uniforms.overlayKeepsGround.value = texture && keepGround ? 1.0 : 0.0;
+            }
+            if (bounds && mat.uniforms.overlayBounds) {
+                mat.uniforms.overlayBounds.value.set(bounds.west, bounds.south, bounds.east, bounds.north);
+            }
+            // Placed on the ground this material shows now (pan offset and meshGeoBounds)
+            applyMeshGeo(this, mat);
         }
     }
 
@@ -3372,9 +3386,9 @@ export class DEMTileRenderer extends BaseRenderer {
     }
 
     /**
-     * Update the mesh's geographic bounds uniform. Called on every DEM
-     * render complete so the overlay shader can remap a stale overlay
-     * texture to the current mesh extent.
+     * Update the mesh's geographic bounds uniform: the ground the mosaic on
+     * the plane shows, never the view's. Each commit sets it already
+     * (commitMeshGeo); the flight's DemSync sets the same box each frame.
      * @param {{ west, south, east, north }} bounds
      */
     setMeshGeoBounds(bounds) {
@@ -4555,6 +4569,11 @@ export class DEMTileRenderer extends BaseRenderer {
         this._renderedZoom = renderZoom;
         if (this._currentViewportRange) {
             this._renderedViewportRange = { ...this._currentViewportRange };
+        }
+        // The draped overlay follows the ground just committed (commitMeshGeo); the globe's load
+        // (_loadGlobeTiles) borrows this render for its own texture: not the plane's ground
+        if (!this._loadingGlobe) {
+            commitMeshGeo(this, this.planeMaterial, -this._renderedOffset.x, -this._renderedOffset.y, renderZoom);
         }
 
         this.needsUpdate = true;
