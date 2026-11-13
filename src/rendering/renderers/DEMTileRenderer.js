@@ -39,8 +39,35 @@ const MAX_SEGMENTS_PER_TILE = 1024;
 // The largest plane a level above the auto one grows to (mosaic px a side)
 const MAX_PLANE_SIZE = 16384;
 // Coarse first (coarseFirst): a render with more tiles than this to fetch
-// fetches and shows a coarser level's, at most this many, before them
+// first fetches and shows the coarser levels under them, from the first with
+// at most this many tiles up (the world at level 5: level 3, then level 4)
 const COARSE_FIRST_TILES = 64;
+// A coarse-first render shows its tiles as they arrive, at most this often:
+// each showing re-bakes the mesh's heights (bakeHeights)
+const STREAM_SHOW_MS = 250;
+
+/**
+ * Tiles in the order a coarse-first render fetches them: from the view's centre out, so the middle sharpens first.
+ * Columns wrap round the world. Plain function: unit tests run renders on stand-ins.
+ * @param {{key: string}[]} tiles - Keys ending /zoom/x/y, all of one level
+ * @param {number} cx - The view's centre, in that level's tiles (columns may run past the world's edge)
+ * @param {number} cy
+ * @param {number} numTiles - That level's tiles round the world
+ * @returns {{key: string}[]} A new array, nearest first
+ */
+function centreFirst(tiles, cx, cy, numTiles) {
+    const half = numTiles / 2;
+    const order = tiles.map((tile) => {
+        const [x, y] = tile.key.split('/').slice(-2).map(Number);
+        let dx = (x + 0.5 - cx) % numTiles;
+        if (dx > half) dx -= numTiles;
+        else if (dx < -half) dx += numTiles;
+        const dy = y + 0.5 - cy;
+        return [dx * dx + dy * dy, tile];
+    });
+    order.sort((a, b) => a[0] - b[0]);
+    return order.map((entry) => entry[1]);
+}
 
 /**
  * The ground a planar material now shows, recorded where its mosaic is committed (atlas origin, CPU snapshot):
@@ -5028,18 +5055,31 @@ ${ATLAS_SAMPLE_GLSL}
             try {
                 const signal = this._fetchAbort?.signal;
                 // Coarse first (coarseFirst): many tiles to fetch (Auto's
-                // floor over a wide view: 512 at the world's level 5) — a
-                // coarser level's few first, shown through the atlas's parent
-                // fallback while the rest arrive (Kaveh 2026-11-13)
+                // floor over a wide view: 512 at the world's level 5) — the
+                // coarser levels under them first, a level up at a time: the
+                // first shown whole, the tiles of the finer ones as they
+                // arrive, over the coarser through the atlas's parent
+                // fallback; from the view's centre out (Kaveh 2026-11-13:
+                // level 3 at once, then 4, then 5)
                 if (this._coarseFirst && !wrapLat && tilesToFetch.length > COARSE_FIRST_TILES) {
-                    const coarse = this._coarseTiles(tilesToFetch, renderZoom);
-                    if (coarse.zoom < renderZoom) {
-                        if (coarse.list.length) await this._fetchIntoCache(coarse.list, coarse.zoom, signal);
+                    const centre = { x: (startX + endX + 1) / 2, y: (startY + endY + 1) / 2 };
+                    const ladder = this._coarseLadder(tilesToFetch, renderZoom, centre);
+                    for (let i = 0; i < ladder.length; i++) {
+                        const { zoom, list } = ladder[i];
+                        // The first level whole (a tile missing under nothing
+                        // would show flat at the mean), the finer ones as they
+                        // arrive over it
+                        if (list.length && i === 0) await this._fetchIntoCache(list, zoom, signal);
+                        else if (list.length) await this._fetchShown(list, zoom, signal, myVersion);
                         if (myVersion !== this._renderVersion) return;
-                        this.updateAtlasView({ withParents: true });
+                        // The first level shows at once, even when cached already
+                        if (i === 0 || list.length) this.updateAtlasView({ withParents: true });
                     }
+                    const ordered = centreFirst(tilesToFetch, centre.x, centre.y, numTiles);
+                    await this._fetchShown(ordered, renderZoom, signal, myVersion);
+                } else {
+                    await this._fetchIntoCache(tilesToFetch, renderZoom, signal);
                 }
-                await this._fetchIntoCache(tilesToFetch, renderZoom, signal);
             } catch (error) {
                 if (error.name === 'AbortError') return;
                 log.error('Atlas tile fetch error:', error);
@@ -5179,32 +5219,69 @@ ${ATLAS_SAMPLE_GLSL}
     }
 
     /**
-     * The coarse first level of a large fetch: the finest coarser level
-     * whose tiles over the same ones are at most COARSE_FIRST_TILES, with
-     * those of them not yet cached (nor failed).
+     * The coarser levels a large fetch shows first (coarseFirst; Kaveh
+     * 2026-11-13: the world's level 3 at once, then 4, then 5): from the
+     * finest coarser level whose tiles over the same ones are at most
+     * COARSE_FIRST_TILES, every level up to the fetch's own, each with those
+     * of its tiles not yet cached (nor failed), from the view's centre out.
      * @param {{key: string}[]} tiles - The fetch, keys ending /zoom/x/y
      * @param {number} zoom - Their level
-     * @returns {{zoom: number, list: {key: string, url: string}[]}} zoom = the
-     *   fetch's own when no coarser level is that small
+     * @param {{x: number, y: number}} centre - The view's centre, in that level's tiles
+     * @returns {{zoom: number, list: {key: string, url: string}[]}[]} Coarsest
+     *   first; none when no coarser level is that small
      * @private
      */
-    _coarseTiles(tiles, zoom) {
+    _coarseLadder(tiles, zoom, centre) {
         const folder = this.options.folder || 'dem';
         const xy = tiles.map((t) => t.key.split('/').slice(-2).map(Number));
-        for (let d = 1; d <= zoom; d++) {
-            const under = new Map();
-            for (const [x, y] of xy) under.set(`${x >> d}/${y >> d}`, [x >> d, y >> d]);
-            if (under.size > COARSE_FIRST_TILES) continue;
-            const z = zoom - d;
-            const list = [];
-            for (const [x, y] of under.values()) {
-                const key = `${folder}/${z}/${x}/${y}`;
-                if (!this.tileCache.has(key) && !this._failedTiles.has(key))
-                    list.push({ key, url: this._tileUrl(z, x, y) });
-            }
-            return { zoom: z, list };
+        let first = 0;
+        for (let d = 1; d <= zoom && !first; d++) {
+            const under = new Set();
+            for (const [x, y] of xy) under.add(`${x >> d}/${y >> d}`);
+            if (under.size <= COARSE_FIRST_TILES) first = d;
         }
-        return { zoom, list: [] };
+        const ladder = [];
+        for (let d = first; d >= 1; d--) {
+            const z = zoom - d;
+            const seen = new Set();
+            const list = [];
+            for (const [x, y] of xy) {
+                const key = `${folder}/${z}/${x >> d}/${y >> d}`;
+                if (seen.has(key)) continue;
+                seen.add(key);
+                if (!this.tileCache.has(key) && !this._failedTiles.has(key))
+                    list.push({ key, url: this._tileUrl(z, x >> d, y >> d) });
+            }
+            const scale = 1 << d;
+            ladder.push({ zoom: z, list: centreFirst(list, centre.x / scale, centre.y / scale, 1 << z) });
+        }
+        return ladder;
+    }
+
+    /**
+     * Fetch tiles into the cache (_fetchIntoCache), showing them as they
+     * arrive: a commit at most every STREAM_SHOW_MS while new ones came in
+     * and no newer render has started (Kaveh 2026-11-13, "higher levels tiles
+     * continue to update and display as they arrive").
+     * @param {{key: string, url: string}[]} tiles
+     * @param {number} zoom - Their level
+     * @param {AbortSignal} [signal]
+     * @param {number} version - The render asking (_renderVersion)
+     * @private
+     */
+    async _fetchShown(tiles, zoom, signal, version) {
+        let epoch = this._tileEpoch;
+        const timer = setInterval(() => {
+            if (version !== this._renderVersion || this._disposed || this.projection !== 'planar') return;
+            if (this._tileEpoch === epoch) return;
+            epoch = this._tileEpoch;
+            this.updateAtlasView({ withParents: true });
+        }, STREAM_SHOW_MS);
+        try {
+            await this._fetchIntoCache(tiles, zoom, signal);
+        } finally {
+            clearInterval(timer);
+        }
     }
 
     /**

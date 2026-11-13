@@ -152,7 +152,8 @@ class DemLayer {
             // A plane grown for a level above the auto one (8192 a side at the
             // world's level 5) keeps no CPU copy while the atlas draws it
             releaseSnapshotOnAtlas: true,
-            // The world at level 5 is 512 tiles: a coarser level's few show first
+            // The world at level 5 is 512 tiles: level 3's 32 show first, whole,
+            // then level 4 and level 5 tile by tile as they arrive, the centre first
             coarseFirst: true,
             // The mesh's heights read once per commit, not every frame (an 8192
             // plane cost 17 ms a frame: Kaveh 2026-11-13, "Bake the heights")
