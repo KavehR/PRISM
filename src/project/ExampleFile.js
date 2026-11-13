@@ -10,21 +10,26 @@
  */
 import { typeRegistry } from '../types/TypeRegistry.js';
 import { controlFields, getField } from '../types/common.js';
+import { ownExaggeration } from './Dataset.js';
 
 const WIDTH = 120; // a value fitting in it stays on one line
 const GLOBE = Object.freeze({ lonMin: -180, lonMax: 180, latMin: -90, latMax: 90 });
 
 /**
- * The control values of the datasets the bundles added (dataset._bundleEntry).
+ * The control values of the datasets the bundles added (dataset._bundleEntry),
+ * and the own exaggeration of those that keep one ("(all sync)" unticked:
+ * elevation {allSync: false, surface, depth}).
  * @param {Object} projectManager
- * @returns {Object} {bundle: {entry name: {visible, control id: value}}}
+ * @returns {Object} {bundle: {entry name: {visible, elevation?, control id: value}}}
  */
 export function exampleStates(projectManager) {
     const states = {};
     for (const ds of projectManager.getAllDatasets()) {
         const from = ds._bundleEntry;
         if (!from) continue;
+        const own = ownExaggeration(ds);
         const state = { visible: ds.visualization?.visible !== false };
+        if (own) state.elevation = { allSync: false, ...own };
         for (const [id, path] of controlFields(typeRegistry.get(ds.dataSpec), ds)) {
             const value = getField(ds, path);
             if (value !== undefined) state[id] = structuredClone(value);
@@ -48,7 +53,9 @@ export function exampleFile(example, now, { view = null, select = null } = {}) {
     for (const [bundle, entries] of Object.entries(now)) {
         for (const [name, state] of Object.entries(entries)) {
             const before = example.baseline?.[bundle]?.[name] ?? {};
-            for (const [id, value] of Object.entries(state)) {
+            // One that kept its own exaggeration follows the global pair again
+            const values = before.elevation && !state.elevation ? { ...state, elevation: { allSync: true } } : state;
+            for (const [id, value] of Object.entries(values)) {
                 if (JSON.stringify(value) === JSON.stringify(before[id])) continue;
                 ((settings[bundle] ??= {})[name] ??= {})[id] = value;
             }

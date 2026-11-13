@@ -29,6 +29,10 @@ export class LRUCache {
         this.cache = new Map();
         this.currentSize = 0;
 
+        // Changes whenever an entry is added, replaced or removed: readers
+        // that remember entries (DEMTileRenderer's height reads) start over
+        this.version = 0;
+
         // Statistics
         this.hits = 0;
         this.misses = 0;
@@ -58,6 +62,15 @@ export class LRUCache {
     }
 
     /**
+     * An item without marking it recently used (nor counting a hit or miss)
+     * @param {string} key - Cache key
+     * @returns {any|undefined} Cached value or undefined
+     */
+    peek(key) {
+        return this.cache.get(key);
+    }
+
+    /**
      * Set an item in the cache
      * @param {string} key - Cache key
      * @param {any} value - Value to cache
@@ -82,6 +95,7 @@ export class LRUCache {
         // Add new item
         this.cache.set(key, value);
         this.currentSize += itemSize;
+        this.version++;
 
         return this;
     }
@@ -109,6 +123,7 @@ export class LRUCache {
         const itemSize = this.sizeOf(value);
         this.currentSize -= itemSize;
         this.cache.delete(key);
+        this.version++;
 
         return true;
     }
@@ -124,6 +139,7 @@ export class LRUCache {
         }
         this.cache.clear();
         this.currentSize = 0;
+        this.version++;
         log.info('LRUCache cleared');
     }
 
@@ -208,6 +224,7 @@ export class LRUCache {
             this.cache.delete(oldestKey);
             this.currentSize -= itemSize;
             this.evictions++;
+            this.version++;
 
             if (this.onEvict) {
                 this.onEvict(oldestKey, value);

@@ -314,6 +314,9 @@ export class WMSOverlayRenderer {
         this._tilePending = new Set(); // keys with in-flight loads
         this._tileAbort = null; // AbortController for tile batch
         this._userZoom = null; // locked zoom level (null = auto)
+        // The composite canvas a side: its tiles' level follows its pixels
+        // over the box (a draped layer's is larger: WmsLayer DRAPE_CANVAS_SIZE)
+        this.canvasSize = TILE_CANVAS_SIZE;
 
         // Lifecycle
         this._disposed = false;
@@ -551,10 +554,7 @@ export class WMSOverlayRenderer {
         if (!clip) return;
         const lonRange = clip._totalLonSpan || clip.east - clip.west;
         if (lonRange <= 0) return;
-        const z =
-            this._userZoom != null
-                ? Math.max(TILE_MIN_ZOOM, Math.min(this.maxZoom, this._userZoom))
-                : this._tileZoom(lonRange);
+        const z = this._levelFor(lonRange);
         this._lastTileZoom = z;
         const tiles = this._tilesForClip(z, clip);
         this._compositeTiles(tiles, bounds);
@@ -587,10 +587,7 @@ export class WMSOverlayRenderer {
         const lonRange = clip._totalLonSpan || (clip.east - clip.west);
         if (lonRange <= 0) return;
 
-        const z =
-            this._userZoom != null
-                ? Math.max(TILE_MIN_ZOOM, Math.min(this.maxZoom, this._userZoom))
-                : this._tileZoom(lonRange);
+        const z = this._levelFor(lonRange);
 
         const zoomChanged = this._lastTileZoom !== undefined && this._lastTileZoom !== z;
         if (zoomChanged) {
@@ -1156,7 +1153,10 @@ export class WMSOverlayRenderer {
      */
     _tileZoom(lonRange) {
         if (lonRange <= 0) return TILE_MIN_ZOOM;
-        const raw = Math.log2(360 / lonRange) + 3;
+        // The level whose tiles fill the canvas over the box (+3 on a 2048
+        // canvas, +4 on a draped layer's 4096: one level finer than the
+        // terrain's on its 2048 plane, Kaveh 2026-11-13)
+        const raw = Math.log2(360 / lonRange) + Math.log2(this.canvasSize / TILE_SIZE_PX);
         const z = Math.floor(raw);
         const clamped = Math.max(TILE_MIN_ZOOM, Math.min(this.maxZoom, z));
 
@@ -1171,6 +1171,21 @@ export class WMSOverlayRenderer {
             }
         }
         return clamped;
+    }
+
+    /**
+     * The tiles' level for a box `lonRange` wide: Data Resolution's level as
+     * far as the canvas holds it (a finer one would only shrink into the same
+     * pixels: Kaveh 2026-11-13, "nothing seems to happen" past it), else Auto
+     * (_tileZoom).
+     * @param {number} lonRange - Degrees
+     * @returns {number}
+     * @private
+     */
+    _levelFor(lonRange) {
+        if (this._userZoom == null) return this._tileZoom(lonRange);
+        const held = Math.floor(Math.log2(360 / lonRange) + Math.log2(this.canvasSize / TILE_SIZE_PX));
+        return Math.max(TILE_MIN_ZOOM, Math.min(this.maxZoom, this._userZoom, held));
     }
 
     /**
@@ -1662,10 +1677,7 @@ export class WMSOverlayRenderer {
         const lonRange = clip._totalLonSpan || (clip.east - clip.west);
         if (lonRange <= 0) return;
 
-        const z =
-            this._userZoom != null
-                ? Math.max(TILE_MIN_ZOOM, Math.min(this.maxZoom, this._userZoom))
-                : this._tileZoom(lonRange);
+        const z = this._levelFor(lonRange);
 
         if (this._lastTileZoom !== undefined && this._lastTileZoom !== z) {
             if (this._tileAbort) {
@@ -1797,7 +1809,7 @@ export class WMSOverlayRenderer {
         const latCenter = (vpBounds.north + vpBounds.south) / 2;
         let canvasWest = vpBounds.west;
         let canvasLatMin = latCenter - lonRange / 2;
-        const cw = TILE_CANVAS_SIZE;
+        const cw = this.canvasSize;
 
         // continuousTravel: snap canvas origin to the texel geographic grid
         // so tile boundaries always land on integer pixel positions across
@@ -1810,7 +1822,7 @@ export class WMSOverlayRenderer {
             canvasWest = Math.round(vpBounds.west / texelDeg) * texelDeg;
             canvasLatMin = Math.round(canvasLatMin / texelDeg) * texelDeg;
         }
-        const ch = TILE_CANVAS_SIZE;
+        const ch = cw;
         if (!this._tileCanvas || this._tileCanvas.width !== cw || this._tileCanvas.height !== ch) {
             this._tileCanvas = document.createElement('canvas');
             this._tileCanvas.width = cw;

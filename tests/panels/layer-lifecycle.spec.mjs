@@ -115,7 +115,7 @@ test('the global exaggeration reaches every layer', async ({ page }) => {
         return calls;
     }, id);
     expect(seen).toEqual([
-        [200, 250],
+        [200, 40],
         [200, 400],
     ]);
 });

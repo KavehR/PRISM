@@ -28,6 +28,36 @@ export function startDepthClip(meta) {
     return { top: DEPTH_BOUNDS_KM.top, bottom: DEPTH_BOUNDS_KM.bottom };
 }
 
+/** The lowest exaggeration the setters accept (App.js clamps the global pair the same way). */
+export const MIN_EXAGGERATION = 0.1;
+
+/**
+ * A dataset's Elevation state as saved or given: {allSync: true} (follows
+ * the global pair), or {allSync: false, surface, depth} (its own pair).
+ * @param {Object} [state]
+ * @returns {{allSync: boolean, surface?: number, depth?: number}}
+ */
+export function elevationState(state) {
+    const surface = Number(state?.surface);
+    const depth = Number(state?.depth);
+    if (state?.allSync !== false || !Number.isFinite(surface) || !Number.isFinite(depth)) return { allSync: true };
+    return {
+        allSync: false,
+        surface: Math.max(MIN_EXAGGERATION, surface),
+        depth: Math.max(MIN_EXAGGERATION, depth),
+    };
+}
+
+/**
+ * @param {Object} [dataset]
+ * @returns {{surface: number, depth: number}|null} The dataset's own exaggeration (its "(all sync)" box
+ *   unticked), null when it follows the global pair
+ */
+export function ownExaggeration(dataset) {
+    const e = dataset?.elevation;
+    return e?.allSync === false ? { surface: e.surface, depth: e.depth } : null;
+}
+
 /**
  * Dataset type ids (registrations in src/types/ and src/modules/). Strings
  * saved by older versions resolve through the registry's aliases.
@@ -137,6 +167,12 @@ export class Dataset {
             allSync: true,
             ...options.clipping,
         };
+
+        // Elevation exaggeration: the Elevation folder's "(all sync)" box. Ticked
+        // ({allSync: true}) the layer follows the global surface / depth pair;
+        // unticked it keeps its own (Kaveh 2026-11-13: UU-P07 at 103 / 7 while
+        // GEBCO shows 40×). ownExaggeration() reads it.
+        this.elevation = elevationState(options.elevation);
 
         // Lasso clipping data (if any)
         this.lassoClipping = options.lassoClipping || null;
@@ -538,6 +574,7 @@ export class Dataset {
                 depth: { ...this.clipping.depth },
                 allSync: this.clipping.allSync !== false,
             },
+            elevation: { ...this.elevation },
             lassoClipping: this.lassoClipping ? { ...this.lassoClipping } : null,
             tileMetadata: { ...this.tileMetadata },
             trackingMetadata: { ...this.trackingMetadata },
@@ -592,6 +629,7 @@ export class Dataset {
             dataMetadata: meta,
             visualization: data.visualization,
             clipping: data.clipping,
+            elevation: data.elevation,
             lassoClipping: data.lassoClipping,
             tileMetadata: data.tileMetadata,
             trackingMetadata: data.trackingMetadata,
@@ -640,6 +678,7 @@ export class Dataset {
                 depth: { ...this.clipping.depth },
                 allSync: this.clipping.allSync !== false,
             },
+            elevation: { ...this.elevation },
         });
 
         // Copy runtime data reference (not cloned)

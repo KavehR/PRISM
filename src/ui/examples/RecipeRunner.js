@@ -11,7 +11,7 @@
  *       "datasets":  [],
  *       "view":      { camera?, viewport?, … } | undefined,
  *       "select":    "<bundle key>" | undefined,
- *       "settings":  { "<bundle>": { "<entry name>": { "<control id>": value } } } | undefined,
+ *       "settings":  { "<bundle>": { "<entry name>": { "<control id>": value, "elevation"?: {allSync, surface, depth} } } } | undefined,
  *       "recipes":   [ { "step": "...", ... }, ... ]
  *     }
  *
@@ -22,7 +22,8 @@
  * After the recipe the handler applies `view` (the saved-project view
  * format; only what it gives) and selects the bundled dataset `select`.
  * `settings` start the bundles' datasets they name (their control values,
- * over the bundle's own): what File > Save keeps of an example opened
+ * over the bundle's own; `elevation`: their own exaggeration, the Elevation
+ * "(all sync)" box unticked): what File > Save keeps of an example opened
  * (ExampleFile.js).
  *
  * `recipes` is an array of typed steps the runtime walks sequentially.

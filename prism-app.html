@@ -2375,8 +2375,10 @@
                 const _globe = _dem.projection === 'spherical';
                 const _ez = _globe ? _dem.globeLevel() : (_dem.zoom ?? 0);
                 const _ps = _globe ? _dem._computeGlobePlaneSize(_ez) : (_dem.planeSize ?? '-');
+                // A picked level counts up to what the view allows: the one picked when it caps it
+                const _capped = _uz != null && _ez !== _uz ? ` (picked ${_uz})` : '';
                 document.getElementById('datares-value').textContent =
-                    _uz != null ? `L${_ez} tex:${_ps}` : `Auto L${_ez}`;
+                    _uz != null ? `L${_ez}${_capped} tex:${_ps}` : `Auto L${_ez}`;
             }
             const _ts = _dem?.planarSegments;
             const _tv = _ts != null ? _ts + 1 : '-';

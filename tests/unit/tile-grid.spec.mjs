@@ -39,17 +39,18 @@ test("an overlay tile of level z takes the set's level z − 1 (as fine as its p
     }
 });
 
-test("its pieces: the set's tiles under it, drawn where they lie, the whole tile covered at every zoom", () => {
-    // Level 3's first tile (180°W–135°W, 90°N–45°N): one level-2 tile of 72°, from its corner
+test("its pieces: the set's tiles under it, drawn where they lie on whole pixels, the whole tile covered at every zoom, neighbours sharing their edges", () => {
+    // Level 3's first tile (180°W–135°W, 90°N–45°N): one level-2 tile of 72° (409.6 px), from its corner
     const one = gridPieces(GRID, overlayBox(3, 0, 0), 256, 256);
-    expect(one).toEqual([{ level: 2, row: 0, col: 0, x: 0, y: 0, w: (72 * 256) / 45, h: (72 * 256) / 45 }]);
-    // The next (135°W–90°W) straddles two of them
+    expect(one).toEqual([{ level: 2, row: 0, col: 0, x: 0, y: 0, w: 410, h: 410 }]);
+    // The next (135°W–90°W) straddles two of them, meeting at 108°W (153.6 px) on one pixel edge (no seam)
     const two = gridPieces(GRID, overlayBox(3, 1, 0), 256, 256);
     expect(two.map((p) => [p.level, p.row, p.col])).toEqual([
         [2, 0, 0],
         [2, 0, 1],
     ]);
-    expect(two[1].x).toBeCloseTo(((-108 + 135) * 256) / 45, 9);
+    expect(two[1].x).toBe(Math.round(((-108 + 135) * 256) / 45));
+    expect(two[0].x + two[0].w).toBe(two[1].x);
     // Every tile of a few levels: at most 2 × 2 pieces, each over it, together covering it
     for (const z of [0, 1, 2, 4, 6, 8, 9]) {
         const nx = 2 ** z,
@@ -67,6 +68,12 @@ test("its pieces: the set's tiles under it, drawn where they lie, the whole tile
                     const [cols, rows] = GRID.matrices[p.level];
                     expect(p.col).toBeLessThan(cols);
                     expect(p.row).toBeLessThan(rows);
+                    expect([p.x, p.y, p.w, p.h].every(Number.isInteger), `${z}/${x}/${y} whole pixels`).toBe(true);
+                    // The next column's piece starts where this one ends, the next row's below it
+                    const east = pieces.find((q) => q.row === p.row && q.col === p.col + 1);
+                    if (east) expect(east.x).toBe(p.x + p.w);
+                    const south = pieces.find((q) => q.col === p.col && q.row === p.row + 1);
+                    if (south) expect(south.y).toBe(p.y + p.h);
                     expect(p.x).toBeLessThan(256);
                     expect(p.y).toBeLessThan(256);
                     expect(p.x + p.w).toBeGreaterThan(0);

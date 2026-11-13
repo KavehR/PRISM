@@ -94,7 +94,7 @@ test('the globe and its drape follow Data Resolution: a level picked in planar, 
         loads: [2, 4],
         bar: 'Auto L4',
     });
-    // Level 7 keeps Level 4's globe and tiles: nothing loaded again
+    // Level 7 keeps Level 4's globe and tiles: nothing loaded again; the bar names the level picked
     expect(r.past4).toEqual({
         globe: 4,
         drape: 4,
@@ -102,6 +102,6 @@ test('the globe and its drape follow Data Resolution: a level picked in planar, 
         painted: true,
         width: 1024,
         loads: [2, 4],
-        bar: 'L4 tex:4096',
+        bar: 'L4 (picked 7) tex:4096',
     });
 });

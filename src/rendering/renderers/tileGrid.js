@@ -44,7 +44,10 @@ export function gridLevel(grid, degPerPx) {
 
 /**
  * The pieces of an overlay tile: the set's tiles under its box, each with where it is drawn on the tile (its
- * whole image, from (x, y), w × h pixels: the canvas clips what falls outside).
+ * whole image, from (x, y), w × h pixels: the canvas clips what falls outside). On whole pixels, each edge
+ * from its own column or row line, so neighbours share it exactly: pieces meeting inside a pixel would each
+ * half-cover it and leave it part clear, a dark seam over the black ground along the set's tile edges
+ * (Kaveh 2026-11-13, on the globe at 54°N and 36°E).
  * @param {Object} grid - prism-tile-grid/v1
  * @param {{west: number, east: number, south: number, north: number}} bbox - The overlay tile, degrees
  * @param {number} w - Its width, px
@@ -62,18 +65,15 @@ export function gridPieces(grid, bbox, w, h) {
     const r1 = Math.min(rows - 1, Math.floor((grid.north - bbox.south) / span - eps));
     const sx = w / (bbox.east - bbox.west),
         sy = h / (bbox.north - bbox.south);
+    // The tile's pixel on a column line (west edge of that column) and on a row line (north edge of that row)
+    const colX = (col) => Math.round((grid.west + col * span - bbox.west) * sx);
+    const rowY = (row) => Math.round((bbox.north - (grid.north - row * span)) * sy);
     const out = [];
     for (let row = r0; row <= r1; row++) {
         for (let col = c0; col <= c1; col++) {
-            out.push({
-                level,
-                row,
-                col,
-                x: (grid.west + col * span - bbox.west) * sx,
-                y: (bbox.north - (grid.north - row * span)) * sy,
-                w: span * sx,
-                h: span * sy,
-            });
+            const x = colX(col),
+                y = rowY(row);
+            out.push({ level, row, col, x, y, w: colX(col + 1) - x, h: rowY(row + 1) - y });
         }
     }
     return out;

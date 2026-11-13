@@ -21,8 +21,8 @@
           "latMin": 1.2465277777777715,
           "latMax": 73.54513888888889
         },
-        "elevationExaggerationSurface": 103,
-        "elevationExaggerationDepth": 250
+        "elevationExaggerationSurface": 40,
+        "elevationExaggerationDepth": 40
       },
       "select": "gebco"
     },

@@ -9,6 +9,7 @@
  * `host.terrain`.
  */
 import { typeRegistry } from '../types/TypeRegistry.js';
+import { ownExaggeration } from '../project/Dataset.js';
 import { declaration, declares } from './LayerContract.js';
 import { Terrain } from './Terrain.js';
 
@@ -40,7 +41,7 @@ export class LayerList {
         this._datasets.set(dataset.id, dataset);
         if (declares(type, 'tick', dataset)) this._ticking.add(layer);
         const mode = this.host.projection();
-        const { surface, depth } = this.host.exaggeration();
+        const { surface, depth } = ownExaggeration(dataset) ?? this.host.exaggeration();
         layer.setProjection(mode);
         layer.setViewport(this.host.view());
         layer.setExaggeration(surface, depth);
@@ -80,9 +81,24 @@ export class LayerList {
         for (const layer of this._ticking) layer.tick();
     }
 
-    /** Global surface (above sea level) and depth (below) exaggeration, to every layer. */
+    /**
+     * Global surface (above sea level) and depth (below) exaggeration, to every
+     * layer that follows it; a layer whose dataset keeps its own (Elevation
+     * "(all sync)" unticked) keeps its own.
+     */
     setExaggeration(surface, depth) {
-        for (const layer of this._layers.values()) layer.setExaggeration(surface, depth);
+        for (const [id, layer] of this._layers) {
+            const own = ownExaggeration(this._datasets.get(id));
+            layer.setExaggeration(own?.surface ?? surface, own?.depth ?? depth);
+        }
+    }
+
+    /** One dataset's layer to its exaggeration again: its own, else the host's (after its own changed). */
+    applyExaggeration(datasetId) {
+        const layer = this._layers.get(datasetId);
+        if (!layer) return;
+        const { surface, depth } = ownExaggeration(this._datasets.get(datasetId)) ?? this.host.exaggeration();
+        layer.setExaggeration(surface, depth);
     }
 
     /**

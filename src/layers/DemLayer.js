@@ -31,6 +31,8 @@ import { datasetOpacity } from './common.js';
 const log = createLogger('DemLayer');
 
 const RENDER_THROTTLE_MS = 500; // tiles re-render at most this often while the view moves
+// Auto (follow viewport) never draws a coarser level, even fully zoomed out (Kaveh 2026-11-13: was 3)
+export const AUTO_MIN_LEVEL = 5;
 // A centre shift under about one viewport grid cell is zoom rounding, not a pan (H04 grid)
 const CELL_LON = (DATA_EXTENTS.lonMax - DATA_EXTENTS.lonMin) / WORLD_SIZE.x;
 const CELL_LAT = (DATA_EXTENTS.latMax - DATA_EXTENTS.latMin) / WORLD_SIZE.y;
@@ -147,6 +149,14 @@ class DemLayer {
             folder: dataUrl(src.tileFolder || ''),
             coordinateScale: 1 / 1024,
             engine: this.engine,
+            // A plane grown for a level above the auto one (8192 a side at the
+            // world's level 5) keeps no CPU copy while the atlas draws it
+            releaseSnapshotOnAtlas: true,
+            // The world at level 5 is 512 tiles: a coarser level's few show first
+            coarseFirst: true,
+            // The mesh's heights read once per commit, not every frame (an 8192
+            // plane cost 17 ms a frame: Kaveh 2026-11-13, "Bake the heights")
+            bakeHeights: true,
         });
         r.init();
         r.onTilesRendered = () => this._tilesRendered();
@@ -340,21 +350,27 @@ class DemLayer {
             r._lastResolutionChangeTime = 0;
         }
 
-        const zoom = r._userZoom != null ? r._userZoom : r.getMaxZoomForCoverage(lonRange);
+        // The plane is sized over this view (a level above the auto one grows it)
+        r.setViewportRange(lonRange, latRange);
+        // Data Resolution: the picked level, else Auto (the level whose plane
+        // covers the view, never below AUTO_MIN_LEVEL: Kaveh 2026-11-13), as
+        // far as the view allows (the largest plane drawn): a level past it
+        // shows the finest it can rather than stalling
+        const wanted = r._userZoom ?? Math.max(r.getMaxZoomForCoverage(lonRange), Math.min(AUTO_MIN_LEVEL, r.maxZoom));
+        const zoom = Math.max(r.minZoom, Math.min(wanted, r.getMaxZoomForPlane(lonRange)));
         const zoomChanged = zoom !== r.zoom;
         // setZoomForProjection re-centres, which renders: a hidden DEM fetches nothing
         if (zoomChanged) {
             r._lastResolutionChangeTime = 0;
             r._skipNextRender = !r._datasetVisible;
             r.setZoomForProjection(zoom);
-        } else if (r._userZoom != null && r._computeOptimalSnapshotSize() !== r.planeSize) {
-            // A fixed zoom over a wider view needs a larger plane
+        } else if (r._computeOptimalSnapshotSize() !== r.planeSize) {
+            // A level above the auto one over a wider (or narrower) view needs another plane
             r._lastResolutionChangeTime = 0;
             r._skipNextRender = !r._datasetVisible;
             r.setZoomForProjection(r.zoom);
         }
 
-        r.setViewportRange(lonRange, latRange);
         r._skipNextRender = true; // renders are scheduled below
         r.centerOnLatLon(centerLat, centerLon);
         if (force || moved || resized) {

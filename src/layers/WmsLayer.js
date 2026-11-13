@@ -26,6 +26,14 @@ const log = createLogger('WmsLayer');
 
 const TILE_INDEX_FORMAT = 'prism-tile-index/v1';
 
+/**
+ * A draped layer's composite a side: twice the terrain's auto plane, so its
+ * tiles are one level finer than the terrain's (Kaveh 2026-11-13, "GEBCO's
+ * plus 1"). 64 MB of canvas; the terrain's widest planes (8192) hold one
+ * level coarser instead (a per-tile drape will lift that limit).
+ */
+export const DRAPE_CANVAS_SIZE = 4096;
+
 /** The draped layers, in the order they were made */
 const draped = new Set();
 
@@ -297,6 +305,7 @@ class WmsLayer {
             this.root.remove(r.planarMesh);
             this.root.remove(r.sphereMesh);
             r.isDrapeMode = true;
+            r.canvasSize = DRAPE_CANVAS_SIZE;
             this.terrain = host.terrain ?? null;
             // Live: the terrain's plane under the view at composite time.
             r._getDrapeGeoBounds = () => this.terrain?.bounds() ?? null;

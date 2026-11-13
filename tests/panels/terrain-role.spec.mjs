@@ -50,7 +50,9 @@ test('the geology stands on the terrain once its tiles arrive', async ({ prismPa
                     }
                 }
             }
-            return { layers, onSeaFloor: min < 0, onLand: max > 0.002, belowOldHeight: max < 0.2 };
+            // On land: over 100 m of relief at the current surface exaggeration (40× by default)
+            const relief = 100 * APP.WORLD_Y_PER_METER * APP.elevationExaggerationSurface;
+            return { layers, onSeaFloor: min < 0, onLand: max > relief, belowOldHeight: max < 0.2 };
         });
     await expect.poll(async () => (await heights()).layers, LOADED).toBeGreaterThan(20);
     await expect.poll(heights, POLL).toMatchObject({ onSeaFloor: true, onLand: true, belowOldHeight: true });

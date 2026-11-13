@@ -22,8 +22,8 @@
     "currentView": "persp",
     "currentProjection": "planar",
     "isOrthographic": false,
-    "elevationExaggerationSurface": 103,
-    "elevationExaggerationDepth": 250
+    "elevationExaggerationSurface": 40,
+    "elevationExaggerationDepth": 40
   },
   "select": "jellywatch",
   "recipes": [

@@ -49,6 +49,9 @@ test('hover status bar and voxel tooltip show the hovered layer depth', async ({
     const pt = await page.evaluate(async () => {
         const THREE = await import('three');
         APP.showDataDetails = true;
+        // The depth exaggeration this hover point was chosen at (the page's default is 40×: the
+        // volume would be thin enough for an earthquake dot to take the hover)
+        APP.setDepthExaggeration(250);
         const layer = APP.layers.get(bundledId('uup07'));
         layer.setThreshold({ min: 0, max: 1 });
         document.activeElement?.blur();

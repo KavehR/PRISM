@@ -10,7 +10,7 @@
  */
 
 import * as THREE from 'three';
-import { DataSpec } from '../project/Dataset.js';
+import { DataSpec, ownExaggeration } from '../project/Dataset.js';
 import { typeRegistry } from '../types/TypeRegistry.js';
 import { GLOBE_R, lonLatToSphere, metersToWorldY } from '../utils/CoordinateTransforms.js';
 
@@ -29,10 +29,14 @@ export class NavigationHelpers {
      * Scene centre and radius framing geographic bounds (+ `topM`/`bottomM`
      * metres when given): placed in the current view on the plane, on the
      * DEM globe in spherical.
+     * @param {Object} b - Bounds
+     * @param {{surface: number, depth: number}} [exag] - The layer's pair (APP.exaggerationOf), else the global one
      * @returns {{center: THREE.Vector3, radius: number}}
      */
-    boundsFrame(b) {
+    boundsFrame(b, exag = null) {
         const APP = this.APP;
+        const surface = exag?.surface ?? APP.elevationExaggerationSurface;
+        const depth = exag?.depth ?? APP.elevationExaggerationDepth;
         const lon = (b.west + b.east) / 2;
         const lat = (b.south + b.north) / 2;
         if (APP.currentProjection === 'spherical') {
@@ -43,8 +47,7 @@ export class NavigationHelpers {
         const view = APP.viewportManager.getSubRectDims();
         const lonR = view.lonMax - view.lonMin;
         const latR = view.latMax - view.latMin;
-        const worldY = (m) =>
-            metersToWorldY(m) * (m >= 0 ? APP.elevationExaggerationSurface : APP.elevationExaggerationDepth);
+        const worldY = (m) => metersToWorldY(m) * (m >= 0 ? surface : depth);
         const top = worldY(b.topM ?? 0);
         const bottom = worldY(b.bottomM ?? 0);
         const center = new THREE.Vector3(
@@ -60,14 +63,14 @@ export class NavigationHelpers {
     getDataset3DCenter(datasetId) {
         const APP = this.APP;
         const layer = APP.layers?.get(datasetId);
-        if (layer) return this.boundsFrame(layer.getBounds()).center;
+        if (layer) return this.boundsFrame(layer.getBounds(), APP.exaggerationOf?.(datasetId)).center;
         return null;
     }
 
     getDataset3DRadius(datasetId) {
         const APP = this.APP;
         const layer = APP.layers?.get(datasetId);
-        if (layer) return this.boundsFrame(layer.getBounds()).radius;
+        if (layer) return this.boundsFrame(layer.getBounds(), APP.exaggerationOf?.(datasetId)).radius;
         return 0.5;
     }
 
@@ -408,18 +411,41 @@ export class NavigationHelpers {
         }
     }
 
+    /**
+     * The Elevation folder's "(all sync)" box, for the selection (a dataset or
+     * a group's): ticked, it follows the global exaggeration with every synced
+     * layer; unticked, it keeps its own pair, starting from the values shown
+     * (Kaveh 2026-11-13, UU-P07 at 103 / 7 beside GEBCO at 40×).
+     */
     attachElevationSyncCheckbox() {
         const APP = this.APP;
         const folder = APP.controlPanel?.getFolder('Elevation');
-        if (!folder || folder._headerCheckbox) return;
+        if (!folder) return;
+        const pm = APP.projectManager;
+        const selection = () => {
+            const ids = pm.activeGroupChildren?.length ? pm.activeGroupChildren : [pm.activeDatasetId];
+            return ids.map((id) => pm.getDataset(id)).filter(Boolean);
+        };
+        const synced = () => selection().every((d) => !ownExaggeration(d));
+        if (folder._headerCheckbox) {
+            folder.setHeaderCheckboxValue(synced());
+            return;
+        }
         folder.setHeaderCheckbox(
-            APP._elevationAllSync,
+            synced(),
             (checked) => {
-                APP._elevationAllSync = checked;
+                for (const d of selection())
+                    APP.setDatasetExaggeration?.(d.id, checked ? null : APP.exaggerationOf(d.id));
+                // The sliders show the selection's pair again (its own, or the global one)
+                const pair = APP.exaggerationOf?.(selection()[0]?.id);
+                if (pair) {
+                    APP.controlPanel.setValue('Exaggeration (surface)', pair.surface);
+                    APP.controlPanel.setValue('Exaggeration (depth)', pair.depth);
+                }
             },
             {
                 label: '(all sync)',
-                title: 'When checked, exaggeration applies to all layers. When unchecked, only the selected layer.',
+                title: 'When checked, the layer follows the global exaggeration. When unchecked, the selected layer keeps its own.',
             }
         );
     }

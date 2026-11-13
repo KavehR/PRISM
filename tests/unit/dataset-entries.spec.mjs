@@ -2,8 +2,8 @@
  * Dataset entries (K04): embedded data travels as ZIP files and comes back
  * as bytes; a portable save embeds remote data; reading an older file, the
  * datasets its recipe steps restore with their data stay with those steps,
- * the others become entries; a dataset's own clipping travels with it; a
- * bundle's datasets start from an example's settings.
+ * the others become entries; a dataset's own clipping and own exaggeration
+ * travel with it; a bundle's datasets start from an example's settings.
  */
 import { test, expect } from '@playwright/test';
 import { APP_BASE } from '../helpers/app-base.mjs';
@@ -135,6 +135,41 @@ test("a dataset's own clipping travels in its entry when it is not the one it st
     expect(r.cutBack).toEqual(r.cut);
 });
 
+test('a dataset\'s own exaggeration (Elevation "(all sync)" unticked) travels in its entry, its project record and an example\'s settings', async ({
+    page,
+}) => {
+    const r = await page.evaluate(async () => {
+        const { Dataset, ownExaggeration } = await import('../../src/project/Dataset.js');
+        const { saveEntry, entryDataset } = await import('../../src/project/DatasetEntries.js');
+        const make = (elevation) =>
+            new Dataset({
+                name: 'UU-P07',
+                dataSpec: 'dem',
+                dataSource: { type: 'tiled', metadataPath: 'data/a.json' },
+                elevation,
+            });
+        const own = make({ allSync: false, surface: 103, depth: 7 });
+        const entry = JSON.parse(JSON.stringify(saveEntry(own)));
+        return {
+            synced: make().elevation,
+            plain: 'elevation' in saveEntry(make()),
+            // A pair missing a value, or below the setters' floor
+            partial: make({ allSync: false, surface: 50 }).elevation,
+            floor: make({ allSync: false, surface: 0, depth: 7 }).elevation,
+            entry: entry.elevation,
+            back: ownExaggeration(entryDataset(entry)),
+            record: ownExaggeration(Dataset.deserialize(JSON.parse(JSON.stringify(own.serialize())))),
+        };
+    });
+    expect(r.synced).toEqual({ allSync: true });
+    expect(r.plain).toBe(false);
+    expect(r.partial).toEqual({ allSync: true });
+    expect(r.floor).toEqual({ allSync: false, surface: 0.1, depth: 7 });
+    expect(r.entry).toEqual({ allSync: false, surface: 103, depth: 7 });
+    expect(r.back).toEqual({ surface: 103, depth: 7 });
+    expect(r.record).toEqual({ surface: 103, depth: 7 });
+});
+
 test('an entry saved as a WFS layer restores as vector features', async ({ page }) => {
     const r = await page.evaluate(async () => {
         await import('../../src/project/Dataset.js');
@@ -257,6 +292,7 @@ test("a bundle's datasets start from an example's settings and know their entry;
                     ds._bundleEntry,
                     ds.visualization.visible,
                     ds.visualization.size,
+                    ds.elevation,
                 ]),
                 replayed,
             }));
@@ -265,23 +301,31 @@ test("a bundle's datasets start from an example's settings and know their entry;
             plain: await bundlesWith(null),
             set: await bundlesWith({
                 coastlines: { Coastlines: { visible: false, size: 7 } },
-                gebco: { GEBCO_2024: { size: 3 } },
+                // Its own exaggeration from the start, as an entry carries it (not a control value)
+                gebco: { GEBCO_2024: { size: 3, elevation: { allSync: false, surface: 103, depth: 7 } } },
             }),
         };
     });
+    const synced = { allSync: true };
     // Without settings: the step shows the coastlines; nothing replayed
     expect(r.plain).toEqual({
         datasets: [
-            ['Coastlines', { bundle: 'coastlines', name: 'Coastlines' }, true, 1],
-            ['GEBCO_2024', { bundle: 'gebco', name: 'GEBCO_2024' }, false, 1],
+            ['Coastlines', { bundle: 'coastlines', name: 'Coastlines' }, true, 1, synced],
+            ['GEBCO_2024', { bundle: 'gebco', name: 'GEBCO_2024' }, false, 1, synced],
         ],
         replayed: [],
     });
     // With them: their values from the start, replayed; the coastlines' eye as set
     expect(r.set).toEqual({
         datasets: [
-            ['Coastlines', { bundle: 'coastlines', name: 'Coastlines' }, false, 7],
-            ['GEBCO_2024', { bundle: 'gebco', name: 'GEBCO_2024' }, false, 3],
+            ['Coastlines', { bundle: 'coastlines', name: 'Coastlines' }, false, 7, synced],
+            [
+                'GEBCO_2024',
+                { bundle: 'gebco', name: 'GEBCO_2024' },
+                false,
+                3,
+                { allSync: false, surface: 103, depth: 7 },
+            ],
         ],
         replayed: [
             ['Coastlines', 'size', 7],

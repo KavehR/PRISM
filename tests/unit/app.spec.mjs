@@ -23,7 +23,7 @@ test.beforeEach(async ({ page }) => {
     await page.goto(HARNESS_URL);
 });
 
-test('window.APP with the project and the event bus, its own copy of the scene frame, exaggeration 103/250', async ({
+test('window.APP with the project and the event bus, its own copy of the scene frame, exaggeration 40/40', async ({
     page,
 }) => {
     const r = await page.evaluate(async () => {
@@ -42,7 +42,7 @@ test('window.APP with the project and the event bus, its own copy of the scene f
             seaLevel: app.metersToWorldY(0) === frame.metersToWorldY(0),
             labels: app.cornerLabels,
             masking: app.seabedMaskingEnabled,
-            exaggeration: [app.elevationExaggerationSurface, app.elevationExaggerationDepth, app._elevationAllSync],
+            exaggeration: [app.elevationExaggerationSurface, app.elevationExaggerationDepth],
             projection: app.currentProjection,
             // No layers yet: no terrain, no volume for the quake dots
             terrainDem: app.terrainDem(),
@@ -59,7 +59,7 @@ test('window.APP with the project and the event bus, its own copy of the scene f
         seaLevel: true,
         labels: [],
         masking: true,
-        exaggeration: [103, 250, true],
+        exaggeration: [40, 40],
         projection: 'planar',
         terrainDem: null,
         depthReference: null,
@@ -92,7 +92,7 @@ test('the exaggeration setters clamp, reach every layer and the station stings; 
         return { fanned, mirrored, stings, values: [app.elevationExaggerationSurface, app.elevationExaggerationDepth] };
     });
     expect(r.fanned).toEqual([
-        [0.1, 250],
+        [0.1, 40],
         [0.1, 400],
         [1, 1],
         [1, 1],
@@ -105,6 +105,80 @@ test('the exaggeration setters clamp, reach every layer and the station stings; 
     ]);
     expect(r.stings).toBe(4);
     expect(r.values).toEqual([1, 1]);
+});
+
+test('a layer whose dataset keeps its own exaggeration ("(all sync)" unticked) keeps it; ticked again it follows; a new project starts from 40/40', async ({
+    page,
+}) => {
+    const r = await page.evaluate(async () => {
+        const { createApp } = await import('../../src/app/App.js');
+        const { LayerList } = await import('../../src/layers/LayerList.js');
+        const { Dataset } = await import('../../src/project/Dataset.js');
+        const { ProjectEvents } = await import('../../src/project/ProjectManager.js');
+        const { eventBus } = await import('../../src/utils/EventBus.js');
+        const { typeRegistry } = await import('../../src/types/TypeRegistry.js');
+        typeRegistry.register({
+            id: 'exag-probe',
+            label: 'Exaggeration probe',
+            projections: [{ value: 'planar', label: 'Planar' }],
+            createLayer: () => ({
+                exag: null,
+                setProjection() {},
+                setViewport() {},
+                setVisible() {},
+                setExaggeration(surface, depth) {
+                    this.exag = [surface, depth];
+                },
+                dispose() {},
+            }),
+        });
+        const app = createApp();
+        app.layers = new LayerList({
+            projection: () => 'planar',
+            view: () => ({}),
+            exaggeration: () => ({ surface: app.elevationExaggerationSurface, depth: app.elevationExaggerationDepth }),
+        });
+        const pm = app.projectManager;
+        const make = (name, elevation) => {
+            const ds = new Dataset({ name, dataSpec: 'exag-probe', elevation });
+            pm.addDataset(ds);
+            return { ds, layer: app.layers.create(ds) };
+        };
+        const terrain = make('terrain');
+        const mantle = make('mantle', { allSync: false, surface: 103, depth: 7 });
+        const at = () => [terrain.layer.exag, mantle.layer.exag];
+        const out = { start: at() };
+        app.setDepthExaggeration(60);
+        out.globalDepth = at();
+        app.setDatasetExaggeration(mantle.ds.id, { surface: 103, depth: 12 });
+        out.ownDepth = at();
+        app.setDatasetExaggeration(mantle.ds.id, null);
+        out.ticked = at();
+        out.of = app.exaggerationOf(mantle.ds.id);
+        eventBus.emit(ProjectEvents.NEW_PROJECT);
+        out.newProject = [app.elevationExaggerationSurface, app.elevationExaggerationDepth];
+        return out;
+    });
+    expect(r.start).toEqual([
+        [40, 40],
+        [103, 7],
+    ]);
+    // The global setter passes the own pair by; the own pair moves alone
+    expect(r.globalDepth).toEqual([
+        [40, 60],
+        [103, 7],
+    ]);
+    expect(r.ownDepth).toEqual([
+        [40, 60],
+        [103, 12],
+    ]);
+    // Ticked again: it follows the global pair
+    expect(r.ticked).toEqual([
+        [40, 60],
+        [40, 60],
+    ]);
+    expect(r.of).toEqual({ surface: 40, depth: 60 });
+    expect(r.newProject).toEqual([40, 40]);
 });
 
 test('a viewport change moves the labels (lasso bounds, status centre), gives every layer the view, tells listeners; held keys move it', async ({

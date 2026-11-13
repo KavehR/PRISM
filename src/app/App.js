@@ -12,7 +12,7 @@ import { coastlineLayers } from '../layers/CoastlineLayer.js';
 import { demLayers } from '../layers/DemLayer.js';
 import { vectorFeatureLayers } from '../layers/VectorFeaturesLayer.js';
 import { volumeLayers } from '../layers/VolumeLayer.js';
-import { DataSpec, DatasetEvents } from '../project/Dataset.js';
+import { DataSpec, DatasetEvents, MIN_EXAGGERATION, elevationState, ownExaggeration } from '../project/Dataset.js';
 import { projectManager, ProjectEvents } from '../project/ProjectManager.js';
 import { VolumeRenderer } from '../rendering/renderers/VolumeRenderer.js';
 import {
@@ -38,6 +38,9 @@ import { controlExclusions } from './ControlFolders.js';
 import { DatasetEventRouter } from './DatasetEventRouter.js';
 
 const log = createLogger('App');
+
+/** The surface and depth exaggeration a page and every new project start with (Kaveh 2026-11-13) */
+export const DEFAULT_EXAGGERATION = 40;
 
 /**
  * The app (window.APP), with the project and the event bus on it and on the
@@ -142,14 +145,18 @@ export function createApp() {
 /**
  * Unified elevation exaggeration: every layer maps metres through the surface
  * value (positive altitudes) or the depth value (negative altitudes); a
- * dataset whose "(all sync)" box is ticked (the default) follows them. The
- * setters clamp, fan out to every layer and mirror the global sliders.
+ * dataset whose "(all sync)" box is ticked (the default) follows them, one
+ * unticked keeps its own pair (dataset.elevation, setDatasetExaggeration).
+ * The setters clamp, fan out to every layer and mirror the global sliders.
+ * 40× both (Kaveh 2026-11-13, "a bit too exaggerated": was 103 / 250), the
+ * pair every new project starts from (File > New, each example opened, before
+ * its own view): an example that gives none never inherits the last one's.
  */
 function exaggeration(app) {
-    app.elevationExaggerationSurface = 103;
-    app.elevationExaggerationDepth = 250;
-    app._elevationAllSync = true; // "(all sync)" checkbox state
+    app.elevationExaggerationSurface = DEFAULT_EXAGGERATION;
+    app.elevationExaggerationDepth = DEFAULT_EXAGGERATION;
     app._exagSyncing = false;
+    eventBus.on(ProjectEvents.NEW_PROJECT, () => app.setElevationExaggeration(DEFAULT_EXAGGERATION));
 
     function fanOut() {
         const s = app.elevationExaggerationSurface;
@@ -162,13 +169,49 @@ function exaggeration(app) {
     /** Every layer to the current values (at start-up they match the sliders without a nudge) */
     app.applyExaggeration = fanOut;
 
+    /** @returns {{surface: number, depth: number}} The pair a dataset's layer uses: its own, else the global one */
+    app.exaggerationOf = (datasetId) =>
+        ownExaggeration(app.projectManager?.getDataset(datasetId)) ?? {
+            surface: app.elevationExaggerationSurface,
+            depth: app.elevationExaggerationDepth,
+        };
+
+    /**
+     * A dataset's own exaggeration (its Elevation "(all sync)" box unticked),
+     * or null to follow the global pair again; its layer and, when it is the
+     * one selected, the sliders follow.
+     * @param {string} datasetId
+     * @param {{surface: number, depth: number}|null} own
+     */
+    app.setDatasetExaggeration = (datasetId, own) => {
+        const dataset = app.projectManager?.getDataset(datasetId);
+        if (!dataset || app._exagSyncing) return;
+        app._exagSyncing = true;
+        try {
+            dataset.elevation = elevationState(own ? { allSync: false, ...own } : null);
+            app.layers?.applyExaggeration?.(datasetId);
+            app.dataAnalysisPanel?.rebuildTSStings();
+            if (app.projectManager.activeDatasetId === datasetId) mirror();
+            app.requestRender?.(2);
+        } finally {
+            app._exagSyncing = false;
+        }
+    };
+
+    /** The sliders show the selected dataset's pair: its own, else the global one ('surface', 'depth' or both). */
+    function mirror(which) {
+        const pair = app.exaggerationOf(app.projectManager?.activeDatasetId);
+        if (which !== 'depth') app.controlPanel?.setValue?.('Exaggeration (surface)', pair.surface);
+        if (which !== 'surface') app.controlPanel?.setValue?.('Exaggeration (depth)', pair.depth);
+    }
+
     app.setSurfaceExaggeration = (mult) => {
         if (app._exagSyncing) return;
         app._exagSyncing = true;
         try {
-            app.elevationExaggerationSurface = Math.max(0.1, Number(mult) || 1);
+            app.elevationExaggerationSurface = Math.max(MIN_EXAGGERATION, Number(mult) || 1);
             fanOut();
-            app.controlPanel?.setValue?.('Exaggeration (surface)', app.elevationExaggerationSurface);
+            mirror('surface');
         } finally {
             app._exagSyncing = false;
         }
@@ -178,9 +221,9 @@ function exaggeration(app) {
         if (app._exagSyncing) return;
         app._exagSyncing = true;
         try {
-            app.elevationExaggerationDepth = Math.max(0.1, Number(mult) || 1);
+            app.elevationExaggerationDepth = Math.max(MIN_EXAGGERATION, Number(mult) || 1);
             fanOut();
-            app.controlPanel?.setValue?.('Exaggeration (depth)', app.elevationExaggerationDepth);
+            mirror('depth');
         } finally {
             app._exagSyncing = false;
         }
@@ -191,12 +234,11 @@ function exaggeration(app) {
         if (app._exagSyncing) return;
         app._exagSyncing = true;
         try {
-            const m = Math.max(0.1, Number(mult) || 1);
+            const m = Math.max(MIN_EXAGGERATION, Number(mult) || 1);
             app.elevationExaggerationSurface = m;
             app.elevationExaggerationDepth = m;
             fanOut();
-            app.controlPanel?.setValue?.('Exaggeration (surface)', m);
-            app.controlPanel?.setValue?.('Exaggeration (depth)', m);
+            mirror();
         } finally {
             app._exagSyncing = false;
         }

@@ -36,6 +36,11 @@ const DEFAULT_PLANE_SIZE = 2048;
 // When planeSize exceeds this, we tile the geometry into a grid of sub-planes
 // so each draw call stays under the limit while preserving full vertex density.
 const MAX_SEGMENTS_PER_TILE = 1024;
+// The largest plane a level above the auto one grows to (mosaic px a side)
+const MAX_PLANE_SIZE = 16384;
+// Coarse first (coarseFirst): a render with more tiles than this to fetch
+// fetches and shows a coarser level's, at most this many, before them
+const COARSE_FIRST_TILES = 64;
 
 /**
  * The ground a planar material now shows, recorded where its mosaic is committed (atlas origin, CPU snapshot):
@@ -67,6 +72,47 @@ function commitMeshGeo(dem, mat, left, top, zoom) {
         covLat,
     };
     applyMeshGeo(dem, mat);
+}
+
+/**
+ * The tile cache's entry for this pyramid's tile (z, tx, ty), as the height reads (sampleAtMosaic) ask for it:
+ * remembered by number until the cache changes (its version), the last one kept for a sample's other corners.
+ * A read then builds no text key and leaves the cache's order alone; the CPU readers ask about a million a
+ * second (the currents' smoke checks the seabed under each particle every frame), which through the cache took
+ * half the frame (Kaveh 2026-11-13, "Fast tile reads"). The entry, not its heights: a budget may drop them in
+ * place (_enforceTileBudget). A cache without a version (unit tests' stand-ins), or a tile outside the level's
+ * grid, is asked as before.
+ * @param {Object} dem - The renderer (tileCache, options.folder)
+ * @param {number} z - Zoom level
+ * @param {number} tx - Tile column
+ * @param {number} ty - Tile row
+ * @returns {Object|null|undefined} The entry ({floatData}), else nothing
+ */
+function sampleEntry(dem, z, tx, ty) {
+    const cache = dem.tileCache;
+    const folder = dem.options.folder || 'dem';
+    const side = 2 ** z;
+    if (typeof cache?.version !== 'number' || !(tx >= 0 && ty >= 0 && tx < side && ty < side)) {
+        return cache?.get(`${folder}/${z}/${tx}/${ty}`);
+    }
+    let memo = dem._sampleMemo;
+    if (!memo || memo.version !== cache.version || memo.folder !== folder) {
+        memo = dem._sampleMemo = { version: cache.version, folder, levels: [], z: -1, x: 0, y: 0, entry: null };
+    } else if (memo.z === z && memo.x === tx && memo.y === ty) {
+        return memo.entry;
+    }
+    const level = (memo.levels[z] ??= new Map());
+    const index = ty * side + tx;
+    let entry = level.get(index);
+    if (entry === undefined) {
+        entry = cache.peek(`${folder}/${z}/${tx}/${ty}`) ?? null;
+        level.set(index, entry);
+    }
+    memo.z = z;
+    memo.x = tx;
+    memo.y = ty;
+    memo.entry = entry;
+    return entry;
 }
 
 /**
@@ -113,6 +159,195 @@ function applyMeshGeo(dem, mat) {
 }
 
 /**
+ * The GPU tile atlas's uniforms and its height lookup (sampleAtlas: tile map, packed slot, parent
+ * fallback), shared by the atlas vertex shader and the mesh height bake (bakeHeights).
+ */
+const ATLAS_UNIFORMS_GLSL = `
+            precision highp sampler2DArray;
+
+            // Atlas-specific
+            // One sampler per atlas array texture.  GLSL ES 3.00 cannot
+            // index an array of samplers dynamically, so the slot decode
+            // picks between them with an explicit branch chain.
+            uniform sampler2DArray tileAtlas0;
+            uniform sampler2DArray tileAtlas1;
+            uniform sampler2DArray tileAtlas2;
+            uniform sampler2DArray tileAtlas3;
+            uniform sampler2DArray tileAtlas4;
+            uniform sampler2DArray tileAtlas5;
+            uniform float atlasLayersPerTex;
+            uniform vec2 visibleTileCount;   // (tilesX, tilesY) as float
+            uniform vec2 tileOrigin;         // (startX, startY) as float
+            // Tile indirection map (RGBA32F, one texel per visible tile):
+            //   r = atlas layer (-1 = absent)
+            //   g = parent atlas layer for LOD fallback (-1 = none)
+            //   b = zoom levels up to that parent
+            // Was three uniform int[256] arrays, which capped the atlas at
+            // 256 visible tiles; a texture has no such bound.
+            uniform highp sampler2D tileMap;
+            // Tiles per atlas layer side (1 = one tile per layer).
+            uniform float atlasPackSide;
+            uniform vec2 mosaicOrigin;
+            uniform float tileSize;
+
+            // Y-wrap uniforms (continuous latitude scrolling)
+            uniform float wrapY;           // >0.5 enables Y wrapping
+            uniform float dataOffsetY;     // start of data in mosaic Y pixels
+            uniform float dataHeight;      // data height in mosaic Y pixels
+            uniform float wrapDataTilesY;  // dataTilesY (full period for mod grid)
+`;
+
+const ATLAS_SAMPLE_GLSL = `
+            // Resolve a packed atlas slot: layer = slot / slotsPerLayer,
+            // quadrant = slot % slotsPerLayer.  UV is clamped to the tile's
+            // own texel centres so linear filtering cannot bleed across a
+            // quadrant boundary into an unrelated tile — this reproduces the
+            // per-layer ClampToEdge behaviour of the unpacked layout exactly.
+            float sampleAtlasSlot(int slot, vec2 uv) {
+                int ps = int(atlasPackSide);
+                int spl = ps * ps;
+                int layer = slot / spl;
+                int q = slot - layer * spl;
+                vec2 qOff = vec2(float(q - (q / ps) * ps), float(q / ps));
+                float ht = 0.5 / tileSize;
+                vec2 puv = (clamp(uv, ht, 1.0 - ht) + qOff) / atlasPackSide;
+
+                // Layers are split across several array textures so no single
+                // GL resource exceeds the driver's byte ceiling.
+                int lpt = int(atlasLayersPerTex);
+                int ti = layer / lpt;
+                vec3 c = vec3(puv, float(layer - ti * lpt));
+                // One return: Direct3D's compiler took early ones for a path without a value (Firefox shows its warnings)
+                float height;
+                if (ti == 0) height = texture(tileAtlas0, c).r;
+                else if (ti == 1) height = texture(tileAtlas1, c).r;
+                else if (ti == 2) height = texture(tileAtlas2, c).r;
+                else if (ti == 3) height = texture(tileAtlas3, c).r;
+                else if (ti == 4) height = texture(tileAtlas4, c).r;
+                else height = texture(tileAtlas5, c).r;
+                return height;
+            }
+
+            float sampleAtlas(vec2 mosaic) {
+                // Y wrap: canonicalize mosaic.y into data range before
+                // any tile/UV computation.  Handles both sub-tile padding
+                // (z0/z1) and cross-edge tile wrapping (z2+).
+                if (wrapY > 0.5) {
+                    mosaic.y = dataOffsetY + mod(mosaic.y - dataOffsetY, dataHeight);
+                }
+
+                int gx = int(floor(mosaic.x / tileSize)) - int(tileOrigin.x);
+                int gy;
+                if (wrapY > 0.5) {
+                    // Viewport-anchored modular grid.
+                    // tileOrigin.y = anchorTileY (first canonical tile in view).
+                    // Modulus = wrapDataTilesY (full data-tile period) — any
+                    // tilesY consecutive canonical tiles map to distinct gy
+                    // values because tilesY <= dataTilesY.
+                    int canonTileY = int(floor(mosaic.y / tileSize));
+                    int wdty = int(wrapDataTilesY);
+                    gy = ((canonTileY - int(tileOrigin.y)) % wdty + wdty) % wdty;
+                } else {
+                    gy = int(floor(mosaic.y / tileSize)) - int(tileOrigin.y);
+                }
+
+                if (gx < 0 || gx >= int(visibleTileCount.x) ||
+                    gy < 0 || gy >= int(visibleTileCount.y))
+                    return 0.0;
+                vec4 tmEntry = texelFetch(tileMap, ivec2(gx, gy), 0);
+
+                int layer = int(tmEntry.r);
+                vec2 localUV = fract(mosaic / tileSize);
+
+                if (layer >= 0) {
+                    return sampleAtlasSlot(layer, localUV);
+                }
+
+                // LOD: sample parent tile at sub-quadrant UV
+                int parentLayer = int(tmEntry.g);
+                if (parentLayer < 0) return mean;
+
+                int zd = int(tmEntry.b);
+                int scale = 1 << zd;
+                int childTX = int(tileOrigin.x) + gx;
+                // Parent quadrant must use the canonical source tileY,
+                // not the mod-reduced grid position.
+                int childTY;
+                if (wrapY > 0.5) {
+                    childTY = int(floor(mosaic.y / tileSize));
+                } else {
+                    childTY = int(tileOrigin.y) + gy;
+                }
+                // Bitwise AND gives correct positive modulo for power-of-2
+                // (GLSL int division truncates toward zero — wrong for negatives)
+                int qx = childTX & (scale - 1);
+                int qy = childTY & (scale - 1);
+
+                vec2 parentUV = (localUV + vec2(float(qx), float(qy))) / float(scale);
+                return sampleAtlasSlot(parentLayer, parentUV);
+            }
+`;
+
+/** The atlas material's uniforms the height bake reads (the same objects: each commit reaches it). */
+const BAKE_SHARED_UNIFORMS = Object.freeze([
+    'tileAtlas0',
+    'tileAtlas1',
+    'tileAtlas2',
+    'tileAtlas3',
+    'tileAtlas4',
+    'tileAtlas5',
+    'atlasLayersPerTex',
+    'visibleTileCount',
+    'tileOrigin',
+    'tileMap',
+    'atlasPackSide',
+    'mosaicOrigin',
+    'tileSize',
+    'wrapY',
+    'dataOffsetY',
+    'dataHeight',
+    'wrapDataTilesY',
+    'mean',
+    'planeSize',
+]);
+
+/** The height bake's quad: the whole target. */
+const BAKE_VERTEX_GLSL = `
+precision highp float;
+in vec3 position;
+void main() {
+    gl_Position = vec4(position.xy, 0.0, 1.0);
+}
+`;
+
+/**
+ * The height bake: texel (i, j) = mesh point (i, j); its height and its four
+ * neighbours one mosaic pixel away, found as the atlas vertex shader finds them.
+ */
+const BAKE_FRAGMENT_GLSL = `
+precision highp float;
+precision highp int;
+${ATLAS_UNIFORMS_GLSL}
+uniform float mean;
+uniform float planeSize;
+uniform float meshGrid;
+layout(location = 0) out vec4 bakedHeights;
+layout(location = 1) out vec4 bakedDown;
+${ATLAS_SAMPLE_GLSL}
+void main() {
+    vec2 uv = floor(gl_FragCoord.xy) / meshGrid;
+    vec2 mosaic = vec2(mosaicOrigin.x + uv.x * planeSize, mosaicOrigin.y + (1.0 - uv.y) * planeSize);
+    bakedHeights = vec4(
+        sampleAtlas(mosaic),
+        sampleAtlas(mosaic + vec2(-1.0, 0.0)),
+        sampleAtlas(mosaic + vec2(1.0, 0.0)),
+        sampleAtlas(mosaic + vec2(0.0, -1.0))
+    );
+    bakedDown = vec4(sampleAtlas(mosaic + vec2(0.0, 1.0)), 0.0, 0.0, 1.0);
+}
+`;
+
+/**
  * DEMTileRenderer - Streaming tiled DEM visualization
  */
 export class DEMTileRenderer extends BaseRenderer {
@@ -152,6 +387,12 @@ export class DEMTileRenderer extends BaseRenderer {
         // i.e. 1 GB at a 16384 mosaic.  Off by default so every existing
         // caller keeps the buffer permanently allocated as before.
         this._releaseSnapshotOnAtlas = options.releaseSnapshotOnAtlas === true;
+        // Opt-in: a render with many tiles to fetch first fetches and shows a
+        // coarser level's few (Kaveh 2026-11-13, "Level 5, coarse first").
+        this._coarseFirst = options.coarseFirst === true;
+        // Opt-in: the mesh's heights baked at each atlas commit, read by the
+        // atlas vertex shader (_bakeMeshHeights; Kaveh 2026-11-13, "Bake the heights")
+        this._bakeHeights = options.bakeHeights === true;
 
         const pinnedSnapshot = options.snapshotSize;
         this._pinnedSnapshotSize =
@@ -505,6 +746,8 @@ export class DEMTileRenderer extends BaseRenderer {
             this._maxTextureSize = gl.getParameter(gl.MAX_TEXTURE_SIZE);
             log.info(`GL MAX_TEXTURE_SIZE: ${this._maxTextureSize}`);
         }
+        // The height bake renders with it (_bakeMeshHeights)
+        if (renderer) this._webgl = renderer;
         if (renderer && !this._tileAtlas && supportsAtlas(renderer)) {
             this._initAtlas(renderer);
         }
@@ -547,6 +790,7 @@ export class DEMTileRenderer extends BaseRenderer {
             }
 
             this.useAtlas = true;
+            this._atlasWanted = true;
             log.info(`GPU Tile Atlas enabled (${this._tileAtlas.maxLayers} layers) — toggle: setUseAtlas(false)`);
         } catch (err) {
             log.warn('GPU Tile Atlas init failed:', err.message);
@@ -562,6 +806,8 @@ export class DEMTileRenderer extends BaseRenderer {
      */
     setUseAtlas(enabled) {
         if (!this._tileAtlas || !this._cpuMaterial || !this._atlasMaterial) return;
+        // The choice (the GPU Atlas row); useAtlas is the path a render took
+        this._atlasWanted = !!enabled;
         this.useAtlas = !!enabled;
         const mat = this.useAtlas ? this._atlasMaterial : this._cpuMaterial;
         this.planeMaterial = mat;
@@ -965,6 +1211,10 @@ export class DEMTileRenderer extends BaseRenderer {
         // Force uniform re-upload (same reasoning as _renderTilesAtlas commit)
         this.planeMaterial.uniformsNeedUpdate = true;
 
+        // The mesh's heights from this commit, read every frame (bakeHeights;
+        // optional call: unit tests run this commit on stand-ins without it)
+        this._bakeMeshHeights?.();
+
         // Record rendered state from the committed mosaicOrigin so
         // getOffsetDelta() returns the snapping residual for mesh displacement.
         // _renderedOffset = alignPixels - mosaicOrigin; this identity holds for
@@ -1001,6 +1251,86 @@ export class DEMTileRenderer extends BaseRenderer {
         if (this.onRenderComplete) this.onRenderComplete(this);
 
         return true;
+    }
+
+    /**
+     * Bake the mesh's heights (bakeHeights): one GPU pass writes each mesh
+     * point's height and its four neighbours one mosaic pixel away (its
+     * normal) into a mesh-sized texture from the atlas just committed; the
+     * atlas vertex shader then reads two neighbouring texels a point instead
+     * of five scattered atlas lookups every frame. On a plane wider than the
+     * mesh (8192 at the world's level 5: one height in four a point) those
+     * scattered reads missed the GPU's texture cache, 17 ms a frame (Kaveh
+     * 2026-11-13, "Bake the heights"). Same values, read once per commit.
+     * Needs float render targets (EXT_color_buffer_float); else the shader
+     * keeps looking them up.
+     * @private
+     */
+    _bakeMeshHeights() {
+        const webgl = this._webgl;
+        const atlasMaterial = this._atlasMaterial;
+        const grid = this._meshGrid;
+        if (!this._bakeHeights || !webgl || !grid || !atlasMaterial || this.planeMaterial !== atlasMaterial) return;
+        if (!webgl.extensions?.has?.('EXT_color_buffer_float')) return;
+        const size = grid + 1;
+        let bake = this._bake;
+        if (!bake || bake.size !== size || bake.atlasMaterial !== atlasMaterial) {
+            this._disposeBake();
+            // Centre, left, right, up; down in the second (red) target
+            const target = new THREE.WebGLRenderTarget(size, size, {
+                count: 2,
+                type: THREE.FloatType,
+                format: THREE.RGBAFormat,
+                minFilter: THREE.NearestFilter,
+                magFilter: THREE.NearestFilter,
+                generateMipmaps: false,
+                depthBuffer: false,
+            });
+            target.textures[1].format = THREE.RedFormat;
+            // The atlas material's own uniform objects: its commits reach the bake
+            const shared = {};
+            for (const name of BAKE_SHARED_UNIFORMS) shared[name] = atlasMaterial.uniforms[name];
+            const material = new THREE.RawShaderMaterial({
+                glslVersion: THREE.GLSL3,
+                uniforms: { ...shared, meshGrid: { value: grid } },
+                vertexShader: BAKE_VERTEX_GLSL,
+                fragmentShader: BAKE_FRAGMENT_GLSL,
+                depthTest: false,
+                depthWrite: false,
+            });
+            const quad = new THREE.Mesh(new THREE.PlaneGeometry(2, 2), material);
+            quad.frustumCulled = false;
+            const scene = new THREE.Scene();
+            scene.add(quad);
+            const camera = new THREE.OrthographicCamera(-1, 1, 1, -1, 0, 1);
+            bake = this._bake = { size, target, material, quad, scene, camera, atlasMaterial };
+        }
+        bake.material.uniforms.meshGrid.value = grid;
+        const before = webgl.getRenderTarget();
+        webgl.setRenderTarget(bake.target);
+        webgl.render(bake.scene, bake.camera);
+        webgl.setRenderTarget(before);
+        const u = atlasMaterial.uniforms;
+        u.bakedHeights.value = bake.target.textures[0];
+        u.bakedDown.value = bake.target.textures[1];
+        u.bakeGrid.value = grid;
+        u.useBake.value = 1.0;
+    }
+
+    /** The height bake's target, pass and quad freed; the atlas shader looks heights up again. @private */
+    _disposeBake() {
+        const bake = this._bake;
+        this._bake = null;
+        const u = this._atlasMaterial?.uniforms;
+        if (u?.useBake) {
+            u.useBake.value = 0.0;
+            u.bakedHeights.value = null;
+            u.bakedDown.value = null;
+        }
+        if (!bake) return;
+        bake.target.dispose();
+        bake.material.dispose();
+        bake.quad.geometry.dispose();
     }
 
     /**
@@ -1183,7 +1513,8 @@ export class DEMTileRenderer extends BaseRenderer {
     }
 
     /**
-     * Sample elevation at mosaic pixel coords directly from tile cache.
+     * Sample elevation at mosaic pixel coords directly from tile cache
+     * (sampleEntry: tiles remembered by number until the cache changes).
      * O(1) lookup — no assembled buffer needed. Falls back to parent tiles.
      * @param {number} mosaicX — mosaic pixel X at current zoom
      * @param {number} mosaicY — mosaic pixel Y at current zoom
@@ -1192,7 +1523,6 @@ export class DEMTileRenderer extends BaseRenderer {
      */
     sampleAtMosaic(mosaicX, mosaicY, out = null) {
         const ts = this.tileSize;
-        const folder = this.options.folder || 'dem';
 
         // Canonicalize mosaic coordinates into data range (mirrors shader).
         if (this._wrapLatitude) {
@@ -1209,8 +1539,7 @@ export class DEMTileRenderer extends BaseRenderer {
         // Current zoom tile
         const tileX = Math.floor(mosaicX / ts);
         const tileY = Math.floor(mosaicY / ts);
-        const key = `${folder}/${this.zoom}/${tileX}/${tileY}`;
-        const cached = this.tileCache.get(key);
+        const cached = sampleEntry(this, this.zoom, tileX, tileY);
         if (cached?.floatData) {
             const lx = Math.floor(mosaicX) - tileX * ts;
             const ly = Math.floor(mosaicY) - tileY * ts;
@@ -1227,8 +1556,7 @@ export class DEMTileRenderer extends BaseRenderer {
             const pmy = mosaicY / scale;
             const ptx = Math.floor(pmx / ts);
             const pty = Math.floor(pmy / ts);
-            const pk = `${folder}/${z}/${ptx}/${pty}`;
-            const pc = this.tileCache.get(pk);
+            const pc = sampleEntry(this, z, ptx, pty);
             if (pc?.floatData) {
                 const lx = Math.floor(pmx) - ptx * ts;
                 const ly = Math.floor(pmy) - pty * ts;
@@ -1258,20 +1586,28 @@ export class DEMTileRenderer extends BaseRenderer {
         if (this.projection === 'spherical') {
             return this._computeGlobePlaneSize(this._globeZoom ?? this.getBestGlobeZoom());
         }
-        // When user locked a zoom via Data Resolution, grow planeSize so
-        // the tile assembly covers the viewport at that zoom.  The assembly
-        // fetches more tiles into the larger canvas, so the mesh keeps
-        // filling the viewport.  OOM handler in _updateSnapshotResolution
-        // halves the size if JS heap exhausts.
-        if (this._userZoom != null && this._currentViewportRange) {
+        const auto = this._autoPlaneSize();
+        // A level above the one the auto plane covers the view at (a level
+        // picked in Data Resolution, Auto's floor over a wide view): grow the
+        // plane so the tiles cover the view at it, up to the largest plane
+        // drawn (getMaxPlaneSize: the tiles the atlas holds). At the auto
+        // plane's own level the view needs no more than it: unchanged.
+        if (this._currentViewportRange && !this._pinnedSnapshotSize) {
             const lonRange = this._currentViewportRange.lon || 360;
-            const mosaicSize = this.tileSize * (1 << this._userZoom);
-            const needed = Math.ceil((lonRange / 360) * mosaicSize);
+            const needed = Math.ceil((lonRange / 360) * this.tileSize * (1 << this.zoom));
             const po2 = Math.pow(2, Math.ceil(Math.log2(Math.max(256, needed))));
-            const maxSafe = this._maxTextureSize || MEMORY_CAPS.demTexturePx;
-            return Math.max(DEFAULT_PLANE_SIZE, Math.min(po2, maxSafe));
+            return Math.max(auto, Math.min(po2, this.getMaxPlaneSize()));
         }
-        // Auto mode: fixed 2048 — stable, no resizing during zoom/pan.
+        return auto;
+    }
+
+    /**
+     * The plane of Auto mode: fixed 2048 — stable, no resizing during
+     * zoom/pan — or the size a host pins (`snapshotSize`).
+     * @returns {number}
+     * @private
+     */
+    _autoPlaneSize() {
         // A host may pin a different FIXED size via the `snapshotSize`
         // option; _pinnedSnapshotSize is null unless it does, so the
         // fallback below is what every existing caller still gets.
@@ -1302,9 +1638,12 @@ export class DEMTileRenderer extends BaseRenderer {
         const oldSize = this.planeSize;
 
         // Guard against OOM: allocate the buffer directly; halve on failure.
+        // On the atlas with the buffer released there is none to hold: the
+        // plane is a virtual extent (a CPU render makes one when it needs it).
         let safeSize = newSize;
         let newBuffer = null;
-        while (safeSize > 256) {
+        const bufferless = this._releaseSnapshotOnAtlas && this.useAtlas;
+        while (!bufferless && safeSize > 256) {
             try {
                 newBuffer = new Float32Array(safeSize * safeSize);
                 break;
@@ -1313,7 +1652,7 @@ export class DEMTileRenderer extends BaseRenderer {
                 safeSize >>= 1;
             }
         }
-        if (!newBuffer) newBuffer = new Float32Array(safeSize * safeSize);
+        if (!newBuffer && !bufferless) newBuffer = new Float32Array(safeSize * safeSize);
         if (safeSize !== newSize) {
             log.warn(`planeSize clamped ${newSize} → ${safeSize} to avoid OOM`);
         }
@@ -1326,9 +1665,11 @@ export class DEMTileRenderer extends BaseRenderer {
         // the expensive geometry disposal + recreation (4.2M-vertex rebuild)
         // and just rescale the existing mesh.  Only the texture extent changes.
         // _planarSegments is always set (never null), so this compare is stable.
+        // The segments the geometry was built with (a tiled plane's whole count:
+        // its first tile's alone never matched, every plane size rebuilt it)
         const segments = this._planarSegments ?? DEFAULT_PLANE_SIZE - 1;
         const oldSegments = this.planeGeometry
-            ? (this.planeGeometry.parameters?.widthSegments ?? DEFAULT_PLANE_SIZE - 1)
+            ? (this._builtSegments ?? this.planeGeometry.parameters?.widthSegments ?? DEFAULT_PLANE_SIZE - 1)
             : -1;
         const canRescale = this.planeMesh && segments === oldSegments;
 
@@ -1393,12 +1734,17 @@ export class DEMTileRenderer extends BaseRenderer {
     _createPlaneGeometry() {
         const totalSegments = this._planarSegments ?? DEFAULT_PLANE_SIZE - 1;
         this._geoPhysSize = this.planeSize;
+        this._builtSegments = totalSegments;
+        // A new mesh: no baked heights for it until the next commit
+        if (this._atlasMaterial?.uniforms?.useBake) this._atlasMaterial.uniforms.useBake.value = 0.0;
 
         if (totalSegments <= MAX_SEGMENTS_PER_TILE) {
             // Single plane — fits within Firefox's index limit
             this.planeGeometry = new THREE.PlaneGeometry(this.planeSize, this.planeSize, totalSegments, totalSegments);
             this.trackDisposable(this.planeGeometry);
             this._planeGeometries = null;
+            // Its points' uv steps (the height bake's grid)
+            this._meshGrid = totalSegments;
         } else {
             // Tile into a grid of sub-planes for Firefox compatibility.
             // Each sub-plane has MAX_SEGMENTS_PER_TILE segments, and its UVs/positions
@@ -1406,6 +1752,8 @@ export class DEMTileRenderer extends BaseRenderer {
             const tilesPerSide = Math.ceil(totalSegments / MAX_SEGMENTS_PER_TILE);
             const segsPerTile = Math.ceil(totalSegments / tilesPerSide);
             this._planeGeometries = [];
+            // Its points' uv steps (the height bake's grid): the tiles' segments end to end
+            this._meshGrid = tilesPerSide * segsPerTile;
 
             // We'll use a merged BufferGeometry or a Group of meshes.
             // Store sub-geometries; _createPlaneMesh() will build the Group.
@@ -1600,6 +1948,11 @@ export class DEMTileRenderer extends BaseRenderer {
                 dataOffsetY: { value: 0.0 },
                 dataHeight: { value: 256.0 },
                 wrapDataTilesY: { value: 1.0 },
+                // The mesh's heights baked at the last commit (_bakeMeshHeights)
+                bakedHeights: { value: null },
+                bakedDown: { value: null },
+                bakeGrid: { value: 1.0 },
+                useBake: { value: 0.0 },
                 // ---- Same as planeMaterial (external code sets these) ----
                 displacementMap: { value: null },
                 displacementMapSize: { value: new THREE.Vector2(this.planeSize, this.planeSize) },
@@ -2621,38 +2974,16 @@ export class DEMTileRenderer extends BaseRenderer {
      */
     _getAtlasVertexShader() {
         return `
-            precision highp sampler2DArray;
+${ATLAS_UNIFORMS_GLSL}
 
-            // Atlas-specific
-            // One sampler per atlas array texture.  GLSL ES 3.00 cannot
-            // index an array of samplers dynamically, so the slot decode
-            // picks between them with an explicit branch chain.
-            uniform sampler2DArray tileAtlas0;
-            uniform sampler2DArray tileAtlas1;
-            uniform sampler2DArray tileAtlas2;
-            uniform sampler2DArray tileAtlas3;
-            uniform sampler2DArray tileAtlas4;
-            uniform sampler2DArray tileAtlas5;
-            uniform float atlasLayersPerTex;
-            uniform vec2 visibleTileCount;   // (tilesX, tilesY) as float
-            uniform vec2 tileOrigin;         // (startX, startY) as float
-            // Tile indirection map (RGBA32F, one texel per visible tile):
-            //   r = atlas layer (-1 = absent)
-            //   g = parent atlas layer for LOD fallback (-1 = none)
-            //   b = zoom levels up to that parent
-            // Was three uniform int[256] arrays, which capped the atlas at
-            // 256 visible tiles; a texture has no such bound.
-            uniform highp sampler2D tileMap;
-            // Tiles per atlas layer side (1 = one tile per layer).
-            uniform float atlasPackSide;
-            uniform vec2 mosaicOrigin;
-            uniform float tileSize;
-
-            // Y-wrap uniforms (continuous latitude scrolling)
-            uniform float wrapY;           // >0.5 enables Y wrapping
-            uniform float dataOffsetY;     // start of data in mosaic Y pixels
-            uniform float dataHeight;      // data height in mosaic Y pixels
-            uniform float wrapDataTilesY;  // dataTilesY (full period for mod grid)
+            // The mesh's heights baked at the last commit (bakeHeights): its point
+            // (i, j) at texel (i, j); centre, left, right, up, then down. Read
+            // while useBake > 0.5 (two neighbouring texels instead of five
+            // scattered atlas lookups a point, every frame)
+            uniform highp sampler2D bakedHeights;
+            uniform highp sampler2D bakedDown;
+            uniform float bakeGrid;
+            uniform float useBake;
 
             // Shared with CPU path
             uniform float mean;
@@ -2679,94 +3010,7 @@ export class DEMTileRenderer extends BaseRenderer {
             out float vAO;
             out float vSlopeFactor;
 
-            // Resolve a packed atlas slot: layer = slot / slotsPerLayer,
-            // quadrant = slot % slotsPerLayer.  UV is clamped to the tile's
-            // own texel centres so linear filtering cannot bleed across a
-            // quadrant boundary into an unrelated tile — this reproduces the
-            // per-layer ClampToEdge behaviour of the unpacked layout exactly.
-            float sampleAtlasSlot(int slot, vec2 uv) {
-                int ps = int(atlasPackSide);
-                int spl = ps * ps;
-                int layer = slot / spl;
-                int q = slot - layer * spl;
-                vec2 qOff = vec2(float(q - (q / ps) * ps), float(q / ps));
-                float ht = 0.5 / tileSize;
-                vec2 puv = (clamp(uv, ht, 1.0 - ht) + qOff) / atlasPackSide;
-
-                // Layers are split across several array textures so no single
-                // GL resource exceeds the driver's byte ceiling.
-                int lpt = int(atlasLayersPerTex);
-                int ti = layer / lpt;
-                vec3 c = vec3(puv, float(layer - ti * lpt));
-                // One return: Direct3D's compiler took early ones for a path without a value (Firefox shows its warnings)
-                float height;
-                if (ti == 0) height = texture(tileAtlas0, c).r;
-                else if (ti == 1) height = texture(tileAtlas1, c).r;
-                else if (ti == 2) height = texture(tileAtlas2, c).r;
-                else if (ti == 3) height = texture(tileAtlas3, c).r;
-                else if (ti == 4) height = texture(tileAtlas4, c).r;
-                else height = texture(tileAtlas5, c).r;
-                return height;
-            }
-
-            float sampleAtlas(vec2 mosaic) {
-                // Y wrap: canonicalize mosaic.y into data range before
-                // any tile/UV computation.  Handles both sub-tile padding
-                // (z0/z1) and cross-edge tile wrapping (z2+).
-                if (wrapY > 0.5) {
-                    mosaic.y = dataOffsetY + mod(mosaic.y - dataOffsetY, dataHeight);
-                }
-
-                int gx = int(floor(mosaic.x / tileSize)) - int(tileOrigin.x);
-                int gy;
-                if (wrapY > 0.5) {
-                    // Viewport-anchored modular grid.
-                    // tileOrigin.y = anchorTileY (first canonical tile in view).
-                    // Modulus = wrapDataTilesY (full data-tile period) — any
-                    // tilesY consecutive canonical tiles map to distinct gy
-                    // values because tilesY <= dataTilesY.
-                    int canonTileY = int(floor(mosaic.y / tileSize));
-                    int wdty = int(wrapDataTilesY);
-                    gy = ((canonTileY - int(tileOrigin.y)) % wdty + wdty) % wdty;
-                } else {
-                    gy = int(floor(mosaic.y / tileSize)) - int(tileOrigin.y);
-                }
-
-                if (gx < 0 || gx >= int(visibleTileCount.x) ||
-                    gy < 0 || gy >= int(visibleTileCount.y))
-                    return 0.0;
-                vec4 tmEntry = texelFetch(tileMap, ivec2(gx, gy), 0);
-
-                int layer = int(tmEntry.r);
-                vec2 localUV = fract(mosaic / tileSize);
-
-                if (layer >= 0) {
-                    return sampleAtlasSlot(layer, localUV);
-                }
-
-                // LOD: sample parent tile at sub-quadrant UV
-                int parentLayer = int(tmEntry.g);
-                if (parentLayer < 0) return mean;
-
-                int zd = int(tmEntry.b);
-                int scale = 1 << zd;
-                int childTX = int(tileOrigin.x) + gx;
-                // Parent quadrant must use the canonical source tileY,
-                // not the mod-reduced grid position.
-                int childTY;
-                if (wrapY > 0.5) {
-                    childTY = int(floor(mosaic.y / tileSize));
-                } else {
-                    childTY = int(tileOrigin.y) + gy;
-                }
-                // Bitwise AND gives correct positive modulo for power-of-2
-                // (GLSL int division truncates toward zero — wrong for negatives)
-                int qx = childTX & (scale - 1);
-                int qy = childTY & (scale - 1);
-
-                vec2 parentUV = (localUV + vec2(float(qx), float(qy))) / float(scale);
-                return sampleAtlasSlot(parentLayer, parentUV);
-            }
+${ATLAS_SAMPLE_GLSL}
 
             void main() {
                 vUv = uv;
@@ -2777,7 +3021,24 @@ export class DEMTileRenderer extends BaseRenderer {
                     mosaicOrigin.y + (1.0 - uv.y) * planeSize
                 );
 
-                float elevation = sampleAtlas(mosaic);
+                // Its height and its neighbours' one mosaic pixel away (normals):
+                // baked once per commit, else looked up in the atlas
+                float elevation, left, right, up, down;
+                if (useBake > 0.5) {
+                    ivec2 t = ivec2(floor(uv * bakeGrid + 0.5));
+                    vec4 b = texelFetch(bakedHeights, t, 0);
+                    elevation = b.r;
+                    left = b.g;
+                    right = b.b;
+                    up = b.a;
+                    down = texelFetch(bakedDown, t, 0).r;
+                } else {
+                    elevation = sampleAtlas(mosaic);
+                    left  = sampleAtlas(mosaic + vec2(-1.0, 0.0));
+                    right = sampleAtlas(mosaic + vec2( 1.0, 0.0));
+                    up    = sampleAtlas(mosaic + vec2(0.0, -1.0));
+                    down  = sampleAtlas(mosaic + vec2(0.0,  1.0));
+                }
                 vRawElevation = elevation;
 
                 // Normalize elevation (same as CPU path)
@@ -2793,12 +3054,6 @@ export class DEMTileRenderer extends BaseRenderer {
                 vec4 worldPos = modelMatrix * vec4(displacedPosition, 1.0);
                 vWorldPosition = worldPos.xyz;
                 vViewPosition = (modelViewMatrix * vec4(displacedPosition, 1.0)).xyz;
-
-                // Cross-tile normal sampling (1 mosaic pixel step)
-                float left  = sampleAtlas(mosaic + vec2(-1.0, 0.0));
-                float right = sampleAtlas(mosaic + vec2( 1.0, 0.0));
-                float up    = sampleAtlas(mosaic + vec2(0.0, -1.0));
-                float down  = sampleAtlas(mosaic + vec2(0.0,  1.0));
 
                 vElevGrad = abs(right - left) + abs(down - up);
 
@@ -3836,8 +4091,9 @@ export class DEMTileRenderer extends BaseRenderer {
      */
     getMaxZoomForCoverage(lonRange) {
         if (!this.metadata) return this.zoom;
-        // Fixed planeSize — every zoom level has unique coverage (halves each step)
-        const ps = this._computeOptimalSnapshotSize();
+        // The auto plane (fixed: not the one a higher level grew) — every
+        // zoom level has unique coverage (halves each step)
+        const ps = this._autoPlaneSize();
         for (let z = this.maxZoom; z >= this.minZoom; z--) {
             const mosaicSize = this.tileSize * Math.pow(2, z);
             const coverage = (ps / mosaicSize) * 360;
@@ -3847,22 +4103,38 @@ export class DEMTileRenderer extends BaseRenderer {
     }
 
     /**
-     * Highest zoom ≤ ceiling where planeSize fits within MAX_PLANE (4096).
-     * Used by _syncDEM to clamp _userZoom so the plane always covers the
-     * viewport without OOM.
+     * Highest zoom ≤ ceiling whose plane over the view fits the largest one
+     * drawn: a level past it (Data Resolution picked over a wide view)
+     * shows the finest the view allows rather than stalling (Kaveh 2026-11-13).
      * @param {number} lonRange - viewport longitude range in degrees
-     * @param {number} ceiling  - maximum zoom to consider (default: _userZoom or maxZoom)
+     * @param {number} [ceiling] - maximum zoom to consider (default: maxZoom)
+     * @param {number} [maxPlane] - the largest plane (default: getMaxPlaneSize)
      * @returns {number}
      */
-    getMaxZoomForPlane(lonRange, ceiling = this.maxZoom) {
-        const MAX_PLANE = MEMORY_CAPS.demTexturePx;
+    getMaxZoomForPlane(lonRange, ceiling = this.maxZoom, maxPlane = this.getMaxPlaneSize()) {
         for (let z = ceiling; z >= this.minZoom; z--) {
             const mosaicSize = this.tileSize * (1 << z);
             const needed = Math.ceil((lonRange / 360) * mosaicSize);
             const po2 = Math.pow(2, Math.ceil(Math.log2(Math.max(256, needed))));
-            if (po2 <= MAX_PLANE) return z;
+            if (po2 <= maxPlane) return z;
         }
         return this.minZoom;
+    }
+
+    /**
+     * The largest plane (mosaic pixels a side) drawn: on the atlas as many
+     * tiles as it holds ((plane / tile + 1)² slots: 8192 with 2048 slots),
+     * on the CPU path the memory-safe texture (MEMORY_CAPS.demTexturePx).
+     * Never below the auto plane.
+     * @returns {number}
+     */
+    getMaxPlaneSize() {
+        const auto = this._autoPlaneSize();
+        const slots = this._tileAtlas?.capacity;
+        if (!slots || !(this._atlasWanted ?? this.useAtlas)) return Math.max(auto, MEMORY_CAPS.demTexturePx);
+        let plane = auto;
+        while (plane < MAX_PLANE_SIZE && ((2 * plane) / this.tileSize + 1) ** 2 <= slots) plane *= 2;
+        return plane;
     }
 
     /**
@@ -4294,11 +4566,14 @@ export class DEMTileRenderer extends BaseRenderer {
         // from racing on the shared assembled buffer: when the settle fires
         // it bumps the version, so any in-flight quick-fire bails at its
         // version check after the next await.
+        // The atlas while it is wanted: a render that fell back to the CPU
+        // path (more tiles than the atlas holds) does not keep the next ones
+        // there, the next view that fits returns to it (Kaveh 2026-11-13).
         const doRender = () => {
             this._renderVersion++;
             if (this._fetchAbort) this._fetchAbort.abort();
             this._fetchAbort = new AbortController();
-            return this.useAtlas && this.projection === 'planar'
+            return (this._atlasWanted ?? this.useAtlas) && this._tileAtlas && this.projection === 'planar'
                 ? this._renderTilesAtlas()
                 : this._renderTilesInternal();
         };
@@ -4752,38 +5027,19 @@ export class DEMTileRenderer extends BaseRenderer {
         if (tilesToFetch.length > 0) {
             try {
                 const signal = this._fetchAbort?.signal;
-                const decompressedTiles = hasFormat(this.formats, 'bin', renderZoom)
-                    ? await this._fetchTilesRaw(tilesToFetch, signal)
-                    : await this._fetchTilesDistributed(tilesToFetch);
-
-                // _fetchTilesRaw caches tiles individually on success.
-                // Cache remaining tiles from _fetchTilesDistributed and
-                // record error status for all paths.
-                const tileErrors = decompressedTiles._errors || {};
-                for (const tileInfo of tilesToFetch) {
-                    if (this.tileCache.has(tileInfo.key)) {
-                        this._tileRetryCount.delete(tileInfo.key);
-                        continue;
-                    }
-                    const buffer = decompressedTiles[tileInfo.key];
-                    if (buffer && buffer.byteLength === this.tileSize * this.tileSize * 4) {
-                        const floatData = new Float32Array(buffer);
-                        this.tileCache.set(tileInfo.key, { floatData });
-                        this._tileEpoch++;
-                        this._tileRetryCount.delete(tileInfo.key);
-                    } else {
-                        const reason = tileErrors[tileInfo.key];
-                        if (reason === 'http-404' || reason === 'http-410') {
-                            this._failedTiles.add(tileInfo.key);
-                        } else if (reason) {
-                            const count = (this._tileRetryCount.get(tileInfo.key) || 0) + 1;
-                            this._tileRetryCount.set(tileInfo.key, count);
-                            if (count >= 2) {
-                                this._failedTiles.add(tileInfo.key);
-                            }
-                        }
+                // Coarse first (coarseFirst): many tiles to fetch (Auto's
+                // floor over a wide view: 512 at the world's level 5) — a
+                // coarser level's few first, shown through the atlas's parent
+                // fallback while the rest arrive (Kaveh 2026-11-13)
+                if (this._coarseFirst && !wrapLat && tilesToFetch.length > COARSE_FIRST_TILES) {
+                    const coarse = this._coarseTiles(tilesToFetch, renderZoom);
+                    if (coarse.zoom < renderZoom) {
+                        if (coarse.list.length) await this._fetchIntoCache(coarse.list, coarse.zoom, signal);
+                        if (myVersion !== this._renderVersion) return;
+                        this.updateAtlasView({ withParents: true });
                     }
                 }
+                await this._fetchIntoCache(tilesToFetch, renderZoom, signal);
             } catch (error) {
                 if (error.name === 'AbortError') return;
                 log.error('Atlas tile fetch error:', error);
@@ -4876,6 +5132,79 @@ export class DEMTileRenderer extends BaseRenderer {
         this._enforceTileBudget();
         // NOTE: callbacks (onTilesRendered, onRenderComplete) are fired by
         // updateAtlasView — not duplicated here.
+    }
+
+    /**
+     * Fetch tiles into the tile cache: raw .bin where the pyramid holds that
+     * level, else LZ4 through the workers; a 404 marks a tile failed, other
+     * errors after two tries.
+     * @param {{key: string, url: string}[]} tiles
+     * @param {number} zoom - Their level
+     * @param {AbortSignal} [signal]
+     * @private
+     */
+    async _fetchIntoCache(tiles, zoom, signal) {
+        const decompressedTiles = hasFormat(this.formats, 'bin', zoom)
+            ? await this._fetchTilesRaw(tiles, signal)
+            : await this._fetchTilesDistributed(tiles);
+
+        // _fetchTilesRaw caches tiles individually on success.
+        // Cache remaining tiles from _fetchTilesDistributed and
+        // record error status for all paths.
+        const tileErrors = decompressedTiles._errors || {};
+        for (const tileInfo of tiles) {
+            if (this.tileCache.has(tileInfo.key)) {
+                this._tileRetryCount.delete(tileInfo.key);
+                continue;
+            }
+            const buffer = decompressedTiles[tileInfo.key];
+            if (buffer && buffer.byteLength === this.tileSize * this.tileSize * 4) {
+                const floatData = new Float32Array(buffer);
+                this.tileCache.set(tileInfo.key, { floatData });
+                this._tileEpoch++;
+                this._tileRetryCount.delete(tileInfo.key);
+            } else {
+                const reason = tileErrors[tileInfo.key];
+                if (reason === 'http-404' || reason === 'http-410') {
+                    this._failedTiles.add(tileInfo.key);
+                } else if (reason) {
+                    const count = (this._tileRetryCount.get(tileInfo.key) || 0) + 1;
+                    this._tileRetryCount.set(tileInfo.key, count);
+                    if (count >= 2) {
+                        this._failedTiles.add(tileInfo.key);
+                    }
+                }
+            }
+        }
+    }
+
+    /**
+     * The coarse first level of a large fetch: the finest coarser level
+     * whose tiles over the same ones are at most COARSE_FIRST_TILES, with
+     * those of them not yet cached (nor failed).
+     * @param {{key: string}[]} tiles - The fetch, keys ending /zoom/x/y
+     * @param {number} zoom - Their level
+     * @returns {{zoom: number, list: {key: string, url: string}[]}} zoom = the
+     *   fetch's own when no coarser level is that small
+     * @private
+     */
+    _coarseTiles(tiles, zoom) {
+        const folder = this.options.folder || 'dem';
+        const xy = tiles.map((t) => t.key.split('/').slice(-2).map(Number));
+        for (let d = 1; d <= zoom; d++) {
+            const under = new Map();
+            for (const [x, y] of xy) under.set(`${x >> d}/${y >> d}`, [x >> d, y >> d]);
+            if (under.size > COARSE_FIRST_TILES) continue;
+            const z = zoom - d;
+            const list = [];
+            for (const [x, y] of under.values()) {
+                const key = `${folder}/${z}/${x}/${y}`;
+                if (!this.tileCache.has(key) && !this._failedTiles.has(key))
+                    list.push({ key, url: this._tileUrl(z, x, y) });
+            }
+            return { zoom: z, list };
+        }
+        return { zoom, list: [] };
     }
 
     /**
@@ -5727,6 +6056,7 @@ export class DEMTileRenderer extends BaseRenderer {
         clearTimeout(this._postRenderFillTimer);
         clearTimeout(this._ghostRefetchTimer);
         this._ghostRefetchTimer = null;
+        this._disposeBake();
 
         if (this._cacheAutoScaleTimer) {
             clearInterval(this._cacheAutoScaleTimer);

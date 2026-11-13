@@ -1,6 +1,6 @@
 /**
  * DatasetEntries.js - One save record per dataset, written and read by the
- * dataset's type: {type, id, name, source, state, clipping?, assets?}.
+ * dataset's type: {type, id, name, source, state, clipping?, elevation?, assets?}.
  *
  * `source` says where the data comes from (the registration's `save`;
  * `restore` turns it back into Dataset options). Data that exists only in
@@ -11,11 +11,13 @@
  * dataset's control values by control id plus `visible`; on restore they are
  * replayed through the type's bridge, so renderer and controls agree.
  * `clipping` is the dataset's own clipping (box, depth window, whether it
- * follows the shared box) when it is not the one it starts with.
+ * follows the shared box) when it is not the one it starts with; `elevation`
+ * its own exaggeration ({allSync: false, surface, depth}) when its Elevation
+ * "(all sync)" box is unticked.
  */
 import { typeRegistry } from '../types/TypeRegistry.js';
 import { controlFields, getField, setField } from '../types/common.js';
-import { Dataset, startDepthClip } from './Dataset.js';
+import { Dataset, elevationState, ownExaggeration, startDepthClip } from './Dataset.js';
 
 /** @returns {boolean} Whether the dataset's type saves and restores its datasets */
 export function savesItself(dataset) {
@@ -47,6 +49,8 @@ export function saveEntry(dataset, options = {}) {
     const entry = { type: type.id, id: dataset.id, name: dataset.name, source, state };
     const clipping = ownClipping(dataset);
     if (clipping) entry.clipping = clipping;
+    const own = ownExaggeration(dataset);
+    if (own) entry.elevation = { allSync: false, ...own };
     if (Object.keys(assets).length > 0) entry.assets = assets;
     return entry;
 }
@@ -123,6 +127,7 @@ export function entryDataset(entry) {
             allSync: c.allSync !== false,
         };
     }
+    if (entry.elevation) dataset.elevation = elevationState(entry.elevation);
     const state = entry.state || {};
     dataset.visualization.visible = state.visible !== false;
     for (const [id, path] of controlFields(type, dataset)) if (id in state) setField(dataset, path, state[id]);

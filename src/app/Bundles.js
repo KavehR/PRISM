@@ -207,10 +207,13 @@ export class Bundles {
         loading?.show(`Loading ${label}...`);
         const added = [];
         const failed = [];
-        // An entry with its settings: their values over its own state
+        // An entry with its settings: their values over its own state, their
+        // Elevation state (an own exaggeration, ExampleFile.js) as an entry keeps it
         const started = (entry) => {
-            const own = settings?.[entry.name];
-            const used = own ? { ...entry, state: { ...entry.state, ...own } } : entry;
+            const set = settings?.[entry.name];
+            if (!set) return { entry, own: null, ...this._start(entry, hold) };
+            const { elevation, ...own } = set;
+            const used = { ...entry, state: { ...entry.state, ...own }, ...(elevation && { elevation }) };
             return { entry, own, ...this._start(used, hold) };
         };
         try {

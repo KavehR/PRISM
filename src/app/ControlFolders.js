@@ -337,7 +337,9 @@ function addProjectionFolder(app, panel) {
             } else {
                 const zoom = Math.max(dem.minZoom, Math.min(dem.maxZoom, parseInt(value)));
                 dem._userZoom = zoom;
-                dem.setZoomForProjection(zoom);
+                // The globe reloads at it (as far as its memory allows); the
+                // plane takes it as far as the view allows (resync below)
+                if (dem.projection === 'spherical') dem.setZoomForProjection(zoom);
             }
         }
         // WMS overlays' tiles follow the Data Resolution
@@ -426,7 +428,8 @@ function addProjectionFolder(app, panel) {
         panel.setValue('Data Resolution', dem._userZoom != null ? String(dem._userZoom) : 'auto');
         panel.setValue('Planar Detail', String(dem.planarSegments));
         panel.setValue('Sphere Detail', String(dem._sphereTessellation));
-        panel.setValue('GPU Atlas', !!dem.useAtlas);
+        // The choice, not the path one render took (a view past the atlas falls back for that render only)
+        panel.setValue('GPU Atlas', !!(dem._atlasWanted ?? dem.useAtlas));
     });
     return folder;
 }

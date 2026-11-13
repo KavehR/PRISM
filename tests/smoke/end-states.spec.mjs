@@ -18,11 +18,11 @@ const UNTITLED = 'Untitled Project';
 
 /** Scenario → its end: selected dataset, project name, viewport cells [x, y, w, h], camera, exaggeration. */
 const END = {
-    'boot:full': { selected: 'GEBCO_2024', project: 'UU-P07 Sample', ...MASCLE, exag: [103, 250] },
-    'boot:minimal': { selected: 'GEBCO_2024', project: UNTITLED, cells: WORLD, ...START, exag: [103, 250] },
-    'all-datasets': { selected: UU, project: 'UU-P07 Sample', cells: [347, 56, 98, 98], ...START, exag: [103, 250] },
-    'ciesm-c1': { selected: 'Coastlines', project: UNTITLED, ...MASCLE, exag: [103, 250] },
-    'ciesm-hms': { selected: 'GEBCO_2024', project: UNTITLED, cells: WORLD, ...START, exag: [103, 250] },
+    'boot:full': { selected: 'GEBCO_2024', project: 'UU-P07 Sample', ...MASCLE, exag: [40, 40] },
+    'boot:minimal': { selected: 'GEBCO_2024', project: UNTITLED, cells: WORLD, ...START, exag: [40, 40] },
+    'all-datasets': { selected: UU, project: 'UU-P07 Sample', cells: [347, 56, 98, 98], ...START, exag: [40, 40] },
+    'ciesm-c1': { selected: 'Coastlines', project: UNTITLED, ...MASCLE, exag: [40, 40] },
+    'ciesm-hms': { selected: 'GEBCO_2024', project: UNTITLED, cells: WORLD, ...START, exag: [40, 40] },
     'earthquakes-uup07': {
         selected: UU,
         project: 'UU-P07 Sample',
@@ -31,7 +31,7 @@ const END = {
         target: [0.653839, -0.376792, 0.993892],
         exag: [103, 7],
     },
-    'iho-s111': { selected: 'S-111 Surface Currents', project: UNTITLED, cells: WORLD, ...START, exag: [103, 250] },
+    'iho-s111': { selected: 'S-111 Surface Currents', project: UNTITLED, cells: WORLD, ...START, exag: [40, 40] },
     // As Kaveh saved it (File > Save, Example)
     'jellywatch-simulation': {
         selected: 'Pelagia noctiluca, summer 2013 (source zones)',
@@ -39,45 +39,45 @@ const END = {
         cells: [344, 57, 94, 95],
         position: [0.0017175663210349883, 1.0152443472492474, 0.4113790472815619],
         target: [0, 0, 0],
-        exag: [103, 250],
+        exag: [40, 40],
     },
-    'malo-gsa': { selected: 'Coastlines', project: UNTITLED, cells: WORLD, ...START, exag: [103, 250] },
+    'malo-gsa': { selected: 'Coastlines', project: UNTITLED, cells: WORLD, ...START, exag: [40, 40] },
     'med-showcase': {
         selected: 'MEDSEA Daily Salinity (2024-2025)',
         project: 'UU-P07 Sample',
         cells: [333, 43, 120, 120],
         ...START,
-        exag: [103, 250],
+        exag: [40, 40],
     },
     'medsea-salinity': {
         selected: 'MEDSEA Daily Salinity (2024-2025)',
         project: UNTITLED,
         cells: [347, 87, 86, 33],
         ...START,
-        exag: [103, 250],
+        exag: [40, 40],
     },
     'medsea-temperature': {
         selected: 'MEDSEA Daily Temperature (2024-2025)',
         project: UNTITLED,
         cells: [347, 87, 86, 33],
         ...START,
-        exag: [103, 250],
+        exag: [40, 40],
     },
     'tropical-signals-moschella': {
         selected: 'Coastlines',
         project: UNTITLED,
         cells: [347, 56, 98, 98],
         ...START,
-        exag: [103, 250],
+        exag: [40, 40],
     },
-    'tsunami-world': { selected: 'Coastlines', project: UNTITLED, cells: WORLD, ...START, exag: [103, 250] },
+    'tsunami-world': { selected: 'Coastlines', project: UNTITLED, cells: WORLD, ...START, exag: [40, 40] },
     'geotraces-ga04n': {
         selected: 'Station 01 · 64PE370',
         project: UNTITLED,
         cells: [327, 85, 118, 35],
         position: [0, 0.9, 1.3],
         target: [0, -0.05, 0.02],
-        exag: [103, 250],
+        exag: [40, 40],
     },
 };
 

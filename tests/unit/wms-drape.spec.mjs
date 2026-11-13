@@ -148,12 +148,13 @@ test('a draped picture is drawn on the terrain whole, clear around it; the terra
         const layer = await window.drapedPicture('a', terrain, (x, y) => [x * 60, y * 120, 200, 255]);
         layer.renderer._loadImage = async () => fetched++;
         const last = dem.calls.at(-1);
-        // The composite: square over the terrain's width (7°), rows from the south
+        // The composite: square over the terrain's width (7°), rows from the south (a draped layer's: 4096 px)
         const b = last.bounds;
         const ctx = layer.renderer._tileCanvas.getContext('2d');
+        const side = ctx.canvas.width;
         const at = (lon, lat) => {
-            const x = Math.floor(((lon - b.west) / (b.east - b.west)) * 2048);
-            const y = Math.floor(((lat - b.south) / (b.north - b.south)) * 2048);
+            const x = Math.floor(((lon - b.west) / (b.east - b.west)) * side);
+            const y = Math.floor(((lat - b.south) / (b.north - b.south)) * side);
             return [...ctx.getImageData(x, y, 1, 1).data];
         };
         // Its pixel (2, 0) at its middle, within the canvas's smoothing (its neighbours differ by 60 and 120)

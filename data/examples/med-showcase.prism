@@ -8,6 +8,19 @@
   },
   "datasets": [],
   "select": "medseaDailySalinity",
+  "settings": {
+    "uup07": {
+      "UU-P07 - Mantle Temperature Anomalies": {
+        "render_mode": "mip",
+        "interpolation": "trilinear",
+        "threshold_min": 0.122,
+        "threshold_max": 0.421,
+        "opacity": 1,
+        "ray_steps": 400,
+        "elevation": { "allSync": false, "surface": 103, "depth": 7 }
+      }
+    }
+  },
   "recipes": [
     { "step": "loading.show", "message": "Loading Mediterranean Showcase..." },
 

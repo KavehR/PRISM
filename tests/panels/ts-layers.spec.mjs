@@ -138,10 +138,10 @@ test('columns stand at the shared depth exaggeration (K07)', async ({ page }) =>
         APP.setDepthExaggeration(500);
         return { before, after: read() };
     }, ids.c);
-    // 20 m of water, sea level down, × the depth exaggeration
-    expect(r.before.exag).toBe(250);
-    expect(r.before.height).toBeCloseTo(20 * 250, 3);
-    expect(r.before.centre).toBeCloseTo(-10 * 250, 3);
+    // 20 m of water, sea level down, × the depth exaggeration (the page's default, 40)
+    expect(r.before.exag).toBe(40);
+    expect(r.before.height).toBeCloseTo(20 * 40, 3);
+    expect(r.before.centre).toBeCloseTo(-10 * 40, 3);
     expect(r.after.height).toBeCloseTo(20 * 500, 3);
     expect(r.after.centre).toBeCloseTo(-10 * 500, 3);
 });

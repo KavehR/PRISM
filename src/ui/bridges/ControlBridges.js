@@ -7,6 +7,7 @@
  * @license MIT
  */
 
+import { ownExaggeration } from '../../project/Dataset.js';
 import { typeRegistry } from '../../types/TypeRegistry.js';
 import { controlFields, setField } from '../../types/common.js';
 import { createLogger } from '../../utils/Logger.js';
@@ -339,20 +340,7 @@ export function createS111Bridge(app, datasetId) {
                 case 'opacity':
                     layer?.setOpacity(value);
                     break;
-                case 'exaggeration_surface':
-                    if (app._elevationAllSync && typeof app.setSurfaceExaggeration === 'function') {
-                        app.setSurfaceExaggeration(value);
-                    } else if (typeof app.setElevationExaggeration === 'function') {
-                        app.setElevationExaggeration(value);
-                    }
-                    break;
-                case 'exaggeration_depth':
-                    if (app._elevationAllSync && typeof app.setDepthExaggeration === 'function') {
-                        app.setDepthExaggeration(value);
-                    } else if (typeof app.setElevationExaggeration === 'function') {
-                        app.setElevationExaggeration(value);
-                    }
-                    break;
+                // The Elevation rows: every dataset's bridge is wrapped (_wrapWithElevation)
                 case 'color_ramp':
                     if (layer?.gradient && typeof app.loadGradientForDEM === 'function') {
                         app.loadGradientForDEM(layer.gradient);
@@ -523,27 +511,33 @@ function wrapBridge(inner, overrides) {
     });
 }
 
-function _wrapWithElevation(app, inner) {
+/** The Elevation rows' control ids → the pair member each sets */
+const EXAGGERATION_ROWS = { exaggeration_surface: 'surface', exaggeration_depth: 'depth' };
+
+/**
+ * The Elevation rows of a dataset: its own pair while its "(all sync)" box is
+ * unticked (dataset.elevation), else the global pair every synced layer follows.
+ */
+function _wrapWithElevation(app, inner, dataset) {
     return wrapBridge(inner, {
         applyValue(controlId, value) {
-            if (controlId === 'exaggeration_surface') {
-                if (typeof app.setSurfaceExaggeration === 'function') app.setSurfaceExaggeration(value);
+            const key = EXAGGERATION_ROWS[controlId];
+            if (!key) {
+                inner.applyValue(controlId, value);
                 return;
             }
-            if (controlId === 'exaggeration_depth') {
-                if (typeof app.setDepthExaggeration === 'function') app.setDepthExaggeration(value);
-                return;
-            }
-            inner.applyValue(controlId, value);
+            const own = ownExaggeration(dataset);
+            if (own) app.setDatasetExaggeration?.(dataset.id, { ...own, [key]: value });
+            else if (key === 'surface') app.setSurfaceExaggeration?.(value);
+            else app.setDepthExaggeration?.(value);
         },
         getInitialValue(controlId) {
-            if (controlId === 'exaggeration_surface') {
-                return Number.isFinite(app.elevationExaggerationSurface) ? app.elevationExaggerationSurface : undefined;
-            }
-            if (controlId === 'exaggeration_depth') {
-                return Number.isFinite(app.elevationExaggerationDepth) ? app.elevationExaggerationDepth : undefined;
-            }
-            return inner.getInitialValue?.(controlId);
+            const key = EXAGGERATION_ROWS[controlId];
+            if (!key) return inner.getInitialValue?.(controlId);
+            const value =
+                ownExaggeration(dataset)?.[key] ??
+                (key === 'surface' ? app.elevationExaggerationSurface : app.elevationExaggerationDepth);
+            return Number.isFinite(value) ? value : undefined;
         },
     });
 }
@@ -557,7 +551,7 @@ function _wrapWithElevation(app, inner) {
 export function createBridgeForDataset(app, dataset) {
     const type = typeRegistry.get(dataset.dataSpec);
     const inner = type?.bridge ? type.bridge(app, dataset.id) : { applyValue() {} };
-    return _wrapWithElevation(app, type?.save ? _keepingValues(inner, type, dataset) : inner);
+    return _wrapWithElevation(app, type?.save ? _keepingValues(inner, type, dataset) : inner, dataset);
 }
 
 /** A type that saves itself keeps each applied control value on the dataset, where saving reads it. */
@@ -650,17 +644,21 @@ export function syncGlobalControls(app, dataset) {
         }
     }
 
-    // Elevation exaggeration sync — push the CURRENT global surface/depth
-    // exag into the Elevation folder sliders on dataset activation, so
-    // switching datasets doesn't snap sliders back to the 1.0 default.
-    const surfExag = Number.isFinite(app.elevationExaggerationSurface) ? app.elevationExaggerationSurface : 1;
-    const depthExag = Number.isFinite(app.elevationExaggerationDepth) ? app.elevationExaggerationDepth : 1;
+    // Elevation exaggeration: the sliders show the dataset's pair (its own
+    // while its "(all sync)" box is unticked, else the global one), so
+    // switching datasets doesn't snap them back to the 1.0 default.
+    const own = ownExaggeration(dataset);
+    const surfExag =
+        own?.surface ?? (Number.isFinite(app.elevationExaggerationSurface) ? app.elevationExaggerationSurface : 1);
+    const depthExag =
+        own?.depth ?? (Number.isFinite(app.elevationExaggerationDepth) ? app.elevationExaggerationDepth : 1);
     if (app.controlPanel.controls.has('Exaggeration (surface)')) {
         app.controlPanel.setValue('Exaggeration (surface)', surfExag);
     }
     if (app.controlPanel.controls.has('Exaggeration (depth)')) {
         app.controlPanel.setValue('Exaggeration (depth)', depthExag);
     }
+    app.controlPanel.getFolder('Elevation')?.setHeaderCheckboxValue?.(!own);
 
     // The type loads the dataset's ramp into the gradient editor (registration
     // `loadGradient`). Gradient-capable datasets always show the editor docked
