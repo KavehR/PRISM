@@ -15,3 +15,12 @@
         Header set Cache-Control "no-cache"
     </FilesMatch>
 </IfModule>
+# The terrains' height tiles (raw float32 .bin) compressed on the way out:
+# the start at the world view, levels 3 to 5, 168 -> 68 MB (Kaveh 2026-11-13).
+# Their folders only: the MEDSEA frames are read by byte ranges. Ignored where
+# mod_deflate is off.
+<IfModule mod_deflate.c>
+    <If "%{REQUEST_URI} =~ m#_tile_lz4/[0-9]+/[0-9]+/[0-9]+\.bin$#">
+        SetOutputFilter DEFLATE
+    </If>
+</IfModule>
