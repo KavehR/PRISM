@@ -1289,8 +1289,9 @@ export class DEMTileRenderer extends BaseRenderer {
      * mesh (8192 at the world's level 5: one height in four a point) those
      * scattered reads missed the GPU's texture cache, 17 ms a frame (Kaveh
      * 2026-11-13, "Bake the heights"). Same values, read once per commit.
-     * Needs float render targets (EXT_color_buffer_float); else the shader
-     * keeps looking them up.
+     * Needs float render targets (EXT_color_buffer_float) and a GPU that
+     * takes this one (checked once: _bakeRefused); else the shader keeps
+     * looking them up.
      * @private
      */
     _bakeMeshHeights() {
@@ -1298,7 +1299,7 @@ export class DEMTileRenderer extends BaseRenderer {
         const atlasMaterial = this._atlasMaterial;
         const grid = this._meshGrid;
         if (!this._bakeHeights || !webgl || !grid || !atlasMaterial || this.planeMaterial !== atlasMaterial) return;
-        if (!webgl.extensions?.has?.('EXT_color_buffer_float')) return;
+        if (this._bakeRefused || !webgl.extensions?.has?.('EXT_color_buffer_float')) return;
         const size = grid + 1;
         let bake = this._bake;
         if (!bake || bake.size !== size || bake.atlasMaterial !== atlasMaterial) {
@@ -1331,6 +1332,22 @@ export class DEMTileRenderer extends BaseRenderer {
             scene.add(quad);
             const camera = new THREE.OrthographicCamera(-1, 1, 1, -1, 0, 1);
             bake = this._bake = { size, target, material, quad, scene, camera, atlasMaterial };
+            // Two float outputs in one target are a GPU's choice in WebGL 2: one
+            // refusing them would draw nothing into it, the terrain flat without
+            // a word. Checked once; refused, the heights stay looked up
+            const gl = webgl.getContext();
+            const prior = webgl.getRenderTarget();
+            webgl.setRenderTarget(target);
+            const status = gl.checkFramebufferStatus(gl.FRAMEBUFFER);
+            webgl.setRenderTarget(prior);
+            if (status !== gl.FRAMEBUFFER_COMPLETE) {
+                this._disposeBake();
+                this._bakeRefused = status;
+                log.warn(
+                    `Height bake refused by this GPU (framebuffer status 0x${status.toString(16)}): heights read per frame`
+                );
+                return;
+            }
         }
         bake.material.uniforms.meshGrid.value = grid;
         const before = webgl.getRenderTarget();
