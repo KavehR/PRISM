@@ -15,6 +15,78 @@ import { volumeLayerOf, volumeLayers } from '../layers/VolumeLayer.js';
 import { DataSpec } from '../project/Dataset.js';
 import { TooltipDispatcher } from '../ui/TooltipDispatcher.js';
 import { eventBus } from '../utils/EventBus.js';
+import { lonLatToSphere } from '../utils/CoordinateTransforms.js';
+
+const DEG = 180 / Math.PI;
+
+/**
+ * The relief a DEM's globe is drawn with (its vertex shader's): the sphere's radius, the values' clamp (the
+ * colour range) and the exaggerations above and below sea level.
+ * @param {Object} dem - DEMTileRenderer
+ * @returns {{radius: number, minZ: number, maxZ: number, up: number, down: number}}
+ */
+export function globeRelief(dem) {
+    const u = dem.sphereMaterial.uniforms;
+    const own = u.normMin.value !== 0 || u.normMax.value !== 0;
+    const spread = u.stdDev_mult.value * u.stdDev.value;
+    return {
+        radius: u.sphereRadius.value,
+        minZ: own ? u.normMin.value : u.mean.value - spread,
+        maxZ: own ? u.normMax.value : u.mean.value + spread,
+        up: u.rescaleYSurface.value,
+        down: u.rescaleYDepth.value,
+    };
+}
+
+/**
+ * The globe's surface under a ray (Kaveh 2026-11-14: the position gizmo and its readout on the spherical
+ * shell): where the ray meets the sphere raised by the relief there, found from sea level in a few steps (the
+ * relief is a few hundredths of the radius); its longitude and latitude (0°E towards +Z, 90°E towards +X), its
+ * value, and the surface's normal from the relief a step around it, as the globe's shader shades it.
+ * @param {THREE.Ray} ray - World space
+ * @param {THREE.Object3D} mesh - The DEM's sphere mesh: its frame
+ * @param {{radius: number, minZ: number, maxZ: number, up: number, down: number}} relief - globeRelief
+ * @param {(lon: number, lat: number) => number} valueAt - The value there, NaN where none
+ * @param {number} step - Degrees between the point and the neighbours its normal is taken from
+ * @returns {{point: THREE.Vector3, normal: THREE.Vector3, lon: number, lat: number, value: number}|null} World
+ *   space; null where the ray misses the globe or the point has no value
+ */
+export function globeSurfaceHit(ray, mesh, relief, valueAt, step) {
+    const radiusAt = (value) => {
+        const e = Math.min(relief.maxZ, Math.max(relief.minZ, value));
+        return relief.radius + e * (e >= 0 ? relief.up : relief.down);
+    };
+    const toLocal = new THREE.Matrix4().copy(mesh.matrixWorld).invert();
+    const local = ray.clone().applyMatrix4(toLocal);
+    const sphere = new THREE.Sphere(new THREE.Vector3(), relief.radius);
+    const p = new THREE.Vector3();
+    let lon = 0;
+    let lat = 0;
+    let value = NaN;
+    for (let i = 0; i < 6; i++) {
+        if (!local.intersectSphere(sphere, p)) return null;
+        lon = Math.atan2(p.x, p.z) * DEG;
+        lat = Math.asin(Math.max(-1, Math.min(1, p.y / p.length()))) * DEG;
+        value = valueAt(lon, lat);
+        if (!Number.isFinite(value)) return null;
+        const r = radiusAt(value);
+        if (Math.abs(r - sphere.radius) < 1e-7) break;
+        sphere.radius = r;
+    }
+    // The relief a step east, west, north and south: the surface's slope there
+    const around = (dLon, dLat) => {
+        const la = Math.max(-90, Math.min(90, lat + dLat));
+        const v = valueAt(lon + dLon, la);
+        return new THREE.Vector3(...lonLatToSphere(lon + dLon, la, radiusAt(Number.isFinite(v) ? v : value)));
+    };
+    const east = around(step, 0).sub(around(-step, 0));
+    const north = around(0, step).sub(around(0, -step));
+    const normal = east.cross(north);
+    if (!(normal.lengthSq() > 1e-20)) normal.copy(p);
+    if (normal.dot(p) < 0) normal.negate();
+    normal.normalize().transformDirection(mesh.matrixWorld);
+    return { point: p.applyMatrix4(mesh.matrixWorld), normal, lon, lat, value };
+}
 
 /**
  * Create the hover: app.tooltipDispatcher, the voxel and DEM hover on the
@@ -391,6 +463,12 @@ export function createHover(app) {
             demNdc.y = -((e.clientY - rect.top) / rect.height) * 2 + 1;
             demRaycaster.setFromCamera(demNdc, app.camera);
 
+            // On the globe: its displaced sphere under the pointer
+            if (app.currentProjection === 'spherical') {
+                hoverGlobe(e, demLayer, dem, demMesh, dsId);
+                return;
+            }
+
             // O(1) ray–plane intersection at Y=0 instead of raycasting 4M triangles
             const ray = demRaycaster.ray;
             if (Math.abs(ray.direction.y) < 1e-8) {
@@ -427,39 +505,23 @@ export function createHover(app) {
             }
 
             // Geo coords from viewport source region
-            const vm = app.viewportManager;
-            const sr = vm?.sourceRegion;
+            const view = viewBounds();
             let lon = 0,
                 lat = 0;
-            if (sr && app.xToLon) {
-                const lonMin = app.xToLon(sr.offsetX);
-                const lonMax = app.xToLon(sr.offsetX + sr.sizeX - 1);
-                const latMax = app.yToLat(sr.offsetY);
-                const latMin = app.yToLat(sr.offsetY + sr.sizeY - 1);
-                lon = lonMin + u * (lonMax - lonMin);
-                lat = latMax - (1 - v) * (latMax - latMin);
+            if (view) {
+                lon = view.lonMin + u * (view.lonMax - view.lonMin);
+                lat = view.latMax - (1 - v) * (view.latMax - view.latMin);
             }
-            // Metres read as depth; other values by their unit
-            const word = demLayer.isElevation ? 'Depth' : 'Value';
-            const value = elev.toFixed(1) + (demLayer.unit ? ' ' + demLayer.unit : '');
-            showStatusGeo(lat, lon, word, value);
-
-            // Cursor-following label
-            demCursorLabel.innerHTML = `Lat ${lat.toFixed(4)}\u00b0<br>Lon ${lon.toFixed(4)}\u00b0<br>${word} ${value}`;
-            demCursorLabel.style.left = e.clientX + 14 + 'px';
-            demCursorLabel.style.top = e.clientY + 14 + 'px';
-            demCursorLabel.style.display = 'block';
+            showDemReading(e, demLayer, lat, lon, elev);
 
             // Its Raw Data row: the cell of the 256×256 grid (DEM rawData, GPU atlas path)
-            const GRID = 256;
-            const demCol = Math.max(0, Math.min(GRID - 1, Math.floor(u * GRID)));
-            const demRow = Math.max(0, Math.min(GRID - 1, Math.floor((1 - v) * GRID)));
-            app.layers.host.hovered({ datasetId: dsId, key: demRow * GRID + demCol });
+            const demCol = Math.max(0, Math.min(RAW_GRID - 1, Math.floor(u * RAW_GRID)));
+            const demRow = Math.max(0, Math.min(RAW_GRID - 1, Math.floor((1 - v) * RAW_GRID)));
+            app.layers.host.hovered({ datasetId: dsId, key: demRow * RAW_GRID + demCol });
 
             // Disc gizmo at displaced surface point
             const ry = dem.settings.rescaleY;
-            const disc = ensureDemDisc();
-            disc.position.set(worldX, elev * ry, worldZ);
+            demHitPt.set(worldX, elev * ry, worldZ);
 
             // Surface normal from elevation gradient (3-point central difference)
             const eps = 0.002;
@@ -468,14 +530,79 @@ export function createHover(app) {
             const hStep = eps * ps * sc; // world-space horizontal step
             const dYdx = ((eR - elev) * ry) / hStep;
             const dYdz = ((eU - elev) * ry) / hStep;
-            const normal = new THREE.Vector3(-dYdx, 1, -dYdz).normalize();
-            disc.quaternion.setFromUnitVectors(new THREE.Vector3(0, 0, 1), normal);
-
-            const camDist = app.camera.position.distanceTo(disc.position);
-            const s = camDist * 0.01;
-            disc.scale.set(s, s, s);
-            disc.visible = true;
+            placeDemDisc(demHitPt, new THREE.Vector3(-dYdx, 1, -dYdz).normalize());
         });
+    }
+
+    /** The Raw Data table's grid a side (types/dem.js: the DEM's values over the planar view) */
+    const RAW_GRID = 256;
+
+    /** The planar view's longitudes and latitudes (the viewport's source region), else null */
+    function viewBounds() {
+        const sr = app.viewportManager?.sourceRegion;
+        if (!sr || !app.xToLon) return null;
+        return {
+            lonMin: app.xToLon(sr.offsetX),
+            lonMax: app.xToLon(sr.offsetX + sr.sizeX - 1),
+            latMax: app.yToLat(sr.offsetY),
+            latMin: app.yToLat(sr.offsetY + sr.sizeY - 1),
+        };
+    }
+
+    /** The point's position and value: the status bar, the label beside the cursor */
+    function showDemReading(e, demLayer, lat, lon, elev) {
+        // Metres read as depth; other values by their unit
+        const word = demLayer.isElevation ? 'Depth' : 'Value';
+        const value = elev.toFixed(1) + (demLayer.unit ? ' ' + demLayer.unit : '');
+        showStatusGeo(lat, lon, word, value);
+        demCursorLabel.innerHTML = `Lat ${lat.toFixed(4)}\u00b0<br>Lon ${lon.toFixed(4)}\u00b0<br>${word} ${value}`;
+        demCursorLabel.style.left = e.clientX + 14 + 'px';
+        demCursorLabel.style.top = e.clientY + 14 + 'px';
+        demCursorLabel.style.display = 'block';
+    }
+
+    /** The disc on the surface (world space), facing along its normal, a constant size on screen */
+    function placeDemDisc(point, normal) {
+        const disc = ensureDemDisc();
+        disc.position.copy(point);
+        disc.quaternion.setFromUnitVectors(new THREE.Vector3(0, 0, 1), normal);
+        const s = app.camera.position.distanceTo(disc.position) * 0.01;
+        disc.scale.set(s, s, s);
+        disc.visible = true;
+    }
+
+    /**
+     * On the globe (Kaveh 2026-11-14): the displaced sphere under the pointer, the readout of its longitude,
+     * latitude and value, the disc along its relief; its Raw Data row where the point lies in the table's grid
+     * (the planar view's), none elsewhere.
+     */
+    function hoverGlobe(e, demLayer, dem, demMesh, dsId) {
+        const step = 360 / (dem.sphereMaterial.uniforms.displacementMapSize.value.x || 4096);
+        const hit = globeSurfaceHit(
+            demRaycaster.ray,
+            demMesh,
+            globeRelief(dem),
+            (lon, lat) => demLayer.elevationAt(lon, lat),
+            step
+        );
+        if (!hit) {
+            hideDemDisc();
+            return;
+        }
+        showDemReading(e, demLayer, hit.lat, hit.lon, hit.value);
+        const view = viewBounds();
+        let key = null;
+        if (view) {
+            const u = (hit.lon - view.lonMin) / (view.lonMax - view.lonMin);
+            const t = (view.latMax - hit.lat) / (view.latMax - view.latMin);
+            if (u >= 0 && u <= 1 && t >= 0 && t <= 1) {
+                key =
+                    Math.min(RAW_GRID - 1, Math.floor(t * RAW_GRID)) * RAW_GRID +
+                    Math.min(RAW_GRID - 1, Math.floor(u * RAW_GRID));
+            }
+        }
+        app.layers.host.hovered({ datasetId: dsId, key });
+        placeDemDisc(hit.point, hit.normal);
     }
 
     function hideDemDisc() {

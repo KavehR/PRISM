@@ -2,8 +2,10 @@
  * The hover in the app (src/app/Hover.js, step 5 piece 4b): the pointer over
  * the selected DEM reads its surface point — the status bar's position and
  * depth, the cursor label, the disc on the surface, its Raw Data row — and
- * leaving the view clears them; an Orbit Mode change gives the new orbit the
- * hover's pivot (the DEM plane among its targets).
+ * leaving the view clears them; on the globe (Kaveh 2026-11-14) the point
+ * under the pointer on the raised sphere, its longitude and latitude, the disc
+ * there; an Orbit Mode change gives the new orbit the hover's pivot (the DEM
+ * plane among its targets).
  */
 import { test, expect } from '@playwright/test';
 import { APP_BASE } from '../helpers/app-base.mjs';
@@ -81,6 +83,101 @@ test('the pointer over the selected DEM reads its surface point; leaving the vie
     await page.mouse.move(5, 5);
     const away = await readings(page);
     expect(away).toMatchObject({ status: false, label: null, disc: false, row: null });
+});
+
+test('on the globe the pointer over the selected DEM reads the point under it: its longitude and latitude, the disc on the raised sphere there', async ({
+    page,
+}) => {
+    await page.evaluate(() => APP.setProjection('spherical'));
+    await page.waitForFunction(
+        () => !!APP.terrainDem()._globeDisplacementTexture && !APP.terrainDem()._loadingGlobe,
+        null,
+        {
+            timeout: 60000,
+        }
+    );
+    // Facing 20°E 30°N; the pointer where 20°E 30°N is drawn (the sphere raised by the relief there)
+    const target = await page.evaluate(async () => {
+        const THREE = await import('three');
+        const { lonLatToSphere } = await import('./src/utils/CoordinateTransforms.js');
+        const { globeRelief } = await import('./src/app/Hover.js');
+        const dem = APP.terrainDem();
+        const layer = [...APP.layers.values()].find((l) => l.renderer === dem);
+        const at = (lon, lat, d) => {
+            const [x, y, z] = lonLatToSphere(lon, lat, d);
+            return new THREE.Vector3(x, y, z);
+        };
+        APP.camera.position.copy(at(20, 30, 3));
+        APP.controls.target.set(0, 0, 0);
+        APP.camera.lookAt(0, 0, 0);
+        APP.camera.updateMatrixWorld();
+        APP.controls.update();
+        const relief = globeRelief(dem);
+        const e = Math.min(relief.maxZ, Math.max(relief.minZ, layer.elevationAt(20, 30)));
+        const p = at(20, 30, relief.radius + e * (e >= 0 ? relief.up : relief.down)).project(APP.camera);
+        const rect = APP.renderer.domElement.getBoundingClientRect();
+        return { x: rect.left + ((p.x + 1) / 2) * rect.width, y: rect.top + ((1 - p.y) / 2) * rect.height };
+    });
+    await expect
+        .poll(
+            async () => {
+                await page.mouse.move(target.x + 1, target.y);
+                await page.mouse.move(target.x, target.y);
+                return (await readings(page)).label;
+            },
+            { timeout: 60000 }
+        )
+        .not.toBe(null);
+    const r = await page.evaluate(
+        async ({ x, y }) => {
+            const THREE = await import('three');
+            const { globeRelief } = await import('./src/app/Hover.js');
+            const dem = APP.terrainDem();
+            const layer = [...APP.layers.values()].find((l) => l.renderer === dem);
+            const label = [...document.querySelectorAll('body > div')].find((d) =>
+                /^Lat -?[\d.]+°Lon /.test(d.textContent)
+            );
+            const [, lat, lon] = label.textContent.match(/^Lat (-?[\d.]+)°Lon (-?[\d.]+)°/).map(Number);
+            const disc = APP.scene.children.find(
+                (o) => o.isMesh && o.geometry?.type === 'CircleGeometry' && o.renderOrder === 9999
+            );
+            const p = disc.position;
+            const discLon = (Math.atan2(p.x, p.z) * 180) / Math.PI;
+            const discLat = (Math.asin(p.y / p.length()) * 180) / Math.PI;
+            const relief = globeRelief(dem);
+            const e = Math.min(relief.maxZ, Math.max(relief.minZ, layer.elevationAt(discLon, discLat)));
+            const q = p.clone().project(APP.camera);
+            const rect = APP.renderer.domElement.getBoundingClientRect();
+            const facing = new THREE.Vector3(0, 0, 1).applyQuaternion(disc.quaternion).dot(p.clone().normalize());
+            return {
+                lat,
+                lon,
+                status: [
+                    parseFloat(document.getElementById('status-lat').textContent),
+                    parseFloat(document.getElementById('status-lon').textContent),
+                ],
+                labelIsDisc: Math.abs(lat - discLat) < 1e-3 && Math.abs(lon - discLon) < 1e-3,
+                // Under the pointer, on the raised sphere, facing out
+                pixelsOff: Math.hypot(
+                    rect.left + ((q.x + 1) / 2) * rect.width - x,
+                    rect.top + ((1 - q.y) / 2) * rect.height - y
+                ),
+                offSurface: Math.abs(p.length() - (relief.radius + e * (e >= 0 ? relief.up : relief.down))),
+                facing,
+            };
+        },
+        { x: Math.round(target.x), y: Math.round(target.y) }
+    );
+    // The place drawn under the pointer (a pixel is about a tenth of a degree here)
+    expect(Math.abs(r.lat - 30)).toBeLessThan(0.3);
+    expect(Math.abs(r.lon - 20)).toBeLessThan(0.3);
+    // The status bar says the same, to two decimals
+    expect(Math.abs(r.status[0] - r.lat)).toBeLessThan(0.006);
+    expect(Math.abs(r.status[1] - r.lon)).toBeLessThan(0.006);
+    expect(r.labelIsDisc).toBe(true);
+    expect(r.pixelsOff).toBeLessThan(1.5);
+    expect(r.offSurface).toBeLessThan(1e-4);
+    expect(r.facing).toBeGreaterThan(0.5);
 });
 
 test("an Orbit Mode change gives the new orbit the hover's pivot", async ({ page }) => {
