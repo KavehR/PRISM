@@ -432,7 +432,7 @@ Scope: source files, bundled builds, addons, internal hooks, disguised overrides
 Both prism-app.html and spin-offs import the same shared modules — zero code duplication:
 - `ViewportManager.js` — viewport state, coordinate helpers, texture creation, mesh scaling, keyboard nav, zoom
 - `SceneFactory.js` — Three.js scene/cameras/renderer/controls/lighting/grid/resize
-- `ClippingManager.js` — clipping state, geographic↔normalized conversion, uniform propagation, projection cache, UI folder
+- `ClippingManager.js` — clipping state, geographic↔normalized conversion, uniform propagation, UI folder; one box in both projections (a switch keeps it: `followProjection`, Kaveh 2026-11-14)
 - `GradientManager.js` — grapick editor, gradient texture (THREE.Color.lerpColors), labels, mode switching, dockable panel
 - `CornerLabels.js` — 4 CSS2DObject corner labels with geographic coordinates
 

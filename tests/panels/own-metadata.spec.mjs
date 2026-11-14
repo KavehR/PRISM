@@ -117,8 +117,8 @@ test('volumes read their own range, unit, levels and extent', async ({ page }) =
 
         await select(own);
         const ownTitle = title();
-        // The globe keeps the selected volume's own depth on the sliders
-        APP.clippingManager.restoreFromCache('spherical');
+        // A projection switch keeps the selected volume's own depth on the sliders (its clipping step)
+        APP.clippingManager.followProjection();
         const globeDepth = ['Top Depth (km)', 'Bottom Depth (km)'].map((k) => APP.controlPanel.values[k] + 0);
         await select(bare);
         const bareTitle = title();

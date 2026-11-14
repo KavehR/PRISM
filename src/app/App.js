@@ -100,7 +100,7 @@ export function createApp() {
         currentView: 'persp',
         currentProjection: 'planar',
         isOrthographic: false,
-        clipping: null, // set by ClippingManager (with projectionCache)
+        clipping: null, // set by ClippingManager (one box in both projections)
 
         // ── [CONST] Viewport grid + S8 sea-level datum ──
         // Defined once in src/utils/CoordinateTransforms.js (scene frame).

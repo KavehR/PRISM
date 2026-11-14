@@ -183,14 +183,8 @@ export function createControlFolders(app, page) {
 
     /** The projection every layer follows, with the clipping, camera, lasso and scene furniture */
     app.setProjection = (mode) => {
-        const previousProjection = app.currentProjection;
         const cm = app.clippingManager;
         const planar = mode === 'planar';
-
-        // The clipping values of the projection left, kept
-        cm?.saveToCache(previousProjection);
-        // Planar to spherical: the globe's clipping from the planar viewport
-        if (previousProjection === 'planar' && mode === 'spherical') cm?.syncSphericalFromPlanarViewport();
 
         // The globe is seen in perspective
         if (mode === 'spherical' && app.currentView !== 'persp') {
@@ -218,13 +212,8 @@ export function createControlFolders(app, page) {
             if (app.lassoTool.vertices.length > 0) app.lassoTool.reprojectVertices(mode);
         }
 
-        // Clipping slider ranges for the mode; the globe's values back
-        if (planar) {
-            cm?.setPlanarClippingToViewport();
-        } else {
-            cm?.setSphericalClippingToGlobal();
-            cm?.restoreFromCache('spherical');
-        }
+        // The clipping box as it was (Kaveh 2026-11-14): its values for the shaders follow the mode
+        cm?.followProjection();
 
         // Planar-only scene furniture
         if (app._gridFloor) app._gridFloor.visible = planar;

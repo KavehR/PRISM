@@ -1,6 +1,8 @@
 /**
- * ClippingManager.js — Shared geographic clipping state, uniform propagation,
- * projection cache, and UI folder creation.
+ * ClippingManager.js — Shared geographic clipping state, uniform propagation
+ * and UI folder creation. The clipping box is the same in both projections
+ * (Kaveh 2026-11-14): a switch keeps it, only its values for the shaders
+ * follow the projection shown.
  *
  * Used by both prism-app.html and spin-off generated HTML so that clipping
  * logic is never duplicated.
@@ -67,26 +69,6 @@ export class ClippingManager {
             enableGEBCO: true,
             enableVGG: true,
             enableCoastlines: false,
-        };
-
-        // Projection cache for seamless switching
-        APP.projectionCache = APP.projectionCache || {
-            planar: {
-                clippingWest: -180,
-                clippingEast: 180,
-                clippingNorth: 90,
-                clippingSouth: -90,
-                clippingTopDepth: DEPTH_MIN,
-                clippingBottomDepth: DEPTH_MAX,
-            },
-            spherical: {
-                clippingWest: -180,
-                clippingEast: 180,
-                clippingNorth: 90,
-                clippingSouth: -90,
-                clippingTopDepth: DEPTH_MIN,
-                clippingBottomDepth: DEPTH_MAX,
-            },
         };
 
         // Curtain clipping state (max 2 datasets, single-axis divider).
@@ -814,16 +796,21 @@ export class ClippingManager {
     // ====================================================================
 
     /**
-     * Reset clipping sliders to current viewport bounds (planar mode).
+     * Reset clipping sliders to current viewport bounds (planar mode): its first and last cells' centres; the
+     * whole world's where the view spans every column or row (Kaveh 2026-11-14, "Snap to ±180/±90": kept on the
+     * globe, the cells' centres ±179.5° / ±89.5° clipped a strip at 180° and the poles).
      */
     setPlanarClippingToViewport() {
         const APP = this.APP;
         if (APP.currentProjection !== 'planar') return;
 
-        const lonMin = this.vm.xToLon(this.vm.sourceRegion.offsetX);
-        const lonMax = this.vm.xToLon(this.vm.sourceRegion.offsetX + this.vm.sourceRegion.sizeX - 1);
-        const latMax = this.vm.yToLat(this.vm.sourceRegion.offsetY);
-        const latMin = this.vm.yToLat(this.vm.sourceRegion.offsetY + this.vm.sourceRegion.sizeY - 1);
+        const sr = this.vm.sourceRegion;
+        const allColumns = sr.offsetX <= 0 && sr.offsetX + sr.sizeX >= APP.WORLD_SIZE.x;
+        const allRows = sr.offsetY <= 0 && sr.offsetY + sr.sizeY >= APP.WORLD_SIZE.y;
+        const lonMin = allColumns ? -180 : this.vm.xToLon(sr.offsetX);
+        const lonMax = allColumns ? 180 : this.vm.xToLon(sr.offsetX + sr.sizeX - 1);
+        const latMax = allRows ? 90 : this.vm.yToLat(sr.offsetY);
+        const latMin = allRows ? -90 : this.vm.yToLat(sr.offsetY + sr.sizeY - 1);
 
         APP.clipping.west = lonMin;
         APP.clipping.east = lonMax;
@@ -841,92 +828,26 @@ export class ClippingManager {
 
         this.updateUniforms();
 
-        // Update planar cache
-        const cache = APP.projectionCache.planar;
-        cache.clippingWest = lonMin;
-        cache.clippingEast = lonMax;
-        cache.clippingNorth = latMax;
-        cache.clippingSouth = latMin;
-
         log.info('Planar clipping set to viewport:', {
             lon: `${lonMin.toFixed(2)}° to ${lonMax.toFixed(2)}°`,
             lat: `${latMin.toFixed(2)}° to ${latMax.toFixed(2)}°`,
         });
     }
 
+    // ====================================================================
+    // PROJECTION SWITCH
+    // ====================================================================
+
     /**
-     * Set slider ranges to global extents (spherical mode).
+     * The projection switched (APP.currentProjection already the new one): the clipping box stays as it was, its
+     * longitudes, latitudes and depths, shared and each dataset's own (Kaveh 2026-11-14, "each time we change the
+     * projection, the current clipping zones is conserved"); its values for the shaders follow the projection
+     * shown, the sliders show the box.
      */
-    setSphericalClippingToGlobal() {
-        const APP = this.APP;
-        if (!APP.controlPanel) return;
-        APP.controlPanel.setSliderRange('West (°)', -180, 180);
-        APP.controlPanel.setSliderRange('East (°)', -180, 180);
-        APP.controlPanel.setSliderRange('South (°)', -90, 90);
-        APP.controlPanel.setSliderRange('North (°)', -90, 90);
-    }
-
-    // ====================================================================
-    // PROJECTION CACHE
-    // ====================================================================
-
-    saveToCache(projection) {
-        const clip = this.APP.clipping;
-        if (!clip) return;
-        const cache = this.APP.projectionCache[projection];
-        cache.clippingWest = clip.west;
-        cache.clippingEast = clip.east;
-        cache.clippingNorth = clip.north;
-        cache.clippingSouth = clip.south;
-        cache.clippingTopDepth = clip.topDepth;
-        cache.clippingBottomDepth = clip.bottomDepth;
-    }
-
-    restoreFromCache(projection) {
-        const APP = this.APP;
-        if (!APP.clipping) return;
-        const cache = APP.projectionCache[projection];
-
-        // Update UI sliders
-        if (APP.controlPanel) {
-            APP.controlPanel.setValue('West (°)', cache.clippingWest);
-            APP.controlPanel.setValue('East (°)', cache.clippingEast);
-            APP.controlPanel.setValue('South (°)', cache.clippingSouth);
-            APP.controlPanel.setValue('North (°)', cache.clippingNorth);
-            APP.controlPanel.setValue('Top Depth (km)', cache.clippingTopDepth);
-            APP.controlPanel.setValue('Bottom Depth (km)', cache.clippingBottomDepth);
-        }
-
-        // Update clipping state
-        APP.clipping.west = cache.clippingWest;
-        APP.clipping.east = cache.clippingEast;
-        APP.clipping.north = cache.clippingNorth;
-        APP.clipping.south = cache.clippingSouth;
-        APP.clipping.topDepth = cache.clippingTopDepth;
-        APP.clipping.bottomDepth = cache.clippingBottomDepth;
-        APP.clipping.userWest = cache.clippingWest;
-        APP.clipping.userEast = cache.clippingEast;
-        APP.clipping.userSouth = cache.clippingSouth;
-        APP.clipping.userNorth = cache.clippingNorth;
-
+    followProjection() {
         this.updateFromGeo();
-        // Depth is each dataset's own: the sliders show the selected one's
-        const activeId = APP.projectManager?.activeDatasetId;
+        const activeId = this.APP.projectManager?.activeDatasetId;
         if (activeId) this.syncSlidersForDataset(activeId);
-    }
-
-    syncSphericalFromPlanarViewport() {
-        const APP = this.APP;
-        const lonMin = this.vm.xToLon(this.vm.sourceRegion.offsetX);
-        const lonMax = this.vm.xToLon(this.vm.sourceRegion.offsetX + this.vm.sourceRegion.sizeX - 1);
-        const latMax = this.vm.yToLat(this.vm.sourceRegion.offsetY);
-        const latMin = this.vm.yToLat(this.vm.sourceRegion.offsetY + this.vm.sourceRegion.sizeY - 1);
-
-        const cache = APP.projectionCache.spherical;
-        cache.clippingWest = Math.max(-180, Math.min(180, lonMin));
-        cache.clippingEast = Math.max(-180, Math.min(180, lonMax));
-        cache.clippingNorth = Math.max(-90, Math.min(90, latMax));
-        cache.clippingSouth = Math.max(-90, Math.min(90, latMin));
     }
 
     // ====================================================================
