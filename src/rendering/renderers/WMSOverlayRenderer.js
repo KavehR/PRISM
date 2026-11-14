@@ -26,8 +26,8 @@
  * tile composite goes to the terrain's plane (refreshFromDEM), and on the
  * globe one image of its whole box at the terrain's globe level goes to the
  * terrain's globe (refreshGlobe). Read tile by tile (perTile: the terrain's
- * shader reads its tiles, src/layers/DrapeTiles.js) it makes no plane
- * composite: the drape asks for tiles (requestTiles) and takes each as it
+ * shader reads its tiles, src/layers/DrapeTiles.js, plane or globe) it makes
+ * no picture: the drape asks for tiles (requestTiles) and takes each as it
  * arrives (onTileArrived).
  *
  * @license MIT
@@ -428,9 +428,8 @@ export class WMSOverlayRenderer {
     }
 
     /**
-     * Draped and read tile by tile in the terrain's shader (DrapeTiles.js): the plane's tiles go to the
-     * terrain's atlas as they arrive; no picture is made on the plane (the one it had goes). The globe keeps
-     * its image.
+     * Draped and read tile by tile in the terrain's shader (DrapeTiles.js), plane or globe: its tiles go to the
+     * terrain's atlas as they arrive; no picture is made (the ones it had go).
      * @type {boolean}
      */
     get perTile() {
@@ -443,7 +442,9 @@ export class WMSOverlayRenderer {
         this._perTile = on;
         clearTimeout(this._driftFlushTimer);
         this._driftFlushTimer = null;
-        // The plane's tiles were asked at another level, or for a picture
+        clearTimeout(this._globeRedrawTimer);
+        this._globeRedrawTimer = null;
+        // The tiles were asked at another level, or for a picture
         this._lastTileZoom = undefined;
         if (on) {
             this._compositeTexture?.dispose();
@@ -451,12 +452,16 @@ export class WMSOverlayRenderer {
             this._compositeBounds = null;
             this._tileCanvas = null;
             this._tileCtx = null;
+            this._globeTexture?.dispose();
+            this._globeTexture = null;
+            this._globeCanvas = null;
+            this._globeLevel = null;
         }
     }
 
-    /** Read tile by tile now: draped per tile, on the plane. @private */
+    /** Read tile by tile now: draped per tile, plane or globe. @private */
     _tilesToTerrain() {
-        return this._perTile && !this._onGlobe();
+        return this._perTile;
     }
 
     /**
@@ -626,13 +631,13 @@ export class WMSOverlayRenderer {
      */
     tilesKnown() {
         if (this._disposed || !this._datasetVisible) return;
-        if (this._onGlobe()) {
-            this.refreshGlobe(true);
-            return;
-        }
         // Per tile: the drape asks for its tiles again
         if (this._perTile) {
             this.onTilesWanted?.();
+            return;
+        }
+        if (this._onGlobe()) {
+            this.refreshGlobe(true);
             return;
         }
         const bounds = this.isDrapeMode ? this._getDrapeGeoBounds?.() : null;
@@ -802,11 +807,11 @@ export class WMSOverlayRenderer {
      * globe level (GEBCO's globe rule, at most GLOBE_IMAGE_MAX a side), from
      * that level's tiles, the missing ones fetched; a picture at its own
      * pixels. Drawn again when the level changes, or when forced (a style,
-     * time or elevation change).
+     * time or elevation change). None while read tile by tile.
      * @param {boolean} [force=false]
      */
     refreshGlobe(force = false) {
-        if (this._disposed || !this._datasetVisible || !this._onGlobe()) return;
+        if (this._disposed || !this._datasetVisible || !this._onGlobe() || this._perTile) return;
         if (this.picture) {
             if (force || !this._globeTexture) {
                 this._globeBox = { ...this.picture.bounds };
@@ -846,7 +851,7 @@ export class WMSOverlayRenderer {
      */
     _compositeGlobe() {
         const box = this._globeBox;
-        if (this._disposed || !box) return;
+        if (this._disposed || !box || this._perTile) return;
         let canvas = this._pictureCanvas;
         if (!this.picture) {
             const z = this._globeLevel;
@@ -914,14 +919,14 @@ export class WMSOverlayRenderer {
     async _refresh() {
         if (!this._datasetVisible) return;
 
-        // Draped on the globe: its globe image again (a style, time or elevation change)
-        if (this._onGlobe()) return this.refreshGlobe(true);
-
         // Per tile: the drape asks for its tiles again (new keys after a style, time or elevation change)
         if (this._perTile && this.tileMode) {
             this.onTilesWanted?.();
             return;
         }
+
+        // Draped on the globe: its globe image again (a style, time or elevation change)
+        if (this._onGlobe()) return this.refreshGlobe(true);
 
         // Tile mode: tiled viewport-tracking with per-tile cache (a draped picture: its composite).
         if (this.tileMode && this.projection === 'planar' && this._vp) {
@@ -2223,9 +2228,9 @@ export class WMSOverlayRenderer {
      */
     setDataResolution(zoom) {
         this._userZoom = zoom;
-        // Draped on the globe: at the terrain's globe level, drawn again if it changed; per tile the drape asks
-        if (this._onGlobe()) this.refreshGlobe();
-        else if (this._perTile) this.onTilesWanted?.();
+        // Per tile the drape asks; draped on the globe: at the terrain's globe level, drawn again if it changed
+        if (this._perTile) this.onTilesWanted?.();
+        else if (this._onGlobe()) this.refreshGlobe();
         else this.forceRefresh();
     }
 
@@ -2270,8 +2275,9 @@ export class WMSOverlayRenderer {
         this.projection = projection === 'spherical' ? 'spherical' : 'planar';
         this.planarMesh.visible = this.projection === 'planar' && this._datasetVisible;
         this.sphereMesh.visible = this.projection === 'spherical' && this._datasetVisible;
-        // Draped: the tiles one projection asked for are not the other's
-        if (wasOnGlobe !== this._onGlobe()) {
+        // Draped: the tiles one projection asked for are not the other's (per tile the drape's next ask says which
+        // it still wants: the world's at level 5 are both's)
+        if (wasOnGlobe !== this._onGlobe() && !this._perTile) {
             this._abortTileFetches();
             clearTimeout(this._driftFlushTimer);
             clearTimeout(this._globeRedrawTimer);

@@ -13,7 +13,11 @@
  * parent's and the levels up to it. The shader finds a tile from the same
  * mosaic coordinate as the heights, so the drape cannot drift off the relief.
  *
- * The plane only: the globe keeps its single picture until its own step.
+ * On the globe (Kaveh 2026-11-14, "Globe too, after the plane") the same: each
+ * layer's whole box at the globe's level plus one (the whole world at level 5),
+ * the tiles facing the camera asked for first, found in the globe's shader from
+ * the fragment's longitude and latitude. One atlas and the same keys: tiles
+ * carry over between the plane and the globe.
  *
  * @license MIT
  */
@@ -64,6 +68,17 @@ export function drapeAffine(dem, zoom, level) {
     const sx = (md.resX * k) / ms;
     const sy = (-md.resY * k) / ms;
     return { cx: (md.minX + 180) * k - ax * sx, sx, cy: (90 - md.maxY) * k - (ay + offY) * sy, sy };
+}
+
+/**
+ * The overlay grid at `level` as an affine of the globe's longitude and latitude (degrees):
+ * x = cx + lon × sx, y = cy + lat × sy.
+ * @param {number} level
+ * @returns {{cx: number, sx: number, cy: number, sy: number}}
+ */
+export function globeAffine(level) {
+    const k = 2 ** level / 360;
+    return { cx: 180 * k, sx: k, cy: 90 * k, sy: -k };
 }
 
 /**
@@ -170,17 +185,27 @@ function boxAt(level, box, margin = 0) {
     ];
 }
 
+/** A layer's box on the globe: within the world, as its globe picture's (WMSOverlayRenderer.refreshGlobe). */
+function globeBox(bbox) {
+    return {
+        west: Math.max(-180, bbox?.west ?? -180),
+        east: Math.min(180, bbox?.east ?? 180),
+        south: Math.max(-90, bbox?.south ?? -90),
+        north: Math.min(90, bbox?.north ?? 90),
+    };
+}
+
 /**
  * The draped tiles of one terrain renderer (DEMTileRenderer): its layers (WmsLayer, bottom to top), its
- * atlas, its maps. WmsLayer makes one while a terrain's shown draped layers are all tiled and its plane is
- * drawn from its GPU atlas.
+ * atlas, its maps. WmsLayer makes one while a terrain's shown draped layers are all tiled and it reads them
+ * in the projection shown: its plane drawn from its GPU atlas, or its globe.
  */
 export class DrapeTiles {
     /**
      * @param {Object} dem - The terrain renderer
      * @param {{atlasFor?: (dem: Object) => Object|null, reads?: (dem: Object) => boolean, onLost?: () => void}} [options]
-     *   atlasFor: its tile atlas (default: the WebGL canvas's DrapeAtlas); reads: whether its plane still reads
-     *   draped tiles; onLost: called when it does not (a render on the CPU) or has no atlas
+     *   atlasFor: its tile atlas (default: the WebGL canvas's DrapeAtlas); reads: whether it still reads draped
+     *   tiles in the projection shown; onLost: called when it does not (a render on the CPU) or has no atlas
      */
     constructor(dem, { atlasFor = (d) => drapeAtlasFor(d._webgl), reads = () => true, onLost = null } = {}) {
         this.dem = dem;
@@ -189,7 +214,7 @@ export class DrapeTiles {
         this.onLost = onLost;
         this.layers = [];
         this.atlas = null;
-        this._plan = null; // the last commit's: frame, level of reference, per layer its level and windows
+        this._plan = null; // the last commit's: globe or frame, level of reference, per layer its level and window
         this._mapData = null;
         this._mapTex = null;
         this._uploads = []; // tiles to upload: {layer, key, image}
@@ -271,19 +296,19 @@ export class DrapeTiles {
     _commitNow() {
         if (this._disposed || !this.layers.length) return;
         const dem = this.dem;
-        // On the globe the terrain draws its globe's picture; the plane's maps wait
-        if (dem.projection === 'spherical') return;
         if (!this._reads(dem)) {
             this.onLost?.();
             return;
         }
-        const frame = dem.drapeFrame?.();
-        if (!frame) return; // before the terrain's first commit
-        const atlas = (this.atlas ??= this._atlasFor(dem));
-        if (!atlas) {
-            this.onLost?.();
+        if (dem.projection === 'spherical') {
+            const atlas = this._ownAtlas();
+            if (atlas) this._commitGlobe(atlas);
             return;
         }
+        const frame = dem.drapeFrame?.();
+        if (!frame) return; // before the terrain's first commit
+        const atlas = this._ownAtlas();
+        if (!atlas) return;
         // The plane's window (the maps) and the view's, one cell around it (what is counted and fetched)
         const planeAt = (level) => {
             const a = drapeAffine(dem, frame.zoom, level);
@@ -292,53 +317,113 @@ export class DrapeTiles {
             return gridWindow(level, a.cx + frame.x * a.sx, a.cy + frame.y * a.sy, a.cx + x1 * a.sx, a.cy + y1 * a.sy);
         };
         const view = this.layers[0]._view;
-        const viewAt = (level) =>
-            view
-                ? gridWindow(
-                      level,
-                      ...boxAt(
-                          level,
-                          { west: view.lonMin, east: view.lonMax, south: view.latMin, north: view.latMax },
-                          1
-                      )
-                  )
-                : planeAt(level);
+        const viewBox = view ? { west: view.lonMin, east: view.lonMax, south: view.latMin, north: view.latMax } : null;
+        const viewAt = (level) => (viewBox ? gridWindow(level, ...boxAt(level, viewBox, 1)) : planeAt(level));
         const counted = new Map();
+        const countAt = (layer, level) => {
+            const key = `${layer.dataset.id}/${level}`;
+            if (!counted.has(key)) counted.set(key, this._count(layer, level, viewAt(level)));
+            return counted.get(key);
+        };
         const levels = drapeLevels(
             frame.zoom,
             this.layers.map((layer) => ({
                 maxZoom: layer.renderer.maxZoom,
                 pick: layer.renderer._userZoom,
-                count: (level) => {
-                    const key = `${layer.dataset.id}/${level}`;
-                    if (!counted.has(key)) counted.set(key, this._count(layer, level, viewAt(level)));
-                    return counted.get(key);
-                },
+                count: (level) => countAt(layer, level),
             })),
             atlas.capacity - HEADROOM
         );
-        const reference = Math.max(...levels);
         this._plan = {
             frame,
-            reference,
-            layers: this.layers.map((layer, i) => ({ layer, level: levels[i], plane: planeAt(levels[i]) })),
+            reference: Math.max(...levels),
+            layers: this.layers.map((layer, i) => ({ layer, level: levels[i], win: planeAt(levels[i]) })),
         };
         const centre = view ? { lon: (view.lonMin + view.lonMax) / 2, lat: (view.latMin + view.latMax) / 2 } : null;
         this.layers.forEach((layer, i) =>
-            this._request(layer, levels[i], viewAt, centre, (lv) => counted.get(`${layer.dataset.id}/${lv}`))
+            this._request(layer, levels[i], viewAt, centre, (lv) => countAt(layer, lv), viewBox)
         );
         this._remapNow();
     }
 
     /**
-     * Ask a layer for the tiles under the view at its level: held ones nothing, ones its renderer keeps
-     * uploaded, the rest fetched; more than COARSE_FIRST_TILES to fetch, a coarse level's whole first.
+     * The globe: each layer's whole box at the globe's level plus one (Data Resolution's pick instead), lowered
+     * together until they fit (the whole world at level 5); the tiles nearest the point facing the camera first.
+     * @param {Object} atlas
      */
-    _request(layer, level, viewAt, centre, countAt) {
+    _commitGlobe(atlas) {
+        const zoom = this.dem.globeLevel?.();
+        if (!Number.isFinite(zoom)) return;
+        const windows = new Map();
+        const windowAt = (layer, level) => {
+            const key = `${layer.dataset.id}/${level}`;
+            if (!windows.has(key)) windows.set(key, gridWindow(level, ...boxAt(level, globeBox(layer.renderer.bbox))));
+            return windows.get(key);
+        };
+        const counted = new Map();
+        const countAt = (layer, level) => {
+            const key = `${layer.dataset.id}/${level}`;
+            if (!counted.has(key)) counted.set(key, this._count(layer, level, windowAt(layer, level)));
+            return counted.get(key);
+        };
+        const levels = drapeLevels(
+            zoom,
+            this.layers.map((layer) => ({
+                maxZoom: layer.renderer.maxZoom,
+                pick: layer.renderer._userZoom,
+                count: (level) => countAt(layer, level),
+            })),
+            atlas.capacity - HEADROOM
+        );
+        this._plan = {
+            globe: true,
+            reference: Math.max(...levels),
+            layers: this.layers.map((layer, i) => ({ layer, level: levels[i], win: windowAt(layer, levels[i]) })),
+        };
+        const centre = this._facing();
+        this.layers.forEach((layer, i) =>
+            this._request(
+                layer,
+                levels[i],
+                (lv) => windowAt(layer, lv),
+                centre,
+                (lv) => countAt(layer, lv),
+                globeBox(layer.renderer.bbox)
+            )
+        );
+        this._remapNow();
+    }
+
+    /** Its atlas, made the first time; none: the terrain back to its pictures (onLost). */
+    _ownAtlas() {
+        const atlas = (this.atlas ??= this._atlasFor(this.dem));
+        if (!atlas) this.onLost?.();
+        return atlas;
+    }
+
+    /** The point of the globe facing the camera (degrees; the globe at the origin, 0°E towards +Z), else null. */
+    _facing() {
+        const p = this.layers[0]?._camera?.()?.position;
+        const r = p ? Math.hypot(p.x, p.y, p.z) : 0;
+        if (!(r > 0)) return null;
+        return { lon: (Math.atan2(p.x, p.z) * 180) / Math.PI, lat: (Math.asin(p.y / r) * 180) / Math.PI };
+    }
+
+    /**
+     * Ask a layer for its tiles in a window at its level: held ones nothing, ones its renderer keeps uploaded,
+     * the rest fetched, from the centre out; more than COARSE_FIRST_TILES to fetch, a coarse level's whole first.
+     * @param {Object} layer
+     * @param {number} level
+     * @param {(level: number) => Object|null} windowAt - The cells wanted at a level (gridWindow)
+     * @param {{lon: number, lat: number}|null} centre
+     * @param {(level: number) => number} countAt - The layer's tiles in that window
+     * @param {Object|null} bounds - Where it looks (degrees: retries, priorities)
+     */
+    _request(layer, level, windowAt, centre, countAt, bounds) {
         const atlas = this.atlas;
         const r = layer.renderer;
         const missing = (lv) => {
-            const win = viewAt(lv);
+            const win = windowAt(lv);
             if (!win) return [];
             const n = 2 ** lv;
             const out = [];
@@ -372,17 +457,14 @@ export class DrapeTiles {
         };
         let order = nearFirst(missing(level));
         if (order.length > COARSE_FIRST_TILES) {
-            // The finest coarser level of at most COARSE_FIRST_TILES under the view, whole first
+            // The finest coarser level of at most COARSE_FIRST_TILES in the window, whole first
             for (let lv = level - 1; lv >= MIN_LEVEL; lv--) {
-                const count = countAt(lv) ?? this._count(layer, lv, viewAt(lv));
-                if (count <= COARSE_FIRST_TILES) {
+                if (countAt(lv) <= COARSE_FIRST_TILES) {
                     order = [...nearFirst(missing(lv)), ...order];
                     break;
                 }
             }
         }
-        const view = layer._view;
-        const bounds = view ? { west: view.lonMin, east: view.lonMax, south: view.latMin, north: view.latMax } : null;
         r.requestTiles(order, bounds);
     }
 
@@ -422,13 +504,14 @@ export class DrapeTiles {
     _remapNow() {
         const plan = this._plan;
         if (this._disposed || !plan || !this.atlas || !this.layers.length) return;
-        if (this.dem.projection === 'spherical') return;
+        // A plan for the other projection: the commit for this one follows
+        if (!!plan.globe !== (this.dem.projection === 'spherical')) return;
         const atlas = this.atlas;
-        const parts = plan.layers.filter((p) => p.plane && this.layers.includes(p.layer));
-        const width = Math.max(1, ...parts.map((p) => p.plane.cols));
+        const parts = plan.layers.filter((p) => p.win && this.layers.includes(p.layer));
+        const width = Math.max(1, ...parts.map((p) => p.win.cols));
         const height = Math.max(
             1,
-            parts.reduce((n, p) => n + p.plane.rows, 0)
+            parts.reduce((n, p) => n + p.win.rows, 0)
         );
         if (!this._mapTex || this._mapTex.image.width !== width || this._mapTex.image.height !== height) {
             this._mapTex?.dispose();
@@ -443,32 +526,34 @@ export class DrapeTiles {
         const layers = [];
         let row = 0;
         for (const p of parts) {
-            const { layer, level, plane } = p;
+            const { layer, level, win } = p;
             fillDrapeMap(
                 this._mapData,
                 width,
                 row,
-                plane,
+                win,
                 level,
                 (lv, x, y) => atlas.slot(this._key(layer, lv, x, y)),
                 (lv, x, y) => this._has(layer, lv, x, y),
                 used
             );
             layers.push({
-                x0: plane.x0,
-                y0: plane.y0,
-                cols: plane.cols,
-                rows: plane.rows,
+                x0: win.x0,
+                y0: win.y0,
+                cols: win.cols,
+                rows: win.rows,
                 row,
                 scale: 2 ** (level - plan.reference),
                 opacity: layer._drapeOpacity(),
             });
-            row += plane.rows;
+            row += win.rows;
         }
         atlas.pin(this, used);
         this._mapTex.needsUpdate = true;
-        const a = drapeAffine(this.dem, plan.frame.zoom, plan.reference);
+        // The grid from the plane's mosaic pixel, or from the globe's longitude and latitude
+        const a = plan.globe ? globeAffine(plan.reference) : drapeAffine(this.dem, plan.frame.zoom, plan.reference);
         this.dem.setDrapeTiles({
+            globe: !!plan.globe,
             atlas: atlas.texture,
             map: this._mapTex,
             affine: [a.cx, a.sx, a.cy, a.sy],

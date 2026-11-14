@@ -4,7 +4,10 @@
  * the terrain's mosaic pixels (the heights' own coordinate); each layer's level one finer than the terrain's,
  * lowered together until their tiles fit the atlas (the whole world at level 5); a map per layer of its tiles'
  * slots, else a parent's; a coarse level whole first when there are many tiles; the tiles kept premultiplied
- * with their mipmaps; no picture made on the plane. The terrain is a stand-in recording what it is given.
+ * with their mipmaps; no picture made on the plane. On the globe (Kaveh 2026-11-14, "Globe too, after the
+ * plane") the same tiles, each layer's whole box at the globe's level plus one, found in the globe's shader from
+ * longitude and latitude (GLSL 3), no seam at 180°, the tiles facing the camera asked for first, no globe
+ * picture. The terrain is a stand-in recording what it is given.
  */
 import { test, expect } from '@playwright/test';
 import { APP_BASE } from '../helpers/app-base.mjs';
@@ -63,6 +66,30 @@ test("the overlay grid from the terrain's mosaic pixels: GEBCO's own grid, its r
         z6l7: [1 / 128, -32],
         z9: 2,
         regional: [true, true],
+    });
+});
+
+test("the globe's grid from longitude and latitude: x from 180°W, y from 90°N, square cells", async ({ page }) => {
+    const r = await page.evaluate(async () => {
+        const { globeAffine } = await import('../../src/layers/DrapeTiles.js');
+        const a = globeAffine(5);
+        const at = (lon, lat) => [+(a.cx + lon * a.sx).toFixed(9), +(a.cy + lat * a.sy).toFixed(9)];
+        return {
+            affine: [a.cx, a.sx, a.cy, a.sy].map((v) => +v.toFixed(9)),
+            corners: [at(-180, 90), at(180, -90)],
+            // 0°E 0°N: the middle; 11.25°E 11.25°N: one cell east and up
+            middle: at(0, 0),
+            cell: at(11.25, 11.25),
+        };
+    });
+    expect(r).toEqual({
+        affine: [16, +(32 / 360).toFixed(9), 8, -(32 / 360).toFixed(9)],
+        corners: [
+            [0, 0],
+            [32, 16],
+        ],
+        middle: [16, 8],
+        cell: [17, 7],
     });
 });
 
@@ -271,6 +298,140 @@ test("the terrain's shader reads the draped tiles: the mosaic's grid coordinate 
         mipmapped: true,
         premultiplied: true,
         contours: true,
+    });
+});
+
+test("the globe's shader reads them too: GLSL 3, by longitude and latitude, its gradients before any discard and without the jump at 180°", async ({
+    page,
+}) => {
+    const r = await page.evaluate(async () => {
+        const THREE = await import('three');
+        const { DEMTileRenderer } = await import('../../src/rendering/renderers/DEMTileRenderer.js');
+        const { DrapeAtlas } = await import('../../src/rendering/DrapeAtlas.js');
+        const { globeAffine } = await import('../../src/layers/DrapeTiles.js');
+        const dem = new DEMTileRenderer(new THREE.Scene(), { folder: 'none' });
+        dem._createSphericalMaterial();
+        const material = dem.sphereMaterial;
+        const vert = material.vertexShader;
+        const frag = material.fragmentShader;
+        const main = frag.slice(frag.indexOf('void main()'));
+        const text = {
+            glsl3: material.glslVersion === THREE.GLSL3,
+            // Its own output and inputs: nothing of GLSL 1 left
+            output: frag.includes('layout(location = 0) out vec4 fragColor;') && main.includes('fragColor = vec4('),
+            noGlsl1: ![vert, frag].some((s) => /\bvarying\b|\btexture2D\b|gl_FragColor/.test(s)),
+            uniforms: [
+                'drapeAtlas',
+                'drapeMap',
+                'drapeCount',
+                'drapeAffine',
+                'drapeBox',
+                'drapeLayer',
+                'drapeKeepsGround',
+            ].every((name) => name in material.uniforms),
+            // The plane's function, the same text
+            sameBlend: frag.includes('textureGrad(drapeAtlas, vec3(uv, slot), gdx * k, gdy * k)'),
+            // Gradients from the longitude as it runs, before the first discard; the tile from the wrapped one
+            gradients:
+                main.includes('(vUv.x * 360.0 - 180.0) * drapeAffine.y') &&
+                main.indexOf('dFdx(drapeRun)') > 0 &&
+                main.indexOf('dFdx(drapeRun)') < main.indexOf('discard'),
+            wrapped: main.includes('(fract(vUv.x) * 360.0 - 180.0) * drapeAffine.y'),
+            contours: main.includes('overlayColor.a <= 0.01 && drapeCover <= 0.01'),
+        };
+
+        // Drawn: a globe without relief, unlit, level 1's two tiles each red in its west half and blue in its east
+        // half (their 1 × 1 copies purple). Across 180° the pixels meet blue (179°E) to red (179°W): a gradient
+        // from the wrapped longitude would jump a whole world there and draw purple (the coarsest copy)
+        const u = material.uniforms;
+        const flat = new THREE.DataTexture(new Float32Array(4), 2, 2, THREE.RedFormat, THREE.FloatType);
+        flat.needsUpdate = true;
+        u.displacementMap.value = flat;
+        u.displacementMapSize.value.set(2, 2);
+        const grey = new THREE.DataTexture(new Uint8Array([128, 128, 128, 255]), 1, 1);
+        grey.needsUpdate = true;
+        u.rampTexture.value = grey;
+        u.shadingModel.value = 0;
+        const webgl = new THREE.WebGLRenderer();
+        const atlas = new DrapeAtlas(webgl, 4);
+        const tile = () => {
+            const t = document.createElement('canvas');
+            t.width = t.height = 256;
+            const ctx = t.getContext('2d');
+            ctx.fillStyle = '#ff0000';
+            ctx.fillRect(0, 0, 128, 256);
+            ctx.fillStyle = '#0000ff';
+            ctx.fillRect(128, 0, 128, 256);
+            return t;
+        };
+        const slots = [atlas.upload('w', tile()), atlas.upload('e', tile())];
+        const map = new THREE.DataTexture(
+            new Float32Array([slots[0], -1, 0, 0, slots[1], -1, 0, 0]),
+            2,
+            1,
+            THREE.RGBAFormat,
+            THREE.FloatType
+        );
+        map.minFilter = THREE.NearestFilter;
+        map.magFilter = THREE.NearestFilter;
+        map.needsUpdate = true;
+        const a = globeAffine(1);
+        dem.setDrapeTiles({
+            globe: true,
+            atlas: atlas.texture,
+            map,
+            affine: [a.cx, a.sx, a.cy, a.sy],
+            keepsGround: false,
+            layers: [{ x0: 0, y0: 0, cols: 2, rows: 1, row: 0, scale: 1, opacity: 1 }],
+        });
+        const size = 96;
+        const target = new THREE.WebGLRenderTarget(size, size);
+        const scene = new THREE.Scene();
+        scene.add(new THREE.Mesh(new THREE.SphereGeometry(dem.sphereRadius, 256, 128), material));
+        const camera = new THREE.PerspectiveCamera(40, 1, 0.1, 100);
+        // Facing 180° on the equator, then a little east each time: the line crosses pixel quads (a gradient is
+        // taken within a quad of 2 × 2 pixels)
+        const rows = [];
+        let purple = 0;
+        for (const step of [0, 0.5, 1, 1.5, 2, 2.5, 3, 3.5]) {
+            const lon = Math.PI + (step * Math.PI) / 180;
+            camera.position.set(5 * Math.sin(lon), 0, 5 * Math.cos(lon));
+            camera.lookAt(0, 0, 0);
+            camera.updateMatrixWorld();
+            webgl.setRenderTarget(target);
+            webgl.render(scene, camera);
+            const px = new Uint8Array(size * size * 4);
+            webgl.readRenderTargetPixels(target, 0, 0, size, size, px);
+            for (const y of [44, 48, 52]) {
+                let row = '';
+                for (let x = 30; x < 66; x++) {
+                    const i = (y * size + x) * 4;
+                    const [red, blue] = [px[i], px[i + 2]];
+                    row += red > 200 && blue < 40 ? 'R' : blue > 200 && red < 40 ? 'B' : '?';
+                    if (red > 50 && blue > 50) purple++;
+                }
+                rows.push(row);
+            }
+        }
+        const errors = webgl.getContext().getError();
+        webgl.dispose();
+        // Every row blue then red, nothing else between
+        return { text, rows: rows.every((row) => /^B+R+$/.test(row)), purple, errors };
+    });
+    expect(r).toEqual({
+        text: {
+            glsl3: true,
+            output: true,
+            noGlsl1: true,
+            uniforms: true,
+            sameBlend: true,
+            gradients: true,
+            wrapped: true,
+            contours: true,
+        },
+        rows: true,
+        purple: 0,
+        errors: 0,
     });
 });
 
@@ -488,4 +649,178 @@ test("per tile on the terrain: a coarse level whole first, then the view's from 
     expect(r.shown).toBe(128);
     expect(r.picture).toEqual([null, 0]);
     expect(r.hidden).toBe(null);
+});
+
+test("per tile on the globe: its whole box at the globe's level plus one, a coarse level whole first, then from the point facing the camera; no globe picture; back on the plane the same tiles", async ({
+    page,
+}) => {
+    await page.route('**/data/test-pyramid/g/index.json', (route) => {
+        // Every tile of levels 1–6
+        const zooms = {};
+        for (let z = 1; z <= 6; z++) zooms[z] = Array.from({ length: 2 ** z * 2 ** (z - 1) }, (_, i) => i);
+        return route.fulfill({ json: { format: 'prism-tile-index/v1', zooms } });
+    });
+    const r = await page.evaluate(async (gebco) => {
+        const THREE = await import('three');
+        const { drapeAtlasFor } = await import('../../src/rendering/DrapeAtlas.js');
+        const { createWmsLayer } = await import('../../src/layers/WmsLayer.js');
+        const canvas = document.createElement('canvas');
+        canvas.width = canvas.height = 8;
+        const webgl = new THREE.WebGLRenderer({ canvas });
+        const atlas = drapeAtlasFor(webgl, 200);
+        // The terrain on the globe at level 3 (its plane, later: the whole world at zoom 3, a 2048 mosaic)
+        const calls = [];
+        const plane = { uniforms: {} };
+        const dem = {
+            _webgl: webgl,
+            _atlasMaterial: plane,
+            planeMaterial: plane,
+            sphereMaterial: { uniforms: { drapeCount: { value: 0 } } },
+            metadata: gebco,
+            tileSize: 256,
+            alignmentOffset: { x: 0, y: 0 },
+            projection: 'spherical',
+            globeLevel: () => 3,
+            drapeFrame: () => ({ zoom: 3, x: 0, y: 0, size: 2048 }),
+            setDrapeTiles: (state) => calls.push(state),
+            globeOverlay: [],
+            setOverlayTexture() {},
+            setGlobeOverlay(tex) {
+                dem.globeOverlay.push(tex);
+            },
+            setOverlayOpacity() {},
+            setMeshGeoBounds() {},
+        };
+        const terrain = {
+            layer: () => ({ renderer: dem }),
+            bounds: () => ({ west: -180, east: 180, south: -180, north: 180 }),
+            onChange: () => () => {},
+        };
+        // The camera over 180°, 0° (the globe at the origin, 0°E towards +Z)
+        const host = {
+            scene: { add() {}, remove() {} },
+            terrain,
+            projection: () => 'spherical',
+            requestRender() {},
+            camera: () => ({ position: { x: 0, y: 0, z: -3 } }),
+        };
+        const layer = createWmsLayer(
+            {
+                id: 'g',
+                name: 'g',
+                dataMetadata: { bounds: { lon: [-180, 180], lat: [-90, 90] } },
+                wmsMetadata: {
+                    layerName: 'g',
+                    drapeOnTerrain: true,
+                    tileMode: true,
+                    transparent: true,
+                    maxZoom: 6,
+                    tiles: 'data/test-pyramid/g/{z}/{x}/{y}.png',
+                    tileIndex: 'data/test-pyramid/g/index.json',
+                },
+                visualization: { opacity: 0.8 },
+            },
+            host
+        );
+        const requested = [];
+        const asked = layer.renderer.requestTiles.bind(layer.renderer);
+        layer.renderer.requestTiles = (tiles, bounds) => {
+            requested.push(tiles.map((t) => `${t.z}/${t.x}/${t.y}`));
+            asked(tiles, bounds);
+        };
+        let loads = 0;
+        layer.renderer._loadImage = async () => {
+            loads++;
+            const tile = document.createElement('canvas');
+            tile.width = tile.height = 256;
+            tile.getContext('2d').fillRect(0, 0, 256, 256);
+            return tile;
+        };
+        layer.setProjection('spherical');
+        layer.setViewport({ lonMin: -180, lonMax: 180, latMin: -90, latMax: 90, scaleX: 1, scaleZ: 1 });
+        layer.setVisible(true);
+        // Its index read: the drape asks for its tiles
+        await layer.ready;
+        for (let i = 0; i < 100 && (atlas.size < 160 || layer.renderer._tilePending.size); i++) {
+            await new Promise((done) => setTimeout(done, 50));
+        }
+        await new Promise((done) => setTimeout(done, 300));
+        const last = calls.at(-1);
+        const order = requested.find((tiles) => tiles.length > 0) ?? [];
+        const shownIn = (state) => {
+            const map = state?.map.image;
+            let n = 0;
+            for (let i = 0; i < (map?.data.length ?? 0); i += 4) if (map.data[i] >= 0) n++;
+            return n;
+        };
+        const round = (a) => a.map((v) => +v.toFixed(9));
+        const out = {
+            perTile: layer.renderer.perTile,
+            levels: layer.drapeTiles?.levels,
+            // Level 4 (the globe's 3 + 1): 16 × 8 tiles, 128 > 64, so level 3's 32 first
+            order: [order.length, order.slice(0, 32).every((k) => k.startsWith('3/')), order[32]?.split('/')[0]],
+            // The first of level 4 nearest the point facing the camera (180°, 0°): columns 15 and 0, rows 3 and 4
+            nearest: order[32],
+            uploaded: atlas.size,
+            globe: last && {
+                globe: last.globe,
+                ...last.layers[0],
+                affine: round(last.affine),
+                keepsGround: last.keepsGround,
+                atlas: last.atlas === atlas.texture,
+            },
+            shown: shownIn(last),
+            // No globe picture made or given
+            picture: [layer.renderer._globeTexture, dem.globeOverlay.filter((t) => t).length],
+        };
+        // Back on the plane (the whole world at zoom 3): its own map of the same tiles, none fetched again
+        const loadsBefore = loads;
+        dem.projection = 'planar';
+        layer.setProjection('planar');
+        await new Promise((done) => setTimeout(done, 300));
+        const flat = calls.at(-1);
+        out.plane = {
+            globe: flat.globe,
+            ...flat.layers[0],
+            affine: round(flat.affine),
+            shown: shownIn(flat),
+            fetched: loads - loadsBefore,
+        };
+        layer.dispose();
+        return out;
+    }, GEBCO);
+    expect(r.perTile).toBe(true);
+    expect(r.levels).toEqual([4]);
+    expect(r.order).toEqual([160, true, '4']);
+    expect(['4/15/3', '4/0/3', '4/15/4', '4/0/4']).toContain(r.nearest);
+    expect(r.uploaded).toBe(160);
+    expect(r.globe).toEqual({
+        globe: true,
+        x0: 0,
+        y0: 0,
+        cols: 16,
+        rows: 8,
+        row: 0,
+        scale: 1,
+        opacity: 0.8,
+        // Level 4 from longitude and latitude: 16 / 360 a degree, from 180°W and 90°N
+        affine: [8, +(16 / 360).toFixed(9), 4, -(16 / 360).toFixed(9)],
+        keepsGround: true,
+        atlas: true,
+    });
+    expect(r.shown).toBe(128);
+    expect(r.picture).toEqual([null, 0]);
+    expect(r.plane).toEqual({
+        globe: false,
+        x0: 0,
+        y0: 0,
+        cols: 16,
+        rows: 8,
+        row: 0,
+        scale: 1,
+        opacity: 0.8,
+        affine: [0, 1 / 128, -4, 1 / 128],
+        shown: 128,
+        fetched: 0,
+    });
 });

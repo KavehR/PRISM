@@ -1,12 +1,15 @@
 /**
- * Data Resolution on the globe (Kaveh, globe-drape pass [4/4]): the terrain's
- * globe (GEBCO) and the overlay draped on it (Blue Marble) take the same
- * level. A level picked in planar reaches the globe when it shows; Auto
- * brings both back to the best whole-world level (Level 4); a level past it
- * keeps Level 4. GEBCO's globe loads are recorded, not run: the level is
- * under test, not the load. Blue Marble's server is not reached: the drape
- * asks for its level's tiles, and keeps the image it shows until they land.
- * The bottom bar's Data Res reads the globe's level on the globe.
+ * Data Resolution on the globe (Kaveh, globe-drape pass [4/4]; per-tile drape
+ * 2026-11-14, "Globe too, after the plane"): the terrain's globe (GEBCO) takes
+ * the level picked, at most its best whole-world level (Level 4); the overlay
+ * draped on it (Blue Marble), read tile by tile in the globe's shader, takes
+ * the level picked too, else one finer than the globe's (Auto: Level 5), as
+ * far as the drape's atlas holds the whole world (a level past it: Level 5),
+ * a coarse level's tiles asked for first when there are many. A level picked
+ * in planar reaches the globe when it shows. GEBCO's globe loads are recorded,
+ * not run: the level is under test, not the load. Blue Marble's tiles are not
+ * reached: the drape asks for them. No globe picture is made. The bottom bar's
+ * Data Res reads the globe's level on the globe.
  */
 import { test, expect } from '../fixtures/prism-app.fixture.mjs';
 
@@ -52,17 +55,23 @@ test('the globe and its drape follow Data Resolution: a level picked in planar, 
             }
             return document.getElementById('datares-value').textContent;
         };
-        const state = async () => ({
-            globe: gebco._globeZoom,
-            drape: drape.renderer._globeLevel,
-            asked: asked(),
-            painted:
-                !!drape.renderer._globeTexture &&
-                gebco.sphereMaterial.uniforms.overlayTexture.value === drape.renderer._globeTexture,
-            width: drape.renderer._globeTexture?.image?.width ?? null,
-            loads: [...loads],
-            bar: await bar(),
-        });
+        // Read once the bar is written again: the drape plans at the end of the task that switched (before the
+        // next frame), not within it
+        const state = async () => {
+            const text = await bar();
+            return {
+                globe: gebco._globeZoom,
+                drape: drape.drapeTiles?.levels ?? [],
+                asked: asked(),
+                // Read tile by tile in the globe's shader, no picture
+                perTile:
+                    gebco.sphereMaterial.uniforms.drapeCount.value === 1 &&
+                    !drape.renderer._globeTexture &&
+                    gebco.sphereMaterial.uniforms.overlayOpacity.value === 0,
+                loads: [...loads],
+                bar: text,
+            };
+        };
         pick('2'); // in planar
         APP.setProjection('spherical');
         const out = { planarPick: await state() };
@@ -74,33 +83,31 @@ test('the globe and its drape follow Data Resolution: a level picked in planar, 
         pick('auto');
         return out;
     });
-    // Level 2 picked in planar: the globe at 2; the drape one 1024-pixel image of the world, from Level 2's 8 tiles
+    // Level 2 picked in planar: the globe at 2; the drape at 2 too, Level 2's 8 tiles asked for
     expect(r.planarPick).toEqual({
         globe: 2,
-        drape: 2,
+        drape: [2],
         asked: [[2], 8],
-        painted: true,
-        width: 1024,
+        perTile: true,
         loads: [2],
         bar: 'L2 tex:1024',
     });
-    // Auto: both at Level 4, the drape asking for Level 4's 128 tiles (its 1024-pixel image kept until they land)
+    // Auto: the globe at Level 4, the drape one finer: Level 3's 32 tiles first, then Level 5's 512
     expect(r.auto).toEqual({
         globe: 4,
-        drape: 4,
-        asked: [[4], 128],
-        painted: true,
-        width: 1024,
+        drape: [5],
+        asked: [[3, 5], 544],
+        perTile: true,
         loads: [2, 4],
         bar: 'Auto L4',
     });
-    // Level 7 keeps Level 4's globe and tiles: nothing loaded again; the bar names the level picked
+    // Level 7 keeps Level 4's globe (nothing loaded again; the bar names the level picked); the drape as far as
+    // its atlas holds the whole world: Level 5
     expect(r.past4).toEqual({
         globe: 4,
-        drape: 4,
-        asked: [[4], 128],
-        painted: true,
-        width: 1024,
+        drape: [5],
+        asked: [[3, 5], 544],
+        perTile: true,
         loads: [2, 4],
         bar: 'L4 (picked 7) tex:4096',
     });

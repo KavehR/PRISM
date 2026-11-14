@@ -4,7 +4,9 @@
  * plus one, 2048 tiles, would not fit: "Mipmaps, world at level 5"); on a narrow view one level finer than GEBCO,
  * lying exactly where its single picture lay (the best shift between the two images is none); with C6's Depth
  * colours, three layers read together, bottom to top; Blue Marble hidden, the Depth colours keep GEBCO's colours
- * under their clear pixels.
+ * under their clear pixels. On the globe (Kaveh 2026-11-14, "Globe too, after the plane") the same tiles: C6's
+ * three layers at level 5 (GEBCO's globe level 4 plus one), no globe picture, and back on the plane; at the
+ * globe picture's own level the tiles lie where it lay.
  */
 import { test, expect } from '@playwright/test';
 import { APP_BASE } from '../helpers/app-base.mjs';
@@ -36,6 +38,25 @@ test.beforeEach(async ({ page }) => {
                 held: tiles?.atlas?.size ?? 0,
                 // No picture on the plane: no canvas made, the single overlay off
                 pictures: layers.filter((layer) => layer.renderer._tileCanvas).length,
+                overlay: u.overlayOpacity.value,
+            };
+        };
+        /** What the terrain's globe reads: its level, its draped tiles' layers and levels, its shader's state */
+        window.globeState = () => {
+            const dem = APP.layers.get(bundledId('gebco')).renderer;
+            const u = dem.sphereMaterial.uniforms;
+            const layers = window.draped().filter((layer) => layer.shown);
+            const tiles = layers[0]?.drapeTiles;
+            return {
+                globeLevel: dem.globeLevel(),
+                perTile: layers.map((layer) => layer.renderer.perTile),
+                levels: tiles?.levels ?? [],
+                count: u.drapeCount.value,
+                plane: dem._atlasMaterial.uniforms.drapeCount.value,
+                keepsGround: u.drapeKeepsGround.value,
+                held: tiles?.atlas?.size ?? 0,
+                // No picture on the globe: no image made, the single overlay off
+                pictures: layers.filter((layer) => layer.renderer._globeTexture).length,
                 overlay: u.overlayOpacity.value,
             };
         };
@@ -187,4 +208,153 @@ test("C6's Depth colours over Blue Marble: three layers read together at the wor
         return window.drapeState();
     });
     expect(hidden).toMatchObject({ perTile: [true, true], count: 2, keepsGround: 1, pictures: 0 });
+});
+
+test('C6 on the globe: its three layers read tile by tile at level 5, no globe picture; Blue Marble hidden, the ground kept; back on the plane, the plane reads them', async ({
+    page,
+}) => {
+    await page.evaluate(async () => {
+        await APP.bundles.step('nasaBlueMarble');
+        await APP.bundles.step('tsunami');
+        APP.viewportManager.setViewportFromGeo(-180, 180, -90, 90);
+        APP.viewportManager.recreateTexture?.();
+    });
+    await expect.poll(() => page.evaluate(() => window.drapeState().count), POLL).toBe(3);
+    await page.evaluate(() => APP.setProjection('spherical'));
+    await expect.poll(() => page.evaluate(() => window.globeState().count), POLL).toBe(3);
+    expect(await page.evaluate(() => window.drapeSettled())).toBe(true);
+    const globe = await page.evaluate(() => window.globeState());
+    // GEBCO's globe at level 4, the drape one finer; the plane's shader reads none meanwhile
+    expect(globe).toMatchObject({
+        globeLevel: 4,
+        perTile: [true, true, true],
+        levels: [5, 5, 5],
+        count: 3,
+        plane: 0,
+        keepsGround: 0,
+        pictures: 0,
+        overlay: 0,
+    });
+    // The whole world at level 5: Blue Marble's 512, the Depth colours' 174 and 198
+    expect(globe.held).toBeGreaterThanOrEqual(884);
+
+    const hidden = await page.evaluate(async () => {
+        window.draped()[0].setVisible(false);
+        await new Promise((done) => setTimeout(done, 300));
+        return window.globeState();
+    });
+    expect(hidden).toMatchObject({ perTile: [true, true], count: 2, keepsGround: 1, pictures: 0 });
+
+    await page.evaluate(() => {
+        window.draped()[0].setVisible(true);
+        APP.setProjection('planar');
+    });
+    await expect.poll(() => page.evaluate(() => window.drapeState().count), POLL).toBe(3);
+    expect(await page.evaluate(() => window.globeState())).toMatchObject({ count: 0, pictures: 0 });
+});
+
+test("on the globe the tiles lie where the globe's picture lay, at its level: the best shift between the two images is none", async ({
+    page,
+}) => {
+    await page.evaluate(() => APP.bundles.step('nasaBlueMarble'));
+    await expect.poll(() => page.evaluate(() => window.drapeState().count), POLL).toBe(1);
+    await page.evaluate(() => {
+        // Data Resolution 4, as a click sets it: the globe picture's level (GEBCO's best whole-world one); then the globe
+        const select = APP.controlPanel.controls.get('Data Resolution').element;
+        select.value = '4';
+        select.dispatchEvent(new Event('change'));
+        APP.setProjection('spherical');
+    });
+    // GEBCO's globe loaded at level 4 (its relief shades both images alike), the drape at level 4
+    await expect
+        .poll(
+            () =>
+                page.evaluate(() => {
+                    const dem = APP.layers.get(bundledId('gebco')).renderer;
+                    const loaded = !dem._loadingGlobe && !!dem._globeDisplacementTexture && dem._globeZoom === 4;
+                    return loaded ? window.globeState().levels : null;
+                }),
+            POLL
+        )
+        .toEqual([4]);
+    expect(await page.evaluate(() => window.drapeSettled())).toBe(true);
+    const r = await page.evaluate(async () => {
+        const THREE = await import('three');
+        const { lonLatToSphere } = await import('./src/utils/CoordinateTransforms.js');
+        const sleep = (ms) => new Promise((done) => setTimeout(done, ms));
+        const dem = APP.layers.get(bundledId('gebco')).renderer;
+        const [layer] = window.draped();
+        // Facing 20°E 30°N (the Sahara and the Mediterranean), about a texel a pixel
+        const lon = (20 * Math.PI) / 180;
+        const lat = (30 * Math.PI) / 180;
+        const d = 2.6;
+        APP.camera.position.set(
+            d * Math.cos(lat) * Math.sin(lon),
+            d * Math.sin(lat),
+            d * Math.cos(lat) * Math.cos(lon)
+        );
+        APP.controls.target.set(0, 0, 0);
+        APP.camera.lookAt(0, 0, 0);
+        APP.camera.updateMatrixWorld();
+        APP.controls.update();
+        /** The 3-D view drawn now, read back at once: its grey levels */
+        const grey = () => {
+            const R = APP.renderer;
+            R.render(APP.scene, APP.camera);
+            const gl = R.getContext();
+            const w = gl.drawingBufferWidth;
+            const h = gl.drawingBufferHeight;
+            const px = new Uint8Array(w * h * 4);
+            gl.readPixels(0, 0, w, h, gl.RGBA, gl.UNSIGNED_BYTE, px);
+            const g = new Float32Array(w * h);
+            for (let i = 0; i < w * h; i++) g[i] = 0.299 * px[4 * i] + 0.587 * px[4 * i + 1] + 0.114 * px[4 * i + 2];
+            return { w, h, g };
+        };
+        const tiles = grey();
+        // The same view from the globe's single picture (the path before the per-tile drape), from the same tiles
+        // cached: the terrain made one that reads no tiles (a terrain commit meanwhile would bring them back)
+        dem.setDrapeTiles(null);
+        dem.setDrapeTiles = undefined;
+        layer.setProjection('spherical');
+        for (let i = 0; i < 50 && !layer.renderer._globeTexture; i++) await sleep(100);
+        await sleep(1000);
+        const pictureLevel = layer.renderer._globeLevel;
+        const picture = grey();
+        // Back to the tiles
+        delete dem.setDrapeTiles;
+        layer.setProjection('spherical');
+        // Around the point faced: mean grey difference at shifts of up to 2 pixels
+        const { w, h } = tiles;
+        const c = new THREE.Vector3(...lonLatToSphere(20, 30, dem.sphereRadius)).project(APP.camera);
+        const cx = Math.round(((c.x + 1) / 2) * w);
+        const cy = Math.round(((c.y + 1) / 2) * h);
+        const half = 120;
+        const diffs = [];
+        for (let dy = -2; dy <= 2; dy++) {
+            for (let dx = -2; dx <= 2; dx++) {
+                let sum = 0;
+                let n = 0;
+                for (let y = cy - half; y < cy + half; y++) {
+                    for (let x = cx - half; x < cx + half; x++) {
+                        sum += Math.abs(tiles.g[y * w + x] - picture.g[(y + dy) * w + x + dx]);
+                        n++;
+                    }
+                }
+                diffs.push({ dx, dy, mean: sum / n });
+            }
+        }
+        diffs.sort((a, b) => a.mean - b.mean);
+        let lit = 0;
+        for (let y = cy - half; y < cy + half; y++) {
+            for (let x = cx - half; x < cx + half; x++) if (tiles.g[y * w + x] > 10) lit++;
+        }
+        return { pictureLevel, best: diffs[0], next: diffs[1], lit: lit / (4 * half * half) };
+    });
+    // The picture at the tiles' level
+    expect(r.pictureLevel).toBe(4);
+    // The view's middle shows the drape (not the black around the globe)
+    expect(r.lit).toBeGreaterThan(0.5);
+    // No shift: the same place; the next best (a pixel off) clearly worse
+    expect({ dx: r.best.dx, dy: r.best.dy }).toEqual({ dx: 0, dy: 0 });
+    expect(r.next.mean).toBeGreaterThan(r.best.mean * 1.5);
 });
