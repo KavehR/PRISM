@@ -1250,6 +1250,8 @@ export class DEMTileRenderer extends BaseRenderer {
         this._renderedOffset.x = ax - u.mosaicOrigin.value.x;
         this._renderedOffset.y = ay - u.mosaicOrigin.value.y;
         this._renderedZoom = z;
+        // The plane as drawn: a new size shows from its own commit (DemLayer sizes the mesh from it)
+        this._renderedPlaneSize = ps;
         if (this._currentViewportRange) {
             this._renderedViewportRange = { ...this._currentViewportRange };
         }
@@ -1531,6 +1533,8 @@ export class DEMTileRenderer extends BaseRenderer {
             y: -Math.round(-renderOffset.y),
         };
         this._renderedZoom = renderZoom;
+        // The plane as drawn (the snapshot just sampled at this size)
+        this._renderedPlaneSize = this.planeSize;
         if (this._currentViewportRange) {
             this._renderedViewportRange = { ...this._currentViewportRange };
         }
@@ -4990,6 +4994,8 @@ ${ATLAS_SAMPLE_GLSL}
             y: -Math.round(-renderOffset.y),
         };
         this._renderedZoom = renderZoom;
+        // The plane as drawn (the snapshot just sampled at this size)
+        this._renderedPlaneSize = this.planeSize;
         if (this._currentViewportRange) {
             this._renderedViewportRange = { ...this._currentViewportRange };
         }

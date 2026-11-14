@@ -81,15 +81,19 @@ export function demLayers(app) {
 }
 
 /**
- * Degrees a DEM's plane covers at its rendered zoom. The pyramid's width
- * fills the mosaic (DEMTileRenderer.centerOnLatLon), so one mosaic pixel spans
- * the pyramid's own longitude and latitude extents over that width.
+ * Degrees a DEM's plane covers as drawn: its size and zoom at its last commit
+ * (a new plane size, like a new level, shows when its tiles land: sized from
+ * the new size at once, the mesh showed the old wider window half-size for a
+ * few frames, Kaveh 2026-11-14). The pyramid's width fills the mosaic
+ * (DEMTileRenderer.centerOnLatLon), so one mosaic pixel spans the pyramid's
+ * own longitude and latitude extents over that width.
  * @param {Object} dem - DEMTileRenderer with metadata
  * @returns {{lon: number, lat: number}}
  */
 export function demCoverage(dem) {
     const m = dem.metadata;
-    const perPx = dem.planeSize / (dem.tileSize * Math.pow(2, dem._renderedZoom ?? dem.zoom));
+    const size = dem._renderedPlaneSize ?? dem.planeSize;
+    const perPx = size / (dem.tileSize * Math.pow(2, dem._renderedZoom ?? dem.zoom));
     return { lon: perPx * (m.maxX - m.minX), lat: perPx * (m.maxY - m.minY) * (m.width / m.height) };
 }
 
@@ -391,12 +395,14 @@ class DemLayer {
         const geoSize = r._geoPhysSize ?? r.planeSize;
         r.planeMesh.scale.set(scaleX / geoSize, scaleZ / geoSize, 1.0);
         // The mesh slides after the view until the next commit; a draped overlay stays on the
-        // committed ground, placed by the renderer (commitMeshGeo), never on this view's box
+        // committed ground, placed by the renderer (commitMeshGeo), never on this view's box.
+        // Mosaic pixels of the plane as drawn (its size at its last commit, as its coverage)
         const delta = r.getOffsetDelta();
+        const drawnSize = r._renderedPlaneSize ?? r.planeSize;
         r.planeMesh.position.set(
-            delta.dx * (scaleX / r.planeSize),
+            delta.dx * (scaleX / drawnSize),
             metersToWorldY(STACK_OFFSET_M.dem),
-            delta.dy * (scaleZ / r.planeSize)
+            delta.dy * (scaleZ / drawnSize)
         );
         r.setViewportClipping(true, -view.scaleX / 2, view.scaleX / 2, -view.scaleZ / 2, view.scaleZ / 2);
     }
