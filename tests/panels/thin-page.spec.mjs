@@ -622,8 +622,12 @@ function featuresIn(page) {
             projectManager.getAllDatasets().every((ds) => {
                 const layer = APP.layers.get(ds.id);
                 if (ds.dataSpec === 'sos') return layer.renderer._stations.every((s) => s.timeseries?.length > 0);
+                // Its picture on the terrain, or its tiles in, read by the terrain's shader (per-tile drape)
                 if (ds.dataSpec === 'wms' && layer.draped)
-                    return !!layer.drapeTerrain?.planeMaterial.uniforms.overlayTexture.value;
+                    return (
+                        !!layer.drapeTerrain?.planeMaterial.uniforms.overlayTexture.value ||
+                        (!!layer.drapeTiles && layer.renderer._tileCache.size > 0)
+                    );
                 return true;
             }),
         null,

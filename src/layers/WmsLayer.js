@@ -13,11 +13,17 @@
  * terrain keeps its colours around it and under its clear pixels ([5/8]); so
  * does a transparent tile pyramid of PRISM's data (wmsMetadata.tiles: a path
  * with {z}, {x}, {y} on the overlay grid; tileIndex: the tiles it has;
- * maxZoom: its deepest level; transparent).
+ * maxZoom: its deepest level; transparent). On a plane drawn from the
+ * terrain's GPU tile atlas, shown layers that all come in tiles (one to four:
+ * Blue Marble, the tsunami Depth colours, tiled WMS servers) are read tile by
+ * tile in the terrain's shader instead of a picture (DrapeTiles.js, Kaveh
+ * 2026-11-14 "per-tile drape"); the globe keeps its pictures.
  */
 import * as THREE from 'three';
 import { WMSOverlayRenderer } from '../rendering/renderers/WMSOverlayRenderer.js';
 import { readTileGrid } from '../rendering/renderers/tileGrid.js';
+import { drapeAtlasFor } from '../rendering/DrapeAtlas.js';
+import { DrapeTiles, DRAPE_MAX_LAYERS } from './DrapeTiles.js';
 import { datasetBBox, datasetOpacity } from './common.js';
 import { dataUrl } from '../utils/appUrls.js';
 import { createLogger } from '../utils/Logger.js';
@@ -51,24 +57,61 @@ function stackOf(dem) {
 /** Each terrain renderer's stack, while several draped layers show on it */
 const stacks = new WeakMap();
 
+/** Each terrain renderer's draped tiles, while its plane reads its shown draped layers tile by tile */
+const tiledOn = new WeakMap();
+
+/** Whether a layer's images come as tiles of the overlay grid: not a picture, not a WMTS layer's whole images. */
+function inTiles(layer) {
+    const r = layer.renderer;
+    return !!r.tileMode && !r.picture && !r.wmts;
+}
+
+/** Whether a terrain renderer's plane reads draped tiles: drawn from its GPU tile atlas, an atlas of colours made. */
+function readsTiles(dem) {
+    return (
+        typeof dem?.setDrapeTiles === 'function' &&
+        !!dem._atlasMaterial &&
+        dem.planeMaterial === dem._atlasMaterial &&
+        !!drapeAtlasFor(dem._webgl)
+    );
+}
+
+/** The shown layers a terrain's plane reads tile by tile (one to four, all tiled), else null. */
+function tiledStack(dem, shown) {
+    return shown.length && shown.length <= DRAPE_MAX_LAYERS && shown.every(inTiles) && readsTiles(dem) ? shown : null;
+}
+
 /**
  * Give a terrain renderer's overlays (plane and globe) to the draped layers
  * shown on it: one alone paints them, several are stacked, none leaves the
- * terrain bare.
+ * terrain bare. A plane that reads them tile by tile takes no picture.
  */
 function repaint(dem) {
     if (!dem) return;
     const shown = stackOf(dem);
+    const perTile = tiledStack(dem, shown);
+    for (const layer of draped) if (layer._dem === dem) layer.renderer.perTile = !!perTile?.includes(layer);
+    if (perTile) {
+        let tiles = tiledOn.get(dem);
+        if (!tiles) tiledOn.set(dem, (tiles = new DrapeTiles(dem, { reads: readsTiles, onLost: () => repaint(dem) })));
+        // The plane's picture off (and a stack's canvas for it freed): its shader reads the tiles
+        dem.setOverlayTexture(null);
+        stacks.get(dem)?.plane.dispose();
+        tiles.show(perTile);
+    } else {
+        tiledOn.get(dem)?.dispose();
+        tiledOn.delete(dem);
+    }
     if (shown.length > 1) {
         let stack = stacks.get(dem);
         if (!stack) stacks.set(dem, (stack = new DrapeStack(dem)));
-        stack.draw(shown);
+        stack.draw(shown, !perTile);
         return;
     }
     stacks.get(dem)?.dispose();
     stacks.delete(dem);
     if (shown.length === 1) {
-        shown[0]._publish();
+        shown[0]._publish(!perTile);
     } else {
         dem.setOverlayTexture(null);
         dem.setGlobeOverlay(null);
@@ -89,9 +132,13 @@ class DrapeStack {
         this.globe = new StackImage(false); // north up, as the globe's images
     }
 
-    /** Both images from the layers' latest, then each layer's own for the current view (each arrival redraws). */
-    draw(shown) {
-        this.drawPlane(shown);
+    /**
+     * Both images from the layers' latest, then each layer's own for the current view (each arrival redraws).
+     * @param {Object[]} shown
+     * @param {boolean} [planeToo=true] - False while the plane reads their tiles: the globe's image only
+     */
+    draw(shown, planeToo = true) {
+        if (planeToo) this.drawPlane(shown);
         this.drawGlobe(shown);
         for (const layer of shown) layer._refreshOwn();
     }
@@ -258,6 +305,9 @@ class WmsLayer {
         // Images arrive after the input that asked for them: the idle loop must draw them
         this.renderer.onDrawn = () => host.requestRender?.(2);
         if (this.renderer.picture) this.renderer.onDrawn();
+        // Read tile by tile on its terrain's plane (DrapeTiles): its arrivals and asks go to the terrain's tiles
+        this.renderer.onTileArrived = (tile, image) => tiledOn.get(this._dem)?.arrived(this, tile, image);
+        this.renderer.onTilesWanted = () => tiledOn.get(this._dem)?.commit();
         // The tiles its pyramid has (wmsMetadata.tileIndex): none asked for before the index is read
         if (wm.tileIndex) {
             this.renderer.tileExists = () => false;
@@ -322,6 +372,11 @@ class WmsLayer {
         return this._dem;
     }
 
+    /** The draped tiles its terrain's plane reads it through (DrapeTiles: levels, atlas), or null. */
+    get drapeTiles() {
+        return (this._dem && this.renderer.perTile && tiledOn.get(this._dem)) || null;
+    }
+
     /** Whether this layer paints its terrain now: shown and draped on it, alone or stacked with others. */
     get paintsTerrain() {
         return !!this._dem && stackOf(this._dem).includes(this);
@@ -343,6 +398,8 @@ class WmsLayer {
         const keepGround = !!this.renderer.transparent;
         this.renderer.onTileComposite = dem
             ? (tex, bounds) => {
+                  // A plane that reads its tiles takes no picture
+                  if (this.renderer.perTile) return;
                   const shown = stackOf(dem);
                   if (shown.length === 1 && shown[0] === this) {
                       dem.setOverlayTexture(tex, this._drapeOpacity(), bounds, keepGround);
@@ -369,11 +426,14 @@ class WmsLayer {
      * This layer alone paints its terrain now: its last images at once, the
      * plane's composite and the globe's image (no flash of an empty terrain;
      * none yet: the terrain bare), then ones of the current view.
+     * @param {boolean} [planeToo=true] - False while the plane reads its tiles: the globe's image only
      */
-    _publish() {
+    _publish(planeToo = true) {
         const r = this.renderer;
         const keepGround = !!r.transparent;
-        if (r._compositeTexture && r._compositeBounds) {
+        if (!planeToo) {
+            // The plane's shader reads its tiles (DrapeTiles)
+        } else if (r._compositeTexture && r._compositeBounds) {
             this._dem.setOverlayTexture(r._compositeTexture, this._drapeOpacity(), r._compositeBounds, keepGround);
         } else {
             this._dem.setOverlayTexture(null);
@@ -408,6 +468,17 @@ class WmsLayer {
             this.renderer.refreshGlobe();
             return;
         }
+        // How its plane reads them may have changed (its atlas came, a render on the CPU): repainted
+        const perTile = !!tiledStack(this._dem, stackOf(this._dem));
+        if (perTile !== this.renderer.perTile) {
+            repaint(this._dem);
+            return;
+        }
+        // Read tile by tile: the drape plans again for the plane just committed (once for all its layers)
+        if (perTile) {
+            tiledOn.get(this._dem)?.commit();
+            return;
+        }
         const bounds = this.terrain.bounds();
         if (bounds) this.renderer.refreshFromDEM(bounds, !!this._dem._isSettled);
     }
@@ -429,13 +500,16 @@ class WmsLayer {
         const dem = this.drapeTerrain;
         if (!dem || !this.paintsTerrain) return;
         const shown = stackOf(dem);
+        const perTile = this.renderer.perTile;
         if (shown.length > 1) {
             const stack = stacks.get(dem);
-            stack?.drawPlane(shown);
+            if (!perTile) stack?.drawPlane(shown);
             stack?.drawGlobe(shown);
         } else {
             dem.setOverlayOpacity(this._drapeOpacity());
         }
+        // Read tile by tile: the plane's opacities in the terrain's uniforms
+        if (perTile) tiledOn.get(dem)?.remap();
     }
 
     setVisible(visible) {
@@ -452,8 +526,11 @@ class WmsLayer {
     setProjection(mode) {
         this.renderer.setProjection(mode);
         this._reclip();
-        // Draped, on the globe: its image at the terrain's globe level
-        if (this.draped && this.paintsTerrain) this.renderer.refreshGlobe();
+        // Draped, on the globe: its image at the terrain's globe level; back on the plane read tile by tile
+        if (this.draped && this.paintsTerrain) {
+            this.renderer.refreshGlobe();
+            if (this.renderer.perTile) tiledOn.get(this._dem)?.commit();
+        }
     }
 
     /** setVisible / setProjection re-show the plane; re-clip so one out of view stays hidden. */
@@ -464,7 +541,14 @@ class WmsLayer {
     setViewport(view) {
         this._view = view;
         this.renderer.setViewport(view.scaleX, view.scaleZ, view.lonMin, view.lonMax, view.latMin, view.latMax);
-        if (this._dem && !this._composited && this.paintsTerrain) this._firstComposite();
+        if (!this._dem || this._composited || !this.paintsTerrain) return;
+        if (this.renderer.perTile) {
+            // Read tile by tile: its first view's tiles asked for now, later ones at the terrain's commits
+            this._composited = true;
+            tiledOn.get(this._dem)?.commit();
+        } else {
+            this._firstComposite();
+        }
     }
 
     setExaggeration() {}

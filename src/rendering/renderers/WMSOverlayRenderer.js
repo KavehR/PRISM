@@ -25,7 +25,10 @@
  * Draped on the terrain (drape mode), the layer has no mesh of its own: its
  * tile composite goes to the terrain's plane (refreshFromDEM), and on the
  * globe one image of its whole box at the terrain's globe level goes to the
- * terrain's globe (refreshGlobe).
+ * terrain's globe (refreshGlobe). Read tile by tile (perTile: the terrain's
+ * shader reads its tiles, src/layers/DrapeTiles.js) it makes no plane
+ * composite: the drape asks for tiles (requestTiles) and takes each as it
+ * arrives (onTileArrived).
  *
  * @license MIT
  */
@@ -286,6 +289,12 @@ export class WMSOverlayRenderer {
         // Called when a new image or tile composite is ready to draw (it lands
         // after the input that asked for it: the host must draw a frame).
         this.onDrawn = null;
+        // Draped and read tile by tile (perTile, src/layers/DrapeTiles.js): each tile asked for
+        // (requestTiles) handed over as it arrives, no picture made on the plane; onTilesWanted:
+        // the tiles to ask for may have changed (its index read, Data Resolution, a style, a retry)
+        this._perTile = false;
+        this.onTileArrived = null;
+        this.onTilesWanted = null;
         // Draped, on the globe: called with the globe image (north up) and its box
         // after each draw (refreshGlobe); its level asked of the host (_getGlobeLevel).
         this.onGlobeComposite = null;
@@ -418,6 +427,82 @@ export class WMSOverlayRenderer {
         log.info(`WMSOverlayRenderer created for ${this.layerName} (${this.version})`);
     }
 
+    /**
+     * Draped and read tile by tile in the terrain's shader (DrapeTiles.js): the plane's tiles go to the
+     * terrain's atlas as they arrive; no picture is made on the plane (the one it had goes). The globe keeps
+     * its image.
+     * @type {boolean}
+     */
+    get perTile() {
+        return this._perTile;
+    }
+
+    set perTile(on) {
+        on = !!on;
+        if (on === this._perTile) return;
+        this._perTile = on;
+        clearTimeout(this._driftFlushTimer);
+        this._driftFlushTimer = null;
+        // The plane's tiles were asked at another level, or for a picture
+        this._lastTileZoom = undefined;
+        if (on) {
+            this._compositeTexture?.dispose();
+            this._compositeTexture = null;
+            this._compositeBounds = null;
+            this._tileCanvas = null;
+            this._tileCtx = null;
+        }
+    }
+
+    /** Read tile by tile now: draped per tile, on the plane. @private */
+    _tilesToTerrain() {
+        return this._perTile && !this._onGlobe();
+    }
+
+    /**
+     * Per tile: fetch these tiles, in this order (several levels: a coarse level's whole first); each arrival
+     * goes to onTileArrived. Tiles cached, in flight, cooling down after a failure or known empty are not
+     * asked again.
+     * @param {{z: number, x: number, y: number, bbox: Object}[]} tiles
+     * @param {{west, east, south, north}|null} bounds - The view (retries, priorities)
+     */
+    requestTiles(tiles, bounds) {
+        if (this._disposed || this.picture) return;
+        this._fetchQueueBounds = bounds;
+        this._lastDemandKeys = new Set(tiles.map((t) => this._tileKey(t.z, t.x, t.y)));
+        if (!this._tileAbort || this._tileAbort.signal.aborted) this._tileAbort = new AbortController();
+        const now = Date.now();
+        this._fetchQueue = tiles.filter((t) => {
+            if (this._knownEmpty(t)) return false;
+            const key = this._tileKey(t.z, t.x, t.y);
+            if (this._tileCache.has(key) || this._tilePending.has(key)) return false;
+            const fail = this._failedTiles.get(key);
+            return !(fail && now < fail.nextRetry);
+        });
+        this._pumpQueue();
+        this._scheduleRecovery();
+    }
+
+    /**
+     * A tile held here (its image), the latest used last out; null when not held.
+     * @param {number} z
+     * @param {number} x
+     * @param {number} y
+     */
+    cachedTile(z, x, y) {
+        const key = this._tileKey(z, x, y);
+        const image = this._tileCache.get(key);
+        if (!image) return null;
+        this._tileCache.delete(key);
+        this._tileCache.set(key, image);
+        return image;
+    }
+
+    /** Whether a tile is still wanted: asked for by the drape (per tile), else of the level drawn. @private */
+    _wanted(tile, key) {
+        return this._tilesToTerrain() ? !!this._lastDemandKeys?.has(key) : tile.z === this._lastTileZoom;
+    }
+
     _makePlaceholderTexture() {
         const tex = new THREE.TextureLoader().load(DEFAULT_TRANSPARENT_PIXEL);
         tex.minFilter = THREE.LinearFilter;
@@ -545,6 +630,11 @@ export class WMSOverlayRenderer {
             this.refreshGlobe(true);
             return;
         }
+        // Per tile: the drape asks for its tiles again
+        if (this._perTile) {
+            this.onTilesWanted?.();
+            return;
+        }
         const bounds = this.isDrapeMode ? this._getDrapeGeoBounds?.() : null;
         if (!bounds) {
             this.forceRefresh();
@@ -574,8 +664,9 @@ export class WMSOverlayRenderer {
      *     from cache (LOD fallback) still fires instantly.
      */
     refreshFromDEM(bounds, isSettled) {
-        // On the globe the layer's globe image is drawn instead (refreshGlobe)
+        // On the globe the layer's globe image is drawn instead (refreshGlobe); per tile the drape asks
         if (!this._datasetVisible || !this.tileMode || !this._vp || this._disposed || this._onGlobe()) return;
+        if (this._perTile) return;
 
         if (this._refreshTimer) {
             clearTimeout(this._refreshTimer);
@@ -661,7 +752,7 @@ export class WMSOverlayRenderer {
      * @private
      */
     _settleComposite(fallbackBounds) {
-        if (!this._datasetVisible || !this.tileMode || this._disposed || this._onGlobe()) return;
+        if (!this._datasetVisible || !this.tileMode || this._disposed || this._onGlobe() || this._perTile) return;
         const liveBounds = (this._getDrapeGeoBounds && this._getDrapeGeoBounds()) || fallbackBounds;
         if (!liveBounds) return;
 
@@ -825,6 +916,12 @@ export class WMSOverlayRenderer {
 
         // Draped on the globe: its globe image again (a style, time or elevation change)
         if (this._onGlobe()) return this.refreshGlobe(true);
+
+        // Per tile: the drape asks for its tiles again (new keys after a style, time or elevation change)
+        if (this._perTile && this.tileMode) {
+            this.onTilesWanted?.();
+            return;
+        }
 
         // Tile mode: tiled viewport-tracking with per-tile cache (a draped picture: its composite).
         if (this.tileMode && this.projection === 'planar' && this._vp) {
@@ -1434,7 +1531,7 @@ export class WMSOverlayRenderer {
             if (!tile) break;
             const key = this._tileKey(tile.z, tile.x, tile.y);
             if (this._tileCache.has(key) || this._tilePending.has(key)) continue;
-            if (tile.z !== this._lastTileZoom) continue;
+            if (!this._wanted(tile, key)) continue;
             this._tilePending.add(key);
             this._runTileLoad(key, tile);
         }
@@ -1466,6 +1563,11 @@ export class WMSOverlayRenderer {
             this._tileCache.set(key, img);
             this._failedTiles.delete(key);
             this._evictTileCache();
+            // Per tile: to the terrain's atlas while the drape still wants it (else kept here for later)
+            if (this._tilesToTerrain()) {
+                if (this._lastDemandKeys?.has(key)) this.onTileArrived?.(tile, img);
+                return;
+            }
             // Re-composite with LIVE bounds if still at this zoom.
             if (tile.z === this._lastTileZoom && this._onGlobe()) {
                 // The globe image again, arrivals gathered
@@ -1508,7 +1610,7 @@ export class WMSOverlayRenderer {
             // _fetchMissingTiles still requests this exact source key.
             // This prevents stale pan-away tiles from re-entering the
             // queue while preserving returned-to-zoom eligibility.
-            if (!this._tileCache.has(key) && tile.z === this._lastTileZoom && !this._disposed &&
+            if (!this._tileCache.has(key) && this._wanted(tile, key) && !this._disposed &&
                 this._lastDemandKeys?.has(key)) {
                 const fail = this._failedTiles.get(key);
                 if (!fail || Date.now() >= fail.nextRetry) {
@@ -1592,23 +1694,30 @@ export class WMSOverlayRenderer {
         if (this._disposed) return;
 
         // Determine current regional demand to scope wakeups.
-        const rb = this._demandBounds();
-        const vp = this._vp;
-        let rc;
-        if (rb) {
-            rc = this._clipWithLatWrap(rb.west, rb.east, rb.south, rb.north);
-        } else if (vp) {
-            rc = _clipBBox(this.bbox, vp.lonMin, vp.lonMax, vp.latMin, vp.latMax);
-        }
-        const rz = this._lastTileZoom;
-        if (!rc || rz == null) return;
+        let demandKeys;
+        if (this._tilesToTerrain()) {
+            // Per tile: what the drape asked for last
+            demandKeys = this._lastDemandKeys;
+            if (!demandKeys?.size) return;
+        } else {
+            const rb = this._demandBounds();
+            const vp = this._vp;
+            let rc;
+            if (rb) {
+                rc = this._clipWithLatWrap(rb.west, rb.east, rb.south, rb.north);
+            } else if (vp) {
+                rc = _clipBBox(this.bbox, vp.lonMin, vp.lonMax, vp.latMin, vp.latMax);
+            }
+            const rz = this._lastTileZoom;
+            if (!rc || rz == null) return;
 
-        // Build the set of current-view tile keys so we only schedule
-        // recovery for tiles that are actually in the visible demand.
-        const demandTiles = this._tilesForClip(rz, rc);
-        const demandKeys = new Set(demandTiles.map(
-            t => this._tileKey(t.z, t.x, t.y)
-        ));
+            // Build the set of current-view tile keys so we only schedule
+            // recovery for tiles that are actually in the visible demand.
+            const demandTiles = this._tilesForClip(rz, rc);
+            demandKeys = new Set(demandTiles.map(
+                t => this._tileKey(t.z, t.x, t.y)
+            ));
+        }
 
         // Find earliest retry across current-demand failures only.
         let earliest = Infinity;
@@ -1633,6 +1742,11 @@ export class WMSOverlayRenderer {
             this._recoveryTimer = null;
             this._recoveryTarget = null;
             if (this._disposed) return;
+            // Per tile: the drape asks for its tiles again (the cooled ones among them)
+            if (this._tilesToTerrain()) {
+                this.onTilesWanted?.();
+                return;
+            }
             // Re-derive regional demand at fire time (view may have moved).
             const rb2 = this._demandBounds();
             const vp2 = this._vp;
@@ -2109,8 +2223,9 @@ export class WMSOverlayRenderer {
      */
     setDataResolution(zoom) {
         this._userZoom = zoom;
-        // Draped on the globe: at the terrain's globe level, drawn again if it changed
+        // Draped on the globe: at the terrain's globe level, drawn again if it changed; per tile the drape asks
         if (this._onGlobe()) this.refreshGlobe();
+        else if (this._perTile) this.onTilesWanted?.();
         else this.forceRefresh();
     }
 

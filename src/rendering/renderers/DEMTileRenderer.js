@@ -2052,6 +2052,14 @@ export class DEMTileRenderer extends BaseRenderer {
                 overlayPanOffset: { value: new THREE.Vector2(0, 0) },
                 // 1: the terrain keeps its colours under the overlay's clear pixels (a picture)
                 overlayKeepsGround: { value: 0.0 },
+                // Draped layers read tile by tile (setDrapeTiles; src/layers/DrapeTiles.js)
+                drapeAtlas: { value: null },
+                drapeMap: { value: null },
+                drapeCount: { value: 0 },
+                drapeAffine: { value: new THREE.Vector4(0, 1, 0, 1) },
+                drapeBox: { value: Array.from({ length: 4 }, () => new THREE.Vector4()) },
+                drapeLayer: { value: Array.from({ length: 4 }, () => new THREE.Vector4()) },
+                drapeKeepsGround: { value: 0.0 },
             },
             vertexShader: this._getAtlasVertexShader(),
             fragmentShader: this._getAtlasFragmentShader(),
@@ -3158,6 +3166,16 @@ ${ATLAS_SAMPLE_GLSL}
             uniform vec2 overlayPanOffset; // mosaic drift since last composite
             uniform float overlayKeepsGround; // 1: the gradient stays under the overlay (a picture)
 
+            // Draped layers read tile by tile (DrapeTiles.js): their tiles in one array texture, a map per
+            // layer of its tiles' slots (r), else its nearest parent's (g) and the levels up to it (b)
+            uniform highp sampler2DArray drapeAtlas;
+            uniform highp sampler2D drapeMap;
+            uniform int drapeCount;
+            uniform vec4 drapeAffine;    // the overlay grid at the finest layer's level: cx, sx, cy, sy of the mosaic
+            uniform vec4 drapeBox[4];    // per layer: its first column and row, its columns and rows (its level)
+            uniform vec4 drapeLayer[4];  // per layer: its first row in the map, its scale from the finest level, opacity
+            uniform float drapeKeepsGround; // 1: a transparent bottom layer, the gradient stays under it
+
             // Per-fragment sampling uniforms
             // One sampler per atlas array texture.  GLSL ES 3.00 cannot
             // index an array of samplers dynamically, so the slot decode
@@ -3290,6 +3308,40 @@ ${ATLAS_SAMPLE_GLSL}
                 return sampleAtlasSlot(parentLayer, parentUV);
             }
 
+            // The draped layers over base, bottom to top (DrapeTiles.js): each layer's cell at its level, its
+            // tile or its nearest parent's quarter, mipmapped from the continuous coordinate's gradients (no
+            // seam at tile edges), its colours premultiplied, at its opacity. cover: how much they covered.
+            vec3 drapeTiles(vec3 base, vec2 g, vec2 gdx, vec2 gdy, out float cover) {
+                vec3 color = base;
+                cover = 0.0;
+                for (int i = 0; i < 4; i++) {
+                    if (i >= drapeCount) break;
+                    vec4 box = drapeBox[i];
+                    vec4 info = drapeLayer[i];
+                    vec2 p = g * info.y;
+                    vec2 cell = floor(p);
+                    ivec2 m = ivec2(cell - box.xy);
+                    if (m.x < 0 || m.y < 0 || m.x >= int(box.z) || m.y >= int(box.w)) continue;
+                    vec4 entry = texelFetch(drapeMap, ivec2(m.x, m.y + int(info.x)), 0);
+                    float slot = entry.r;
+                    vec2 uv = p - cell;
+                    float k = info.y;
+                    if (slot < 0.0) {
+                        if (entry.g < 0.0) continue;
+                        // The parent's quarter this cell covers (power-of-two AND: columns past 180 deg too)
+                        int s = 1 << int(entry.b);
+                        ivec2 ci = ivec2(cell);
+                        uv = (uv + vec2(float(ci.x & (s - 1)), float(ci.y & (s - 1)))) / float(s);
+                        k /= float(s);
+                        slot = entry.g;
+                    }
+                    vec4 c = textureGrad(drapeAtlas, vec3(uv, slot), gdx * k, gdy * k);
+                    color = color * (1.0 - c.a * info.z) + c.rgb * info.z;
+                    cover = max(cover, c.a * info.z);
+                }
+                return color;
+            }
+
             // Planar: plane lies in XY, Z = elevation (up)
             vec3 dirFromAzEl(float az, float el) {
                 float a = radians(az);
@@ -3298,6 +3350,13 @@ ${ATLAS_SAMPLE_GLSL}
             }
 
             void main() {
+                // The draped tiles' grid coordinate, from the same mosaic pixel as the heights, and its
+                // gradients (their mipmap level), taken before any branch
+                vec2 drapeMosaic = vec2(mosaicOrigin.x + vUv.x * planeSize, mosaicOrigin.y + (1.0 - vUv.y) * planeSize);
+                vec2 drapeG = vec2(drapeAffine.x + drapeMosaic.x * drapeAffine.y, drapeAffine.z + drapeMosaic.y * drapeAffine.w);
+                vec2 drapeGdx = dFdx(drapeG);
+                vec2 drapeGdy = dFdy(drapeG);
+
                 if (vUv.x < clippingValues[0] || vUv.x > clippingValues[3] ||
                     vUv.y < clippingValues[1] || vUv.y > clippingValues[4]) discard;
 
@@ -3317,10 +3376,7 @@ ${ATLAS_SAMPLE_GLSL}
                 float fragRawElev = vRawElevation;
                 float fragElevGrad = vElevGrad;
                 if (samplingMode == 1) {
-                    vec2 mosaic = vec2(
-                        mosaicOrigin.x + vUv.x * planeSize,
-                        mosaicOrigin.y + (1.0 - vUv.y) * planeSize
-                    );
+                    vec2 mosaic = drapeMosaic;
                     float rawE = sampleAtlasFrag(mosaic);
                     fragRawElev = rawE;
                     float minZ = (normMin != 0.0 || normMax != 0.0) ? normMin : mean - (stdDev_mult * stdDev);
@@ -3368,16 +3424,25 @@ ${ATLAS_SAMPLE_GLSL}
                     }
                     color = texture(rampTexture, vec2(rampU, 0.5));
                 }
-                // When overlay is active, suppress gradient to black so the
-                // DEM surface keeps specularity but shows only the overlay color.
-                // A picture keeps the terrain's colours around it and under its clear pixels.
-                if (overlayOpacity > 0.0 && overlayKeepsGround < 0.5) {
-                    color.rgb = vec3(0.0);
-                }
-                // Blend WMS overlay on top using overlayOpacity
-                if (overlayColor.a > 0.01) {
-                    float oa = overlayColor.a * overlayOpacity;
-                    color = vec4(mix(color.rgb, overlayColor.rgb, oa), 1.0);
+                float drapeCover = 0.0;
+                if (drapeCount > 0) {
+                    // Draped tiles: black under an opaque bottom layer (as its picture's ground), the
+                    // gradient under a transparent one
+                    if (drapeKeepsGround < 0.5) color.rgb = vec3(0.0);
+                    color.rgb = drapeTiles(color.rgb, drapeG, drapeGdx, drapeGdy, drapeCover);
+                    if (drapeCover > 0.01) color.a = 1.0;
+                } else {
+                    // When overlay is active, suppress gradient to black so the
+                    // DEM surface keeps specularity but shows only the overlay color.
+                    // A picture keeps the terrain's colours around it and under its clear pixels.
+                    if (overlayOpacity > 0.0 && overlayKeepsGround < 0.5) {
+                        color.rgb = vec3(0.0);
+                    }
+                    // Blend WMS overlay on top using overlayOpacity
+                    if (overlayColor.a > 0.01) {
+                        float oa = overlayColor.a * overlayOpacity;
+                        color = vec4(mix(color.rgb, overlayColor.rgb, oa), 1.0);
+                    }
                 }
 
                 // Lighting — user-controlled via shading dropdown.
@@ -3431,8 +3496,8 @@ ${ATLAS_SAMPLE_GLSL}
                     color.rgb = color.rgb * clamp(diffLight, 0.0, 1.5) + specTerm * ao;
                 }
 
-                // Contour lines — skipped when overlay active.
-                if (contourEnabled > 0.5 && overlayColor.a <= 0.01) {
+                // Contour lines — skipped when overlay active (a picture or draped tiles).
+                if (contourEnabled > 0.5 && overlayColor.a <= 0.01 && drapeCover <= 0.01) {
                     float elev = fragRawElev;
                     float dElev = fragElevGrad;
                     float minorDist = abs(mod(elev + contourInterval * 0.5, contourInterval) - contourInterval * 0.5);
@@ -3682,6 +3747,45 @@ ${ATLAS_SAMPLE_GLSL}
     setOverlayOpacity(opacity) {
         this.setOverlayTexture(this.planeMaterial?.uniforms?.overlayTexture?.value ?? null, opacity);
         this.setGlobeOverlay(this.sphereMaterial?.uniforms?.overlayTexture?.value ?? null, opacity);
+    }
+
+    /**
+     * The plane as last committed, for draped tiles (src/layers/DrapeTiles.js): its zoom and its mosaic
+     * origin and size as the atlas shader holds them. Null before its first commit or off the atlas path.
+     * @returns {{zoom: number, x: number, y: number, size: number}|null}
+     */
+    drapeFrame() {
+        const mat = this._atlasMaterial;
+        if (!mat || this.planeMaterial !== mat || this._renderedZoom == null || !this.metadata) return null;
+        const u = mat.uniforms;
+        return { zoom: this._renderedZoom, x: u.mosaicOrigin.value.x, y: u.mosaicOrigin.value.y, size: u.planeSize.value };
+    }
+
+    /**
+     * Draped layers read tile by tile in the atlas shader (src/layers/DrapeTiles.js, Kaveh 2026-11-14
+     * "per-tile drape"), bottom to top; null: none (a draped picture, if any, paints the plane as before).
+     * @param {{atlas: THREE.Texture, map: THREE.Texture, affine: number[], keepsGround: boolean,
+     *   layers: {x0: number, y0: number, cols: number, rows: number, row: number, scale: number,
+     *   opacity: number}[]}|null} state - The tiles' array texture, the layers' maps (one texture, a band of
+     *   rows each), the overlay grid at the finest layer's level as an affine of the mosaic (cx, sx, cy, sy),
+     *   and per layer its window, its first map row, its scale from the finest level and its opacity
+     */
+    setDrapeTiles(state) {
+        const u = this._atlasMaterial?.uniforms;
+        if (!u?.drapeCount) return;
+        const layers = state?.layers ?? [];
+        const count = Math.min(layers.length, u.drapeBox.value.length);
+        u.drapeCount.value = count;
+        if (!count) return;
+        u.drapeAtlas.value = state.atlas;
+        u.drapeMap.value = state.map;
+        u.drapeAffine.value.set(...state.affine);
+        for (let i = 0; i < count; i++) {
+            const l = layers[i];
+            u.drapeBox.value[i].set(l.x0, l.y0, l.cols, l.rows);
+            u.drapeLayer.value[i].set(l.row, l.scale, l.opacity, 0);
+        }
+        u.drapeKeepsGround.value = state.keepsGround ? 1.0 : 0.0;
     }
 
     /**
