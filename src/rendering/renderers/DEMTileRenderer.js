@@ -581,6 +581,9 @@ export class DEMTileRenderer extends BaseRenderer {
         this._geoClippingEnabled = false; // disabled by default — viewport clipping handles bounds
         this.projection = 'planar';
         this.sphereRadius = GLOBE_R.dem;
+        // The globe's data viewport centre's frame (setSunFrame): the light's azimuth and elevation are measured from
+        // its horizon; north up at 0°E 0°N until the app sets it
+        this._sunFrame = new THREE.Quaternion();
         this.camera = null;
         this._loadingGlobe = false;
         this._datasetVisible = true; // Track outliner visibility state
@@ -2423,6 +2426,9 @@ export class DEMTileRenderer extends BaseRenderer {
                 uAoIntensity: { value: this.settings.aoIntensity },
                 uLightAzimuth: { value: this.settings.lightAzimuth },
                 uLightElevation: { value: this.settings.lightElevation },
+                // The Sun (world frame = the sphere's): the light's azimuth and elevation over the data viewport
+                // centre's horizon (setSunFrame)
+                uSunDirection: { value: this._sunDirection() },
                 // Draped overlay (set by setGlobeOverlay): its image over a lon/lat box (west, south, east, north)
                 overlayTexture: { value: null },
                 overlayOpacity: { value: 0.0 },
@@ -2623,8 +2629,9 @@ export class DEMTileRenderer extends BaseRenderer {
             uniform float uAnisotropy;
             uniform float uAnisoRotation;
             uniform float uAoIntensity;
-            uniform float uLightAzimuth;
-            uniform float uLightElevation;
+            // The Sun, in the sphere's frame (the world's): the light's azimuth and elevation over the data viewport
+            // centre's horizon (Kaveh 2026-11-14, "Everything lit follows it")
+            uniform vec3 uSunDirection;
             // Draped overlay: its image over a lon/lat box (west, south, east, north)
             uniform sampler2D overlayTexture;
             uniform float overlayOpacity;
@@ -2645,13 +2652,6 @@ ${DRAPE_UNIFORMS_GLSL}
 
             layout(location = 0) out vec4 fragColor;
 ${DRAPE_TILES_GLSL}
-            // Spherical: Y-up convention
-            vec3 dirFromAzEl(float az, float el) {
-                float a = radians(az);
-                float e = radians(el);
-                return normalize(vec3(sin(a)*cos(e), sin(e), cos(a)*cos(e)));
-            }
-
             void main() {
                 // Beyond the pyramid's own latitudes: no data, no surface
                 float bandV = (vUv.y - dataYMin) / (dataYMax - dataYMin);
@@ -2721,8 +2721,7 @@ ${DRAPE_TILES_GLSL}
                 // Lighting — 0=unlit skips entirely
                 if (shadingModel > 0) {
                     vec3 N = normalize(vNormal);
-                    vec3 localLight = dirFromAzEl(uLightAzimuth, uLightElevation);
-                    vec3 L = normalize(mat3(modelViewMatrix) * localLight);
+                    vec3 L = normalize(mat3(modelViewMatrix) * uSunDirection);
                     vec3 V = normalize(-vViewPosition);
                     float NdL = max(dot(N, L), 0.0);
                     float diff = NdL;
@@ -3955,10 +3954,35 @@ ${DRAPE_TILES_GLSL}
     setLightAzimuth(v) {
         this.settings.lightAzimuth = v;
         this._setShadingUniform('uLightAzimuth', v);
+        this._applySun();
     }
     setLightElevation(v) {
         this.settings.lightElevation = v;
         this._setShadingUniform('uLightElevation', v);
+        this._applySun();
+    }
+
+    /**
+     * The globe's data viewport centre's frame (Kaveh 2026-11-14, "Everything lit follows it"): on the globe the
+     * light's azimuth (from north towards east) and elevation are measured from that centre's horizon, its east and
+     * north as the arrows turn them, so the centre is lit as the plane is.
+     * @param {THREE.Quaternion} frame - The centre (local +Z), its east (+X) and north (+Y) (GlobeViewport.frame)
+     */
+    setSunFrame(frame) {
+        this._sunFrame.copy(frame);
+        this._applySun();
+    }
+
+    /** @returns {THREE.Vector3} The Sun's direction in the world's (and the sphere's) frame */
+    _sunDirection(out = new THREE.Vector3()) {
+        const a = THREE.MathUtils.degToRad(this.settings.lightAzimuth);
+        const e = THREE.MathUtils.degToRad(this.settings.lightElevation);
+        return out.set(Math.sin(a) * Math.cos(e), Math.cos(a) * Math.cos(e), Math.sin(e)).applyQuaternion(this._sunFrame);
+    }
+
+    _applySun() {
+        const u = this.sphereMaterial?.uniforms?.uSunDirection;
+        if (u) this._sunDirection(u.value);
     }
     setSamplingMode(v) {
         this.settings.samplingMode = v;

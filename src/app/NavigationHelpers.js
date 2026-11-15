@@ -111,6 +111,15 @@ export class NavigationHelpers {
 
     navigateToGeoBounds(west, east, south, north) {
         const APP = this.APP;
+        // On the globe its data viewport goes there (Kaveh 2026-11-14, "Moves the viewport"): the centre on the
+        // layer, the box its area with the margin below; the clipping follows, the label and the Sun with the centre
+        const globe = APP.viewportManager.globe;
+        if (APP.currentProjection === 'spherical' && globe) {
+            globe.goTo({ west, east, south, north });
+            APP.clippingManager?.setGlobeClippingToViewport(globe.box());
+            APP.requestRender?.(2);
+            return;
+        }
         const cLon = (west + east) / 2;
         const cLat = (south + north) / 2;
         const lonSpan = east - west;

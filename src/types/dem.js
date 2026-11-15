@@ -18,6 +18,8 @@ typeRegistry.register({
     renderModes: RENDER_MODES,
     projections: PLANAR_SPHERICAL,
     supportsClipping: true,
+    // Its light on the globe comes from the data viewport centre's sky (Kaveh 2026-11-14)
+    sunlit: true,
     controls: demControls,
     bridge: createDEMBridge,
     createLayer: createDemLayer,

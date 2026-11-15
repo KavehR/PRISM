@@ -10,6 +10,7 @@
 
 import { createLogger } from '../utils/Logger.js';
 import { MIN_VIEWPORT_CELLS } from '../utils/CoordinateTransforms.js';
+import { GlobeViewport } from './GlobeViewport.js';
 
 const log = createLogger('ViewportManager');
 
@@ -65,6 +66,9 @@ export class ViewportManager {
         // while the integer sizes still control texture extraction.
         this._continuousSizeX = this.sourceRegion.sizeX;
         this._continuousSizeY = this.sourceRegion.sizeY;
+
+        // The data viewport on the globe (Kaveh 2026-11-14): its centre and box, handed over at each switch
+        this.globe = new GlobeViewport();
 
         // Expose coordinate helpers on APP for external access
         APP.viewportManager = this;
@@ -125,7 +129,26 @@ export class ViewportManager {
     // the sub-rect, grid lines show through.
 
     /**
-     * Geographic bounds of current viewport, clamped to world bounds.
+     * The view's edges: its first and last cells' outer sides (Kaveh 2026-11-14, "Strike the frame": the whole world
+     * 180°W to 180°E, 90°S to 90°N); getEffectiveLatLonRange gives their centres.
+     * @returns {{lonMin:number, lonMax:number, latMin:number, latMax:number}}
+     */
+    getViewEdges() {
+        const { lonMin, lonMax, latMin, latMax } = this.APP.DATA_EXTENTS;
+        const cellLon = (lonMax - lonMin) / this.APP.WORLD_SIZE.x;
+        const cellLat = (latMax - latMin) / this.APP.WORLD_SIZE.y;
+        const sr = this.sourceRegion;
+        return {
+            lonMin: lonMin + sr.offsetX * cellLon,
+            lonMax: lonMin + (sr.offsetX + sr.sizeX) * cellLon,
+            latMin: latMax - (sr.offsetY + sr.sizeY) * cellLat,
+            latMax: latMax - sr.offsetY * cellLat,
+        };
+    }
+
+    /**
+     * Geographic bounds of current viewport, clamped to world bounds: its first and last cells' centres (a saved
+     * view comes back cell for cell: setViewportToRange).
      * @returns {{lonMin:number, lonMax:number, latMin:number, latMax:number}}
      */
     getEffectiveLatLonRange() {
@@ -239,6 +262,46 @@ export class ViewportManager {
     }
 
     // ====================================================================
+    // THE GLOBE'S DATA VIEWPORT (GlobeViewport.js)
+    // ====================================================================
+
+    /**
+     * The plane's view as the globe reads it: its centre, its width in degrees (360 when it shows every column) and a
+     * key of its cells (a pan or zoom on the plane changes it).
+     * @returns {{lon: number, lat: number, span: number, key: string}}
+     */
+    planeView() {
+        const sr = this.sourceRegion;
+        const { lon, lat } = this.getStableGeoCenter();
+        const W = this.APP.WORLD_SIZE.x;
+        const dppLon = (this.APP.DATA_EXTENTS.lonMax - this.APP.DATA_EXTENTS.lonMin) / W;
+        const allColumns = sr.offsetX <= 0 && sr.offsetX + sr.sizeX >= W;
+        return {
+            lon,
+            lat,
+            span: allColumns ? 360 : this._continuousSizeX * dppLon,
+            key: `${sr.offsetX},${sr.offsetY},${sr.sizeX},${sr.sizeY}`,
+        };
+    }
+
+    /**
+     * Back on the plane (Kaveh 2026-11-14): its view takes the globe's box when the globe's data viewport moved
+     * there (GlobeViewport.moved), shifted to fit (the plane cannot cross 180°); either way the globe keeps its
+     * own centre until the plane's view moves.
+     * @returns {boolean} Whether the plane took the globe's box (its clipping box then follows its view)
+     */
+    fromGlobe() {
+        const moved = this.globe.moved;
+        if (moved) {
+            const b = this.globe.planeBox();
+            this.setViewportFromGeo(b.west, b.east, b.south, b.north);
+            this.recreateTexture();
+        }
+        this.globe.handedBack(this.planeView().key);
+        return moved;
+    }
+
+    // ====================================================================
     // VIEWPORT STATE
     // ====================================================================
 
@@ -303,10 +366,11 @@ export class ViewportManager {
         const W = this.APP.WORLD_SIZE.x;
         const H = this.APP.WORLD_SIZE.y;
 
-        const xf0 = ((lonMin - dataLonMin) / lonRangeFull) * W;
-        const xf1 = ((lonMax - dataLonMin) / lonRangeFull) * W;
-        const yfTop = ((dataLatMax - latMax) / latRangeFull) * H;
-        const yfBottom = ((dataLatMax - latMin) / latRangeFull) * H;
+        // Multiplied before divided: a whole or half degree lands exactly on its cell edge on the 0.5° grid
+        const xf0 = ((lonMin - dataLonMin) * W) / lonRangeFull;
+        const xf1 = ((lonMax - dataLonMin) * W) / lonRangeFull;
+        const yfTop = ((dataLatMax - latMax) * H) / latRangeFull;
+        const yfBottom = ((dataLatMax - latMin) * H) / latRangeFull;
         const xfMin = Math.min(xf0, xf1);
         const xfMax = Math.max(xf0, xf1);
         const yfMin = Math.min(yfTop, yfBottom);
@@ -315,11 +379,13 @@ export class ViewportManager {
         // Clamp to valid grid indices and derive inclusive-cell coverage.
         // Math.ceil on the upper bound + subtraction gives the count of cells
         // that overlap the requested region — mid-cell uppers gain one over
-        // plain subtraction, boundary uppers stay aligned.
-        const xMin = Math.max(0, Math.floor(xfMin));
-        const xMaxExcl = Math.min(W, Math.ceil(xfMax));
-        const yMin = Math.max(0, Math.floor(yfMin));
-        const yMaxExcl = Math.min(H, Math.ceil(yfMax));
+        // plain subtraction, boundary uppers stay aligned (a rounding error of
+        // a billionth of a cell is no overlap: 40° ended at 40.5°).
+        const EDGE = 1e-9;
+        const xMin = Math.max(0, Math.floor(xfMin + EDGE));
+        const xMaxExcl = Math.min(W, Math.ceil(xfMax - EDGE));
+        const yMin = Math.max(0, Math.floor(yfMin + EDGE));
+        const yMaxExcl = Math.min(H, Math.ceil(yfMax - EDGE));
 
         let sizeX = Math.max(1, xMaxExcl - xMin);
         let sizeY = Math.max(1, yMaxExcl - yMin);

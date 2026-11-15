@@ -1464,8 +1464,9 @@ export class SpinoffPanel {
         const sr = app.viewportManager?.sourceRegion;
         if (app.currentProjection === 'planar' && sr) {
             // Import coordinate functions from app scope
-            const xToLon = app.xToLon || ((x) => -179.75 + (x + 0.5) * 0.5);
-            const yToLat = app.yToLat || ((y) => 89.75 - (y + 0.5) * 0.5);
+            // The grid's cells' centres (edges ±180° / ±90°: CoordinateTransforms DATA_EXTENTS)
+            const xToLon = app.xToLon || ((x) => -180 + (x + 0.5) * 0.5);
+            const yToLat = app.yToLat || ((y) => 90 - (y + 0.5) * 0.5);
 
             const lonMin = xToLon(sr.offsetX);
             const lonMax = xToLon(sr.offsetX + sr.sizeX - 1);

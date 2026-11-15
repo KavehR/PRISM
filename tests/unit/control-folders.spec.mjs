@@ -64,7 +64,7 @@ test('the panel holds the folders kept, the dataset zone after View and Projecti
                 projectManager,
                 camera: new THREE.PerspectiveCamera(),
                 renderer: { domElement: document.createElement('canvas') },
-                controls: { target: new THREE.Vector3(), update() {} },
+                controls: { target: new THREE.Vector3(), update() {}, dispose() {} },
                 clippingManager: { createFolder: (panel) => panel.addFolder('Geographic Clipping') },
                 layers: { setProjection() {} },
                 currentProjection: 'planar',
@@ -205,6 +205,10 @@ test("orbit modes: Standard is the stock orbit, the others Prism's with the page
                 c.getRaycastTargets === pivot.getRaycastTargets &&
                 c.findPivot === pivot.findPivot,
         });
+        // The page's first Prism orbit (SceneFactory's) keeps itself and takes the pivot (the View folder's start)
+        const first = app.controls;
+        setOrbitMode(app, 'Auto-Center', pivot);
+        const start = { ...state(app.controls), same: app.controls === first };
         setOrbitMode(app, 'Standard', pivot);
         const standard = { ...state(app.controls), panning: app.controls.screenSpacePanning };
         setOrbitMode(app, 'Horizontal', pivot);
@@ -216,10 +220,11 @@ test("orbit modes: Standard is the stock orbit, the others Prism's with the page
         setOrbitMode(app, 'Standard');
         setOrbitMode(app, 'Auto-Center');
         const bare = { ...state(app.controls), finder: app.controls.findPivot };
-        return { ORBIT_MODES, standard, horizontal, free, bare };
+        return { ORBIT_MODES, start, standard, horizontal, free, bare };
     });
     const kept = { target: [1, 2, 3], damping: [true, 0.2] };
     expect(r.ORBIT_MODES).toEqual(['Standard', 'Auto-Center', 'Horizontal', 'Free']);
+    expect(r.start).toEqual({ kind: 'prism', focus: 'auto-center', ...kept, pivot: true, same: true });
     expect(r.standard).toEqual({ kind: 'stock', focus: null, ...kept, pivot: false, panning: true });
     expect(r.horizontal).toEqual({ kind: 'prism', focus: 'auto-center-xz', ...kept, pivot: true });
     expect(r.free).toEqual({ kind: 'prism', focus: 'free', ...kept, pivot: true, same: true });

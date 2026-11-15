@@ -19,6 +19,8 @@ typeRegistry.register({
     renderModes: [{ value: 'surface', label: 'Surface' }],
     projections: PLANAR_SPHERICAL,
     supportsTimeline: isTimed,
+    // Its light on the globe comes from the data viewport centre's sky (Kaveh 2026-11-14)
+    sunlit: true,
     controls: fieldControls,
     bridge: createFieldBridge,
     createLayer: createFieldLayer,

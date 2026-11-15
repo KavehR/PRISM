@@ -50,7 +50,11 @@ test('frame constants keep their values', () => {
         s111: 1.02,
     });
     expect(frame.WORLD_SIZE).toEqual({ x: 720, y: 360, z: 29 });
-    expect(frame.DATA_EXTENTS).toEqual({ lonMin: -179.75, lonMax: 179.75, latMin: -89.75, latMax: 89.75 });
+    // The grid's edges: its 0.5° cells' centres are UU-P07's ±179.75° / ±89.75° (Kaveh 2026-11-14, "Strike the frame")
+    expect(frame.DATA_EXTENTS).toEqual({ lonMin: -180, lonMax: 180, latMin: -90, latMax: 90 });
+    expect(frame.xToLon(0)).toBe(-179.75);
+    expect(frame.xToLon(719)).toBe(179.75);
+    expect(frame.yToLat(0)).toBe(89.75);
     expect(frame.MIN_VIEWPORT_CELLS * frame.LON_DEG_PER_PIXEL).toBe(4);
 });
 
@@ -172,7 +176,7 @@ test('prism-app facades and layers read the frame module', async ({ prismPage: p
         tracking: true,
         demR: 1.005,
         grid: { x: 720, y: 360, z: 29 },
-        ext: { lonMin: -179.75, lonMax: 179.75, latMin: -89.75, latMax: 89.75 },
+        ext: { lonMin: -180, lonMax: 180, latMin: -90, latMax: 90 },
         sceneDepth: 6_000_000,
     });
 });

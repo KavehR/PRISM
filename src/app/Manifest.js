@@ -107,6 +107,9 @@ function spinoffView(app, settings) {
     };
     if (settings.clipping) view.clipping = { ...settings.clipping };
     if (settings.projection) view.currentProjection = settings.projection;
+    // A spin-off opening on the globe: its data viewport too (Kaveh 2026-11-14, "Save it")
+    if (settings.projection === 'spherical' && app.viewportManager.globe)
+        view.globe = app.viewportManager.globe.state();
     if (settings.camera && app.camera && app.controls) {
         const { position: p, up: u } = app.camera;
         const t = app.controls.target;

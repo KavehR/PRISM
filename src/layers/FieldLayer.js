@@ -67,6 +67,7 @@ class FieldLayer {
         this._view = null;
         this._exag = { surface: 1, depth: 1 };
         this._opacity = datasetOpacity(dataset, 1);
+        this._sun = null; // the globe's Sun (setSun)
         this._range = { min: 0, max: 1 }; // raw values, set once loaded
 
         // The gradient editor drives this ramp; the stops stay on the dataset.
@@ -131,7 +132,10 @@ class FieldLayer {
 
         this._applyColours();
         this._applyLift();
-        for (const t of this.tiles) t.surface.setOpacity(this._opacity);
+        for (const t of this.tiles) {
+            t.surface.setOpacity(this._opacity);
+            t.surface.setSun(this._sun);
+        }
         if (this._view) this.setViewport(this._view);
         if (this.setProgress) {
             this.setProgress(this.host.timeline?.progress?.() ?? 0);
@@ -304,6 +308,16 @@ class FieldLayer {
     setOpacity(opacity) {
         this._opacity = opacity;
         for (const t of this.tiles) t.surface.setOpacity(opacity);
+    }
+
+    /**
+     * The globe's Sun (Kaveh 2026-11-14, "Everything lit follows it": the IHO surfaces from the data viewport
+     * centre's sky); null on the plane, their light fixed on the view.
+     * @param {{direction: THREE.Vector3}|null} sun
+     */
+    setSun(sun) {
+        this._sun = sun?.direction ?? null;
+        for (const t of this.tiles) t.surface.setSun(this._sun);
     }
 
     setRenderOrder(order) {

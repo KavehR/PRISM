@@ -97,6 +97,9 @@ class PrismOrbitControls extends EventDispatcher {
         // against scene meshes and move the orbit target there.
         // Keeps orbit feeling anchored to whatever the user is looking at.
         this.pivotOnGroundPlane = false;
+
+        // Sideways drags turn the other way while the view is upside down (_startRotate)
+        this._reverse = 1;
         this.groundPlaneY = 0;
 
         // Callback returning current raycast targets: () => THREE.Object3D[]
@@ -213,6 +216,54 @@ class PrismOrbitControls extends EventDispatcher {
 
     getDistance() {
         return this.object.position.distanceTo(this.target);
+    }
+
+    /**
+     * Turn the whole orbit about the world's origin (the globe's data viewport, Kaveh 2026-11-14: "State + camera
+     * follows"): the target, the camera, its right and up vectors by one rotation, so the turned globe looks the
+     * same; over a pole north passes to the bottom of the screen ("Goes over the top").
+     * @param {Quaternion} q - World frame
+     */
+    turn(q) {
+        this.target.applyQuaternion(q);
+        this._offset.applyQuaternion(q);
+        this._persistentRight.applyQuaternion(q);
+        this.object.up.applyQuaternion(q);
+        this._convStart.applyQuaternion(q);
+        this._convEnd.applyQuaternion(q);
+        this._place();
+    }
+
+    /**
+     * Move the camera along its line of sight, `cameraStep` towards the target (negative: away), and the target
+     * `targetStep` the same way (the globe's + and −, Kaveh 2026-11-14: "Camera closes in too"); its turn and right
+     * vector kept.
+     * @param {number} cameraStep
+     * @param {number} [targetStep=0]
+     */
+    slide(cameraStep, targetStep = 0) {
+        const length = this._offset.length();
+        if (!(length > 0)) return;
+        _v.copy(this._offset).divideScalar(-length); // towards the target
+        this.target.addScaledVector(_v, targetStep);
+        this._offset.setLength(Math.max(1e-7, length - cameraStep + targetStep));
+        this._place();
+    }
+
+    /** Re-read the camera's place and orientation (its right from its up), as after an outside move */
+    syncFromCamera() {
+        this._syncFromCamera();
+        this._stableLookAt();
+    }
+
+    /** The camera where target + offset puts it, oriented, as update() leaves it (no re-sync from the camera) */
+    _place() {
+        this.object.position.copy(this.target).add(this._offset);
+        this._stableLookAt();
+        this.dispatchEvent(_changeEvent);
+        this._lastPosition.copy(this.object.position);
+        this._lastQuaternion.copy(this.object.quaternion);
+        this._lastTarget.copy(this.target);
     }
 
     saveState() {
@@ -465,15 +516,11 @@ class PrismOrbitControls extends EventDispatcher {
             this._offset.set(0, 0, 1);
         }
 
-        // Update persistent right from current offset
-        const r = this._offset.length();
-        const odx = this._offset.x / r;
-        const odz = this._offset.z / r;
-        const sinPhi = Math.sqrt(odx * odx + odz * odz);
-        if (sinPhi > 0.01) {
-            const invSin = 1 / sinPhi;
-            this._persistentRight.set(odz * invSin, 0, -odx * invSin);
-        }
+        // Update persistent right from current offset: the camera's up × its backward direction, as lookAt orients
+        // it (up is world Y but on the globe, where the arrows turn it: GlobeViewport)
+        _v.crossVectors(this.object.up, this._offset);
+        const sinPhi = _v.length() / (this._offset.length() * this.object.up.length());
+        if (sinPhi > 0.01) this._persistentRight.copy(_v).normalize();
 
         // Reset deltas
         this._thetaDelta = 0;
@@ -589,8 +636,18 @@ class PrismOrbitControls extends EventDispatcher {
     // Input helpers (rotation, pan, dolly)
     // ─────────────────────────────────────────────────────────────
 
+    /**
+     * A rotate drag starts. As Blender's turntable (view3d_navigate.cc, `reverse`): with the view upside down, the
+     * world's up pointing down the screen, sideways drags turn the other way for the whole drag, so the scene keeps
+     * following the mouse over a pole (Kaveh 2026-11-15, "Blender has no rotation problems at poles").
+     */
+    _startRotate() {
+        _v.set(0, 1, 0).applyQuaternion(this.object.quaternion);
+        this._reverse = _v.y < 0 ? -1 : 1;
+    }
+
     _rotateLeft(angle) {
-        this._thetaDelta -= angle;
+        this._thetaDelta -= angle * this._reverse;
     }
 
     _rotateUp(angle) {
@@ -732,6 +789,7 @@ class PrismOrbitControls extends EventDispatcher {
                 } else {
                     if (!this.enableRotate) return;
                     this._pivotToSurface(event);
+                    this._startRotate();
                     this._rotateStart.set(event.clientX, event.clientY);
                     this._state = _STATE.ROTATE;
                 }
@@ -740,6 +798,7 @@ class PrismOrbitControls extends EventDispatcher {
             case MOUSE.PAN:
                 if (event.ctrlKey || event.metaKey || event.shiftKey) {
                     if (!this.enableRotate) return;
+                    this._startRotate();
                     this._rotateStart.set(event.clientX, event.clientY);
                     this._state = _STATE.ROTATE;
                 } else {
@@ -901,6 +960,7 @@ class PrismOrbitControls extends EventDispatcher {
                     case TOUCH.ROTATE:
                         if (!this.enableRotate) return;
                         this._pivotToSurface(event);
+                        this._startRotate();
                         this._rotateStart.set(event.pageX, event.pageY);
                         this._state = _STATE.TOUCH_ROTATE;
                         break;
@@ -999,6 +1059,7 @@ class PrismOrbitControls extends EventDispatcher {
         if (this.enableRotate) {
             const pos = this._getSecondPointerPosition(event);
             if (pos) {
+                this._startRotate();
                 this._rotateStart.set(0.5 * (event.pageX + pos.x), 0.5 * (event.pageY + pos.y));
             }
         }

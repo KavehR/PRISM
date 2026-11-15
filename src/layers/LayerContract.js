@@ -34,6 +34,11 @@ export const LAYER_METHODS = Object.freeze([
  * hoverShown() (its last answer is the one shown: it reports the item,
  * host.hovered), hoverClicked() (its last answer was clicked, its tooltip
  * pinned) and hoverEnd() (the pointer left it).
+ *
+ * sun: registration `sunlit: true`. setSun(sun) with the globe's Sun
+ * ({frame, direction}: the data viewport centre's frame, a quaternion, and the
+ * Sun's direction from the reference terrain's light; GlobeViewport.js), null
+ * on the plane (its own lights).
  */
 export const LAYER_CAPABILITIES = Object.freeze({
     timeline: { declaredBy: 'supportsTimeline', methods: ['setProgress'] },
@@ -43,6 +48,7 @@ export const LAYER_CAPABILITIES = Object.freeze({
     sampleAt: { declaredBy: 'probe', methods: ['sampleAt'] },
     tick: { declaredBy: 'tick', methods: ['tick'] },
     gpuBytes: { declaredBy: 'gpuBytes', methods: ['gpuBytes'] },
+    sun: { declaredBy: 'sunlit', methods: ['setSun'] },
 });
 
 /**

@@ -69,11 +69,16 @@ export function exampleFile(example, now, { view = null, select = null } = {}) {
 
 /**
  * The view to write: a clipping box that cuts nothing (the arrow keys leave
- * one on the frame's edges) left out, so the example opens with none.
+ * one on the frame's edges) left out, so the example opens with none; the
+ * globe's data viewport only when it is shown (on the plane the globe takes
+ * it from the plane's view).
  */
 function shownView(view) {
-    const { clipping, ...rest } = view;
-    return clipping && cuts(clipping, view) ? view : rest;
+    const { clipping, globe, ...rest } = view;
+    const shown = { ...rest };
+    if (clipping && cuts(clipping, view)) shown.clipping = clipping;
+    if (globe && view.currentProjection === 'spherical') shown.globe = globe;
+    return shown;
 }
 
 /** Whether a box is narrower on a side than the frame (planar) or the globe */

@@ -9,6 +9,14 @@
 
 import * as THREE from 'three';
 import { CSS2DObject } from 'three/addons/renderers/CSS2DRenderer.js';
+import { GLOBE_R, lonLatToSphere } from '../utils/CoordinateTransforms.js';
+
+// On the globe the labels stand this far from its centre: past the layers drawn above it (S-111 the outermost) and
+// the relief at the default exaggeration (Everest at 40× rises 0.03 above the DEM globe)
+const LABEL_R = GLOBE_R.s111 + 0.03;
+const _dir = new THREE.Vector3();
+const _p = new THREE.Vector3();
+const _toCam = new THREE.Vector3();
 
 export class CornerLabels {
     /**
@@ -86,42 +94,35 @@ export class CornerLabels {
     }
 
     /**
-     * Update corner label positions and text based on current viewport.
-     * Hides labels in spherical mode.
+     * Update corner label positions and text based on current viewport: on the
+     * plane the view's, on the globe its data viewport's (_updateGlobe).
      */
     update() {
         const APP = this.APP;
         if (APP.cornerLabels.length === 0) return;
 
-        const isSpherical = APP.currentProjection === 'spherical';
+        if (APP.currentProjection === 'spherical' && this.vm.globe) return this._updateGlobe();
 
-        // Hide corners + their leaders in spherical mode or when toggled off
-        const showCorners = !isSpherical && this.cornersVisible;
+        // Corners + their leaders, unless toggled off
+        const showCorners = this.cornersVisible;
         APP.cornerLabels.forEach((l) => (l.visible = showCorners));
         this._cornerLines.forEach((l) => (l.visible = showCorners));
 
-        // Hide center in spherical mode or when toggled off
-        const showCenter = !isSpherical && this.centerVisible;
+        // Center, unless toggled off
+        const showCenter = this.centerVisible;
         if (this._centerLine) this._centerLine.visible = showCenter;
         if (this._centerLabel) this._centerLabel.visible = showCenter;
 
-        if (isSpherical) return;
-
-        // Viewport geographic bounds
-        const viewportLonMin = this.vm.xToLon(this.vm.sourceRegion.offsetX);
-        const viewportLonMax = this.vm.xToLon(this.vm.sourceRegion.offsetX + this.vm.sourceRegion.sizeX - 1);
-        const viewportLatMax = this.vm.yToLat(this.vm.sourceRegion.offsetY);
-        const viewportLatMin = this.vm.yToLat(this.vm.sourceRegion.offsetY + this.vm.sourceRegion.sizeY - 1);
-
-        const lonRangeDeg = viewportLonMax - viewportLonMin;
-        const latRangeDeg = viewportLatMax - viewportLatMin;
-        const pixelSizeLon = lonRangeDeg / this.vm.sourceRegion.sizeX;
-        const pixelSizeLat = latRangeDeg / this.vm.sourceRegion.sizeY;
-
-        const displayedLonMin = viewportLonMin + this.vm.fractionalOffsetX * pixelSizeLon;
-        const displayedLonMax = viewportLonMax + this.vm.fractionalOffsetX * pixelSizeLon;
-        const displayedLatMin = viewportLatMin + this.vm.fractionalOffsetY * pixelSizeLat;
-        const displayedLatMax = viewportLatMax + this.vm.fractionalOffsetY * pixelSizeLat;
+        // The view's edges (Kaveh 2026-11-14, "Strike the frame": the whole world 180°W to 180°E, 90°S to 90°N; they
+        // were its edge cells' centres, 179.50°), slid by the sub-cell pan as the layers are (getStableGeoCenter:
+        // rows run south)
+        const edges = this.vm.getViewEdges();
+        const cellLon = (APP.DATA_EXTENTS.lonMax - APP.DATA_EXTENTS.lonMin) / APP.WORLD_SIZE.x;
+        const cellLat = (APP.DATA_EXTENTS.latMax - APP.DATA_EXTENTS.latMin) / APP.WORLD_SIZE.y;
+        const displayedLonMin = edges.lonMin + this.vm.fractionalOffsetX * cellLon;
+        const displayedLonMax = edges.lonMax + this.vm.fractionalOffsetX * cellLon;
+        const displayedLatMin = edges.latMin - this.vm.fractionalOffsetY * cellLat;
+        const displayedLatMax = edges.latMax - this.vm.fractionalOffsetY * cellLat;
 
         // Mesh scaling — sub-rect (aspect-preserved fit in grid)
         const { scaleX, scaleZ } = this.vm.getSubRectDims();
@@ -174,6 +175,55 @@ export class CornerLabels {
 
         return { displayedLonMin, displayedLonMax, displayedLatMin, displayedLatMax,
                  centerLon, centerLat };
+    }
+
+    /**
+     * On the globe (Kaveh 2026-11-14: "we should have the data viewport
+     * geographic position tooltip like in planar mode"): the centre's label on
+     * a leader standing on the surface at the globe's data viewport centre; the
+     * corners at its box's corners while the box is regional (the shared
+     * clipping box: GlobeViewport); each hidden on the globe's far side.
+     * @returns {{centerLon: number, centerLat: number, globe: true}}
+     */
+    _updateGlobe() {
+        const APP = this.APP;
+        const globe = this.vm.globe;
+        const camera = APP.camera;
+        const { lon, lat } = globe.centre();
+        this._lastCenterLon = lon;
+        this._lastCenterLat = lat;
+
+        // A leader from the surface out past the relief, its label at the tip, on the side facing the camera
+        const place = (line, label, lonDeg, latDeg, shown) => {
+            const dir = _dir.set(...lonLatToSphere(lonDeg, latDeg, 1));
+            const ground = _p.copy(dir).multiplyScalar(GLOBE_R.dem);
+            const visible = shown && !!camera && _toCam.copy(camera.position).sub(ground).dot(dir) > 0;
+            line.visible = visible;
+            label.visible = visible;
+            if (!visible) return;
+            const arr = line.geometry.attributes.position.array;
+            arr[0] = dir.x * GLOBE_R.dem; arr[1] = dir.y * GLOBE_R.dem; arr[2] = dir.z * GLOBE_R.dem;
+            arr[3] = dir.x * LABEL_R;     arr[4] = dir.y * LABEL_R;     arr[5] = dir.z * LABEL_R;
+            line.geometry.attributes.position.needsUpdate = true;
+            line.geometry.computeBoundingSphere();
+            label.position.copy(dir).multiplyScalar(LABEL_R);
+            const text = `${this._fmtLat(latDeg)}, ${this._fmtLon(lonDeg)}`;
+            if (label.element.textContent !== text) label.element.textContent = text;
+        };
+
+        if (this._centerLine) place(this._centerLine, this._centerLabel, lon, lat, this.centerVisible);
+
+        // Corners of a regional box: none for the whole globe or a polar cap (every longitude), none on a pole
+        const c = APP.clipping;
+        const regional = !!c && !(c.west <= -180 && c.east >= 180);
+        const corners = c ? [[c.west, c.north], [c.east, c.north], [c.west, c.south], [c.east, c.south]] : [];
+        APP.cornerLabels.forEach((label, i) => {
+            const [cLon, cLat] = corners[i] ?? [0, 0];
+            const shown = this.cornersVisible && regional && Math.abs(cLat) < 90;
+            place(this._cornerLines[i], label, cLon, cLat, shown);
+        });
+
+        return { centerLon: lon, centerLat: lat, globe: true };
     }
 
     _fmtLon(v) {

@@ -190,7 +190,7 @@
         import { exampleStates } from './src/project/ExampleFile.js';
         import { PRISM, applyView, select } from './src/app/Prism.js';
         import { createCameraMotion } from './src/app/CameraMotion.js';
-        import { createControlFolders, setOrbitMode } from './src/app/ControlFolders.js';
+        import { createControlFolders } from './src/app/ControlFolders.js';
         import { createPanelDock } from './src/app/PanelDock.js';
         import { createTimeline } from './src/app/Timeline.js';
         import { createHover } from './src/app/Hover.js';
@@ -1079,11 +1079,8 @@
         // Tooltips, voxel and DEM hover (made in steps.scene); its pivot goes to the orbit modes
         let hover = null;
 
-        // ====================================================================
-        // ORBIT MODES (shared: src/app/ControlFolders.js)
-        // ====================================================================
-        // The stock orbit at once (Orbit Mode: Standard); the Prism orbits get the hover's pivot
-        setOrbitMode(APP, 'Standard');
+        // ORBIT MODES (shared: src/app/ControlFolders.js): SceneFactory's Prism orbit, Auto-Center (Kaveh 2026-11-15);
+        // the View folder gives it the hover's pivot
 
         // ====================================================================
         // CAMERA MOTION (shared: src/app/CameraMotion.js)
@@ -1851,6 +1848,8 @@
                         elevationExaggerationSurface: APP.elevationExaggerationSurface,
                         elevationExaggerationDepth: APP.elevationExaggerationDepth,
                         clipping: clippingManager.box(),
+                        // Saved on the globe, its data viewport: centre, turn, box width (Kaveh 2026-11-14, "Save it")
+                        globe: APP.currentProjection === 'spherical' ? viewportManager.globe.state() : undefined,
                     };
                 },
 

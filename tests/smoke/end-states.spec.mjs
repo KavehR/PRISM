@@ -45,7 +45,8 @@ const END = {
     'med-showcase': {
         selected: 'MEDSEA Daily Salinity (2024-2025)',
         project: 'UU-P07 Sample',
-        cells: [333, 43, 120, 120],
+        // The grid on its true 0.5° edges (Kaveh 2026-11-14, "Strike the frame"): from its recipe's 68°N exactly
+        cells: [333, 44, 120, 120],
         ...START,
         exag: [40, 40],
     },
@@ -74,7 +75,8 @@ const END = {
     'geotraces-ga04n': {
         selected: 'Station 01 · 64PE370',
         project: UNTITLED,
-        cells: [327, 85, 118, 35],
+        // Its saved range −16°…42° × 30°…47° on the grid's true 0.5° cells
+        cells: [328, 86, 117, 35],
         position: [0, 0.9, 1.3],
         target: [0, -0.05, 0.02],
         exag: [40, 40],

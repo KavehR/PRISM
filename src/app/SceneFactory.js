@@ -149,6 +149,10 @@ export function createScene(APP, containerId = 'canvas-container', opts = {}) {
     const dirLight = new THREE.DirectionalLight(cfg.dirLightColor, cfg.dirLightIntensity);
     dirLight.position.set(...cfg.dirLightPosition);
     APP.scene.add(dirLight);
+    // On the globe it shines from the data viewport centre's sky (App.js linkViewport, Kaveh 2026-11-14), from
+    // here again on the plane
+    dirLight.userData.planar = dirLight.position.clone();
+    APP.sunLight = dirLight;
 
     // ── Depth-clear sentinel ────────────────────────────────────────
     // DEM tiles use depthWrite:true (renderOrder=1) so displaced tiles

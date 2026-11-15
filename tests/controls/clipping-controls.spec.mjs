@@ -113,33 +113,43 @@ test.describe('Geographic Clipping', () => {
         expect(r.boxGlobe).toEqual({ ...box, globe: [0.4167, 0.3889, 0, 0.6667, 0.7778, 1] });
     });
 
-    test("the plane's view box (Reset, arrow keys) spans the whole world when the view does; a narrower view its own", async ({
+    test("the plane's view box (Reset, arrow keys) is the view's edges: the whole world's ±180° / ±90°, a narrower view's whole cells; the corner labels read them", async ({
         prismPage: page,
     }) => {
         const r = await page.evaluate(async () => {
             const sleep = (ms) => new Promise((done) => setTimeout(done, ms));
             const vm = APP.viewportManager;
             const box = () => ['west', 'east', 'south', 'north'].map((k) => +APP.clipping[k].toFixed(4));
+            const corners = () => [...document.querySelectorAll('.corner-label')].map((e) => e.textContent);
             vm.setViewportFromGeo(-180, 180, -90, 90);
+            vm.recreateTexture();
             await sleep(300);
             APP.clippingManager.setPlanarClippingToViewport();
-            const world = box();
+            const world = { box: box(), corners: corners() };
             vm.setViewportFromGeo(0, 40, 28, 48);
+            vm.recreateTexture();
             await sleep(300);
             APP.clippingManager.setPlanarClippingToViewport();
             const sr = vm.sourceRegion;
             const own = [
-                vm.xToLon(sr.offsetX),
-                vm.xToLon(sr.offsetX + sr.sizeX - 1),
-                vm.yToLat(sr.offsetY + sr.sizeY - 1),
-                vm.yToLat(sr.offsetY),
-            ].map((v) => +v.toFixed(4));
+                sr.offsetX * 0.5 - 180,
+                (sr.offsetX + sr.sizeX) * 0.5 - 180,
+                90 - (sr.offsetY + sr.sizeY) * 0.5,
+                90 - sr.offsetY * 0.5,
+            ];
             return { world, narrow: box(), own };
         });
-        expect(r.world).toEqual([-180, 180, -90, 90]);
-        // Its first and last cells' centres, inside the world
+        expect(r.world.box).toEqual([-180, 180, -90, 90]);
+        // Kaveh 2026-11-14: the default load read 179.50°W/E, 89.50°N/S (the edge cells' centres)
+        expect(r.world.corners).toEqual([
+            '90.00°N, 180.00°W',
+            '90.00°N, 180.00°E',
+            '90.00°S, 180.00°W',
+            '90.00°S, 180.00°E',
+        ]);
+        // Its first and last cells' outer sides: 0.5° cells
         expect(r.narrow).toEqual(r.own);
-        expect(r.narrow[0]).toBeGreaterThan(-180);
-        expect(r.narrow[1]).toBeLessThan(180);
+        expect(r.narrow[0]).toBe(0);
+        expect(r.narrow[1]).toBe(40);
     });
 });

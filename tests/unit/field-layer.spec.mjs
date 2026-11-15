@@ -170,3 +170,87 @@ test('on the timeline each area shows the tile whose period holds the time', asy
     expect(r.at[7]).toEqual([null, 203, 300]);
     expect(r.at.hiddenSecond).toEqual([103, null, 300]);
 });
+
+test("on the globe the Sun lights the surface from the data viewport centre's sky, set before or after the layer; on the plane its light stays on the view", async ({
+    page,
+}) => {
+    const r = await page.evaluate(async () => {
+        const THREE = await import('three');
+        const { Dataset } = await import('../../src/project/Dataset.js');
+        const { LayerList } = await import('../../src/layers/LayerList.js');
+        const { lonLatToSphere } = await import('../../src/utils/CoordinateTransforms.js');
+
+        const SIZE = 64;
+        const renderer = new THREE.WebGLRenderer({ antialias: false, alpha: true });
+        renderer.setSize(SIZE, SIZE, false);
+        const target = new THREE.WebGLRenderTarget(SIZE, SIZE);
+        const scene = new THREE.Scene();
+        // Straight above the grid's middle (10°E 40°N), on the globe
+        const up = new THREE.Vector3(...lonLatToSphere(10, 40, 1));
+        const camera = new THREE.PerspectiveCamera(20, 1, 0.01, 10);
+        camera.position.copy(up).multiplyScalar(1.8);
+        camera.lookAt(0, 0, 0);
+        const view = { lonMin: -180, lonMax: 180, latMin: -90, latMax: 90, scaleX: 2, scaleZ: 1 };
+        const host = {
+            scene,
+            projection: () => 'spherical',
+            view: () => view,
+            exaggeration: () => ({ surface: 1, depth: 1 }),
+        };
+        const buffer = new Uint8Array(SIZE * SIZE * 4);
+        /** Mean red + green + blue of the pixels the surface covers */
+        function brightness() {
+            renderer.setRenderTarget(target);
+            renderer.setClearColor(0x000000, 0);
+            renderer.clear();
+            renderer.render(scene, camera);
+            renderer.readRenderTargetPixels(target, 0, 0, SIZE, SIZE, buffer);
+            renderer.setRenderTarget(null);
+            let sum = 0;
+            let n = 0;
+            for (let i = 0; i < SIZE * SIZE; i++) {
+                if (buffer[i * 4 + 3] === 0) continue;
+                sum += buffer[i * 4] + buffer[i * 4 + 1] + buffer[i * 4 + 2];
+                n++;
+            }
+            return n ? sum / n : 0;
+        }
+        const values = new Float32Array(16 * 16).map((_, i) => i);
+        const meta = {
+            grid: { nLon: 16, nLat: 16 },
+            bounds: { west: 0, east: 20, south: 30, north: 50 },
+            noDataValue: -9999,
+        };
+        const sun = (direction) => ({ frame: new THREE.Quaternion(), direction });
+        const list = new LayerList(host);
+        // Set before the layer: a layer made later takes it
+        list.setSun(sun(up.clone()));
+        const layer = list.create(
+            new Dataset({
+                name: 'field',
+                dataSpec: '2d-field',
+                fieldMetadata: { relief: 'flat' },
+                visualization: { visible: true, opacity: 1 },
+                localData: { tiles: [{ meta, data: values }] },
+            })
+        );
+        await layer.ready;
+        const overhead = brightness();
+        list.setSun(sun(up.clone().negate()));
+        const below = brightness();
+        list.setSun(null);
+        const material = layer.tiles[0].surface.sphereMaterial;
+        return {
+            overhead,
+            below,
+            plane: material.uniforms.sunDirection.value.toArray(),
+            shown: layer.tiles[0].surface.sphere.visible,
+        };
+    });
+    expect(r.shown).toBe(true);
+    // Overhead: fully lit; from under its horizon: the ambient 0.3 alone
+    expect(r.overhead).toBeGreaterThan(r.below * 2.5);
+    expect(r.below).toBeGreaterThan(0);
+    // The plane's light again: none from the globe
+    expect(r.plane).toEqual([0, 0, 0]);
+});

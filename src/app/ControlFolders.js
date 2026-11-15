@@ -26,6 +26,8 @@ const log = createLogger('ControlFolders');
 
 /** The View folder's orbit modes: the stock orbit, or Prism's with a focus mode */
 export const ORBIT_MODES = Object.freeze(['Standard', 'Auto-Center', 'Horizontal', 'Free']);
+/** The orbit every page and example starts with (Kaveh 2026-11-15) */
+export const DEFAULT_ORBIT_MODE = 'Auto-Center';
 const FOCUS_MODES = { 'Auto-Center': 'auto-center', Horizontal: 'auto-center-xz', Free: 'free' };
 
 const PROJECTION_LABELS = { planar: 'Planar', spherical: 'Spherical' };
@@ -48,7 +50,8 @@ const TESS_LEVELS = [
 /**
  * The orbit of a mode: Standard is the stock OrbitControls, the others
  * PrismOrbitControls with that focus mode and the page's pivot finder. A
- * Prism orbit only changes its focus mode; a swap keeps target and inertia.
+ * Prism orbit only changes its focus mode (and takes the pivot: the page's
+ * first, SceneFactory's, has none); a swap keeps target and inertia.
  * @param {Object} app - camera, renderer, controls (replaced on a swap)
  * @param {string} mode - One of ORBIT_MODES
  * @param {Object} [pivot] - {pivotOnGroundPlane, getRaycastTargets, findPivot}
@@ -56,6 +59,7 @@ const TESS_LEVELS = [
 export function setOrbitMode(app, mode, pivot = null) {
     const focus = FOCUS_MODES[mode];
     if (focus && app.controls.focusMode !== undefined) {
+        if (pivot) takePivot(app.controls, pivot);
         app.controls.focusMode = focus;
         return;
     }
@@ -73,17 +77,35 @@ export function setOrbitMode(app, mode, pivot = null) {
     ctrl.minDistance = 0;
     ctrl.target.copy(target);
     if (focus) {
-        if (pivot) {
-            ctrl.pivotOnGroundPlane = pivot.pivotOnGroundPlane;
-            ctrl.getRaycastTargets = pivot.getRaycastTargets;
-            ctrl.findPivot = pivot.findPivot;
-        }
+        if (pivot) takePivot(ctrl, pivot);
         ctrl.focusMode = focus;
     } else {
         ctrl.screenSpacePanning = true;
     }
     app.controls = ctrl;
     ctrl.update();
+    // The tooltip's drag cooldown follows the new orbit
+    app.tooltipDispatcher?.bindControls?.(ctrl);
+}
+
+/** A Prism orbit pivots where the page finds a pivot (Hover's: the volume under the pointer) */
+function takePivot(ctrl, pivot) {
+    ctrl.pivotOnGroundPlane = pivot.pivotOnGroundPlane;
+    ctrl.getRaycastTargets = pivot.getRaycastTargets;
+    ctrl.findPivot = pivot.findPivot;
+}
+
+/**
+ * Back on the plane (Kaveh 2026-11-15): the camera's up to north again where the globe's arrows turned it (pitched,
+ * or upside down past a pole), its place and target kept; Prism's orbit reads the camera again.
+ * @param {Object} app - camera, controls
+ */
+export function planeUpright(app) {
+    const up = app.camera.up;
+    if (up.x === 0 && up.y === 1 && up.z === 0) return;
+    up.set(0, 1, 0);
+    app.camera.lookAt(app.controls.target);
+    app.controls.syncFromCamera?.();
 }
 
 /**
@@ -158,7 +180,7 @@ export function controlExclusions(manifest) {
  * it. app.controlPanel, app.controlFactory (the dataset's controls) and
  * app.setProjection(mode) (the switch the Projection dropdown runs) come
  * with it; with a View folder the orbit starts as its Orbit Mode shows
- * (Standard).
+ * (Auto-Center, DEFAULT_ORBIT_MODE).
  * @param {Object} app - camera, controls, renderer, scene, projectManager,
  *   layers, clippingManager, currentProjection, currentView, manifest;
  *   volumeRenderer, lassoTool, requestRender when the page has them
@@ -181,10 +203,15 @@ export function createControlFolders(app, page) {
     const syncDetailRows = () =>
         syncTypeGlobalRows(app, app.projectManager?.getActiveDataset?.(), ['Planar Detail', 'Sphere Detail']);
 
-    /** The projection every layer follows, with the clipping, camera, lasso and scene furniture */
+    /** The projection every layer follows, with the data viewport, clipping, camera, lasso and scene furniture */
     app.setProjection = (mode) => {
         const cm = app.clippingManager;
+        const vm = app.viewportManager;
         const planar = mode === 'planar';
+
+        // Back on the plane (Kaveh 2026-11-14): its view takes the globe's box when the globe's data viewport moved
+        // away from it, before the layers draw the plane again
+        const handedBack = planar && app.currentProjection === 'spherical' && !!vm?.globe && vm.fromGlobe();
 
         // The globe is seen in perspective
         if (mode === 'spherical' && app.currentView !== 'persp') {
@@ -197,10 +224,15 @@ export function createControlFolders(app, page) {
         app.volumeRenderer?.setProjection(mode);
         app.layers.setProjection(mode);
 
-        // Ground-plane orbit pivot: planar only
+        // The camera's up back to north on the plane (the globe's arrows turn it); the Orbit Mode's orbit on both
+        if (planar && app.controls && app.camera) planeUpright(app);
+
+        // The orbit's pivot under the pointer (Auto-Center, Kaveh 2026-11-15: on the globe as on the plane, where
+        // the page finds one: the volume under the pointer)
         if (page.pivot) {
-            if (app.controls) app.controls.pivotOnGroundPlane = planar;
-            page.pivot.pivotOnGroundPlane = planar;
+            const pivots = planar || !!page.pivot.findPivot;
+            if (app.controls) app.controls.pivotOnGroundPlane = pivots;
+            page.pivot.pivotOnGroundPlane = pivots;
         }
 
         // The new mode before the redraw: layers read it
@@ -212,13 +244,19 @@ export function createControlFolders(app, page) {
             if (app.lassoTool.vertices.length > 0) app.lassoTool.reprojectVertices(mode);
         }
 
-        // The clipping box as it was (Kaveh 2026-11-14): its values for the shaders follow the mode
-        cm?.followProjection();
+        // The globe's data viewport from the plane's view centre and width (unless the plane's view is the one the
+        // globe handed it); the camera stays where it is (Kaveh 2026-11-14, "Stays where it is")
+        const globeBox = planar ? null : (vm?.globe?.enter(vm.planeView(), cm?.box()) ?? null);
 
-        // Planar-only scene furniture
+        // The clipping box as it was (Kaveh 2026-11-14): its values for the shaders follow the mode; the plane's view
+        // taken from the globe sets it, as the arrow keys there; back on the globe untouched, the globe's own box
+        if (handedBack) cm?.setPlanarClippingToViewport();
+        cm?.followProjection();
+        if (globeBox) cm?.setGlobeClippingToViewport(globeBox);
+        if (handedBack && cm) vm.globe.handed(vm.planeView().key, cm.box());
+
+        // The pivot's floor on the plane only; the grid stays on the globe, a reference (Kaveh 2026-11-15)
         if (app._gridFloor) app._gridFloor.visible = planar;
-        const gridHelper = app.scene?.children?.find((c) => c.isGridHelper);
-        if (gridHelper) gridHelper.visible = planar;
 
         // Corner labels (hidden on the globe)
         labelsChanged();
@@ -273,9 +311,12 @@ export function createControlFolders(app, page) {
 function addViewFolder(app, page, panel) {
     const folder = panel.addFolder('View');
     folder.addDropdown('Camera', [...VIEWS], 'persp', (value) => page.motion.switchView(value));
-    // The orbit as the dropdown shows it
-    if (app.controls.focusMode !== undefined) setOrbitMode(app, 'Standard', page.pivot);
-    folder.addDropdown('Orbit Mode', [...ORBIT_MODES], 'Standard', (value) => setOrbitMode(app, value, page.pivot));
+    // The orbit as the dropdown shows it: Auto-Center from the start, on the plane and the globe alike (Kaveh
+    // 2026-11-15: Blender's turntable, the camera's base parallel to the grid, over the poles)
+    setOrbitMode(app, DEFAULT_ORBIT_MODE, page.pivot);
+    folder.addDropdown('Orbit Mode', [...ORBIT_MODES], DEFAULT_ORBIT_MODE, (value) =>
+        setOrbitMode(app, value, page.pivot)
+    );
     folder.addToggle('Orthographic', false, (value) => page.motion.setOrthographic(value));
     folder.addToggle('Camera Inertia', false, (value) => {
         app.controls.enableDamping = !!value;

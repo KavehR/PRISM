@@ -8,6 +8,7 @@
  * (linkProject). Each page makes its parts in its own boot steps and hands
  * them over.
  */
+import * as THREE from 'three';
 import { coastlineLayers } from '../layers/CoastlineLayer.js';
 import { demLayers } from '../layers/DemLayer.js';
 import { vectorFeatureLayers } from '../layers/VectorFeaturesLayer.js';
@@ -24,6 +25,7 @@ import {
 import { CredentialDialog } from '../ui/components/CredentialDialog.js';
 import {
     DATA_EXTENTS,
+    GLOBE_R,
     metersToWorldY,
     SCENE_DEPTH_METERS,
     VOLUME_SCALE,
@@ -36,6 +38,7 @@ import { eventBus } from '../utils/EventBus.js';
 import { createLogger } from '../utils/Logger.js';
 import { controlExclusions } from './ControlFolders.js';
 import { DatasetEventRouter } from './DatasetEventRouter.js';
+import { GlobeViewport } from './GlobeViewport.js';
 
 const log = createLogger('App');
 
@@ -269,8 +272,11 @@ export function createVolumeEngine(app) {
  * layer gets the same view, the labels follow and listeners hear
  * 'viewport:changed' (Remote Data's Snap to viewport); idle after a pan, the
  * HD coastline tiles around the view load; a pan released, DEM tiles render
- * at once.
- * @param {Object} app - viewportManager, clippingManager, layers; lassoTool when the page has one
+ * at once. On the globe (Kaveh 2026-11-14) the keys move the globe's data
+ * viewport instead (GlobeViewport.js): the camera turns and closes in with it,
+ * the clipping follows its box, the Sun lights its centre.
+ * @param {Object} app - viewportManager, clippingManager, layers; lassoTool,
+ *   camera, controls and sunLight when the page has them
  * @param {Object} parts
  * @param {Object} parts.labels - The corner labels (CornerLabels.js)
  * @returns {{updateLabels: Function, keyboard: Function}} updateLabels() after
@@ -278,11 +284,12 @@ export function createVolumeEngine(app) {
  */
 export function linkViewport(app, { labels }) {
     const vm = app.viewportManager;
+    const globe = vm.globe;
 
-    /** The corner labels; the lasso's geographic bounds and the status bar's centre position follow */
+    /** The corner labels; the lasso's geographic bounds (the plane's) and the status bar's centre position follow */
     function updateLabels() {
         const bounds = labels.update();
-        if (bounds && app.lassoTool) {
+        if (bounds && app.lassoTool && !bounds.globe) {
             app.lassoTool.setGeoBounds(bounds);
         }
         if (bounds && labels.centerVisible) {
@@ -326,10 +333,97 @@ export function linkViewport(app, { labels }) {
         btn.addEventListener('pointercancel', stop);
     }
 
-    /** Every frame: the held arrow and zoom keys move the viewport, the planar clipping and the labels with it */
+    /**
+     * The globe's data viewport under the held keys: the camera turns with its centre and closes in with its box
+     * (a camera move under way, Go to layer or a named view, keeps the keys for after it), the clipping follows
+     * its box.
+     */
+    const screen = { up: new THREE.Vector3(), right: new THREE.Vector3() };
+    function globeKeys() {
+        if (!app.camera || !app.controls || app.controls.enabled === false) return;
+        // The camera's up (upside down: sideways reversed) and its level right axis (Kaveh 2026-11-15, "Like the mouse")
+        screen.up.set(0, 1, 0).applyQuaternion(app.camera.quaternion);
+        screen.right.set(1, 0, 0).applyQuaternion(app.camera.quaternion);
+        const move = globe?.navigate(vm.keys, vm.moveSpeed, screen);
+        if (!move) return;
+        if (move.turn) turnCamera(move.turn);
+        if (move.after !== move.before) closeIn(move.before, move.after);
+        if (move.boxChanged) app.clippingManager?.setGlobeClippingToViewport(globe.box());
+        app.requestRender?.(2);
+    }
+
+    /**
+     * The camera turns with the centre about the globe's centre (Kaveh 2026-11-14, "State + camera follows"): its
+     * position, orbit target and up vector by the same rotation, so over a pole north passes to the bottom of the
+     * screen. Prism's orbit turns its own state with them; the stock orbit (Standard) re-reads the camera and
+     * orients it by its up vector.
+     */
+    function turnCamera(q) {
+        const ctrl = app.controls;
+        if (ctrl.turn) return ctrl.turn(q);
+        app.camera.position.applyQuaternion(q);
+        ctrl.target.applyQuaternion(q);
+        app.camera.up.applyQuaternion(q);
+        app.camera.lookAt(ctrl.target);
+        ctrl.update?.();
+    }
+
+    /**
+     * The camera's distance to the globe along its line of sight follows the box (GlobeViewport.closeIn), the
+     * target kept; a target short of the surface goes along.
+     */
+    const ray = new THREE.Ray();
+    const sphere = new THREE.Sphere(new THREE.Vector3(), GLOBE_R.dem);
+    const hit = new THREE.Vector3();
+    function closeIn(before, after) {
+        const cam = app.camera;
+        const ctrl = app.controls;
+        if (cam.position.length() <= sphere.radius) return;
+        ray.origin.copy(cam.position);
+        ray.direction.copy(ctrl.target).sub(cam.position);
+        const length = ray.direction.length();
+        if (!(length > 0)) return;
+        ray.direction.divideScalar(length);
+        const h = ray.intersectSphere(sphere, hit) ? hit.distanceTo(cam.position) : length;
+        const step = h - GlobeViewport.closeIn(h, before, after, sphere.radius);
+        const targetStep = length < h ? step : 0;
+        if (ctrl.slide) return ctrl.slide(step, targetStep);
+        cam.position.addScaledVector(ray.direction, step);
+        ctrl.target.addScaledVector(ray.direction, targetStep);
+        ctrl.update?.();
+    }
+
+    /**
+     * The Sun (Kaveh 2026-11-14, "Everything lit follows it"): on the globe the lit layers (each DEM from its own
+     * Light Azimuth and Elevation, the others from the reference terrain's) and the scene's light shine from the
+     * data viewport centre's sky; the plane keeps its lights. Every frame, handed on only when something moved.
+     */
+    const sunAt = { mode: null, version: -1, az: NaN, el: NaN };
+    function updateSun() {
+        const mode = app.currentProjection;
+        const look = app.layers?.terrain?.layer()?.renderer?.settings;
+        const az = look?.lightAzimuth ?? 315;
+        const el = look?.lightElevation ?? 45;
+        const onGlobe = mode === 'spherical' && !!globe;
+        const turned = globe?.version !== sunAt.version || az !== sunAt.az || el !== sunAt.el;
+        if (mode === sunAt.mode && !(onGlobe && turned)) return;
+        Object.assign(sunAt, { mode, version: globe?.version, az, el });
+        const sun = onGlobe ? { frame: globe.frame.clone(), direction: globe.sun(az, el) } : null;
+        app.layers?.setSun?.(sun);
+        const light = app.sunLight;
+        if (light) light.position.copy(sun ? sun.direction : (light.userData.planar ?? light.position));
+        app.requestRender?.(2);
+    }
+
+    /**
+     * Every frame: the held arrow and zoom keys move the viewport (the plane's view, the planar clipping with it;
+     * on the globe its data viewport), the labels follow, the Sun with the globe's centre
+     */
     function keyboard() {
-        vm.processKeyboardInput(() => app.clippingManager.setPlanarClippingToViewport());
+        if (app.currentProjection === 'spherical' && globe) globeKeys();
+        else vm.processKeyboardInput(() => app.clippingManager.setPlanarClippingToViewport());
         updateLabels();
+        updateSun();
     }
 
     return { updateLabels, keyboard };

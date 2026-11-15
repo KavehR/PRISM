@@ -469,6 +469,15 @@ class DemLayer {
         this.renderer.setOpacity(opacity);
     }
 
+    /**
+     * The globe's Sun (Kaveh 2026-11-14): its Light Azimuth and Elevation measured from the data viewport centre's
+     * horizon (the centre's frame); the plane keeps its own light.
+     * @param {{frame: THREE.Quaternion}|null} sun
+     */
+    setSun(sun) {
+        if (sun) this.renderer.setSunFrame(sun.frame);
+    }
+
     // DEMs draw first, before the depth clear; their place in the Outliner order is fixed.
     setRenderOrder() {}
 

@@ -4,7 +4,8 @@
  * depth, the cursor label, the disc on the surface, its Raw Data row — and
  * leaving the view clears them; on the globe (Kaveh 2026-11-14) the point
  * under the pointer on the raised sphere, its longitude and latitude, the disc
- * there; an Orbit Mode change gives the new orbit the hover's pivot (the DEM
+ * there; the orbit starts as Auto-Center with the hover's pivot (Kaveh
+ * 2026-11-15) and an Orbit Mode change gives the new orbit the same (the DEM
  * plane among its targets).
  */
 import { test, expect } from '@playwright/test';
@@ -180,30 +181,34 @@ test('on the globe the pointer over the selected DEM reads the point under it: i
     expect(r.facing).toBeGreaterThan(0.5);
 });
 
-test("an Orbit Mode change gives the new orbit the hover's pivot", async ({ page }) => {
+test("the orbit starts as Auto-Center with the hover's pivot; an Orbit Mode change gives the new orbit the same", async ({
+    page,
+}) => {
     const r = await page.evaluate(async () => {
         const THREE = await import('three');
         const select = APP.controlPanel.controls.get('Orbit Mode').element;
-        select.value = 'Auto-Center';
-        select.dispatchEvent(new Event('change'));
-        const orbit = APP.controls;
-        const targets = orbit.getRaycastTargets?.() ?? [];
-        return {
-            focus: orbit.focusMode,
-            groundPlane: orbit.pivotOnGroundPlane,
-            dem: targets.includes(APP.terrainDem().planeMesh),
-            floor: !APP._gridFloor || targets.includes(APP._gridFloor),
-            // No volume in this boot: no voxel to pivot on, the orbit target kept
-            pivot: orbit.findPivot(APP.camera, new THREE.Vector2(0, 0)),
-            converging: orbit._convActive,
+        const read = () => {
+            const orbit = APP.controls;
+            const targets = orbit.getRaycastTargets?.() ?? [];
+            return {
+                focus: orbit.focusMode,
+                groundPlane: orbit.pivotOnGroundPlane,
+                dem: targets.includes(APP.terrainDem().planeMesh),
+                floor: !APP._gridFloor || targets.includes(APP._gridFloor),
+                // No volume in this boot: no voxel to pivot on, the orbit target kept
+                pivot: orbit.findPivot(APP.camera, new THREE.Vector2(0, 0)),
+                converging: orbit._convActive,
+            };
         };
+        const start = { mode: select.value, ...read() };
+        // Through the stock orbit and back: a new Prism orbit
+        for (const mode of ['Standard', 'Auto-Center']) {
+            select.value = mode;
+            select.dispatchEvent(new Event('change'));
+        }
+        return { start, swapped: read() };
     });
-    expect(r).toEqual({
-        focus: 'auto-center',
-        groundPlane: true,
-        dem: true,
-        floor: true,
-        pivot: null,
-        converging: false,
-    });
+    const auto = { focus: 'auto-center', groundPlane: true, dem: true, floor: true, pivot: null, converging: false };
+    expect(r.start).toEqual({ mode: 'Auto-Center', ...auto });
+    expect(r.swapped).toEqual(auto);
 });

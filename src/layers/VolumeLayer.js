@@ -285,10 +285,14 @@ class VolumeLayer {
 
     // ── World grid window ──────────────────────────────────────────────
 
-    /** Cells of the world grid under the view (rows from the north), and the texture size. */
+    /**
+     * Cells of the world grid under the view (rows from the north), and the texture size. The grid spans the
+     * world's edges, as on the globe (Kaveh 2026-11-14, "Strike the frame": UU-P07's bounds are its cells'
+     * centres, ±179.75° / ±89.75°; read as its edges they stretched it 0.14% on the plane).
+     */
     _windowFor(view) {
         const { nx, ny, nz } = this._grid;
-        const b = this._bounds();
+        const b = WORLD;
         const dLon = (b.east - b.west) / nx;
         const dLat = (b.north - b.south) / ny;
         const x0 = clamp(Math.floor((view.lonMin - b.west) / dLon), 0, nx - 1);
@@ -763,6 +767,62 @@ class VolumeLayer {
             const point = new THREE.Vector3(uvw.x - 0.5, uvw.y - 0.5, uvw.z - 0.5).applyMatrix4(mesh.matrixWorld);
             const distance = point.distanceTo(raycaster.ray.origin);
             return { distance, ix, iy, iz, W, H, D, u, v, w, norm, uvw, point };
+        }
+        return null;
+    }
+
+    /**
+     * On the globe, the orbit's pivot (Kaveh 2026-11-15: Auto-Center there as on the plane): the first clearly
+     * visible voxel the ray meets in the shown shell, its threshold as voxelAt's, its centre on the shell.
+     * @param {THREE.Raycaster} raycaster
+     * @returns {{distance: number, point: THREE.Vector3}|null} World point
+     */
+    globeVoxelAt(raycaster) {
+        const mesh = this.slot.meshSpherical;
+        const tex = this.sphericalTex || this.planarTex;
+        const data = tex?.image?.data;
+        if (this._mode !== 'spherical' || !mesh?.visible || !data) return null;
+        const u = this.slot.materialSpherical.uniforms;
+        const outerR = u.outerRadius.value;
+        const innerR = u.innerRadius.value;
+        const [lon0, lon1, lat0, lat1] = [u.geoLonMin, u.geoLonMax, u.geoLatMin, u.geoLatMax].map((x) => x.value);
+        // The ray's span inside the shell's outer sphere
+        const { origin, direction } = raycaster.ray;
+        const b = origin.dot(direction);
+        const disc = b * b - (origin.lengthSq() - outerR * outerR);
+        if (disc <= 0) return null;
+        const t0 = Math.max(0, -b - Math.sqrt(disc));
+        const t1 = -b + Math.sqrt(disc);
+        if (t1 <= t0) return null;
+        const { width: W, height: H, depth: D } = tex.image;
+        const rMax = u.rangeMax.value;
+        const threshold = u.rangeMin.value + (rMax - u.rangeMin.value) * 0.25;
+        const steps = u.steps?.value || 300;
+        const p = new THREE.Vector3();
+        for (let i = 0; i < steps; i++) {
+            const t = t0 + ((t1 - t0) * i) / (steps - 1);
+            p.copy(origin).addScaledVector(direction, t);
+            const r = p.length();
+            if (r < innerR || r > outerR) continue;
+            const s = (Math.atan2(p.x, p.z) - lon0) / (lon1 - lon0);
+            const v = (lat1 - Math.asin(Math.max(-1, Math.min(1, p.y / r)))) / (lat1 - lat0);
+            const w = (outerR - r) / (outerR - innerR);
+            if (s < 0 || s > 1 || v < 0 || v > 1 || w < 0 || w > 1) continue;
+            const ix = Math.min(Math.floor(s * W), W - 1);
+            const iy = Math.min(Math.floor(v * H), H - 1);
+            const iz = Math.min(Math.floor(w * D), D - 1);
+            const norm = data[iz * W * H + iy * W + ix];
+            if (norm < threshold || norm > rMax) continue;
+            // The voxel's centre: its longitude, latitude and radius
+            const lon = lon0 + ((ix + 0.5) / W) * (lon1 - lon0);
+            const lat = lat1 - ((iy + 0.5) / H) * (lat1 - lat0);
+            const rc = outerR - ((iz + 0.5) / D) * (outerR - innerR);
+            const point = new THREE.Vector3(
+                rc * Math.cos(lat) * Math.sin(lon),
+                rc * Math.sin(lat),
+                rc * Math.cos(lat) * Math.cos(lon)
+            );
+            return { distance: point.distanceTo(origin), point };
         }
         return null;
     }

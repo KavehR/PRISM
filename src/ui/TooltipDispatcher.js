@@ -96,7 +96,7 @@ export class TooltipDispatcher {
             _downX = e.clientX;
             _downY = e.clientY;
         });
-        this._app.controls?.addEventListener('end', () => {
+        this._onControlsEnd = () => {
             if (this._app.controls._state >= 0) {
                 // Measure pointer travel since pointerdown
                 const dx = this._lastClientX - _downX;
@@ -105,7 +105,17 @@ export class TooltipDispatcher {
                     this._interactionCooldownUntil = Date.now() + 3000;
                 }
             }
-        });
+        };
+        this.bindControls(this._app.controls);
+    }
+
+    /**
+     * Follow a new orbit (an Orbit Mode change: ControlFolders setOrbitMode): its drags end the tooltip's cooldown as
+     * the first one's did.
+     * @param {Object} controls
+     */
+    bindControls(controls) {
+        controls?.addEventListener('end', this._onControlsEnd);
     }
 
     _initRefreshInterval() {

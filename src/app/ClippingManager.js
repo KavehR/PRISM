@@ -796,21 +796,15 @@ export class ClippingManager {
     // ====================================================================
 
     /**
-     * Reset clipping sliders to current viewport bounds (planar mode): its first and last cells' centres; the
-     * whole world's where the view spans every column or row (Kaveh 2026-11-14, "Snap to ±180/±90": kept on the
-     * globe, the cells' centres ±179.5° / ±89.5° clipped a strip at 180° and the poles).
+     * Reset clipping sliders to current viewport bounds (planar mode): its edges (Kaveh 2026-11-14, "Strike the
+     * frame": the whole world's ±180° / ±90°; the edge cells' centres, ±179.5° / ±89.5° on the world view, clipped a
+     * strip at 180° and the poles on the globe, and half a cell along every edge of a narrower view).
      */
     setPlanarClippingToViewport() {
         const APP = this.APP;
         if (APP.currentProjection !== 'planar') return;
 
-        const sr = this.vm.sourceRegion;
-        const allColumns = sr.offsetX <= 0 && sr.offsetX + sr.sizeX >= APP.WORLD_SIZE.x;
-        const allRows = sr.offsetY <= 0 && sr.offsetY + sr.sizeY >= APP.WORLD_SIZE.y;
-        const lonMin = allColumns ? -180 : this.vm.xToLon(sr.offsetX);
-        const lonMax = allColumns ? 180 : this.vm.xToLon(sr.offsetX + sr.sizeX - 1);
-        const latMax = allRows ? 90 : this.vm.yToLat(sr.offsetY);
-        const latMin = allRows ? -90 : this.vm.yToLat(sr.offsetY + sr.sizeY - 1);
+        const { lonMin, lonMax, latMin, latMax } = this.vm.getViewEdges();
 
         APP.clipping.west = lonMin;
         APP.clipping.east = lonMax;
@@ -832,6 +826,29 @@ export class ClippingManager {
             lon: `${lonMin.toFixed(2)}° to ${lonMax.toFixed(2)}°`,
             lat: `${latMin.toFixed(2)}° to ${latMax.toFixed(2)}°`,
         });
+    }
+
+    /**
+     * The shared box to the globe's data viewport box (GlobeViewport.box; Kaveh 2026-11-14: the clipping bound to the
+     * data viewport on the globe as on the plane): its west past its east when it crosses 180°, every longitude
+     * for a polar cap.
+     * @param {{west: number, east: number, south: number, north: number}} box - Degrees
+     */
+    setGlobeClippingToViewport(box) {
+        const APP = this.APP;
+        if (APP.currentProjection !== 'spherical') return;
+        const clip = APP.clipping;
+        clip.west = box.west;
+        clip.east = box.east;
+        clip.south = box.south;
+        clip.north = box.north;
+        if (APP.controlPanel) {
+            APP.controlPanel.setValue('West (°)', box.west);
+            APP.controlPanel.setValue('East (°)', box.east);
+            APP.controlPanel.setValue('South (°)', box.south);
+            APP.controlPanel.setValue('North (°)', box.north);
+        }
+        this.updateFromGeo();
     }
 
     // ====================================================================
@@ -1097,20 +1114,11 @@ export class ClippingManager {
             if (APP.currentProjection === 'planar') {
                 self.setPlanarClippingToViewport();
             } else {
-                clip.west = -180;
-                clip.east = 180;
-                clip.south = -90;
-                clip.north = 90;
+                // The globe's data viewport box, as the plane's view (the whole globe until + narrows it)
+                const b = self.vm?.globe?.box() ?? { west: -180, east: 180, south: -90, north: 90 };
                 clip.topDepth = DEPTH_MIN;
                 clip.bottomDepth = DEPTH_MAX;
-                clip.values = [0, 0, 0, 1, 1, 1];
-                if (controlPanel) {
-                    controlPanel.setValue('West (°)', -180);
-                    controlPanel.setValue('East (°)', 180);
-                    controlPanel.setValue('South (°)', -90);
-                    controlPanel.setValue('North (°)', 90);
-                }
-                self.updateUniforms();
+                self.setGlobeClippingToViewport(b);
             }
             // Push the dataset's reset depth into the slider display.
             if (dataset) self.syncSlidersForDataset(dataset);

@@ -137,6 +137,16 @@ export function createHover(app) {
         return best;
     }
 
+    /** On the globe, the same in the volumes' shells (the orbit's pivot only) */
+    function pickGlobeVoxel(raycaster) {
+        let best = null;
+        for (const layer of volumeLayers(app)) {
+            const hit = layer.globeVoxelAt?.(raycaster);
+            if (hit && (!best || hit.distance < best.distance)) best = { ...hit, layer };
+        }
+        return best;
+    }
+
     const findPivot = (camera, ndc) => {
         // Always lock hover detection during rotation — even if no
         // volume voxel is found, the debug highlight must not keep
@@ -150,10 +160,14 @@ export function createHover(app) {
         }
 
         pivotRaycaster.setFromCamera(ndc || pivotNdc, camera);
-        const found = pickVoxel(pivotRaycaster);
+        // On the globe the volumes' shells (Kaveh 2026-11-15: Auto-Center there as on the plane)
+        const globe = app.currentProjection === 'spherical';
+        const found = globe ? pickGlobeVoxel(pivotRaycaster) : pickVoxel(pivotRaycaster);
         if (found) {
-            lastPivot = { layer: found.layer, uvw: found.uvw };
-            app.volumeRenderer?.setDebugVoxel(found.uvw, found.layer.dataset.id);
+            if (!globe) {
+                lastPivot = { layer: found.layer, uvw: found.uvw };
+                app.volumeRenderer?.setDebugVoxel(found.uvw, found.layer.dataset.id);
+            }
             // Start rotation-driven convergence: target
             // stays put now, slides toward the voxel as
             // the user drags (~30° for full convergence).

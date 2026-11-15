@@ -1416,8 +1416,13 @@ export class VolumeRenderer extends BaseRenderer {
                 pc = rotateX(pc, PI * rotationValues[0]);
                 pc += center;
 
-                return (pc.x < clippingValues[0] || pc.y < clippingValues[1] || pc.z < clippingValues[2] ||
-                        pc.x > clippingValues[3] || pc.y > clippingValues[4] || pc.z > clippingValues[5]);
+                // West past east: a box across 180° (the globe's data viewport, Kaveh 2026-11-14), outside it only
+                // between its east and its west
+                bool lonOut = clippingValues[0] <= clippingValues[3]
+                    ? (pc.x < clippingValues[0] || pc.x > clippingValues[3])
+                    : (pc.x > clippingValues[3] && pc.x < clippingValues[0]);
+                return (lonOut || pc.y < clippingValues[1] || pc.z < clippingValues[2] ||
+                        pc.y > clippingValues[4] || pc.z > clippingValues[5]);
             }
 
             // ============================================================================

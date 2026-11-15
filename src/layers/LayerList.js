@@ -25,6 +25,7 @@ export class LayerList {
         this._layers = new Map(); // datasetId → layer
         this._datasets = new Map(); // datasetId → dataset
         this._ticking = new Set(); // layers whose type declares `tick`
+        this._sun = null; // the globe's Sun (setSun), null on the plane
     }
 
     /**
@@ -45,9 +46,20 @@ export class LayerList {
         layer.setProjection(mode);
         layer.setViewport(this.host.view());
         layer.setExaggeration(surface, depth);
+        if (declares(type, 'sun', dataset)) layer.setSun(this._sun);
         this._show(dataset.id, dataset.visualization?.visible !== false, mode);
         this.terrain.update();
         return layer;
+    }
+
+    /**
+     * The globe's Sun to every sunlit layer (Kaveh 2026-11-14, "Everything lit follows it"), null on the plane.
+     * @param {{frame: Object, direction: Object}|null} sun - The data viewport centre's frame (quaternion) and the
+     *   Sun's direction (GlobeViewport.js)
+     */
+    setSun(sun) {
+        this._sun = sun;
+        for (const [, layer] of this.declaring('sun')) layer.setSun(sun);
     }
 
     /** Switch every layer to `mode`, hiding those whose type does not register it. */

@@ -66,9 +66,16 @@ export class FieldSurface {
             texSize: { value: new THREE.Vector2(nLon, nLat) },
             alphaMultiplier: { value: 1 },
         };
+        // Each its own: the globe's Sun lights the sphere (setSun), the plane keeps its light (zero)
         const material = (vertexShader, uniforms) =>
             new THREE.ShaderMaterial({
-                uniforms: { ...shared, rescaleUp: { value: 0 }, rescaleDown: { value: 0 }, ...uniforms },
+                uniforms: {
+                    ...shared,
+                    rescaleUp: { value: 0 },
+                    rescaleDown: { value: 0 },
+                    sunDirection: { value: new THREE.Vector3() },
+                    ...uniforms,
+                },
                 vertexShader,
                 fragmentShader: shaders.frag,
                 side: THREE.DoubleSide,
@@ -136,6 +143,17 @@ export class FieldSurface {
 
     setOpacity(opacity) {
         this.planarMaterial.uniforms.alphaMultiplier.value = opacity;
+    }
+
+    /**
+     * The globe's Sun on the sphere segment (Kaveh 2026-11-14, "Everything lit follows it"), or null: its light
+     * fixed on the view as on the plane.
+     * @param {THREE.Vector3|null} direction - World frame
+     */
+    setSun(direction) {
+        const u = this.sphereMaterial.uniforms.sunDirection.value;
+        if (direction) u.copy(direction);
+        else u.set(0, 0, 0);
     }
 
     /** Planar placement in the view; the plane covers the part of the grid inside it. */

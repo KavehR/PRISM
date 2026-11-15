@@ -67,11 +67,15 @@ export const DEPTH_VALUES_KM = Object.freeze([
  */
 export const WORLD_SIZE = Object.freeze({ x: 720, y: 360, z: 29 });
 
+/**
+ * The grid's edges (Kaveh 2026-11-14, "Strike the frame": they were its cells' centres, ±179.75° / ±89.75°,
+ * so its cells were 0.4993° wide and the whole-world view stopped at ±179.75°, its corners labelled 179.50°).
+ */
 export const DATA_EXTENTS = Object.freeze({
-    lonMin: -179.75,
-    lonMax: 179.75,
-    latMin: -89.75,
-    latMax: 89.75,
+    lonMin: -180,
+    lonMax: 180,
+    latMin: -90,
+    latMax: 90,
 });
 
 /**
