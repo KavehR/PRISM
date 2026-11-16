@@ -266,20 +266,27 @@ export class ViewportManager {
     // ====================================================================
 
     /**
-     * The plane's view as the globe reads it: its centre, its width in degrees (360 when it shows every column) and a
-     * key of its cells (a pan or zoom on the plane changes it).
-     * @returns {{lon: number, lat: number, span: number, key: string}}
+     * The plane's view as the globe reads it (Kaveh 2026-11-15, "One data viewport for both"): its centre, its width
+     * and height in degrees as it draws them (the continuous sizes: + and − move them between whole cells; 360 and 180
+     * when it shows every column and every row), its edges (getViewEdges, as a box) and a key of its cells (a pan or
+     * zoom on the plane changes it).
+     * @returns {{lon: number, lat: number, width: number, height: number,
+     *   edges: {west: number, east: number, south: number, north: number}, key: string}}
      */
     planeView() {
         const sr = this.sourceRegion;
         const { lon, lat } = this.getStableGeoCenter();
-        const W = this.APP.WORLD_SIZE.x;
-        const dppLon = (this.APP.DATA_EXTENTS.lonMax - this.APP.DATA_EXTENTS.lonMin) / W;
+        const { x: W, y: H } = this.APP.WORLD_SIZE;
+        const { lonMin, lonMax, latMin, latMax } = this.APP.DATA_EXTENTS;
         const allColumns = sr.offsetX <= 0 && sr.offsetX + sr.sizeX >= W;
+        const allRows = sr.offsetY <= 0 && sr.offsetY + sr.sizeY >= H;
+        const edges = this.getViewEdges();
         return {
             lon,
             lat,
-            span: allColumns ? 360 : this._continuousSizeX * dppLon,
+            width: allColumns ? 360 : (this._continuousSizeX * (lonMax - lonMin)) / W,
+            height: allRows ? 180 : (this._continuousSizeY * (latMax - latMin)) / H,
+            edges: { west: edges.lonMin, east: edges.lonMax, south: edges.latMin, north: edges.latMax },
             key: `${sr.offsetX},${sr.offsetY},${sr.sizeX},${sr.sizeY}`,
         };
     }

@@ -1,10 +1,11 @@
 /**
  * The globe's data viewport (src/app/GlobeViewport.js, Kaveh 2026-11-14): its centre turned by the arrows over the
- * poles ("Goes over the top"), its box around it (across 180°, a polar cap past a pole) and the box the plane takes,
- * the held keys a frame at the plane's speeds, the globe's turn and growth under the camera (Kaveh 2026-11-15, "Globe
- * turns, camera stays", "Globe grows, camera stays"; Kaveh 2026-11-16, "like a Front one", "Box stays in front"), the
- * Sun from the centre's sky ("Everything lit follows it"), the hand-over at a projection switch, Go to layer and the
- * saved state ("Save it").
+ * poles ("Goes over the top"), its box around it, the plane's (Kaveh 2026-11-15, "One data viewport for both": width
+ * by height, 2:1 at the world view, the plane's zoom; across 180°, a polar cap past a pole) and the box the plane
+ * takes, the held keys a frame at the plane's speeds, the globe's turn and growth under the camera (Kaveh 2026-11-15,
+ * "Globe turns, camera stays", "Globe grows, camera stays"; Kaveh 2026-11-16, "like a Front one", "Box stays in
+ * front"), the Sun from the centre's sky ("Everything lit follows it"), the hand-over at a projection switch, Go to
+ * layer and the saved state ("Save it").
  */
 import { test, expect } from '@playwright/test';
 import { APP_BASE } from '../helpers/app-base.mjs';
@@ -26,13 +27,13 @@ test.beforeEach(async ({ page }) => {
 // + 0: a rounded −0 reads 0
 const round = (v, d = 4) => Math.round(v * 10 ** d) / 10 ** d + 0;
 
-test('it starts north up on 0°E 0°N, the whole globe; a centre set north up, or turned over a pole', async ({
+test('it starts north up on 0°E 0°N, the whole globe (the world view, 2:1); a centre set north up, or turned over a pole', async ({
     page,
 }) => {
     const r = await page.evaluate(async () => {
         const { GlobeViewport } = await import('../../src/app/GlobeViewport.js');
         const g = new GlobeViewport();
-        const start = { centre: g.centre(), northUp: g.northUp(), box: g.box(), span: g.span };
+        const start = { centre: g.centre(), northUp: g.northUp(), box: g.box(), width: g.width, height: g.height };
         g.setCentre(30, 45);
         const set = { centre: g.centre(), northUp: g.northUp(), vector: g.centreVector().toArray() };
         g.setCentre(30, 45, 180);
@@ -45,7 +46,8 @@ test('it starts north up on 0°E 0°N, the whole globe; a centre set north up, o
         centre: { lon: 0, lat: 0 },
         northUp: true,
         box: { west: -180, east: 180, south: -90, north: 90 },
-        span: 360,
+        width: 360,
+        height: 180,
     });
     expect(round(r.set.centre.lon)).toBe(30);
     expect(round(r.set.centre.lat)).toBe(45);
@@ -127,55 +129,96 @@ test("the arrows turn the globe as Blender's turntable (Kaveh 2026-11-15, 'Like 
     expect(r.unit).toBeLessThan(1e-9);
 });
 
-test('the box: its width, as high at most 180°; across 180° west past east; past a pole a polar cap; the plane takes it shifted to fit', async ({
+test("the box: the plane's, width by height; across 180° west past east; past a pole a polar cap; every longitude a band; the plane takes it shifted to fit", async ({
     page,
 }) => {
     const r = await page.evaluate(async () => {
         const { GlobeViewport } = await import('../../src/app/GlobeViewport.js');
         const g = new GlobeViewport();
-        const at = (lon, lat, span) => {
+        const at = (lon, lat, width, height = Math.min(width, 180)) => {
             g.setCentre(lon, lat);
-            g.span = span;
+            g.width = width;
+            g.height = height;
             return { box: g.box(), plane: g.planeBox() };
         };
         return {
             regional: at(20, 40, 30),
+            wide: at(20, 40, 60, 20),
             across: at(179, 0, 60),
             acrossWest: at(-175, 0, 20),
             cap: at(0, 80, 40),
-            wedge: at(0, 0, 300),
-            whole: at(45, 30, 360),
+            lune: at(0, 0, 300),
+            band: at(10, 30, 360, 40),
+            whole: at(45, 30, 360, 180),
         };
     });
     const boxOf = (b) => Object.fromEntries(Object.entries(b).map(([k, v]) => [k, round(v)]));
     expect(boxOf(r.regional.box)).toEqual({ west: 5, east: 35, south: 25, north: 55 });
     expect(boxOf(r.regional.plane)).toEqual({ west: 5, east: 35, south: 25, north: 55 });
+    // Not square: as the plane's view after Go to layer on a wide layer, or a saved view
+    expect(boxOf(r.wide.box)).toEqual({ west: -10, east: 50, south: 30, north: 50 });
     expect(boxOf(r.across.box)).toEqual({ west: 149, east: -151, south: -30, north: 30 });
     expect(boxOf(r.across.plane)).toEqual({ west: 120, east: 180, south: -30, north: 30 });
     expect(boxOf(r.acrossWest.box)).toEqual({ west: 175, east: -165, south: -10, north: 10 });
     expect(boxOf(r.acrossWest.plane)).toEqual({ west: -180, east: -160, south: -10, north: 10 });
     expect(boxOf(r.cap.box)).toEqual({ west: -180, east: 180, south: 60, north: 90 });
-    expect(boxOf(r.wedge.box)).toEqual({ west: -150, east: 150, south: -90, north: 90 });
+    // 300° by 180° on the equator: every latitude, 60° of longitude left out behind
+    expect(boxOf(r.lune.box)).toEqual({ west: -150, east: 150, south: -90, north: 90 });
+    expect(boxOf(r.band.box)).toEqual({ west: -180, east: 180, south: 10, north: 50 });
     expect(r.whole.box).toEqual({ west: -180, east: 180, south: -90, north: 90 });
 });
 
-test("held keys move it a frame at the plane's speeds; nothing held, nothing moved; the box told when it changes", async ({
+test("held keys move it a frame at the plane's speeds, + and − by the plane's rule (the height follows the width, at most 180°); nothing held, nothing moved; the box told when it changes", async ({
     page,
 }) => {
     const r = await page.evaluate(async () => {
         const { GlobeViewport, CELL_DEG, MIN_SPAN } = await import('../../src/app/GlobeViewport.js');
+        const { ViewportManager, ZOOM_RATE } = await import('../../src/app/ViewportManager.js');
+        const { DATA_EXTENTS, WORLD_SIZE } = await import('../../src/utils/CoordinateTransforms.js');
         const g = new GlobeViewport();
         const out = { cell: CELL_DEG, min: MIN_SPAN };
         out.none = g.navigate({}, 0.5);
         const right = g.navigate({ ArrowRight: true }, 0.5);
         out.right = { lon: g.centre().lon, turned: !!right.turn, boxChanged: right.boxChanged };
         const zoom = g.navigate({ '+': true }, 0.5);
-        out.zoom = { span: g.span, before: zoom.before, after: zoom.after, boxChanged: zoom.boxChanged };
+        out.zoom = {
+            width: g.width,
+            height: g.height,
+            before: zoom.before,
+            after: zoom.after,
+            boxChanged: zoom.boxChanged,
+        };
+        // The plane's own view, 1 and 40 frames of + from the world view: the same sizes
+        const plane = new ViewportManager({ DATA_EXTENTS: { ...DATA_EXTENTS }, WORLD_SIZE: { ...WORLD_SIZE } });
+        const deg = (cells) => cells * CELL_DEG;
+        const step = ViewportManager.zoomFactor(-1, ZOOM_RATE, 1 / 60);
+        plane.zoomViewport(step);
+        out.planeOne = [deg(plane._continuousSizeX), deg(plane._continuousSizeY)];
+        for (let i = 1; i < 40; i++) {
+            plane.zoomViewport(step);
+            g.navigate({ '+': true }, 0.5);
+        }
+        out.forty = { globe: [g.width, g.height], plane: [deg(plane._continuousSizeX), deg(plane._continuousSizeY)] };
+        // A box not square (Go to layer on a wide layer, a saved view): + gives it the plane's shape
+        g.width = 200;
+        g.height = 60;
+        g.navigate({ '+': true }, 0.5);
+        out.wide = [g.width, g.height];
+        g.width = 100;
+        g.height = 40;
+        g.navigate({ '+': true }, 0.5);
+        out.narrowWide = [g.width, g.height];
         // − at the whole globe: nothing moves
-        g.span = 360;
+        g.width = 360;
+        g.height = 180;
         out.out = g.navigate({ '-': true }, 0.5);
+        // Every longitude but a band: − gives it every latitude, as the plane
+        g.height = 40;
+        const band = g.navigate({ '-': true }, 0.5);
+        out.band = { height: g.height, boxChanged: band?.boxChanged };
         // Never narrower than the plane's narrowest view
-        g.span = MIN_SPAN;
+        g.width = MIN_SPAN;
+        g.height = MIN_SPAN;
         out.narrowest = g.navigate({ NumpadAdd: true }, 0.5);
         return out;
     });
@@ -184,9 +227,18 @@ test("held keys move it a frame at the plane's speeds; nothing held, nothing mov
     expect(r.right.turned).toBe(true);
     // The whole globe turned stays the whole globe: the clipping is left alone
     expect(r.right.boxChanged).toBe(false);
-    expect(round(r.zoom.span, 6)).toBe(round(360 * 0.97, 6));
-    expect(r.zoom).toMatchObject({ before: 360, boxChanged: true });
+    // From the world view: narrower by the plane's step, every latitude still (2:1 until 180° wide)
+    expect(round(r.zoom.width, 6)).toBe(round(360 * 0.97, 6));
+    expect(r.zoom).toMatchObject({ height: 180, before: 360, boxChanged: true });
+    expect(r.planeOne.map((v) => round(v, 6))).toEqual([round(r.zoom.width, 6), 180]);
+    expect(r.forty.globe.map((v) => round(v, 6))).toEqual(r.forty.plane.map((v) => round(v, 6)));
+    // 40 frames: under 180° wide, square
+    expect(r.forty.globe[0]).toBeLessThan(180);
+    expect(round(r.forty.globe[1], 6)).toBe(round(r.forty.globe[0], 6));
+    expect(r.wide.map((v) => round(v, 6))).toEqual([round(200 * 0.97, 6), 180]);
+    expect(r.narrowWide.map((v) => round(v, 6))).toEqual([97, 97]);
     expect(r.out).toBeNull();
+    expect(r.band).toEqual({ height: 180, boxChanged: true });
     expect(r.narrowest).toBeNull();
     expect(round(r.min, 6)).toBe(round(8 * r.cell, 6));
 });
@@ -208,9 +260,13 @@ test("the globe's turn and growth (W): the whole globe centred on the grid, its 
             centre: user(0, 0, 1),
             core: new THREE.Vector3().applyMatrix4(g.matrix()).toArray(),
         };
+        const size = (width, height = width) => {
+            g.width = width;
+            g.height = height;
+        };
         // A box 20° wide at 30°E 40°N, north up: k = 2 / its width in radians
         g.setCentre(30, 40);
-        g.span = 20;
+        size(20);
         out.box = {
             k: g.growth(),
             centre: user(30, 40, 1),
@@ -222,10 +278,15 @@ test("the globe's turn and growth (W): the whole globe centred on the grid, its 
         g.setCentre(30, 40, 180);
         out.turned = { centre: user(30, 40, 1), north: user(30, 41, 1) };
         // At the widest box it grows from (2 radians, about 115°) and at the narrowest
-        g.span = (2 * 180) / Math.PI;
+        size((2 * 180) / Math.PI);
         out.edge = g.growth();
-        g.span = MIN_SPAN;
+        size(MIN_SPAN);
         out.deepest = { k: g.growth(), width: g.growth() * ((MIN_SPAN * Math.PI) / 180) };
+        // Not square: from its longer side, as the plane draws its view's longer side PLANE_WIDTH wide
+        size(10, 40);
+        out.tall = g.growth();
+        size(40, 10);
+        out.wide = g.growth();
         // The inverse takes the user's frame back
         const m = g.matrix();
         const p = at(-12, 7, 1.003);
@@ -254,6 +315,8 @@ test("the globe's turn and growth (W): the whole globe centred on the grid, its 
     // The deepest box (MIN_SPAN) as wide as the plane draws it
     expect(round(r.deepest.width)).toBe(round(r.plane));
     expect(r.deepest.k).toBeGreaterThan(28);
+    expect(round(r.tall)).toBe(round(2 / ((40 * Math.PI) / 180)));
+    expect(r.wide).toBe(r.tall);
     expect(r.back).toBeLessThan(1e-9);
     expect(round(r.rotation)).toBe(1);
 });
@@ -289,24 +352,42 @@ test("the Sun: azimuth from the centre's north towards its east, elevation above
     expect(r.northOver[1]).toBeLessThan(0);
 });
 
-test("a switch: from the plane's centre and the clipping box's width, unless the plane's view is the one handed over (then its own centre, turn and box); the plane takes it back once moved; saved state back; Go to layer", async ({
+test("a switch: from the plane's centre and its view's width and height as drawn (the clipping box's own when it is not the view), unless the plane's view is the one handed over (then its own centre, turn and box); the plane takes it back once moved; saved state back; Go to layer", async ({
     page,
 }) => {
     const r = await page.evaluate(async () => {
         const { GlobeViewport } = await import('../../src/app/GlobeViewport.js');
         const g = new GlobeViewport();
         const out = {};
-        const plane = { lon: 10, lat: 20, span: 40, key: 'a' };
-        // The plane's view as its clipping box (39.5° between its cells' centres)
-        out.first = g.enter(plane, { west: -9.75, east: 29.75, south: 0.25, north: 39.75 });
-        out.fromPlane = { centre: g.centre(), span: g.span, moved: g.moved };
+        const sizes = () => [g.width, g.height];
+        // The plane's view between whole cells (+ held): its edges the clipping box, its sizes as drawn
+        const edges = { west: -10, east: 30, south: 0, north: 40 };
+        out.first = g.enter({ lon: 10, lat: 20, width: 40.3, height: 40.3, edges, key: 'a' }, { ...edges });
+        out.fromPlane = { centre: g.centre(), sizes: sizes(), moved: g.moved };
+        // Not square (a saved view, Go to layer on a wide layer): as it is
+        g.enter({ lon: 0, lat: 0, width: 300, height: 90, key: 'n' }, null);
+        out.notSquare = sizes();
         // A regional view whose clipping box is the whole world: the globe's box is the whole globe (no cut at the
         // first key)
-        g.enter({ lon: 15, lat: 38, span: 40, key: 'w' }, { west: -180, east: 180, south: -90, north: 90 });
+        const view = { west: -5, east: 35, south: 18, north: 58 };
+        g.enter(
+            { lon: 15, lat: 38, width: 40, height: 40, edges: view, key: 'w' },
+            { west: -180, east: 180, south: -90, north: 90 }
+        );
         out.wholeClip = g.state();
-        // Across 180°: its width round the date line
-        g.enter({ lon: 180, lat: 0, span: 40, key: 'x' }, { west: 170, east: -170, south: -10, north: 10 });
-        out.acrossClip = g.span;
+        // A clipping box across 180°: its width round the date line, its height
+        g.enter(
+            {
+                lon: 160,
+                lat: 0,
+                width: 40,
+                height: 40,
+                edges: { west: 140, east: 180, south: -20, north: 20 },
+                key: 'x',
+            },
+            { west: 170, east: -170, south: -10, north: 10 }
+        );
+        out.acrossClip = sizes();
         // Turned on the globe past a pole: moved, the plane takes its box; handed back with the box the plane took
         g.turn(0, 100);
         out.moved = g.moved;
@@ -316,21 +397,23 @@ test("a switch: from the plane's centre and the clipping box's width, unless the
         g.handed('b', handedClip);
         const kept = g.state();
         // The plane untouched since: its own centre and turn, its own box too (and the plane takes it again)
-        out.keptBox = g.enter({ lon: 0, lat: 60, span: 360, key: 'b' }, { ...handedClip });
+        const whole = { lon: 0, lat: 60, width: 360, height: 180, key: 'b' };
+        out.keptBox = g.enter(whole, { ...handedClip });
         out.kept = g.state();
         out.keptMoved = g.moved;
         out.expectedKept = kept;
         g.handedBack('b');
         g.handed('b', handedClip);
         // The clipping edited on the plane since: it stays, nothing to take back
-        out.editedBox = g.enter({ lon: 0, lat: 60, span: 360, key: 'b' }, { ...handedClip, west: 0 });
+        out.editedBox = g.enter(whole, { ...handedClip, west: 0 });
         out.editedMoved = g.moved;
-        // The plane's view moved: the globe takes its centre and width, north up
-        out.newPlane = g.enter({ lon: -40, lat: -10, span: 90, key: 'c' }, null);
+        // The plane's view moved: the globe takes its centre and sizes, north up
+        out.newPlane = g.enter({ lon: -40, lat: -10, width: 90, height: 90, key: 'c' }, null);
         out.newState = g.state();
         // Saved and back: the plane takes it back
         g.setCentre(-100, 70, 180);
-        g.span = 25;
+        g.width = 30;
+        g.height = 25;
         const saved = g.state();
         const h = new GlobeViewport();
         h.setState(saved);
@@ -339,26 +422,33 @@ test("a switch: from the plane's centre and the clipping box's width, unless the
         out.restoredMoved = h.moved;
         h.setState({ lon: 'x' });
         out.ignored = h.state();
-        // Go to layer: the centre on the box, the plane's margin, square; moved
+        // Go to layer: the centre on the box, the plane's margin, square; a layer wider than 180° as high as its own
+        // margin; moved
         g.handedBack('d');
         g.goTo({ west: -2.15, east: -1.95, south: 48.6, north: 48.75 });
         out.small = g.state();
         out.goToMoved = g.moved;
         g.goTo({ west: 0, east: 40, south: 30, north: 46 });
         out.wide = g.state();
+        g.goTo({ west: -100, east: 100, south: 0, north: 40 });
+        out.wider = g.state();
         g.goTo({ west: -180, east: 180, south: -90, north: 90 });
         out.world = g.state();
+        // An older state (a file saved before 2026-11-17): its square span, northUp: false north at the bottom
         h.setState({ lon: 10, lat: 10, span: 30, northUp: false });
-        out.legacy = h.heading();
+        out.legacy = { heading: h.heading(), sizes: [h.width, h.height] };
+        h.setState({ lon: 10, lat: 10, span: 300 });
+        out.legacyWide = [h.width, h.height];
         return out;
     });
     expect(r.first).toBeNull();
     expect(round(r.fromPlane.centre.lon)).toBe(10);
     expect(round(r.fromPlane.centre.lat)).toBe(20);
-    expect(round(r.fromPlane.span)).toBe(39.5);
+    expect(r.fromPlane.sizes).toEqual([40.3, 40.3]);
     expect(r.fromPlane.moved).toBe(false);
-    expect(r.wholeClip).toEqual({ lon: 15, lat: 38, span: 360, heading: 0 });
-    expect(round(r.acrossClip)).toBe(20);
+    expect(r.notSquare).toEqual([300, 90]);
+    expect(r.wholeClip).toEqual({ lon: 15, lat: 38, width: 360, height: 180, heading: 0 });
+    expect(r.acrossClip.map((v) => round(v))).toEqual([20, 20]);
     expect(r.moved).toBe(true);
     expect(r.afterHandBack).toBe(false);
     expect(r.kept).toEqual(r.expectedKept);
@@ -368,16 +458,18 @@ test("a switch: from the plane's centre and the clipping box's width, unless the
     expect(r.editedBox).toBeNull();
     expect(r.editedMoved).toBe(false);
     expect(r.newPlane).toBeNull();
-    expect(r.newState).toEqual({ lon: -40, lat: -10, span: 90, heading: 0 });
-    expect(r.saved).toMatchObject({ lon: -100, lat: 70, span: 25 });
+    expect(r.newState).toEqual({ lon: -40, lat: -10, width: 90, height: 90, heading: 0 });
+    expect(r.saved).toMatchObject({ lon: -100, lat: 70, width: 30, height: 25 });
     expect(Math.abs(r.saved.heading)).toBe(180);
     expect(r.restored).toEqual(r.saved);
     expect(r.restoredMoved).toBe(true);
     expect(r.ignored).toEqual(r.saved);
-    expect(r.small).toEqual({ lon: -2.05, lat: 48.675, span: 10, heading: 0 });
+    expect(r.small).toEqual({ lon: -2.05, lat: 48.675, width: 10, height: 10, heading: 0 });
     expect(r.goToMoved).toBe(true);
-    expect(r.wide).toEqual({ lon: 20, lat: 38, span: 60, heading: 0 });
-    expect(r.world).toMatchObject({ span: 360, heading: 0 });
-    // An older state's northUp: false is north at the bottom
-    expect(Math.abs(r.legacy)).toBe(180);
+    expect(r.wide).toEqual({ lon: 20, lat: 38, width: 60, height: 60, heading: 0 });
+    expect(r.wider).toEqual({ lon: 0, lat: 20, width: 300, height: 60, heading: 0 });
+    expect(r.world).toMatchObject({ width: 360, height: 180, heading: 0 });
+    expect(Math.abs(r.legacy.heading)).toBe(180);
+    expect(r.legacy.sizes).toEqual([30, 30]);
+    expect(r.legacyWide).toEqual([300, 180]);
 });

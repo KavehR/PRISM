@@ -52,7 +52,7 @@ const HELPERS = () => {
         },
         /** Hold + or − for `steps` frames that change the box, or until the whole globe */
         async zoom(key, steps) {
-            await hold([key], steps, () => key === '-' && g.span >= 360);
+            await hold([key], steps, () => key === '-' && g.width >= 360 && g.height >= 180);
         },
         /** The camera the user moves: its position, orbit target and up */
         pose() {
@@ -87,7 +87,8 @@ test.describe('Globe data viewport', () => {
         await page.evaluate(async () => {
             APP.setProjection('spherical');
             G.g.setCentre(0, 0);
-            G.g.span = 360;
+            G.g.width = 360;
+            G.g.height = 180;
             APP.clippingManager.setGlobeClippingToViewport(G.g.box());
             APP.userCamera.position.set(0, 2, 3);
             APP.userCamera.up.set(0, 1, 0);
@@ -182,7 +183,7 @@ test.describe('Globe data viewport', () => {
             const relief = G.relief();
             await G.zoom('+', 70);
             const narrow = {
-                span: G.g.span,
+                size: [G.g.width, G.g.height],
                 box: G.g.box(),
                 clip: G.box(),
                 sliders: G.sliders(),
@@ -199,7 +200,7 @@ test.describe('Globe data viewport', () => {
                 pose,
                 relief,
                 narrow,
-                span: G.g.span,
+                size: [G.g.width, G.g.height],
                 clip: G.box(),
                 globe: G.globeClip(),
                 k: G.g.growth(),
@@ -208,8 +209,10 @@ test.describe('Globe data viewport', () => {
             };
         });
         const b = r.narrow.box;
-        const half = r.narrow.span / 2;
-        close([b.west, b.east, b.south, b.north], [-half, half, -half, half]);
+        // Square under 180° wide, as the plane's view
+        const [width, height] = r.narrow.size;
+        expect(height).toBe(width);
+        close([b.west, b.east, b.south, b.north], [-width / 2, width / 2, -height / 2, height / 2]);
         close(r.narrow.clip, [b.west, b.east, b.south, b.north]);
         close(r.narrow.sliders, [b.west, b.east, b.south, b.north], 2);
         close(r.narrow.globe, [
@@ -222,7 +225,7 @@ test.describe('Globe data viewport', () => {
         ]);
         // Grown k times, k = 2 / the box's width in radians: the camera where it was, its twin's near plane / k
         const k = r.narrow.k;
-        expect(Math.abs(k - 2 / ((r.narrow.span * Math.PI) / 180))).toBeLessThan(1e-9);
+        expect(Math.abs(k - 2 / ((width * Math.PI) / 180))).toBeLessThan(1e-9);
         expect(k).toBeGreaterThan(2);
         expect(r.narrow.pose).toEqual(r.pose);
         expect(Math.abs(r.narrow.near[0] - r.narrow.near[1] / k)).toBeLessThan(1e-12);
@@ -234,12 +237,75 @@ test.describe('Globe data viewport', () => {
         expect(Math.abs(r.narrow.relief.radius - (1 + (r.relief.radius - 1) / k))).toBeLessThan(1e-12);
         // The south-west corner, facing the camera (the north ones lie past the grown globe's horizon from here)
         expect(r.narrow.corners[2]).toBe(`${Math.abs(b.south).toFixed(2)}°S, ${Math.abs(b.west).toFixed(2)}°W`);
-        expect(r.span).toBe(360);
+        expect(r.size).toEqual([360, 180]);
         expect(r.k).toBe(1);
         expect(r.clip).toEqual([-180, 180, -90, 90]);
         expect(r.globe).toEqual([0, 0, 0, 1, 1, 1]);
         expect(r.back).toEqual(r.relief);
         expect(r.after).toEqual(r.pose);
+    });
+
+    test("one data viewport for both (Kaveh 2026-11-15): the globe takes the plane's view as drawn, width by height (2:1 at the world view, a saved view's own shape); its + is the plane's; back on the plane the view is the globe's box", async ({
+        prismPage: page,
+    }) => {
+        const r = await page.evaluate(async () => {
+            const vm = APP.viewportManager;
+            const cm = APP.clippingManager;
+            const cell = (APP.DATA_EXTENTS.lonMax - APP.DATA_EXTENTS.lonMin) / APP.WORLD_SIZE.x;
+            /** On the plane: a view, the clipping its edges (as the keys leave it), then on the globe */
+            const handOver = async (setView) => {
+                APP.setProjection('planar');
+                setView();
+                vm.recreateTexture();
+                cm.setPlanarClippingToViewport();
+                const plane = [vm._continuousSizeX * cell, vm._continuousSizeY * cell];
+                APP.setProjection('spherical');
+                await G.sleep(100);
+                return { plane, globe: [G.g.width, G.g.height], box: G.g.box(), k: G.g.growth() };
+            };
+            const out = {};
+            out.world = await handOver(() => vm.setViewportFromGeo(-180, 180, -90, 90));
+            // + held on the plane: between whole cells
+            out.zoomed = await handOver(() => {
+                for (let i = 0; i < 45; i++) vm.zoomViewport(0.97);
+            });
+            // A saved view's own shape: 120° by 30°
+            out.saved = await handOver(() => vm.setViewportToRange(-59.75, 59.75, 0.25, 29.75));
+            // + on the globe, 10 frames: the plane's step, square at once (the plane's rule)
+            const before = G.g.width;
+            await G.zoom('+', 10);
+            out.plus = { ratio: G.g.width / before, size: [G.g.width, G.g.height], box: G.g.box() };
+            // Back on the plane: its view the globe's box, to the cell
+            APP.setProjection('planar');
+            await G.sleep(100);
+            out.back = vm.getViewEdges();
+            return out;
+        });
+        // The world view: the whole globe, 2:1, not grown
+        expect(r.world.globe).toEqual([360, 180]);
+        expect(r.world.box).toEqual({ west: -180, east: 180, south: -90, north: 90 });
+        expect(r.world.k).toBe(1);
+        // As the plane draws it, not its whole cells: grown from that width
+        close(r.zoomed.globe, r.zoomed.plane, 9);
+        expect(r.zoomed.globe[0] % 0.5).not.toBe(0);
+        expect(Math.abs(r.zoomed.k - 2 / ((r.zoomed.plane[0] * Math.PI) / 180))).toBeLessThan(1e-9);
+        // Its own shape
+        close(r.saved.globe, [120, 30], 9);
+        close(Object.values(r.saved.box), [-60, 60, 0, 30], 6);
+        // Wider than 2 radians (about 115°): not grown
+        expect(r.saved.k).toBe(1);
+        // 10 frames of the plane's 0.97; its height the width
+        expect(Math.abs(r.plus.ratio - 0.97 ** 10)).toBeLessThan(1e-9);
+        expect(r.plus.size[1]).toBe(r.plus.size[0]);
+        const b = r.plus.box;
+        const e = r.back;
+        for (const [plane, globe] of [
+            [e.lonMin, b.west],
+            [e.lonMax, b.east],
+            [e.latMin, b.south],
+            [e.latMax, b.north],
+        ])
+            expect(Math.abs(plane - globe)).toBeLessThanOrEqual(0.5);
     });
 
     test("the Lighting Mode (Kaveh 2026-11-16): From Camera by default on both projections, the scene light turning with the camera; Sun from the data viewport centre's sky", async ({
@@ -374,7 +440,7 @@ test.describe('Globe data viewport', () => {
         const r = await page.evaluate(async () => {
             const vm = APP.viewportManager;
             // As a file saved on the globe brings it back (moved there: the plane takes it)
-            G.g.setState({ lon: 179, lat: 0, span: 60 });
+            G.g.setState({ lon: 179, lat: 0, width: 60, height: 60 });
             APP.clippingManager.setGlobeClippingToViewport(G.g.box());
             await G.sleep(100);
             const volume = APP.volumeRenderer._datasetSlots.get(bundledId('uup07'));
@@ -395,7 +461,7 @@ test.describe('Globe data viewport', () => {
         const e = r.plane.edges;
         close([e.lonMin, e.lonMax, e.latMin, e.latMax], [120, 180, -30, 30]);
         close(r.plane.clip, [e.lonMin, e.lonMax, e.latMin, e.latMax]);
-        expect(r.back.state).toEqual({ lon: 179, lat: 0, span: 60, heading: 0 });
+        expect(r.back.state).toEqual({ lon: 179, lat: 0, width: 60, height: 60, heading: 0 });
         close(r.back.clip, [149, -151, -30, 30]);
     });
 
@@ -421,7 +487,7 @@ test.describe('Globe data viewport', () => {
             await G.sleep(100);
             return { went, saved: view.globe, restored, reset: G.box() };
         });
-        expect(r.went.state).toEqual({ lon: 20, lat: 38, span: 60, heading: 0 });
+        expect(r.went.state).toEqual({ lon: 20, lat: 38, width: 60, height: 60, heading: 0 });
         close(r.went.clip, [-10, 50, 8, 68]);
         expect(r.saved).toEqual(r.went.state);
         expect(r.restored.state).toEqual(r.went.state);
@@ -457,7 +523,7 @@ test.describe('Globe data viewport', () => {
             return { range, entered, turned, range2, back: vm.getEffectiveLatLonRange(), clip: G.box() };
         });
         // Centred on the view, the whole globe as the clipping box
-        expect(r.entered.state).toMatchObject({ span: 360, heading: 0 });
+        expect(r.entered.state).toMatchObject({ width: 360, height: 180, heading: 0 });
         expect(Math.abs(r.entered.state.lon - (r.range.lonMin + r.range.lonMax) / 2)).toBeLessThan(0.5);
         expect(r.entered.clip).toEqual([-180, 180, -90, 90]);
         expect(r.turned).toEqual([-180, 180, -90, 90]);

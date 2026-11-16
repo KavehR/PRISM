@@ -8,12 +8,15 @@
  * stays"): the arrows turn the globe under the camera, its centre always facing the front (+Z, its north +Y: Kaveh
  * 2026-11-16, "like a Front one"); left and right about the polar axis, the centre along its parallel, up and down
  * about the centre's east, over a pole like anywhere else ("Goes over the top": north then at the bottom, sideways
- * reversed as Blender does). + and − shrink and grow the box around it, − back to the whole globe; a box past a pole is
- * a polar cap, every longitude. A key never moves the camera: as the box narrows the globe grows behind its centre, a
- * sphere k times bigger touching it there ("Globe grows, camera stays", "Box stays in front"), so a box narrower than
- * about 115° keeps the plane's width and flattens as one digs. matrix() is that turn and growth (W: the globe's frame
- * → the user's); GlobeCamera.js draws the globe through it. The Sun lights the centre ("Everything lit follows it": sun,
- * the lights' azimuth and elevation measured from the centre's horizon).
+ * reversed as Blender does). Its box is the plane's view (Kaveh 2026-11-15, "One data viewport for both"): as wide and
+ * high in degrees, 2:1 at the world view, + and − the plane's zoom (narrower and wider at the plane's rate, its height
+ * following its width as on the plane), − back to the whole globe; only the globe goes on past 180° (west past east)
+ * and past a pole (a polar cap, every longitude), the plane taking it back shifted to fit. A key never moves the camera:
+ * as the box narrows the globe grows behind its centre, a sphere k times bigger touching it there ("Globe grows, camera
+ * stays", "Box stays in front"), so a box narrower than about 115° keeps the plane's width and flattens as one digs.
+ * matrix() is that turn and growth (W: the globe's frame → the user's); GlobeCamera.js draws the globe through it. The
+ * Sun lights the centre ("Everything lit follows it": sun, the lights' azimuth and elevation measured from the centre's
+ * horizon).
  *
  * The centre is a frame (a quaternion): the centre on the unit globe (its local +Z; 0°E towards +Z, 90°E towards
  * +X, north +Y, as lonLatToSphere), its east (+X) and its up (+Y: north until a pole is passed) as the arrows turn
@@ -32,7 +35,7 @@ const Z = Object.freeze(new THREE.Vector3(0, 0, 1));
 /** One cell of the plane's viewport grid (degrees): the arrows move the centre `moveSpeed` cells a frame, as there */
 export const CELL_DEG = (DATA_EXTENTS.lonMax - DATA_EXTENTS.lonMin) / WORLD_SIZE.x;
 
-/** The narrowest box (degrees of longitude): the plane's narrowest view */
+/** The narrowest box, a side (degrees): the plane's narrowest view */
 export const MIN_SPAN = MIN_VIEWPORT_CELLS * CELL_DEG;
 
 /** The plane's + and − a frame (ViewportManager: ZOOM_RATE over one frame at 60 a second) */
@@ -61,12 +64,19 @@ function lonWidth(box) {
     return w > 0 ? Math.min(w, 360) : w + 360;
 }
 
+/** @returns {boolean} Whether two boxes have the same sides */
+function sameBox(a, b) {
+    return ['west', 'east', 'south', 'north'].every((side) => Math.abs(a[side] - b[side]) < 1e-9);
+}
+
 export class GlobeViewport {
     constructor() {
         /** The centre's frame: the centre (local +Z), its east (+X) and north (+Y) as the arrows move them */
         this.frame = new THREE.Quaternion();
-        /** The box's width, degrees of longitude (360: the whole globe); its height the same, at most 180 */
-        this.span = 360;
+        /** The box's width (degrees of longitude, 360: every longitude) and height (degrees of latitude, at most 180):
+         *  the plane's view, 2:1 at the world view */
+        this.width = 360;
+        this.height = 180;
         /** Bumped at every turn of the frame (the Sun and the labels follow) */
         this.version = 0;
         // Moved on the globe since the plane handed it over: back on the plane, its view takes the globe's box
@@ -159,34 +169,40 @@ export class GlobeViewport {
     }
 
     /**
-     * Shrink or grow the box (+ and −) by `factor`, from the narrowest view to the whole globe.
+     * + and − by `factor` (Kaveh 2026-11-15, "One data viewport for both": the plane's zoom on both projections): the
+     * width times the factor, from the plane's narrowest view to every longitude, the height as many degrees, at most
+     * 180 (2:1 at the world view), as ViewportManager.zoomViewport sizes the plane's view.
      * @param {number} factor - < 1 narrower
      * @returns {number} The width's ratio, new over old (1 at either end)
      */
     zoom(factor) {
-        const span = clamp(this.span * factor, MIN_SPAN, 360);
-        const ratio = span / this.span;
-        if (ratio !== 1) this._moved = true;
-        this.span = span;
+        const width = clamp(this.width * factor, MIN_SPAN, 360);
+        const height = clamp(width, MIN_SPAN, 180);
+        const ratio = width / this.width;
+        if (width !== this.width || height !== this.height) this._moved = true;
+        this.width = width;
+        this.height = height;
         return ratio;
     }
 
     /**
-     * The box around the centre (degrees): `span` wide in longitude and as high in latitude (at most 180), its west
-     * past its east when it crosses 180°; a box past a pole is a polar cap, every longitude; 360 wide, the whole globe.
+     * The box around the centre (degrees): `width` wide in longitude, `height` high in latitude, its west past its east
+     * when it crosses 180°; a box past a pole, or every longitude wide, is a band of every longitude (past a pole a
+     * polar cap); the whole globe at 360 by 180.
      * @returns {{west: number, east: number, south: number, north: number}}
      */
     box() {
-        if (this.span >= 360) return { west: -180, east: 180, south: -90, north: 90 };
+        const everyLon = this.width >= 360;
+        if (everyLon && this.height >= 180) return { west: -180, east: 180, south: -90, north: 90 };
         const { lon, lat } = this.centre();
-        const half = Math.min(this.span, 180) / 2;
+        const half = Math.min(this.height, 180) / 2;
         const south = lat - half;
         const north = lat + half;
-        if (south < -90 || north > 90) {
+        if (everyLon || south < -90 || north > 90) {
             return { west: -180, east: 180, south: Math.max(-90, south), north: Math.min(90, north) };
         }
-        const west = wrapLon(lon - this.span / 2);
-        const east = wrapLon(lon + this.span / 2);
+        const west = wrapLon(lon - this.width / 2);
+        const east = wrapLon(lon + this.width / 2);
         return { west, east: east === -180 ? 180 : east, south, north };
     }
 
@@ -208,7 +224,7 @@ export class GlobeViewport {
      * @param {Object} keys - Held keys (ViewportManager.keys)
      * @param {number} moveSpeed - Cells a frame
      * @returns {{turn: THREE.Quaternion|null, before: number, after: number, boxChanged: boolean}|null} null when
-     *   no key moves it
+     *   no key moves it; before and after: the box's width
      */
     navigate(keys, moveSpeed) {
         const step = moveSpeed * CELL_DEG;
@@ -219,19 +235,20 @@ export class GlobeViewport {
         if (keys['-'] || keys['_'] || keys.NumpadSubtract) factor *= ZOOM_OUT;
         if (!dRight && !dUp && factor === 1) return null;
         const boxBefore = this.box();
-        const before = this.span;
+        const before = this.width;
+        const heightBefore = this.height;
         const turn = dRight || dUp ? this.turn(dRight, dUp) : null;
         if (factor !== 1) this.zoom(factor);
-        if (!turn && this.span === before) return null;
+        if (!turn && this.width === before && this.height === heightBefore) return null;
         const box = this.box();
         const boxChanged = ['west', 'east', 'south', 'north'].some((side) => box[side] !== boxBefore[side]);
-        return { turn, before, after: this.span, boxChanged };
+        return { turn, before, after: this.width, boxChanged };
     }
 
     /**
      * Go to a layer (Kaveh 2026-11-14, "Moves the viewport"): the centre north up on the box's middle, the box its
-     * area with the plane's margin (navigateToGeoBounds: half again each way, at least 10° by 6°), square as the
-     * plane makes it.
+     * area with the plane's margin (navigateToGeoBounds: half again each way, at least 10° by 6°): square as the
+     * plane makes it, as wide as its longer side, a layer wider than 180° as high as its own margin.
      * @param {{west: number, east: number, south: number, north: number}} b - Degrees
      */
     goTo(b) {
@@ -240,7 +257,8 @@ export class GlobeViewport {
         const halfLon = Math.max(lonSpan * 0.75, 5);
         const halfLat = Math.max(latSpan * 0.75, 3);
         this.setCentre((b.west + b.east) / 2, (b.south + b.north) / 2);
-        this.span = clamp(2 * Math.max(halfLon, halfLat), MIN_SPAN, 360);
+        this.width = clamp(2 * Math.max(halfLon, halfLat), MIN_SPAN, 360);
+        this.height = clamp(this.width > 180 ? 2 * halfLat : this.width, MIN_SPAN, 180);
         this._moved = true;
     }
 
@@ -258,13 +276,13 @@ export class GlobeViewport {
     }
 
     /**
-     * How many times the globe grows (Kaveh 2026-11-15, "Globe grows, camera stays"): k, so that a box narrower than
-     * 2 radians (about 115°) is as wide at sea level as the plane draws its view (PLANE_WIDTH), the deepest view
-     * landing on the plane's scale; the globe as it is for a wider box.
+     * How many times the globe grows (Kaveh 2026-11-15, "Globe grows, camera stays"): k, so that a box whose longer
+     * side is under 2 radians (about 115°) spans at sea level what the plane draws its view's longer side on
+     * (PLANE_WIDTH, getSubRectDims), the deepest view landing on the plane's scale; the globe as it is for a wider box.
      * @returns {number} At least 1
      */
     growth() {
-        return Math.max(1, PLANE_WIDTH / (Math.min(this.span, 360) * DEG));
+        return Math.max(1, PLANE_WIDTH / (Math.min(Math.max(this.width, this.height), 360) * DEG));
     }
 
     /**
@@ -290,11 +308,13 @@ export class GlobeViewport {
     }
 
     /**
-     * Switched to the globe: the centre north up on the plane's view centre, the box the clipping box's width (Kaveh's
-     * spec, item 6: "box = the clipping box"); the globe keeps its own centre and turn while the plane's view is the
-     * one it handed over (a round trip that moved nothing on the plane loses nothing: the plane cannot hold a centre
-     * past 180°, over a pole or on a whole-world view), its own box too while the clipping is the box the plane took.
-     * @param {{lon: number, lat: number, span: number, key: string}} plane - ViewportManager.planeView
+     * Switched to the globe: the centre north up on the plane's view centre, the box the plane's view (Kaveh
+     * 2026-11-15, "One data viewport for both"), the clipping box when that is not the plane's view (Kaveh's spec,
+     * item 6: "box = the clipping box"); the globe keeps its own centre and turn while the plane's view is the one it
+     * handed over (a round trip that moved nothing on the plane loses nothing: the plane cannot hold a centre past
+     * 180°, over a pole or on a whole-world view), its own box too while the clipping is the box the plane took.
+     * @param {{lon: number, lat: number, width: number, height: number, edges: Object, key: string}} plane -
+     *   ViewportManager.planeView
      * @param {{west: number, east: number, south: number, north: number}} [clip] - The clipping box now
      * @returns {{west: number, east: number, south: number, north: number}|null} The box the clipping takes back
      *   (the globe's own), else null: the clipping stays as it is
@@ -312,14 +332,19 @@ export class GlobeViewport {
     }
 
     /**
-     * The centre north up on the plane's view centre, the box as wide as the clipping box (the plane's view's width
-     * without one); it stands while the plane's view does.
-     * @param {{lon: number, lat: number, span: number, key: string}} plane - ViewportManager.planeView
+     * The centre north up on the plane's view centre, the box the plane's view as it draws it (its width and height,
+     * between whole cells while + and − move it); a clipping box that is not the plane's view gives its own size (an
+     * example's whole world over a regional view: the globe's first key then cuts nothing). It stands while the
+     * plane's view does.
+     * @param {{lon: number, lat: number, width: number, height: number, edges: Object, key: string}} plane -
+     *   ViewportManager.planeView
      * @param {{west: number, east: number, south: number, north: number}} [clip]
      */
     fromPlane(plane, clip = null) {
         this.setCentre(plane.lon, plane.lat);
-        this.span = clamp(clip ? lonWidth(clip) : plane.span, MIN_SPAN, 360);
+        const own = !!clip && !(plane.edges && sameBox(clip, plane.edges));
+        this.width = clamp(own ? lonWidth(clip) : plane.width, MIN_SPAN, 360);
+        this.height = clamp(own ? clip.north - clip.south : plane.height, MIN_SPAN, 180);
         this._moved = false;
         this.handed(plane.key);
     }
@@ -346,22 +371,32 @@ export class GlobeViewport {
         this.handed(key);
     }
 
-    /** @returns {{lon: number, lat: number, span: number, heading: number}} What a project file keeps (Kaveh
-     *   2026-11-14, "Save it"): the centre, its box's width, its up's heading from the north */
+    /** @returns {{lon: number, lat: number, width: number, height: number, heading: number}} What a project file keeps
+     *   (Kaveh 2026-11-14, "Save it"): the centre, its box's width and height, its up's heading from the north */
     state() {
         const { lon, lat } = this.centre();
-        return { lon: round4(lon), lat: round4(lat), span: round4(this.span), heading: round4(this.heading()) };
+        return {
+            lon: round4(lon),
+            lat: round4(lat),
+            width: round4(this.width),
+            height: round4(this.height),
+            heading: round4(this.heading()),
+        };
     }
 
     /**
      * A saved state (state, a file saved on the globe) back: back on the plane, the plane takes its box; anything not
-     * a number leaves it as it is (a heading missing: north up, or at the bottom where `northUp` is false)
+     * a number leaves it as it is (a heading missing: north up, or at the bottom where `northUp` is false; an older
+     * state's square `span`: as wide, as high up to 180°)
      */
     setState(s) {
         if (!Number.isFinite(s?.lon) || !Number.isFinite(s?.lat)) return;
         const heading = Number.isFinite(s.heading) ? s.heading : s.northUp === false ? 180 : 0;
         this.setCentre(s.lon, s.lat, heading);
-        if (Number.isFinite(s.span)) this.span = clamp(s.span, MIN_SPAN, 360);
+        const width = Number.isFinite(s.width) ? s.width : s.span;
+        const height = Number.isFinite(s.height) ? s.height : s.span;
+        if (Number.isFinite(width)) this.width = clamp(width, MIN_SPAN, 360);
+        if (Number.isFinite(height)) this.height = clamp(height, MIN_SPAN, 180);
         this._moved = true;
     }
 }
