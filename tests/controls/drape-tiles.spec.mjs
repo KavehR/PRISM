@@ -288,15 +288,24 @@ test("on the globe the tiles lie where the globe's picture lay, at its level: th
         const lon = (20 * Math.PI) / 180;
         const lat = (30 * Math.PI) / 180;
         const d = 2.6;
-        APP.camera.position.set(
-            d * Math.cos(lat) * Math.sin(lon),
-            d * Math.sin(lat),
-            d * Math.cos(lat) * Math.cos(lon)
+        // The camera the globe is drawn with there, facing its centre: the user's camera placed through the globe's
+        // turn and growth (GlobeCamera.js)
+        const cam = APP.userCamera;
+        cam.position.copy(
+            APP.globeCamera.toUser(
+                new THREE.Vector3(
+                    d * Math.cos(lat) * Math.sin(lon),
+                    d * Math.sin(lat),
+                    d * Math.cos(lat) * Math.cos(lon)
+                )
+            )
         );
-        APP.controls.target.set(0, 0, 0);
-        APP.camera.lookAt(0, 0, 0);
-        APP.camera.updateMatrixWorld();
+        APP.controls.target.copy(APP.globeCamera.toUser(new THREE.Vector3()));
+        cam.up.set(0, 1, 0).applyQuaternion(APP.viewportManager.globe.rotation());
+        cam.lookAt(APP.controls.target);
         APP.controls.update();
+        APP.controls.syncFromCamera?.();
+        APP.syncCamera();
         /** The 3-D view drawn now, read back at once: its grey levels */
         const grey = () => {
             const R = APP.renderer;

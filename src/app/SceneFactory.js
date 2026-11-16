@@ -70,7 +70,16 @@ export function createScene(APP, containerId = 'canvas-container', opts = {}) {
     );
     APP.orthoCamera.position.set(...cfg.cameraPosition);
 
+    // The camera the user moves; on the globe the scene is drawn with its twin (GlobeCamera.js)
+    APP.userCamera = APP.perspCamera;
     APP.camera = APP.perspCamera;
+
+    // The user's frame: what stays where the user put it while the globe turns and grows under it (the grid, the
+    // orbit target's marker); the globe's turn and growth undone there (GlobeCamera.js), as is on the plane
+    APP.userRoot = new THREE.Object3D();
+    APP.userRoot.name = 'user-frame';
+    APP.userRoot.matrixAutoUpdate = false;
+    APP.scene.add(APP.userRoot);
 
     // ── WebGL Renderer ───────────────────────────────────────────────
     APP.renderer = new THREE.WebGLRenderer({ antialias: true, alpha: true });
@@ -177,7 +186,7 @@ export function createScene(APP, containerId = 'canvas-container', opts = {}) {
         grid = new THREE.GridHelper(cfg.gridSize, cfg.gridDivisions, cfg.gridColor1, cfg.gridColor2);
         grid.material.depthTest = false;
         grid.renderOrder = 9998;
-        APP.scene.add(grid);
+        APP.userRoot.add(grid);
         APP.SCENE_GRID_SIZE = cfg.gridSize;
 
         // Invisible floor plane matching grid extent — used as raycast target
@@ -186,7 +195,7 @@ export function createScene(APP, containerId = 'canvas-container', opts = {}) {
         floorGeo.rotateX(-Math.PI / 2);
         floorMesh = new THREE.Mesh(floorGeo, new THREE.MeshBasicMaterial({ visible: false }));
         floorMesh.name = 'grid-floor';
-        APP.scene.add(floorMesh);
+        APP.userRoot.add(floorMesh);
         APP._gridFloor = floorMesh;
     }
 
@@ -205,7 +214,7 @@ export function createScene(APP, containerId = 'canvas-container', opts = {}) {
         marker.renderOrder = 99999;
         marker.frustumCulled = false;
         marker.visible = false; // enable manually when debugging orbit pivot
-        APP.scene.add(marker);
+        APP.userRoot.add(marker);
         APP._debugTargetMarker = marker;
     }
 

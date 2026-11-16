@@ -66,13 +66,14 @@ export class FieldSurface {
             texSize: { value: new THREE.Vector2(nLon, nLat) },
             alphaMultiplier: { value: 1 },
         };
-        // Each its own: the globe's Sun lights the sphere (setSun), the plane keeps its light (zero)
+        // Each its own: the camera's light (setSun), the globe's Sun on the sphere, else the plane's light (zero)
         const material = (vertexShader, uniforms) =>
             new THREE.ShaderMaterial({
                 uniforms: {
                     ...shared,
                     rescaleUp: { value: 0 },
                     rescaleDown: { value: 0 },
+                    viewLight: { value: new THREE.Vector3() },
                     sunDirection: { value: new THREE.Vector3() },
                     ...uniforms,
                 },
@@ -146,14 +147,20 @@ export class FieldSurface {
     }
 
     /**
-     * The globe's Sun on the sphere segment (Kaveh 2026-11-14, "Everything lit follows it"), or null: its light
-     * fixed on the view as on the plane.
-     * @param {THREE.Vector3|null} direction - World frame
+     * The scene's light on the surface: from the camera (`view`, the camera's frame: the reference terrain's Lighting
+     * Mode "From Camera", Kaveh 2026-11-16), else the globe's Sun on the sphere segment (`direction`, world frame,
+     * Kaveh 2026-11-14), else its light fixed on the view as on the plane.
+     * @param {{direction: THREE.Vector3|null, view: THREE.Vector3|null}|null} sun
      */
-    setSun(direction) {
-        const u = this.sphereMaterial.uniforms.sunDirection.value;
-        if (direction) u.copy(direction);
-        else u.set(0, 0, 0);
+    setSun(sun) {
+        const s = this.sphereMaterial.uniforms.sunDirection.value;
+        if (sun?.direction) s.copy(sun.direction);
+        else s.set(0, 0, 0);
+        for (const m of [this.planarMaterial, this.sphereMaterial]) {
+            const v = m.uniforms.viewLight.value;
+            if (sun?.view) v.copy(sun.view);
+            else v.set(0, 0, 0);
+        }
     }
 
     /** Planar placement in the view; the plane covers the part of the grid inside it. */

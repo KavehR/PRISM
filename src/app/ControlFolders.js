@@ -7,6 +7,7 @@
  * Info last. A spin-off's manifest leaves folders out (foldersOf) and hides
  * the dataset controls its author left out (controlExclusions).
  */
+import * as THREE from 'three';
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
 import { activeDemLayer, demLayerOf } from '../layers/DemLayer.js';
 import { DataSpec } from '../project/Dataset.js';
@@ -48,11 +49,23 @@ const TESS_LEVELS = [
 ];
 
 /**
+ * The Front pose the user's switch to the globe takes (Kaveh 2026-11-16, "like a Front one"): on the Z axis at the
+ * grid's level, facing the data viewport centre (the globe's front, GlobeViewport.matrix) and the globe's centre
+ * behind it, the grid seen edge on; as far as the start camera is from the grid's centre.
+ * @returns {{position: THREE.Vector3, target: THREE.Vector3, up: THREE.Vector3}}
+ */
+const FRONT_POSE = () => ({
+    position: new THREE.Vector3(0, 0, Math.hypot(2, 1.5, 2)),
+    target: new THREE.Vector3(0, 0, 0),
+    up: new THREE.Vector3(0, 1, 0),
+});
+
+/**
  * The orbit of a mode: Standard is the stock OrbitControls, the others
  * PrismOrbitControls with that focus mode and the page's pivot finder. A
  * Prism orbit only changes its focus mode (and takes the pivot: the page's
  * first, SceneFactory's, has none); a swap keeps target and inertia.
- * @param {Object} app - camera, renderer, controls (replaced on a swap)
+ * @param {Object} app - userCamera (else camera), renderer, controls (replaced on a swap)
  * @param {string} mode - One of ORBIT_MODES
  * @param {Object} [pivot] - {pivotOnGroundPlane, getRaycastTargets, findPivot}
  */
@@ -69,9 +82,10 @@ export function setOrbitMode(app, mode, pivot = null) {
     const dampFactor = old.dampingFactor;
     old.dispose();
 
+    const camera = app.userCamera ?? app.camera;
     const ctrl = focus
-        ? new PrismOrbitControls(app.camera, app.renderer.domElement)
-        : new OrbitControls(app.camera, app.renderer.domElement);
+        ? new PrismOrbitControls(camera, app.renderer.domElement)
+        : new OrbitControls(camera, app.renderer.domElement);
     ctrl.enableDamping = damping;
     ctrl.dampingFactor = dampFactor;
     ctrl.minDistance = 0;
@@ -83,6 +97,8 @@ export function setOrbitMode(app, mode, pivot = null) {
         ctrl.screenSpacePanning = true;
     }
     app.controls = ctrl;
+    // The camera drawn with follows its moves at once (GlobeCamera.js)
+    app.globeCamera?.bindControls(ctrl);
     ctrl.update();
     // The tooltip's drag cooldown follows the new orbit
     app.tooltipDispatcher?.bindControls?.(ctrl);
@@ -96,15 +112,16 @@ function takePivot(ctrl, pivot) {
 }
 
 /**
- * Back on the plane (Kaveh 2026-11-15): the camera's up to north again where the globe's arrows turned it (pitched,
- * or upside down past a pole), its place and target kept; Prism's orbit reads the camera again.
- * @param {Object} app - camera, controls
+ * Back on the plane (Kaveh 2026-11-15): the camera's up to north again where it is not (a file saved on the globe
+ * before it turned under the camera), its place and target kept; Prism's orbit reads the camera again.
+ * @param {Object} app - userCamera (else camera), controls
  */
 export function planeUpright(app) {
-    const up = app.camera.up;
+    const camera = app.userCamera ?? app.camera;
+    const up = camera.up;
     if (up.x === 0 && up.y === 1 && up.z === 0) return;
     up.set(0, 1, 0);
-    app.camera.lookAt(app.controls.target);
+    camera.lookAt(app.controls.target);
     app.controls.syncFromCamera?.();
 }
 
@@ -203,29 +220,64 @@ export function createControlFolders(app, page) {
     const syncDetailRows = () =>
         syncTypeGlobalRows(app, app.projectManager?.getActiveDataset?.(), ['Planar Detail', 'Sphere Detail']);
 
-    /** The projection every layer follows, with the data viewport, clipping, camera, lasso and scene furniture */
-    app.setProjection = (mode) => {
+    // The camera's pose on the plane when the user switched to the globe: back there on the user's switch to Planar
+    let planePose = null;
+
+    /**
+     * The projection every layer follows, with the data viewport, clipping, camera, lasso and scene furniture. The
+     * user's switch (the Projection dropdown: `user`) moves the camera too (Kaveh 2026-11-16, "like a Front one"): to
+     * the globe, the Front pose on the Z axis at the grid's level, facing the data viewport centre; back on the plane,
+     * the pose it had there ("Back to its plane pose"). A view restored (files, examples) keeps its own camera.
+     * @param {'planar'|'spherical'} mode
+     * @param {{user?: boolean}} [options]
+     */
+    app.setProjection = (mode, { user = false } = {}) => {
         const cm = app.clippingManager;
         const vm = app.viewportManager;
         const planar = mode === 'planar';
+        const from = app.currentProjection;
+        const camera = app.userCamera ?? app.camera;
 
         // Back on the plane (Kaveh 2026-11-14): its view takes the globe's box when the globe's data viewport moved
         // away from it, before the layers draw the plane again
-        const handedBack = planar && app.currentProjection === 'spherical' && !!vm?.globe && vm.fromGlobe();
+        const handedBack = planar && from === 'spherical' && !!vm?.globe && vm.fromGlobe();
 
-        // The globe is seen in perspective
+        // The globe is seen in perspective; on the user's switch from the Front pose (below), else from the Persp view
         if (mode === 'spherical' && app.currentView !== 'persp') {
-            page.motion.switchView('persp');
+            if (user) app.currentView = 'persp';
+            else page.motion.switchView('persp');
             panel.setValue('Camera', 'persp');
             log.info('Auto-switched to perspective view for spherical projection');
+        }
+        if (user && camera && app.controls && mode !== from) {
+            if (!planar) {
+                planePose = {
+                    position: camera.position.clone(),
+                    target: app.controls.target.clone(),
+                    up: camera.up.clone(),
+                    view: app.currentView,
+                };
+                page.motion.animateTo({ ...FRONT_POSE(), duration: 400, enableRotate: true });
+            } else if (planePose) {
+                const pose = planePose;
+                planePose = null;
+                page.motion.animateTo({
+                    position: pose.position,
+                    target: pose.target,
+                    up: pose.up,
+                    duration: 400,
+                    enableRotate: true,
+                });
+            }
         }
 
         // Every volume slot follows, each within its own Outliner eye state
         app.volumeRenderer?.setProjection(mode);
         app.layers.setProjection(mode);
 
-        // The camera's up back to north on the plane (the globe's arrows turn it); the Orbit Mode's orbit on both
-        if (planar && app.controls && app.camera) planeUpright(app);
+        // The camera's up back to north on the plane (unless it goes back to its plane pose); the Orbit Mode's orbit on
+        // both
+        if (planar && app.controls && camera && !page.motion.busy) planeUpright(app);
 
         // The orbit's pivot under the pointer (Auto-Center, Kaveh 2026-11-15: on the globe as on the plane, where
         // the page finds one: the volume under the pointer)
@@ -245,7 +297,7 @@ export function createControlFolders(app, page) {
         }
 
         // The globe's data viewport from the plane's view centre and width (unless the plane's view is the one the
-        // globe handed it); the camera stays where it is (Kaveh 2026-11-14, "Stays where it is")
+        // globe handed it)
         const globeBox = planar ? null : (vm?.globe?.enter(vm.planeView(), cm?.box()) ?? null);
 
         // The clipping box as it was (Kaveh 2026-11-14): its values for the shaders follow the mode; the plane's view
@@ -254,6 +306,10 @@ export function createControlFolders(app, page) {
         cm?.followProjection();
         if (globeBox) cm?.setGlobeClippingToViewport(globeBox);
         if (handedBack && cm) vm.globe.handed(vm.planeView().key, cm.box());
+
+        // The scene drawn with the user's camera on the plane, its twin in the globe's frame on the globe, turned and
+        // grown as the globe's data viewport stands now (GlobeCamera.js)
+        app.syncCamera?.();
 
         // The pivot's floor on the plane only; the grid stays on the globe, a reference (Kaveh 2026-11-15)
         if (app._gridFloor) app._gridFloor.visible = planar;
@@ -343,7 +399,7 @@ function addViewFolder(app, page, panel) {
 function addProjectionFolder(app, panel) {
     const folder = panel.addFolder('Projection');
     folder.addDropdown('Projection', ['Planar', 'Spherical'], 'Planar', (value) =>
-        app.setProjection(value.toLowerCase())
+        app.setProjection(value.toLowerCase(), { user: true })
     );
 
     // Data Resolution (the tile pyramid's level): the selected DEM's own

@@ -1,9 +1,10 @@
 /**
  * The globe's data viewport (src/app/GlobeViewport.js, Kaveh 2026-11-14): its centre turned by the arrows over the
  * poles ("Goes over the top"), its box around it (across 180°, a polar cap past a pole) and the box the plane takes,
- * the held keys a frame at the plane's speeds, the camera's distance as the box narrows ("Camera closes in too"),
- * the Sun from the centre's sky ("Everything lit follows it"), the hand-over at a projection switch, Go to layer and
- * the saved state ("Save it").
+ * the held keys a frame at the plane's speeds, the globe's turn and growth under the camera (Kaveh 2026-11-15, "Globe
+ * turns, camera stays", "Globe grows, camera stays"; Kaveh 2026-11-16, "like a Front one", "Box stays in front"), the
+ * Sun from the centre's sky ("Everything lit follows it"), the hand-over at a projection switch, Go to layer and the
+ * saved state ("Save it").
  */
 import { test, expect } from '@playwright/test';
 import { APP_BASE } from '../helpers/app-base.mjs';
@@ -59,7 +60,7 @@ test('it starts north up on 0°E 0°N, the whole globe; a centre set north up, o
     expect(round(r.east)).toBe(90);
 });
 
-test("the arrows turn it as Blender's turntable (Kaveh 2026-11-15, 'Like the mouse'): sideways about the polar axis, up and down about the camera's level right, over a pole, sideways reversed upside down; the camera's right stays level", async ({
+test("the arrows turn the globe as Blender's turntable (Kaveh 2026-11-15, 'Like the mouse', 'Globe turns, camera stays'): sideways about the polar axis, up and down about the centre's east, over a pole, sideways reversed past it; its east stays level", async ({
     page,
 }) => {
     const r = await page.evaluate(async () => {
@@ -68,30 +69,27 @@ test("the arrows turn it as Blender's turntable (Kaveh 2026-11-15, 'Like the mou
         const g = new GlobeViewport();
         const out = {};
         const axisOf = (q) => new THREE.Vector3(q.x, q.y, q.z).normalize().toArray();
-        // A camera straight over the centre, the frame's up on top (no camera given): up about its right
+        // Up: about its east, the centre towards its up
         const before = g.centreVector();
         const q = g.turn(0, 120);
         out.carried = before.clone().applyQuaternion(q).distanceTo(g.centreVector());
         out.upAxis = axisOf(q);
         out.over = { centre: g.centre(), northUp: g.northUp() };
-        // Upside down: the right arrow about the polar axis the other way, towards the screen's right (the west)
+        // Past the pole: the right arrow about the polar axis the other way (the west), still to the screen's right
         const q2 = g.turn(10, 0);
         out.sideAxis = axisOf(q2);
         out.reversed = { centre: g.centre(), heading: g.heading() };
         g.turn(-10, 0);
         g.turn(0, -120);
         out.back = { centre: g.centre(), northUp: g.northUp() };
-        // Upright: the right arrow along the parallel, eastward
+        // North up: the right arrow along the parallel, eastward
         g.setCentre(0, 30);
         g.turn(10, 0);
         out.east = g.centre();
-        // A camera that does not face the centre (where Spherical leaves the start camera), turned with it, over a
-        // pole and back: its right level all along
+        // Any turns, over a pole and back: its east square to the polar axis all along, its up north or south
         g.setCentre(0, 0);
-        const cam = new THREE.PerspectiveCamera();
-        cam.position.set(2, 1.5, 2);
-        cam.lookAt(0, 0, 0);
         out.levels = [];
+        out.headings = [];
         for (const [dRight, dUp] of [
             [3, 0],
             [0, 3],
@@ -101,16 +99,10 @@ test("the arrows turn it as Blender's turntable (Kaveh 2026-11-15, 'Like the mou
             [0, 80],
             [7, -3],
         ]) {
-            const screen = {
-                up: new THREE.Vector3(0, 1, 0).applyQuaternion(cam.quaternion),
-                right: new THREE.Vector3(1, 0, 0).applyQuaternion(cam.quaternion),
-            };
-            const t = g.turn(dRight, dUp, screen);
-            cam.position.applyQuaternion(t);
-            cam.quaternion.premultiply(t);
-            out.levels.push(new THREE.Vector3(1, 0, 0).applyQuaternion(cam.quaternion).y);
+            g.turn(dRight, dUp);
+            out.levels.push(new THREE.Vector3(1, 0, 0).applyQuaternion(g.frame).y);
+            out.headings.push(Math.abs(g.heading()));
         }
-        out.upsideDown = new THREE.Vector3(0, 1, 0).applyQuaternion(cam.quaternion).y < 0;
         out.unit = Math.abs(new THREE.Quaternion().copy(g.frame).length() - 1);
         return out;
     });
@@ -129,7 +121,9 @@ test("the arrows turn it as Blender's turntable (Kaveh 2026-11-15, 'Like the mou
     expect(round(r.east.lon)).toBe(10);
     expect(round(r.east.lat)).toBe(30);
     for (const y of r.levels) expect(Math.abs(y)).toBeLessThan(1e-9);
-    expect(r.upsideDown).toBe(true);
+    for (const h of r.headings) expect([0, 180]).toContain(round(h));
+    // Over a pole in the end: north at the bottom
+    expect(round(r.headings.at(-1))).toBe(180);
     expect(r.unit).toBeLessThan(1e-9);
 });
 
@@ -197,55 +191,71 @@ test("held keys move it a frame at the plane's speeds; nothing held, nothing mov
     expect(round(r.min, 6)).toBe(round(8 * r.cell, 6));
 });
 
-test('the camera closes in as the box narrows, stays while the box is wider than the cap it sees, backs off the same way', async ({
+test("the globe's turn and growth (W): the whole globe centred on the grid, its centre facing the front (+Z), its north +Y, its east +X; grown k times about the centre, which stays in front; a box under 115° as wide as the plane", async ({
     page,
 }) => {
     const r = await page.evaluate(async () => {
-        const { GlobeViewport, MIN_SPAN } = await import('../../src/app/GlobeViewport.js');
-        const R = 1.005;
-        let h = 3.2 - R;
-        let span = 360;
-        const inward = [];
-        while (span > MIN_SPAN) {
-            const next = Math.max(MIN_SPAN, span * 0.97);
-            const h2 = GlobeViewport.closeIn(h, span, next, R);
-            inward.push({ span: next, h: h2, step: h2 - h });
-            h = h2;
-            span = next;
-        }
-        const outward = [];
-        while (span < 360) {
-            const next = Math.min(360, span / 0.97);
-            const h2 = GlobeViewport.closeIn(h, span, next, R);
-            outward.push({ span: next, h: h2, step: h2 - h });
-            h = h2;
-            span = next;
-        }
-        // The box's half-angle on screen for a small box: its rim seen from h above its middle
-        const rim = (s, height) =>
-            Math.atan2(R * Math.sin(((s / 2) * Math.PI) / 180), height + R - R * Math.cos(((s / 2) * Math.PI) / 180));
-        const at = (list, s) => list.reduce((a, b) => (Math.abs(b.span - s) < Math.abs(a.span - s) ? b : a));
-        const a20 = at(inward, 20);
-        const a10 = at(inward, 10);
-        return {
-            closer: inward.every((p) => p.step <= 1e-12),
-            still: inward.filter((p) => p.span > 150).every((p) => Math.abs(p.step) < 1e-12),
-            farther: outward.every((p) => p.step >= -1e-12),
-            end: h,
-            last: inward.at(-1).h,
-            sizes: [rim(a20.span, a20.h), rim(a10.span, a10.h)],
+        const THREE = await import('three');
+        const { GlobeViewport, MIN_SPAN, PLANE_WIDTH } = await import('../../src/app/GlobeViewport.js');
+        const { lonLatToSphere } = await import('../../src/utils/CoordinateTransforms.js');
+        const g = new GlobeViewport();
+        const at = (lon, lat, radius = 1) => new THREE.Vector3(...lonLatToSphere(lon, lat, radius));
+        const user = (lon, lat, radius) => at(lon, lat, radius).applyMatrix4(g.matrix()).toArray();
+        const out = { plane: PLANE_WIDTH };
+        // The whole globe: centred on the grid, the data viewport centre facing the front
+        out.whole = {
+            k: g.growth(),
+            centre: user(0, 0, 1),
+            core: new THREE.Vector3().applyMatrix4(g.matrix()).toArray(),
         };
+        // A box 20° wide at 30°E 40°N, north up: k = 2 / its width in radians
+        g.setCentre(30, 40);
+        g.span = 20;
+        out.box = {
+            k: g.growth(),
+            centre: user(30, 40, 1),
+            north: user(30, 41, 1),
+            east: user(31, 40, 1),
+            lifted: user(30, 40, 1.01),
+        };
+        // Past a pole (heading 180): north towards +Z
+        g.setCentre(30, 40, 180);
+        out.turned = { centre: user(30, 40, 1), north: user(30, 41, 1) };
+        // At the widest box it grows from (2 radians, about 115°) and at the narrowest
+        g.span = (2 * 180) / Math.PI;
+        out.edge = g.growth();
+        g.span = MIN_SPAN;
+        out.deepest = { k: g.growth(), width: g.growth() * ((MIN_SPAN * Math.PI) / 180) };
+        // The inverse takes the user's frame back
+        const m = g.matrix();
+        const p = at(-12, 7, 1.003);
+        out.back = p.clone().applyMatrix4(m).applyMatrix4(m.clone().invert()).distanceTo(p);
+        out.rotation = g.rotation().length();
+        return out;
     });
-    expect(r.closer).toBe(true);
-    // A box wider than the cap the camera sees: the camera stays
-    expect(r.still).toBe(true);
-    expect(r.farther).toBe(true);
-    // Back to the whole globe: back where it started
-    expect(Math.abs(r.end - (3.2 - 1.005))).toBeLessThan(1e-6);
-    // Never at or under the surface
-    expect(r.last).toBeGreaterThan(0.05);
-    // A small box keeps its size on screen
-    expect(Math.abs(r.sizes[0] - r.sizes[1])).toBeLessThan(1e-6);
+    const r4 = (a) => a.map((x) => round(x));
+    expect(r.whole.k).toBe(1);
+    expect(r4(r.whole.centre)).toEqual([0, 0, 1]);
+    expect(r4(r.whole.core)).toEqual([0, 0, 0]);
+    expect(round(r.box.k)).toBe(round(2 / ((20 * Math.PI) / 180)));
+    // The centre stays in front, the globe's core k behind it
+    expect(r4(r.box.centre)).toEqual([0, 0, 1]);
+    // A degree north: towards +Y, k times a degree's arc; a degree east: towards +X
+    const deg = (r.box.k * Math.PI) / 180;
+    expect(Math.abs(r.box.north[1] - deg)).toBeLessThan(1e-3 * deg);
+    expect(Math.abs(r.box.north[0])).toBeLessThan(1e-9);
+    expect(r.box.east[0]).toBeGreaterThan(0);
+    expect(Math.abs(r.box.east[1])).toBeLessThan(0.01 * deg);
+    // Lifted 0.01 above sea level: k × 0.01 towards the front (the layers divide their lifts by k: setGrowth)
+    expect(r4(r.box.lifted)).toEqual(r4([0, 0, 1 + 0.01 * r.box.k]));
+    expect(r.turned.north[1]).toBeLessThan(0);
+    expect(r4(r.turned.centre)).toEqual([0, 0, 1]);
+    expect(round(r.edge)).toBe(1);
+    // The deepest box (MIN_SPAN) as wide as the plane draws it
+    expect(round(r.deepest.width)).toBe(round(r.plane));
+    expect(r.deepest.k).toBeGreaterThan(28);
+    expect(r.back).toBeLessThan(1e-9);
+    expect(round(r.rotation)).toBe(1);
 });
 
 test("the Sun: azimuth from the centre's north towards its east, elevation above its horizon; it turns with the centre", async ({

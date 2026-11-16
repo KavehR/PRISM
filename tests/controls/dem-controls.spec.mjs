@@ -26,6 +26,7 @@ test.describe('DEM Controls', () => {
         expect(ctrls).toContain('Ambient');
         expect(ctrls).toContain('Diffuse');
         expect(ctrls).toContain('Ambient Occlusion');
+        expect(ctrls).toContain('Lighting Mode');
         expect(ctrls).toContain('Light Azimuth');
         expect(ctrls).toContain('Light Elevation');
         // Should NOT have volume controls

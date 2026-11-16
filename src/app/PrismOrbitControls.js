@@ -218,52 +218,10 @@ class PrismOrbitControls extends EventDispatcher {
         return this.object.position.distanceTo(this.target);
     }
 
-    /**
-     * Turn the whole orbit about the world's origin (the globe's data viewport, Kaveh 2026-11-14: "State + camera
-     * follows"): the target, the camera, its right and up vectors by one rotation, so the turned globe looks the
-     * same; over a pole north passes to the bottom of the screen ("Goes over the top").
-     * @param {Quaternion} q - World frame
-     */
-    turn(q) {
-        this.target.applyQuaternion(q);
-        this._offset.applyQuaternion(q);
-        this._persistentRight.applyQuaternion(q);
-        this.object.up.applyQuaternion(q);
-        this._convStart.applyQuaternion(q);
-        this._convEnd.applyQuaternion(q);
-        this._place();
-    }
-
-    /**
-     * Move the camera along its line of sight, `cameraStep` towards the target (negative: away), and the target
-     * `targetStep` the same way (the globe's + and −, Kaveh 2026-11-14: "Camera closes in too"); its turn and right
-     * vector kept.
-     * @param {number} cameraStep
-     * @param {number} [targetStep=0]
-     */
-    slide(cameraStep, targetStep = 0) {
-        const length = this._offset.length();
-        if (!(length > 0)) return;
-        _v.copy(this._offset).divideScalar(-length); // towards the target
-        this.target.addScaledVector(_v, targetStep);
-        this._offset.setLength(Math.max(1e-7, length - cameraStep + targetStep));
-        this._place();
-    }
-
     /** Re-read the camera's place and orientation (its right from its up), as after an outside move */
     syncFromCamera() {
         this._syncFromCamera();
         this._stableLookAt();
-    }
-
-    /** The camera where target + offset puts it, oriented, as update() leaves it (no re-sync from the camera) */
-    _place() {
-        this.object.position.copy(this.target).add(this._offset);
-        this._stableLookAt();
-        this.dispatchEvent(_changeEvent);
-        this._lastPosition.copy(this.object.position);
-        this._lastQuaternion.copy(this.object.quaternion);
-        this._lastTarget.copy(this.target);
     }
 
     saveState() {
@@ -517,7 +475,7 @@ class PrismOrbitControls extends EventDispatcher {
         }
 
         // Update persistent right from current offset: the camera's up × its backward direction, as lookAt orients
-        // it (up is world Y but on the globe, where the arrows turn it: GlobeViewport)
+        // it (up is world Y but in a named view from above or below, or a file saved with another up)
         _v.crossVectors(this.object.up, this._offset);
         const sinPhi = _v.length() / (this._offset.length() * this.object.up.length());
         if (sinPhi > 0.01) this._persistentRight.copy(_v).normalize();

@@ -26,6 +26,7 @@ export class LayerList {
         this._datasets = new Map(); // datasetId → dataset
         this._ticking = new Set(); // layers whose type declares `tick`
         this._sun = null; // the globe's Sun (setSun), null on the plane
+        this._growth = 1; // how many times the globe is grown (setGrowth)
     }
 
     /**
@@ -47,19 +48,31 @@ export class LayerList {
         layer.setViewport(this.host.view());
         layer.setExaggeration(surface, depth);
         if (declares(type, 'sun', dataset)) layer.setSun(this._sun);
+        if (declares(type, 'growth', dataset)) layer.setGrowth(this._growth);
         this._show(dataset.id, dataset.visualization?.visible !== false, mode);
         this.terrain.update();
         return layer;
     }
 
     /**
-     * The globe's Sun to every sunlit layer (Kaveh 2026-11-14, "Everything lit follows it"), null on the plane.
-     * @param {{frame: Object, direction: Object}|null} sun - The data viewport centre's frame (quaternion) and the
-     *   Sun's direction (GlobeViewport.js)
+     * The scene's light to every sunlit layer: the globe's Sun (Kaveh 2026-11-14, "Everything lit follows it") and
+     * the camera's (Kaveh 2026-11-16, Lighting Mode "From Camera"); null on the plane in Sun mode.
+     * @param {{frame: Object|null, direction: Object|null, view: Object|null}|null} sun - The data viewport centre's
+     *   frame (quaternion) and the Sun's direction on the globe (GlobeViewport.js); the light in the camera's frame
      */
     setSun(sun) {
         this._sun = sun;
         for (const [, layer] of this.declaring('sun')) layer.setSun(sun);
+    }
+
+    /**
+     * How many times the globe is grown under the camera (Kaveh 2026-11-15, "Globe grows, camera stays"), to every
+     * layer that grows with it: its relief and lift divided by k keep the plane's scale.
+     * @param {number} k - At least 1
+     */
+    setGrowth(k) {
+        this._growth = k;
+        for (const [, layer] of this.declaring('growth')) layer.setGrowth(k);
     }
 
     /** Switch every layer to `mode`, hiding those whose type does not register it. */

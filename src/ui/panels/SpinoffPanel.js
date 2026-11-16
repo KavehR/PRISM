@@ -1590,8 +1590,10 @@ export class SpinoffPanel {
 
         const valSpan = document.createElement('span');
         valSpan.style.cssText = 'color: #4fc3f7; font-size: 10px; margin-left: auto;';
-        if (app?.camera) {
-            const p = app.camera.position;
+        // The camera the user moves, as the manifest keeps it
+        const camera = app?.userCamera ?? app?.camera;
+        if (camera) {
+            const p = camera.position;
             valSpan.textContent = `x:${p.x.toFixed(2)} y:${p.y.toFixed(2)} z:${p.z.toFixed(2)}`;
         } else {
             valSpan.textContent = '\u2014';
@@ -1799,8 +1801,9 @@ export class SpinoffPanel {
 
         // Camera position (read-only)
         const camCtrl = this._globalControls.get('camera');
-        if (camCtrl && app.camera) {
-            const p = app.camera.position;
+        const camera = app.userCamera ?? app.camera;
+        if (camCtrl && camera) {
+            const p = camera.position;
             camCtrl.element.textContent = `x:${p.x.toFixed(2)} y:${p.y.toFixed(2)} z:${p.z.toFixed(2)}`;
         }
     }

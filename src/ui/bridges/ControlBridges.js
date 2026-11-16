@@ -30,6 +30,7 @@ const DEM_SHADING = {
     ao_intensity: 'setAoIntensity',
     light_azimuth: 'setLightAzimuth',
     light_elevation: 'setLightElevation',
+    lighting_mode: 'setLightingMode',
 };
 
 /**

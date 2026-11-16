@@ -192,21 +192,26 @@ export class CornerLabels {
         const { lon, lat } = globe.centre();
         this._lastCenterLon = lon;
         this._lastCenterLat = lat;
+        // Their lifts above sea level kept as the globe grows under the camera (GlobeCamera.js)
+        const k = APP.globeCamera?.growth() ?? 1;
+        const groundR = 1 + (GLOBE_R.dem - 1) / k;
+        const labelR = 1 + (LABEL_R - 1) / k;
 
-        // A leader from the surface out past the relief, its label at the tip, on the side facing the camera
+        // A leader from the surface out past the relief, its label at the tip, on the side facing the camera (the one
+        // the globe is drawn with)
         const place = (line, label, lonDeg, latDeg, shown) => {
             const dir = _dir.set(...lonLatToSphere(lonDeg, latDeg, 1));
-            const ground = _p.copy(dir).multiplyScalar(GLOBE_R.dem);
+            const ground = _p.copy(dir).multiplyScalar(groundR);
             const visible = shown && !!camera && _toCam.copy(camera.position).sub(ground).dot(dir) > 0;
             line.visible = visible;
             label.visible = visible;
             if (!visible) return;
             const arr = line.geometry.attributes.position.array;
-            arr[0] = dir.x * GLOBE_R.dem; arr[1] = dir.y * GLOBE_R.dem; arr[2] = dir.z * GLOBE_R.dem;
-            arr[3] = dir.x * LABEL_R;     arr[4] = dir.y * LABEL_R;     arr[5] = dir.z * LABEL_R;
+            arr[0] = dir.x * groundR; arr[1] = dir.y * groundR; arr[2] = dir.z * groundR;
+            arr[3] = dir.x * labelR;  arr[4] = dir.y * labelR;  arr[5] = dir.z * labelR;
             line.geometry.attributes.position.needsUpdate = true;
             line.geometry.computeBoundingSphere();
-            label.position.copy(dir).multiplyScalar(LABEL_R);
+            label.position.copy(dir).multiplyScalar(labelR);
             const text = `${this._fmtLat(latDeg)}, ${this._fmtLon(lonDeg)}`;
             if (label.element.textContent !== text) label.element.textContent = text;
         };

@@ -110,8 +110,10 @@ function spinoffView(app, settings) {
     // A spin-off opening on the globe: its data viewport too (Kaveh 2026-11-14, "Save it")
     if (settings.projection === 'spherical' && app.viewportManager.globe)
         view.globe = app.viewportManager.globe.state();
-    if (settings.camera && app.camera && app.controls) {
-        const { position: p, up: u } = app.camera;
+    // The camera the user moves (on the globe the scene is drawn with its twin: GlobeCamera.js)
+    const camera = app.userCamera ?? app.camera;
+    if (settings.camera && camera && app.controls) {
+        const { position: p, up: u } = camera;
         const t = app.controls.target;
         view.camera = { position: [p.x, p.y, p.z], target: [t.x, t.y, t.z], up: [u.x, u.y, u.z] };
     }

@@ -108,11 +108,16 @@ test('on the globe the pointer over the selected DEM reads the point under it: i
             const [x, y, z] = lonLatToSphere(lon, lat, d);
             return new THREE.Vector3(x, y, z);
         };
-        APP.camera.position.copy(at(20, 30, 3));
-        APP.controls.target.set(0, 0, 0);
-        APP.camera.lookAt(0, 0, 0);
-        APP.camera.updateMatrixWorld();
+        // The camera the globe is drawn with there, facing its centre: the user's camera placed through the globe's
+        // turn and growth (GlobeCamera.js)
+        const cam = APP.userCamera;
+        cam.position.copy(APP.globeCamera.toUser(at(20, 30, 3)));
+        APP.controls.target.copy(APP.globeCamera.toUser(new THREE.Vector3()));
+        cam.up.set(0, 1, 0).applyQuaternion(APP.viewportManager.globe.rotation());
+        cam.lookAt(APP.controls.target);
         APP.controls.update();
+        APP.controls.syncFromCamera?.();
+        APP.syncCamera();
         const relief = globeRelief(dem);
         const e = Math.min(relief.maxZ, Math.max(relief.minZ, layer.elevationAt(20, 30)));
         const p = at(20, 30, relief.radius + e * (e >= 0 ? relief.up : relief.down)).project(APP.camera);

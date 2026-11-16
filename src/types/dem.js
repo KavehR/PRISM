@@ -20,6 +20,8 @@ typeRegistry.register({
     supportsClipping: true,
     // Its light on the globe comes from the data viewport centre's sky (Kaveh 2026-11-14)
     sunlit: true,
+    // Its relief keeps the plane's scale as the globe grows (Kaveh 2026-11-15)
+    grows: true,
     controls: demControls,
     bridge: createDEMBridge,
     createLayer: createDemLayer,
@@ -308,6 +310,25 @@ function demControls() {
             options: { min: 0, max: 1, step: 0.01 },
             lockable: true,
             default: 0.25,
+            visibleWhen: { shading_model: [...LIT] },
+        },
+        {
+            // Kaveh 2026-11-16 ("a Lighting Mode drop-down in the rendering section", "Both projections"): From
+            // Camera, the light riding with the camera, tilted off the line of sight by Light Azimuth (on screen) and
+            // Elevation; Sun, from Light Azimuth and Elevation above the data viewport centre
+            id: 'lighting_mode',
+            label: 'Lighting Mode',
+            type: 'dropdown',
+            group: 'Rendering',
+            valueKey: 'visualization.lightingMode',
+            options: {
+                choices: [
+                    { value: 'camera', label: 'From Camera' },
+                    { value: 'sun', label: 'Sun' },
+                ],
+            },
+            lockable: false,
+            default: 'camera',
             visibleWhen: { shading_model: [...LIT] },
         },
         {

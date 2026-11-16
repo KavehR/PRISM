@@ -67,7 +67,7 @@ class FieldLayer {
         this._view = null;
         this._exag = { surface: 1, depth: 1 };
         this._opacity = datasetOpacity(dataset, 1);
-        this._sun = null; // the globe's Sun (setSun)
+        this._sun = null; // the scene's light (setSun): the camera's or the globe's Sun
         this._range = { min: 0, max: 1 }; // raw values, set once loaded
 
         // The gradient editor drives this ramp; the stops stay on the dataset.
@@ -311,12 +311,13 @@ class FieldLayer {
     }
 
     /**
-     * The globe's Sun (Kaveh 2026-11-14, "Everything lit follows it": the IHO surfaces from the data viewport
-     * centre's sky); null on the plane, their light fixed on the view.
-     * @param {{direction: THREE.Vector3}|null} sun
+     * The scene's light (the reference terrain's Lighting Mode, Kaveh 2026-11-16): from the camera (`view`), or the
+     * globe's Sun (Kaveh 2026-11-14, "Everything lit follows it": the IHO surfaces from the data viewport centre's
+     * sky); null on the plane in Sun mode, their light fixed on the view.
+     * @param {{direction: THREE.Vector3|null, view: THREE.Vector3|null}|null} sun
      */
     setSun(sun) {
-        this._sun = sun?.direction ?? null;
+        this._sun = sun ?? null;
         for (const t of this.tiles) t.surface.setSun(this._sun);
     }
 

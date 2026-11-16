@@ -295,14 +295,19 @@ class DemLayer {
         const r = this.renderer;
         this.setWireframe(v.renderMode === 'wireframe');
         for (const [key, setter] of Object.entries(SHADING)) if (v[key] != null) r[setter](v[key]);
+        // From Camera unless the dataset says Sun (Kaveh 2026-11-16, Lighting Mode: "The default mode would be From Camera")
+        r.setLightingMode(v.lightingMode ?? 'camera');
         if (v.samplingMode != null) r.setSamplingMode(parseInt(v.samplingMode));
         r.setOpacity(datasetOpacity(this.dataset, 1));
     }
 
+    /** The Render Mode's wireframe, on the plane and on the globe (Kaveh 2026-11-16: "to check the tessellation") */
     setWireframe(on) {
         const r = this.renderer;
-        for (const m of [r.planeMaterial, r._cpuMaterial, r._atlasMaterial]) if (m) m.wireframe = !!on;
+        for (const m of [r.planeMaterial, r._cpuMaterial, r._atlasMaterial, r.sphereMaterial])
+            if (m) m.wireframe = !!on;
         r.settings.wireframe = !!on;
+        this.host.requestRender?.(2);
     }
 
     setVisible(visible) {
@@ -471,11 +476,21 @@ class DemLayer {
 
     /**
      * The globe's Sun (Kaveh 2026-11-14): its Light Azimuth and Elevation measured from the data viewport centre's
-     * horizon (the centre's frame); the plane keeps its own light.
-     * @param {{frame: THREE.Quaternion}|null} sun
+     * horizon (the centre's frame), for its Lighting Mode "Sun"; the plane keeps its own light. Its "From Camera"
+     * needs nothing from outside (its shaders light from the camera's frame).
+     * @param {{frame: THREE.Quaternion|null}|null} sun
      */
     setSun(sun) {
-        if (sun) this.renderer.setSunFrame(sun.frame);
+        if (sun?.frame) this.renderer.setSunFrame(sun.frame);
+    }
+
+    /**
+     * The globe grown k times under the camera (Kaveh 2026-11-15, "Globe grows, camera stays"): its relief and its
+     * lift above sea level divided by k keep the plane's scale ("Like the plane").
+     * @param {number} k
+     */
+    setGrowth(k) {
+        this.renderer.setSphereGrowth(k);
     }
 
     // DEMs draw first, before the depth clear; their place in the Outliner order is fixed.

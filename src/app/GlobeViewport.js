@@ -4,18 +4,20 @@
  * (ViewportManager), on the globe a centre that turns and a box around it, the shared clipping box
  * (ClippingManager.setGlobeClippingToViewport).
  *
- * The arrow keys turn the centre as Blender's turntable turns its view (Kaveh 2026-11-15, "Like the mouse": the
- * camera's base always parallel to the grid): left and right about the polar axis, the centre along its parallel,
- * up and down about the camera's level right axis, over a pole like anywhere else ("Goes over the top": north then
- * at the bottom, sideways reversed as Blender does). + and − shrink and grow the box around it ("Camera closes in
- * too": the camera's distance to the surface goes with it, closeIn), − back to the whole globe; a box past a pole
- * is a polar cap, every longitude. The camera turns with the centre ("State + camera follows":
- * PrismOrbitControls.turn), the Sun lights it ("Everything lit follows it": sun, the lights' azimuth and elevation
- * measured from the centre's horizon as the screen shows it).
+ * The keys move the data and the mouse the camera, on both projections (Kaveh 2026-11-15, "Globe turns, camera
+ * stays"): the arrows turn the globe under the camera, its centre always facing the front (+Z, its north +Y: Kaveh
+ * 2026-11-16, "like a Front one"); left and right about the polar axis, the centre along its parallel, up and down
+ * about the centre's east, over a pole like anywhere else ("Goes over the top": north then at the bottom, sideways
+ * reversed as Blender does). + and − shrink and grow the box around it, − back to the whole globe; a box past a pole is
+ * a polar cap, every longitude. A key never moves the camera: as the box narrows the globe grows behind its centre, a
+ * sphere k times bigger touching it there ("Globe grows, camera stays", "Box stays in front"), so a box narrower than
+ * about 115° keeps the plane's width and flattens as one digs. matrix() is that turn and growth (W: the globe's frame
+ * → the user's); GlobeCamera.js draws the globe through it. The Sun lights the centre ("Everything lit follows it": sun,
+ * the lights' azimuth and elevation measured from the centre's horizon).
  *
  * The centre is a frame (a quaternion): the centre on the unit globe (its local +Z; 0°E towards +Z, 90°E towards
- * +X, north +Y, as lonLatToSphere), and the screen's right (+X) and up (+Y) there as the arrows turn them. It starts
- * north up at 0°E 0°N, the whole globe.
+ * +X, north +Y, as lonLatToSphere), its east (+X) and its up (+Y: north until a pole is passed) as the arrows turn
+ * them. It starts north up at 0°E 0°N, the whole globe.
  *
  * @license MIT
  */
@@ -36,6 +38,9 @@ export const MIN_SPAN = MIN_VIEWPORT_CELLS * CELL_DEG;
 /** The plane's + and − a frame (ViewportManager: ZOOM_RATE over one frame at 60 a second) */
 const ZOOM_IN = 0.97;
 const ZOOM_OUT = 1 / 0.97;
+
+/** The plane's width in the scene (its view's longer side: the grid, getSubRectDims) */
+export const PLANE_WIDTH = 2;
 
 const clamp = (v, lo, hi) => Math.max(lo, Math.min(hi, v));
 
@@ -73,6 +78,8 @@ export class GlobeViewport {
         this._q = new THREE.Quaternion();
         this._c = new THREE.Vector3();
         this._e = new THREE.Vector3();
+        this._t = new THREE.Vector3();
+        this._s = new THREE.Vector3();
     }
 
     /** @returns {THREE.Vector3} The centre on the unit globe (world frame) */
@@ -128,24 +135,22 @@ export class GlobeViewport {
     }
 
     /**
-     * Turn the centre (the arrow keys) as Blender's keyboard orbit turns its view (Kaveh 2026-11-15, "Like the
-     * mouse"): `dRight` degrees about the polar axis, the centre along its parallel (sideways reversed while the camera
-     * is upside down, as Blender does), `dUp` towards the top of the screen about the camera's level right axis, over
-     * a pole and down the other side. The camera's base stays parallel to the equator ("The camera cone base should
-     * always stay parallel to the base grid").
-     * Without a camera, the frame's own up and right (a camera facing the centre with the frame's up on top).
+     * Turn the centre (the arrow keys) as Blender's keyboard orbit turns its view, the globe turning under the camera
+     * (Kaveh 2026-11-15, "Like the mouse", then "Globe turns, camera stays"): `dRight` degrees about the polar axis,
+     * the centre along its parallel (the other way once a pole is passed, its up then southward, as Blender reverses
+     * its sideways turn upside down), `dUp` about the centre's east, the centre towards its up: over a pole and down
+     * the other side. Its east stays level (square to the polar axis): its up north or, past a pole, south.
      * @param {number} dRight - Degrees
      * @param {number} dUp - Degrees
-     * @param {{up: THREE.Vector3, right: THREE.Vector3}} [screen] - The camera's up and right (world frame, unit)
-     * @returns {THREE.Quaternion} The turn (world frame): the camera and the Sun turn by it
+     * @returns {THREE.Quaternion} The turn (the globe's frame)
      */
-    turn(dRight, dUp, screen = null) {
-        const up = screen?.up ?? Y.clone().applyQuaternion(this.frame);
-        const right = (screen?.right ?? X.clone().applyQuaternion(this.frame)).clone();
+    turn(dRight, dUp) {
+        const up = Y.clone().applyQuaternion(this.frame);
+        const right = X.clone().applyQuaternion(this.frame);
         const q = new THREE.Quaternion();
-        // About the polar axis by +a the camera moves towards its right while upright, towards its left upside down
+        // About the polar axis by +a the centre moves east while its up is north, west once it is south
         if (dRight) q.setFromAxisAngle(Y, (up.y < 0 ? -1 : 1) * dRight * DEG);
-        // About the camera's right as the first turn left it (still level), by −a: towards the top of the screen
+        // About its east as the first turn left it (still level), by −a: the centre towards its up
         if (dUp) q.premultiply(this._q.setFromAxisAngle(right.applyQuaternion(q), -dUp * DEG));
         this.frame.premultiply(q).normalize();
         this.version++;
@@ -202,11 +207,10 @@ export class GlobeViewport {
      * second, as there).
      * @param {Object} keys - Held keys (ViewportManager.keys)
      * @param {number} moveSpeed - Cells a frame
-     * @param {{up: THREE.Vector3, right: THREE.Vector3}} [screen] - The camera's up and right (world frame, unit)
      * @returns {{turn: THREE.Quaternion|null, before: number, after: number, boxChanged: boolean}|null} null when
      *   no key moves it
      */
-    navigate(keys, moveSpeed, screen = null) {
+    navigate(keys, moveSpeed) {
         const step = moveSpeed * CELL_DEG;
         const dRight = (keys.ArrowRight ? step : 0) - (keys.ArrowLeft ? step : 0);
         const dUp = (keys.ArrowUp ? step : 0) - (keys.ArrowDown ? step : 0);
@@ -216,7 +220,7 @@ export class GlobeViewport {
         if (!dRight && !dUp && factor === 1) return null;
         const boxBefore = this.box();
         const before = this.span;
-        const turn = dRight || dUp ? this.turn(dRight, dUp, screen) : null;
+        const turn = dRight || dUp ? this.turn(dRight, dUp) : null;
         if (factor !== 1) this.zoom(factor);
         if (!turn && this.span === before) return null;
         const box = this.box();
@@ -254,29 +258,35 @@ export class GlobeViewport {
     }
 
     /**
-     * The camera's distance to the surface once the box went from `before` to `after` degrees wide: the box keeps its
-     * size on screen (Kaveh 2026-11-14, "Camera closes in too"). Seen from D from the globe's centre, a box of
-     * half-height r has its rim at atan(R sin r / (D − R cos r)) from the middle; a box wider than the cap the camera
-     * sees (acos(R / D)) shows as the globe's disc, asin(R / D): the camera stays until the box is narrower than
-     * that, then closes in (for a small box, by the box's own factor), and backs off the same way.
-     * @param {number} h - The camera's distance to the surface along its line of sight
-     * @param {number} before - Degrees
-     * @param {number} after - Degrees
-     * @param {number} radius - The globe's
-     * @returns {number}
+     * How many times the globe grows (Kaveh 2026-11-15, "Globe grows, camera stays"): k, so that a box narrower than
+     * 2 radians (about 115°) is as wide at sea level as the plane draws its view (PLANE_WIDTH), the deepest view
+     * landing on the plane's scale; the globe as it is for a wider box.
+     * @returns {number} At least 1
      */
-    static closeIn(h, before, after, radius) {
-        const half = (span) => (Math.min(span, 180) / 2) * DEG;
-        const r0 = half(before);
-        const r1 = half(after);
-        if (r0 === r1) return h;
-        const D0 = h + radius;
-        const seen = (D) => Math.acos(Math.min(1, radius / D)); // the cap the camera sees
-        const disc = Math.asin(Math.min(1, radius / D0));
-        const angle = r0 >= seen(D0) ? disc : Math.atan2(radius * Math.sin(r0), D0 - radius * Math.cos(r0));
-        let D1 = radius * Math.cos(r1) + (radius * Math.sin(r1)) / Math.tan(angle);
-        if (r1 > seen(D1)) D1 = radius / Math.sin(angle);
-        return Math.max(1e-5, D1 - radius);
+    growth() {
+        return Math.max(1, PLANE_WIDTH / (Math.min(this.span, 360) * DEG));
+    }
+
+    /**
+     * The globe's turn: its frame → the user's, the centre facing the front (+Z), its east +X, its up (north) +Y, as
+     * lonLatToSphere has 0°E 0°N (Kaveh 2026-11-15, "Globe turns, camera stays"; 2026-11-16, "like a Front one")
+     * @returns {THREE.Quaternion}
+     */
+    rotation(out = new THREE.Quaternion()) {
+        return out.copy(this.frame).invert();
+    }
+
+    /**
+     * The globe's turn and growth (W: its frame → the user's). The whole globe centred on the grid's centre, its data
+     * viewport centre facing the front on the Z axis at the grid's level (Kaveh 2026-11-16, "the planet at the center
+     * of the grid", "like a Front one"); grown k times (growth) about the centre's sea-level point, which stays where
+     * it is in front of the globe ("Box stays in front"): a sphere k times bigger touching the globe there, growing
+     * behind it. W(p) = (0, 0, 1) + k · rotation(p − centre) = rotation(k · p) + (0, 0, 1 − k).
+     * @returns {THREE.Matrix4}
+     */
+    matrix(out = new THREE.Matrix4()) {
+        const k = this.growth();
+        return out.compose(this._t.set(0, 0, 1 - k), this.rotation(this._q), this._s.set(k, k, k));
     }
 
     /**

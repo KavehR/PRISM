@@ -159,26 +159,29 @@ export function createHover(app) {
             return null;
         }
 
-        pivotRaycaster.setFromCamera(ndc || pivotNdc, camera);
-        // On the globe the volumes' shells (Kaveh 2026-11-15: Auto-Center there as on the plane)
+        // On the globe the volumes' shells (Kaveh 2026-11-15: Auto-Center there as on the plane), picked with the
+        // camera the globe is drawn with (its frame: GlobeCamera.js); the orbit's pivot in the user's frame
         const globe = app.currentProjection === 'spherical';
+        pivotRaycaster.setFromCamera(ndc || pivotNdc, globe ? app.camera : camera);
         const found = globe ? pickGlobeVoxel(pivotRaycaster) : pickVoxel(pivotRaycaster);
         if (found) {
             if (!globe) {
                 lastPivot = { layer: found.layer, uvw: found.uvw };
                 app.volumeRenderer?.setDebugVoxel(found.uvw, found.layer.dataset.id);
             }
+            const point = found.point.clone();
+            if (globe) app.globeCamera?.toUser(point);
             // Start rotation-driven convergence: target
             // stays put now, slides toward the voxel as
             // the user drags (~30° for full convergence).
             app.controls._convStart.copy(app.controls.target);
-            app.controls._convEnd.copy(found.point);
+            app.controls._convEnd.copy(point);
             app.controls._convProgress = 0;
-            app.controls._convCamVoxelDist = app.camera.position.distanceTo(found.point);
+            app.controls._convCamVoxelDist = camera.position.distanceTo(point);
             app.controls._convActive = true;
             // Auto-Center XZ: lock camera + target Y for entire drag
             if (app.controls.focusMode === 'auto-center-xz') {
-                app.controls._lockedCamY = app.camera.position.y;
+                app.controls._lockedCamY = camera.position.y;
                 app.controls._lockedTgtY = app.controls.target.y;
             }
             return null;

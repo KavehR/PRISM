@@ -443,6 +443,36 @@ void main() {
 `;
 
 /**
+ * The globe's sea level as the globe's grown under the camera (setSphereGrowth): its lift above the unit sphere
+ * divided by the growth.
+ * @param {Object} dem - DEMTileRenderer
+ * @returns {number}
+ */
+function grownSphereRadius(dem) {
+    const k = dem._sphereGrowth > 1 ? dem._sphereGrowth : 1;
+    return 1 + ((dem.sphereRadius ?? GLOBE_R.dem) - 1) / k;
+}
+
+/**
+ * The globe's relief: its exaggerations over the globe's growth (setSphereGrowth), so that grown it keeps the plane's
+ * metres-to-scene scale, and its sea level as grown. A function, not a method: setElevationExaggeration runs on light
+ * fixtures too.
+ * @param {Object} dem - DEMTileRenderer
+ */
+function applySphereRelief(dem) {
+    if (dem._baseSphericalRescaleY == null) return;
+    const k = dem._sphereGrowth > 1 ? dem._sphereGrowth : 1;
+    const surf = dem._surfaceExaggeration ?? dem._elevationExaggeration ?? 1;
+    const depth = dem._depthExaggeration ?? surf;
+    dem.settings.sphericalRescaleY = (dem._baseSphericalRescaleY * surf) / k; // legacy
+    const u = dem.sphereMaterial?.uniforms;
+    if (!u) return;
+    u.rescaleYSurface.value = (dem._baseSphericalRescaleY * surf) / k;
+    u.rescaleYDepth.value = (dem._baseSphericalRescaleY * depth) / k;
+    if (u.sphereRadius) u.sphereRadius.value = grownSphereRadius(dem);
+}
+
+/**
  * DEMTileRenderer - Streaming tiled DEM visualization
  */
 export class DEMTileRenderer extends BaseRenderer {
@@ -532,6 +562,10 @@ export class DEMTileRenderer extends BaseRenderer {
             aoIntensity: 0.25,
             lightAzimuth: 315.0, // degrees, NW = classic cartographic hillshade
             lightElevation: 45.0, // degrees above horizon
+            // 'sun': Azimuth from north, Elevation above the (data viewport centre's) horizon; 'camera': the light
+            // rides with the camera, Azimuth on screen (0 up, 90 right), Elevation from the screen towards the camera
+            // (Kaveh 2026-11-16, Lighting Mode: the app's DEM layers start From Camera, DemLayer)
+            lightingMode: 'sun',
             samplingMode: 0, // 0=per-vertex 1=per-fragment
         };
 
@@ -581,6 +615,8 @@ export class DEMTileRenderer extends BaseRenderer {
         this._geoClippingEnabled = false; // disabled by default — viewport clipping handles bounds
         this.projection = 'planar';
         this.sphereRadius = GLOBE_R.dem;
+        // How many times the globe is grown under the camera (setSphereGrowth): its relief and lift divided by it
+        this._sphereGrowth = 1;
         // The globe's data viewport centre's frame (setSunFrame): the light's azimuth and elevation are measured from
         // its horizon; north up at 0°E 0°N until the app sets it
         this._sunFrame = new THREE.Quaternion();
@@ -958,6 +994,7 @@ export class DEMTileRenderer extends BaseRenderer {
             cu.uAoIntensity.value = au.uAoIntensity.value;
             cu.uLightAzimuth.value = au.uLightAzimuth.value;
             cu.uLightElevation.value = au.uLightElevation.value;
+            cu.uLightFromCamera.value = au.uLightFromCamera.value;
         }
 
         log.info(`GPU Tile Atlas ${this.useAtlas ? 'enabled' : 'disabled'}`);
@@ -2013,6 +2050,7 @@ export class DEMTileRenderer extends BaseRenderer {
                 uAoIntensity: { value: this.settings.aoIntensity },
                 uLightAzimuth: { value: this.settings.lightAzimuth },
                 uLightElevation: { value: this.settings.lightElevation },
+                uLightFromCamera: { value: this.settings.lightingMode === 'camera' ? 1 : 0 },
                 samplingMode: { value: this.settings.samplingMode },
                 debugRampStops: { value: 0.0 }, // 0=normal, N=N-stop debug ramp with texel-center UV remap
                 // WMS overlay drape (set by setOverlayTexture / setMeshGeoBounds)
@@ -2117,6 +2155,7 @@ export class DEMTileRenderer extends BaseRenderer {
                 uAoIntensity: { value: this.settings.aoIntensity },
                 uLightAzimuth: { value: this.settings.lightAzimuth },
                 uLightElevation: { value: this.settings.lightElevation },
+                uLightFromCamera: { value: this.settings.lightingMode === 'camera' ? 1 : 0 },
                 samplingMode: { value: this.settings.samplingMode },
                 debugRampStops: { value: 0.0 },
                 // WMS overlay drape (set by setOverlayTexture / setMeshGeoBounds)
@@ -2394,7 +2433,8 @@ export class DEMTileRenderer extends BaseRenderer {
                 rescaleYDepth: { value: this.settings.sphericalRescaleY },
                 opacity: { value: this.settings.opacity },
                 // cameraPosition is provided by Three.js automatically
-                sphereRadius: { value: this.sphereRadius },
+                // Its sea level lifted as the globe's grown (setSphereGrowth)
+                sphereRadius: { value: grownSphereRadius(this) },
                 // Data Y range in texture (for equirectangular data that doesn't fill full texture)
                 dataYMin: { value: 0.0 },
                 dataYMax: { value: 1.0 },
@@ -2426,6 +2466,7 @@ export class DEMTileRenderer extends BaseRenderer {
                 uAoIntensity: { value: this.settings.aoIntensity },
                 uLightAzimuth: { value: this.settings.lightAzimuth },
                 uLightElevation: { value: this.settings.lightElevation },
+                uLightFromCamera: { value: this.settings.lightingMode === 'camera' ? 1 : 0 },
                 // The Sun (world frame = the sphere's): the light's azimuth and elevation over the data viewport
                 // centre's horizon (setSunFrame)
                 uSunDirection: { value: this._sunDirection() },
@@ -2443,6 +2484,8 @@ export class DEMTileRenderer extends BaseRenderer {
             side: THREE.DoubleSide,
             transparent: true,
             depthWrite: true, // tiles must depth-test against each other at oblique angles
+            // The Render Mode on the globe too (Kaveh 2026-11-16: "I need it to check the tessellation")
+            wireframe: !!this.settings.wireframe,
         });
         this.trackDisposable(this.sphereMaterial);
     }
@@ -2538,10 +2581,10 @@ export class DEMTileRenderer extends BaseRenderer {
                 // Normalize for color mapping
                 vElevation = (clampedElevation - minZ) / (maxZ - minZ);
 
-                // Displace along sphere normal (radial direction)
+                // Displace along sphere normal (radial direction), from the sphere's radius as the globe's grown
                 float displacement = splitDisp(clampedElevation);
                 vec3 dir = normalize(position);
-                vec3 displacedPosition = position + dir * displacement;
+                vec3 displacedPosition = dir * (sphereRadius + displacement);
 
                 // Recalculate normal from displaced neighbor positions
                 // Use original sphere UV (not remapped texture coords) for sphere directions
@@ -2632,6 +2675,10 @@ export class DEMTileRenderer extends BaseRenderer {
             // The Sun, in the sphere's frame (the world's): the light's azimuth and elevation over the data viewport
             // centre's horizon (Kaveh 2026-11-14, "Everything lit follows it")
             uniform vec3 uSunDirection;
+            // Lighting Mode "From Camera" (1): the light in the camera's frame, from Azimuth (on screen) and Elevation
+            uniform float uLightFromCamera;
+            uniform float uLightAzimuth;
+            uniform float uLightElevation;
             // Draped overlay: its image over a lon/lat box (west, south, east, north)
             uniform sampler2D overlayTexture;
             uniform float overlayOpacity;
@@ -2721,7 +2768,12 @@ ${DRAPE_TILES_GLSL}
                 // Lighting — 0=unlit skips entirely
                 if (shadingModel > 0) {
                     vec3 N = normalize(vNormal);
-                    vec3 L = normalize(mat3(modelViewMatrix) * uSunDirection);
+                    // From the camera: Azimuth on screen (0 up, 90 right), Elevation from the screen towards it
+                    float la = radians(uLightAzimuth);
+                    float le = radians(uLightElevation);
+                    vec3 L = uLightFromCamera > 0.5
+                        ? normalize(vec3(sin(la) * cos(le), cos(la) * cos(le), sin(le)))
+                        : normalize(mat3(modelViewMatrix) * uSunDirection);
                     vec3 V = normalize(-vViewPosition);
                     float NdL = max(dot(N, L), 0.0);
                     float diff = NdL;
@@ -2933,6 +2985,8 @@ ${DRAPE_TILES_GLSL}
             uniform float uAoIntensity;
             uniform float uLightAzimuth;
             uniform float uLightElevation;
+            // 1: Azimuth and Elevation in the camera's frame (Lighting Mode "From Camera")
+            uniform float uLightFromCamera;
 
             varying vec2 vUv;
             varying float vElevation;
@@ -3041,7 +3095,9 @@ ${DRAPE_TILES_GLSL}
                 if (shadingModel > 0) {
                     vec3 N = normalize(vNormal);
                     vec3 localLight = dirFromAzEl(uLightAzimuth, uLightElevation);
-                    vec3 L = normalize(mat3(modelViewMatrix) * localLight);
+                    // From the camera: the same direction in the camera's frame (Azimuth on screen, Elevation
+                    // from the screen towards it); the Sun: in the plane's (north, east, up)
+                    vec3 L = uLightFromCamera > 0.5 ? localLight : normalize(mat3(modelViewMatrix) * localLight);
                     vec3 V = normalize(-vViewPosition);
                     float NdL = max(dot(N, L), 0.0);
                     float diff = NdL;
@@ -3313,6 +3369,8 @@ ${DRAPE_UNIFORMS_GLSL}
             uniform float uAoIntensity;
             uniform float uLightAzimuth;
             uniform float uLightElevation;
+            // 1: Azimuth and Elevation in the camera's frame (Lighting Mode "From Camera")
+            uniform float uLightFromCamera;
 
             in vec2 vUv;
             in float vElevation;
@@ -3501,7 +3559,9 @@ ${DRAPE_TILES_GLSL}
                 if (shadingModel > 0) {
                     vec3 N = normalize(vNormal);
                     vec3 localLight = dirFromAzEl(uLightAzimuth, uLightElevation);
-                    vec3 L = normalize(mat3(modelViewMatrix) * localLight);
+                    // From the camera: the same direction in the camera's frame (Azimuth on screen, Elevation
+                    // from the screen towards it); the Sun: in the plane's (north, east, up)
+                    vec3 L = uLightFromCamera > 0.5 ? localLight : normalize(mat3(modelViewMatrix) * localLight);
                     vec3 V = normalize(-vViewPosition);
                     float NdL = max(dot(N, L), 0.0);
                     float diff = NdL;
@@ -3694,15 +3754,18 @@ ${DRAPE_TILES_GLSL}
                 this._cpuMaterial.uniforms.rescaleYDepth.value = ryDepth;
             }
         }
-        if (this._baseSphericalRescaleY !== null) {
-            this.settings.sphericalRescaleY = this._baseSphericalRescaleY * surfMult; // legacy
-            const sRySurf = this._baseSphericalRescaleY * surfMult;
-            const sRyDepth = this._baseSphericalRescaleY * depthMult;
-            if (this.sphereMaterial) {
-                this.sphereMaterial.uniforms.rescaleYSurface.value = sRySurf;
-                this.sphereMaterial.uniforms.rescaleYDepth.value = sRyDepth;
-            }
-        }
+        applySphereRelief(this);
+    }
+
+    /**
+     * The globe grown k times under the camera (Kaveh 2026-11-15, "Globe grows, camera stays": GlobeCamera.js draws
+     * it): its relief and its lift above sea level divided by k, so that grown they keep the plane's scale ("Like the
+     * plane": the slider still shows its exaggeration).
+     * @param {number} k - At least 1
+     */
+    setSphereGrowth(k) {
+        this._sphereGrowth = k > 1 ? k : 1;
+        applySphereRelief(this);
     }
 
     /**
@@ -3960,6 +4023,18 @@ ${DRAPE_TILES_GLSL}
         this.settings.lightElevation = v;
         this._setShadingUniform('uLightElevation', v);
         this._applySun();
+    }
+
+    /**
+     * The Lighting Mode (Kaveh 2026-11-16, both projections): 'camera' ("From Camera", the app's default): the light rides
+     * with the camera, Light Azimuth on screen (0 up, 90 right, 315 upper left) and Light Elevation from the screen
+     * towards the camera (90: straight from it); 'sun' ("Sun"): from Light Azimuth and Elevation above the horizon,
+     * the plane's, or on the globe the data viewport centre's (setSunFrame).
+     * @param {'camera'|'sun'} mode
+     */
+    setLightingMode(mode) {
+        this.settings.lightingMode = mode === 'sun' ? 'sun' : 'camera';
+        this._setShadingUniform('uLightFromCamera', this.settings.lightingMode === 'camera' ? 1 : 0);
     }
 
     /**

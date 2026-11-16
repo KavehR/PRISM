@@ -212,6 +212,7 @@ const CONTROL_IDS = {
         'aniso_rotation',
         'ambient',
         'ao_intensity',
+        'lighting_mode',
         'light_azimuth',
         'light_elevation',
         'opacity',

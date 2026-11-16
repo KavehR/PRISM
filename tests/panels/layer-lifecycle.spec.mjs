@@ -184,11 +184,17 @@ test('Go to layer frames a layer from its bounds, on the plane and on the globe'
     await page.evaluate((id) => projectManager.setActiveDataset(id), id);
     await setProjection(page, 'Spherical');
     const globe = await page.evaluate((id) => {
-        const c = APP.navigationHelpers.getDataset3DCenter(id);
+        // In the user's frame (the camera frames it there): back in the globe's, on its terrain as grown
+        const c = APP.globeCamera.toGlobe(APP.navigationHelpers.getDataset3DCenter(id));
         const r = c.length();
-        return { r, lat: (Math.asin(c.y / r) * 180) / Math.PI, lon: (Math.atan2(c.x, c.z) * 180) / Math.PI };
+        return {
+            r,
+            k: APP.globeCamera.growth(),
+            lat: (Math.asin(c.y / r) * 180) / Math.PI,
+            lon: (Math.atan2(c.x, c.z) * 180) / Math.PI,
+        };
     }, id);
-    expect(globe.r).toBeCloseTo(1.005, 6);
+    expect(globe.r).toBeCloseTo(1 + 0.005 / globe.k, 6);
     expect(globe.lat).toBeCloseTo(43, 6);
     expect(globe.lon).toBeCloseTo(7, 6);
 });

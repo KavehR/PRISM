@@ -27,8 +27,9 @@ export class NavigationHelpers {
 
     /**
      * Scene centre and radius framing geographic bounds (+ `topM`/`bottomM`
-     * metres when given): placed in the current view on the plane, on the
-     * DEM globe in spherical.
+     * metres when given), in the user's frame (where the camera moves):
+     * placed in the current view on the plane, on the DEM globe as it is
+     * turned and grown in spherical (GlobeCamera.js).
      * @param {Object} b - Bounds
      * @param {{surface: number, depth: number}} [exag] - The layer's pair (APP.exaggerationOf), else the global one
      * @returns {{center: THREE.Vector3, radius: number}}
@@ -40,9 +41,12 @@ export class NavigationHelpers {
         const lon = (b.west + b.east) / 2;
         const lat = (b.south + b.north) / 2;
         if (APP.currentProjection === 'spherical') {
-            const center = new THREE.Vector3(...lonLatToSphere(lon, lat, GLOBE_R.dem));
+            // On the terrain, its lift above sea level kept as the globe grows (DEMTileRenderer.setSphereGrowth)
+            const k = APP.globeCamera?.growth() ?? 1;
+            const center = new THREE.Vector3(...lonLatToSphere(lon, lat, 1 + (GLOBE_R.dem - 1) / k));
             const spanDeg = Math.max((b.east - b.west) * Math.cos((lat * Math.PI) / 180), b.north - b.south);
-            return { center, radius: Math.max(MIN_FRAME_RADIUS, ((spanDeg / 2) * Math.PI * GLOBE_R.dem) / 180) };
+            const radius = Math.max(MIN_FRAME_RADIUS, ((spanDeg / 2) * Math.PI * GLOBE_R.dem) / 180);
+            return { center: APP.globeCamera?.toUser(center) ?? center, radius: radius * k };
         }
         const view = APP.viewportManager.getSubRectDims();
         const lonR = view.lonMax - view.lonMin;
@@ -80,8 +84,9 @@ export class NavigationHelpers {
 
     frameCameraOnTarget(center, radius) {
         const APP = this.APP;
-        if (!center || !APP.camera) return;
-        const cam = APP.camera;
+        // The camera the user moves (on the globe the scene is drawn with its twin: GlobeCamera.js)
+        const cam = APP.userCamera ?? APP.camera;
+        if (!center || !cam) return;
         const controls = APP.controls;
 
         const fillFraction = 0.5;
@@ -117,6 +122,8 @@ export class NavigationHelpers {
         if (APP.currentProjection === 'spherical' && globe) {
             globe.goTo({ west, east, south, north });
             APP.clippingManager?.setGlobeClippingToViewport(globe.box());
+            // The globe turned and grown under the camera at once
+            APP.syncCamera?.();
             APP.requestRender?.(2);
             return;
         }

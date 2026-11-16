@@ -197,20 +197,22 @@ function notLoadedText(entries, total) {
  * @param {Object} view
  */
 export function applyView(app, view) {
+    // The camera the user moves (on the globe the scene is drawn with its twin: GlobeCamera.js)
+    const cam = app.userCamera ?? app.camera;
     if (view.camera) {
         const pos = view.camera.position;
         const tgt = view.camera.target;
         const up = view.camera.up;
-        if (Array.isArray(pos) && pos.length === 3 && app.camera) {
-            app.camera.position.set(pos[0], pos[1], pos[2]);
+        if (Array.isArray(pos) && pos.length === 3 && cam) {
+            cam.position.set(pos[0], pos[1], pos[2]);
         }
         if (Array.isArray(tgt) && tgt.length === 3 && app.controls) {
             app.controls.target.set(tgt[0], tgt[1], tgt[2]);
         }
-        if (Array.isArray(up) && up.length === 3 && app.camera) {
-            app.camera.up.set(up[0], up[1], up[2]);
+        if (Array.isArray(up) && up.length === 3 && cam) {
+            cam.up.set(up[0], up[1], up[2]);
         }
-        if (app.camera) app.camera.lookAt(app.controls.target);
+        if (cam) cam.lookAt(app.controls.target);
         if (app.controls) app.controls.update();
     }
     // The projection switch the Projection dropdown runs (ControlFolders.js)
@@ -237,6 +239,8 @@ export function applyView(app, view) {
         else vm.globe.fromPlane(plane, app.clippingManager?.box() ?? null);
         vm.globe.handed(plane.key);
     }
+    // The camera drawn with follows the user's and the globe's
+    app.syncCamera?.();
 }
 
 /**
@@ -281,6 +285,8 @@ function renderLoop(app, frame) {
         const now = performance.now();
 
         frame.input?.(now);
+        // The camera drawn with, from the user's camera and the globe's turn and growth (GlobeCamera.js)
+        app.syncCamera?.();
         const render =
             now - lastActivity < IDLE_TIMEOUT || budget > 0 || !!frame.busy?.() || app.timelineAnimator?.isPlaying;
         if (render) {

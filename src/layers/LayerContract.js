@@ -35,10 +35,18 @@ export const LAYER_METHODS = Object.freeze([
  * host.hovered), hoverClicked() (its last answer was clicked, its tooltip
  * pinned) and hoverEnd() (the pointer left it).
  *
- * sun: registration `sunlit: true`. setSun(sun) with the globe's Sun
- * ({frame, direction}: the data viewport centre's frame, a quaternion, and the
- * Sun's direction from the reference terrain's light; GlobeViewport.js), null
- * on the plane (its own lights).
+ * sun: registration `sunlit: true`. setSun(sun) with the scene's light, as the
+ * reference terrain's Lighting Mode says ({frame, direction, view}: on the
+ * globe the data viewport centre's frame, a quaternion, and the Sun's direction
+ * from the terrain's light, GlobeViewport.js; `view` the light in the camera's
+ * frame when it is "From Camera", else null), null on the plane in Sun mode
+ * (their own lights).
+ *
+ * growth: registration `grows: true`. setGrowth(k) with how many times the
+ * globe is grown under the camera (Kaveh 2026-11-15, "Globe grows, camera
+ * stays": GlobeCamera.js draws it), at least 1: the layer divides its relief
+ * and its lift above sea level by k on the globe, so that grown they keep the
+ * plane's scale ("Like the plane").
  */
 export const LAYER_CAPABILITIES = Object.freeze({
     timeline: { declaredBy: 'supportsTimeline', methods: ['setProgress'] },
@@ -49,6 +57,7 @@ export const LAYER_CAPABILITIES = Object.freeze({
     tick: { declaredBy: 'tick', methods: ['tick'] },
     gpuBytes: { declaredBy: 'gpuBytes', methods: ['gpuBytes'] },
     sun: { declaredBy: 'sunlit', methods: ['setSun'] },
+    growth: { declaredBy: 'grows', methods: ['setGrowth'] },
 });
 
 /**

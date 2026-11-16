@@ -4,7 +4,8 @@
  * top, bottom, front, rear, left, right) around the orbit target at the same
  * distance. The user's orbit is off while the camera moves. Also the switch
  * between the perspective and the orthographic camera, at the same apparent
- * size.
+ * size. It moves the camera the user moves (app.userCamera); on the globe the
+ * scene is drawn with its twin (GlobeCamera.js: app.syncCamera).
  */
 import * as THREE from 'three';
 import { createLogger } from '../utils/Logger.js';
@@ -35,14 +36,17 @@ const VIEW_UPS = Object.freeze({
 export const VIEWS = Object.freeze(Object.keys(VIEW_DIRECTIONS));
 
 /**
- * @param {Object} app - camera, controls; perspCamera and orthoCamera when
- *   the page has an orthographic camera (isOrthographic: the one in use)
+ * @param {Object} app - userCamera (else camera), controls; perspCamera and
+ *   orthoCamera when the page has an orthographic camera (isOrthographic:
+ *   the one in use)
  * @param {{viewChanged?: (view: string) => void}} [hooks] - a view switch ended
  * @returns {{animateTo: Function, switchView: Function, tick: Function, update: Function,
  *   busy: boolean, setOrthographic: Function, orthoFrustum: Function}}
  */
 export function createCameraMotion(app, hooks = {}) {
     let move = null; // the move under way
+    /** The camera the user moves */
+    const userCamera = () => app.userCamera ?? app.camera;
 
     /**
      * The orthographic camera's frustum: `size` tall (default 2), as wide as
@@ -80,7 +84,7 @@ export function createCameraMotion(app, hooks = {}) {
             ortho.up.copy(persp.up);
             ortho.zoom = 1.0; // the frustum alone sets the size
             orthoFrustum(2 * dist * Math.tan(fovRad / 2));
-            app.camera = ortho;
+            app.userCamera = ortho;
         } else {
             // The frustum size, with the orbit's zoom, as a perspective distance
             const frustumSize = (ortho.top - ortho.bottom) / ortho.zoom;
@@ -88,12 +92,16 @@ export function createCameraMotion(app, hooks = {}) {
             const dir = new THREE.Vector3().subVectors(ortho.position, target).normalize();
             persp.position.copy(target).addScaledVector(dir, dist);
             persp.up.copy(ortho.up);
-            app.camera = persp;
+            app.userCamera = persp;
         }
 
-        app.camera.lookAt(target);
-        app.controls.object = app.camera;
+        const cam = app.userCamera;
+        cam.lookAt(target);
+        app.controls.object = cam;
         app.controls.target.copy(target);
+        // The camera drawn with: this one, or its twin on the globe
+        if (app.syncCamera) app.syncCamera();
+        else app.camera = cam;
         app.controls.update();
     }
 
@@ -108,7 +116,7 @@ export function createCameraMotion(app, hooks = {}) {
      * @param {Function} [opts.onComplete] - called when it ends
      */
     function animateTo(opts) {
-        const cam = app.camera;
+        const cam = userCamera();
         const ctrl = app.controls;
         move = {
             startPos: cam.position.clone(),
@@ -129,7 +137,7 @@ export function createCameraMotion(app, hooks = {}) {
     function tick() {
         if (!move) return;
         const a = move;
-        const cam = app.camera;
+        const cam = userCamera();
         const ctrl = app.controls;
         const t = Math.min(1, (performance.now() - a.startTime) / a.duration);
         const ease = t < 0.5 ? 2 * t * t : 1 - Math.pow(-2 * t + 2, 2) / 2;
@@ -172,7 +180,7 @@ export function createCameraMotion(app, hooks = {}) {
         log.info(`Switching camera view to: ${view}`);
         app.currentView = view;
         const target = app.controls.target.clone();
-        const dist = app.camera.position.distanceTo(target);
+        const dist = userCamera().position.distanceTo(target);
         // An orthographic camera keeps its apparent size
         if (app.isOrthographic && app.orthoCamera) {
             const fovRad = (app.perspCamera.fov * Math.PI) / 180;

@@ -238,12 +238,17 @@ test("on the globe the Sun lights the surface from the data viewport centre's sk
         const overhead = brightness();
         list.setSun(sun(up.clone().negate()));
         const below = brightness();
+        // From the camera (Kaveh 2026-11-16, Lighting Mode): the camera's light wins over a Sun below the horizon
+        list.setSun({ frame: null, direction: up.clone().negate(), view: new THREE.Vector3(0, 0, 1) });
+        const fromCamera = brightness();
         list.setSun(null);
         const material = layer.tiles[0].surface.sphereMaterial;
         return {
             overhead,
             below,
+            fromCamera,
             plane: material.uniforms.sunDirection.value.toArray(),
+            planeView: material.uniforms.viewLight.value.toArray(),
             shown: layer.tiles[0].surface.sphere.visible,
         };
     });
@@ -251,6 +256,8 @@ test("on the globe the Sun lights the surface from the data viewport centre's sk
     // Overhead: fully lit; from under its horizon: the ambient 0.3 alone
     expect(r.overhead).toBeGreaterThan(r.below * 2.5);
     expect(r.below).toBeGreaterThan(0);
-    // The plane's light again: none from the globe
+    expect(r.fromCamera).toBeGreaterThan(r.below * 2.5);
+    // The plane's light again: none from the globe, none from the camera
     expect(r.plane).toEqual([0, 0, 0]);
+    expect(r.planeView).toEqual([0, 0, 0]);
 });

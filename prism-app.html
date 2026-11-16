@@ -1831,8 +1831,9 @@
                     APP._tsLoadComplete = false;
                 },
                 onSerializeView: () => {
-                    // Capture live camera + projection + viewport state for .prism save
-                    const cam = APP.camera;
+                    // Capture live camera + projection + viewport state for .prism save: the camera the user
+                    // moves (on the globe the scene is drawn with its twin: GlobeCamera.js)
+                    const cam = APP.userCamera ?? APP.camera;
                     const ctrl = APP.controls;
                     if (!cam || !ctrl) return null;
                     return {

@@ -25,7 +25,6 @@ import {
 import { CredentialDialog } from '../ui/components/CredentialDialog.js';
 import {
     DATA_EXTENTS,
-    GLOBE_R,
     metersToWorldY,
     SCENE_DEPTH_METERS,
     VOLUME_SCALE,
@@ -38,12 +37,27 @@ import { eventBus } from '../utils/EventBus.js';
 import { createLogger } from '../utils/Logger.js';
 import { controlExclusions } from './ControlFolders.js';
 import { DatasetEventRouter } from './DatasetEventRouter.js';
-import { GlobeViewport } from './GlobeViewport.js';
+import { createGlobeCamera } from './GlobeCamera.js';
 
 const log = createLogger('App');
 
 /** The surface and depth exaggeration a page and every new project start with (Kaveh 2026-11-13) */
 export const DEFAULT_EXAGGERATION = 40;
+
+/**
+ * The direction towards a light from the camera (Kaveh 2026-11-16, Lighting Mode "From Camera"), in the camera's
+ * frame: Light Azimuth on screen (0 up, 90 right, 315 upper left), Light Elevation from the screen towards the camera
+ * (90: straight from it), as the DEM shaders read them.
+ * @param {number} az - Degrees
+ * @param {number} el - Degrees
+ * @param {THREE.Vector3} out
+ * @returns {THREE.Vector3} Unit length
+ */
+export function towardsLight(az, el, out) {
+    const a = THREE.MathUtils.degToRad(az);
+    const e = THREE.MathUtils.degToRad(el);
+    return out.set(Math.sin(a) * Math.cos(e), Math.cos(a) * Math.cos(e), Math.sin(e));
+}
 
 /**
  * The app (window.APP), with the project and the event bus on it and on the
@@ -63,7 +77,11 @@ export function createApp() {
         // ── [REF] Three.js core (set once by SceneFactory) ──
         renderer: null,
         scene: null,
+        // What the scene is drawn and picked with; on the globe the twin of the camera the user moves (GlobeCamera.js)
         camera: null,
+        userCamera: null,
+        // The user's frame (the grid): the globe's turn and growth undone there
+        userRoot: null,
         controls: null,
         labelRenderer: null,
 
@@ -273,10 +291,12 @@ export function createVolumeEngine(app) {
  * 'viewport:changed' (Remote Data's Snap to viewport); idle after a pan, the
  * HD coastline tiles around the view load; a pan released, DEM tiles render
  * at once. On the globe (Kaveh 2026-11-14) the keys move the globe's data
- * viewport instead (GlobeViewport.js): the camera turns and closes in with it,
- * the clipping follows its box, the Sun lights its centre.
+ * viewport instead (GlobeViewport.js): the globe turns and grows under the
+ * camera (Kaveh 2026-11-15, "Globe turns, camera stays"; GlobeCamera.js draws
+ * it: app.camera, app.syncCamera), the clipping follows its box, the Sun
+ * lights its centre.
  * @param {Object} app - viewportManager, clippingManager, layers; lassoTool,
- *   camera, controls and sunLight when the page has them
+ *   userCamera, userRoot, controls and sunLight when the page has them
  * @param {Object} parts
  * @param {Object} parts.labels - The corner labels (CornerLabels.js)
  * @returns {{updateLabels: Function, keyboard: Function}} updateLabels() after
@@ -285,6 +305,13 @@ export function createVolumeEngine(app) {
 export function linkViewport(app, { labels }) {
     const vm = app.viewportManager;
     const globe = vm.globe;
+
+    // The camera the scene is drawn with: the user's on the plane, its twin in the globe's frame on the globe
+    const globeCamera = createGlobeCamera(app);
+    app.globeCamera = globeCamera;
+    app.syncCamera = globeCamera.sync;
+    globeCamera.bindControls(app.controls);
+    globeCamera.sync();
 
     /** The corner labels; the lasso's geographic bounds (the plane's) and the status bar's centre position follow */
     function updateLabels() {
@@ -334,84 +361,57 @@ export function linkViewport(app, { labels }) {
     }
 
     /**
-     * The globe's data viewport under the held keys: the camera turns with its centre and closes in with its box
-     * (a camera move under way, Go to layer or a named view, keeps the keys for after it), the clipping follows
-     * its box.
+     * The globe's data viewport under the held keys: the globe turns and grows under the camera, which a key never
+     * moves (Kaveh 2026-11-15, "Globe turns, camera stays", "Globe grows, camera stays"); the clipping follows its
+     * box.
      */
-    const screen = { up: new THREE.Vector3(), right: new THREE.Vector3() };
     function globeKeys() {
-        if (!app.camera || !app.controls || app.controls.enabled === false) return;
-        // The camera's up (upside down: sideways reversed) and its level right axis (Kaveh 2026-11-15, "Like the mouse")
-        screen.up.set(0, 1, 0).applyQuaternion(app.camera.quaternion);
-        screen.right.set(1, 0, 0).applyQuaternion(app.camera.quaternion);
-        const move = globe?.navigate(vm.keys, vm.moveSpeed, screen);
+        const move = globe?.navigate(vm.keys, vm.moveSpeed);
         if (!move) return;
-        if (move.turn) turnCamera(move.turn);
-        if (move.after !== move.before) closeIn(move.before, move.after);
         if (move.boxChanged) app.clippingManager?.setGlobeClippingToViewport(globe.box());
+        // Drawn turned and grown from this frame on: the labels read it
+        globeCamera.sync();
         app.requestRender?.(2);
     }
 
     /**
-     * The camera turns with the centre about the globe's centre (Kaveh 2026-11-14, "State + camera follows"): its
-     * position, orbit target and up vector by the same rotation, so over a pole north passes to the bottom of the
-     * screen. Prism's orbit turns its own state with them; the stock orbit (Standard) re-reads the camera and
-     * orients it by its up vector.
+     * The scene's light, as the reference terrain's Lighting Mode says (Kaveh 2026-11-16, both projections). "From
+     * Camera" (the default) rides with the camera, its Light Azimuth on screen and Elevation from the screen towards
+     * the camera: the IHO surfaces get it in the camera's frame (`view`), the scene's light follows the camera every
+     * frame. "Sun" (Kaveh 2026-11-14, "Everything lit follows it"): on the globe from the data viewport centre's sky,
+     * the plane keeps its lights. Each DEM lights itself from its own Lighting Mode; on the globe it takes the
+     * centre's frame for its Sun. Handed on only when something changed.
      */
-    function turnCamera(q) {
-        const ctrl = app.controls;
-        if (ctrl.turn) return ctrl.turn(q);
-        app.camera.position.applyQuaternion(q);
-        ctrl.target.applyQuaternion(q);
-        app.camera.up.applyQuaternion(q);
-        app.camera.lookAt(ctrl.target);
-        ctrl.update?.();
-    }
-
-    /**
-     * The camera's distance to the globe along its line of sight follows the box (GlobeViewport.closeIn), the
-     * target kept; a target short of the surface goes along.
-     */
-    const ray = new THREE.Ray();
-    const sphere = new THREE.Sphere(new THREE.Vector3(), GLOBE_R.dem);
-    const hit = new THREE.Vector3();
-    function closeIn(before, after) {
-        const cam = app.camera;
-        const ctrl = app.controls;
-        if (cam.position.length() <= sphere.radius) return;
-        ray.origin.copy(cam.position);
-        ray.direction.copy(ctrl.target).sub(cam.position);
-        const length = ray.direction.length();
-        if (!(length > 0)) return;
-        ray.direction.divideScalar(length);
-        const h = ray.intersectSphere(sphere, hit) ? hit.distanceTo(cam.position) : length;
-        const step = h - GlobeViewport.closeIn(h, before, after, sphere.radius);
-        const targetStep = length < h ? step : 0;
-        if (ctrl.slide) return ctrl.slide(step, targetStep);
-        cam.position.addScaledVector(ray.direction, step);
-        ctrl.target.addScaledVector(ray.direction, targetStep);
-        ctrl.update?.();
-    }
-
-    /**
-     * The Sun (Kaveh 2026-11-14, "Everything lit follows it"): on the globe the lit layers (each DEM from its own
-     * Light Azimuth and Elevation, the others from the reference terrain's) and the scene's light shine from the
-     * data viewport centre's sky; the plane keeps its lights. Every frame, handed on only when something moved.
-     */
-    const sunAt = { mode: null, version: -1, az: NaN, el: NaN };
+    const sunAt = { mode: null, version: -1, az: NaN, el: NaN, lighting: null };
+    const fromCameraLight = new THREE.Vector3();
     function updateSun() {
         const mode = app.currentProjection;
         const look = app.layers?.terrain?.layer()?.renderer?.settings;
         const az = look?.lightAzimuth ?? 315;
         const el = look?.lightElevation ?? 45;
+        const lighting = look?.lightingMode ?? 'camera';
         const onGlobe = mode === 'spherical' && !!globe;
-        const turned = globe?.version !== sunAt.version || az !== sunAt.az || el !== sunAt.el;
-        if (mode === sunAt.mode && !(onGlobe && turned)) return;
-        Object.assign(sunAt, { mode, version: globe?.version, az, el });
-        const sun = onGlobe ? { frame: globe.frame.clone(), direction: globe.sun(az, el) } : null;
-        app.layers?.setSun?.(sun);
+        const fromCamera = lighting === 'camera';
         const light = app.sunLight;
-        if (light) light.position.copy(sun ? sun.direction : (light.userData.planar ?? light.position));
+        // From the camera: the scene's light turns with the camera drawn with (its frame is the scene's)
+        if (fromCamera && light && app.camera) {
+            light.position.copy(towardsLight(az, el, fromCameraLight)).applyQuaternion(app.camera.quaternion);
+        }
+        const changed =
+            mode !== sunAt.mode ||
+            lighting !== sunAt.lighting ||
+            az !== sunAt.az ||
+            el !== sunAt.el ||
+            (onGlobe && globe.version !== sunAt.version);
+        if (!changed) return;
+        Object.assign(sunAt, { mode, version: globe?.version, az, el, lighting });
+        const view = fromCamera ? towardsLight(az, el, new THREE.Vector3()) : null;
+        const sun =
+            onGlobe || view
+                ? { frame: onGlobe ? globe.frame.clone() : null, direction: onGlobe ? globe.sun(az, el) : null, view }
+                : null;
+        app.layers?.setSun?.(sun);
+        if (light && !fromCamera) light.position.copy(sun ? sun.direction : (light.userData.planar ?? light.position));
         app.requestRender?.(2);
     }
 
