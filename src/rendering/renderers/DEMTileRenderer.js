@@ -370,6 +370,30 @@ const DRAPE_TILES_GLSL = `
             }
 `;
 
+/**
+ * The plane's light from its Light Azimuth and Elevation (x east, y north, z up: the mesh's own axes), in the
+ * camera's frame: through the mesh's axes without their scale (a thousandth across, 1 up), which through
+ * modelViewMatrix tipped the light overhead and lost its azimuth (Kaveh 2026-11-16, Lighting Mode "Sun"). Both
+ * plane fragment shaders (CPU and atlas).
+ */
+const PLANE_LIGHT_GLSL = `
+            uniform mat4 modelMatrix;
+
+            // Planar: plane lies in XY, Z = elevation (up)
+            vec3 dirFromAzEl(float az, float el) {
+                float a = radians(az);
+                float e = radians(el);
+                return normalize(vec3(sin(a)*cos(e), cos(a)*cos(e), sin(e)));
+            }
+
+            // A direction of the plane's (east, north, up) in the camera's frame
+            vec3 planeToView(vec3 local) {
+                mat3 m = mat3(modelMatrix);
+                vec3 world = normalize(m[0]) * local.x + normalize(m[1]) * local.y + normalize(m[2]) * local.z;
+                return normalize(mat3(viewMatrix) * world);
+            }
+`;
+
 /** The draped tiles' uniforms (setDrapeTiles): the plane's atlas material's and the globe's, alike. */
 function drapeUniforms() {
     return {
@@ -2997,14 +3021,7 @@ ${DRAPE_TILES_GLSL}
             varying vec3 vViewPosition;
             varying float vAO;
             varying float vSlopeFactor;
-
-            // Planar: plane lies in XY, Z = elevation (up)
-            vec3 dirFromAzEl(float az, float el) {
-                float a = radians(az);
-                float e = radians(el);
-                return normalize(vec3(sin(a)*cos(e), cos(a)*cos(e), sin(e)));
-            }
-
+${PLANE_LIGHT_GLSL}
             void main() {
                 if (vUv.x < clippingValues[0] || vUv.x > clippingValues[3] ||
                     vUv.y < clippingValues[1] || vUv.y > clippingValues[4]) discard;
@@ -3096,8 +3113,8 @@ ${DRAPE_TILES_GLSL}
                     vec3 N = normalize(vNormal);
                     vec3 localLight = dirFromAzEl(uLightAzimuth, uLightElevation);
                     // From the camera: the same direction in the camera's frame (Azimuth on screen, Elevation
-                    // from the screen towards it); the Sun: in the plane's (north, east, up)
-                    vec3 L = uLightFromCamera > 0.5 ? localLight : normalize(mat3(modelViewMatrix) * localLight);
+                    // from the screen towards it); the Sun: in the plane's (east, north, up), its mesh's axes
+                    vec3 L = uLightFromCamera > 0.5 ? localLight : planeToView(localLight);
                     vec3 V = normalize(-vViewPosition);
                     float NdL = max(dot(N, L), 0.0);
                     float diff = NdL;
@@ -3259,10 +3276,13 @@ ${ATLAS_SAMPLE_GLSL}
 
                 vElevGrad = abs(right - left) + abs(down - up);
 
-                // Z-up: plane lies in XY, displacement in Z
+                // Z-up: plane lies in XY (x east, y north), displacement in Z. Up is the mosaic
+                // row above (north), down the one below: a rise to the north tilts the normal
+                // south (the CPU path's texture runs the other way, its up is south; this one
+                // had the CPU's sign and lit the relief mirrored north-south: Kaveh 2026-11-16)
                 vec3 localNormal = normalize(vec3(
                     splitDisp(left) - splitDisp(right),
-                    splitDisp(up) - splitDisp(down),
+                    splitDisp(down) - splitDisp(up),
                     2.0
                 ));
                 vNormal = normalMatrix * localNormal;
@@ -3452,13 +3472,7 @@ ${DRAPE_UNIFORMS_GLSL}
                 return sampleAtlasSlot(parentLayer, parentUV);
             }
 ${DRAPE_TILES_GLSL}
-            // Planar: plane lies in XY, Z = elevation (up)
-            vec3 dirFromAzEl(float az, float el) {
-                float a = radians(az);
-                float e = radians(el);
-                return normalize(vec3(sin(a)*cos(e), cos(a)*cos(e), sin(e)));
-            }
-
+${PLANE_LIGHT_GLSL}
             void main() {
                 // The draped tiles' grid coordinate, from the same mosaic pixel as the heights, and its
                 // gradients (their mipmap level), taken before any branch
@@ -3560,8 +3574,8 @@ ${DRAPE_TILES_GLSL}
                     vec3 N = normalize(vNormal);
                     vec3 localLight = dirFromAzEl(uLightAzimuth, uLightElevation);
                     // From the camera: the same direction in the camera's frame (Azimuth on screen, Elevation
-                    // from the screen towards it); the Sun: in the plane's (north, east, up)
-                    vec3 L = uLightFromCamera > 0.5 ? localLight : normalize(mat3(modelViewMatrix) * localLight);
+                    // from the screen towards it); the Sun: in the plane's (east, north, up), its mesh's axes
+                    vec3 L = uLightFromCamera > 0.5 ? localLight : planeToView(localLight);
                     vec3 V = normalize(-vViewPosition);
                     float NdL = max(dot(N, L), 0.0);
                     float diff = NdL;
