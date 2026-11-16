@@ -4,9 +4,10 @@
  * plus one, 2048 tiles, would not fit: "Mipmaps, world at level 5"); on a narrow view one level finer than GEBCO,
  * lying exactly where its single picture lay (the best shift between the two images is none); with C6's Depth
  * colours, three layers read together, bottom to top; Blue Marble hidden, the Depth colours keep GEBCO's colours
- * under their clear pixels. On the globe (Kaveh 2026-11-14, "Globe too, after the plane") the same tiles: C6's
- * three layers at level 5 (GEBCO's globe level 4 plus one), no globe picture, and back on the plane; at the
- * globe picture's own level the tiles lie where it lay.
+ * under their clear pixels. On the globe (Kaveh 2026-11-14, "Globe too, after the plane") the same tiles, read by
+ * the terrain's patch (the plane's engine over the globe's box, Kaveh 2026-11-15 "A: patch over the box"): C6's
+ * three layers at level 5, no globe picture, and back on the plane; at the globe picture's own level the tiles lie
+ * where the picture lies on the patch.
  */
 import { test, expect } from '@playwright/test';
 import { APP_BASE } from '../helpers/app-base.mjs';
@@ -210,7 +211,7 @@ test("C6's Depth colours over Blue Marble: three layers read together at the wor
     expect(hidden).toMatchObject({ perTile: [true, true], count: 2, keepsGround: 1, pictures: 0 });
 });
 
-test('C6 on the globe: its three layers read tile by tile at level 5, no globe picture; Blue Marble hidden, the ground kept; back on the plane, the plane reads them', async ({
+test("C6 on the globe: its three layers read tile by tile at level 5 in the patch's shader (the plane's engine over the globe's box), no globe picture; Blue Marble hidden, the ground kept; back on the plane, the plane reads them", async ({
     page,
 }) => {
     await page.evaluate(async () => {
@@ -221,19 +222,25 @@ test('C6 on the globe: its three layers read tile by tile at level 5, no globe p
     });
     await expect.poll(() => page.evaluate(() => window.drapeState().count), POLL).toBe(3);
     await page.evaluate(() => APP.setProjection('spherical'));
-    await expect.poll(() => page.evaluate(() => window.globeState().count), POLL).toBe(3);
+    await expect
+        .poll(
+            () => page.evaluate(() => APP.layers.get(bundledId('gebco')).renderer._patch && window.drapeState().count),
+            POLL
+        )
+        .toBe(3);
     expect(await page.evaluate(() => window.drapeSettled())).toBe(true);
-    const globe = await page.evaluate(() => window.globeState());
-    // GEBCO's globe at level 4, the drape one finer; the plane's shader reads none meanwhile
+    const globe = await page.evaluate(() => ({ ...window.drapeState(), sphere: window.globeState() }));
+    // The globe's whole box at Auto's level 5, the drape as far as the whole world fits: level 5; the sphere's
+    // shader reads none, no globe picture
     expect(globe).toMatchObject({
-        globeLevel: 4,
+        zoom: 5,
         perTile: [true, true, true],
         levels: [5, 5, 5],
         count: 3,
-        plane: 0,
         keepsGround: 0,
         pictures: 0,
         overlay: 0,
+        sphere: { count: 0, pictures: 0, overlay: 0 },
     });
     // The whole world at level 5: Blue Marble's 512, the Depth colours' 174 and 198
     expect(globe.held).toBeGreaterThanOrEqual(884);
@@ -241,7 +248,7 @@ test('C6 on the globe: its three layers read tile by tile at level 5, no globe p
     const hidden = await page.evaluate(async () => {
         window.draped()[0].setVisible(false);
         await new Promise((done) => setTimeout(done, 300));
-        return window.globeState();
+        return window.drapeState();
     });
     expect(hidden).toMatchObject({ perTile: [true, true], count: 2, keepsGround: 1, pictures: 0 });
 
@@ -253,7 +260,7 @@ test('C6 on the globe: its three layers read tile by tile at level 5, no globe p
     expect(await page.evaluate(() => window.globeState())).toMatchObject({ count: 0, pictures: 0 });
 });
 
-test("on the globe the tiles lie where the globe's picture lay, at its level: the best shift between the two images is none", async ({
+test("on the globe's patch the tiles lie where the globe's picture lies, at its level: the best shift between the two images is none", async ({
     page,
 }) => {
     await page.evaluate(() => APP.bundles.step('nasaBlueMarble'));
@@ -265,14 +272,17 @@ test("on the globe the tiles lie where the globe's picture lay, at its level: th
         select.dispatchEvent(new Event('change'));
         APP.setProjection('spherical');
     });
-    // GEBCO's globe loaded at level 4 (its relief shades both images alike), the drape at level 4
+    // GEBCO's patch over the whole globe committed at level 4 (its relief shades both images alike), the drape at
+    // level 4
     await expect
         .poll(
             () =>
                 page.evaluate(() => {
                     const dem = APP.layers.get(bundledId('gebco')).renderer;
-                    const loaded = !dem._loadingGlobe && !!dem._globeDisplacementTexture && dem._globeZoom === 4;
-                    return loaded ? window.globeState().levels : null;
+                    const delta = dem.getOffsetDelta();
+                    const committed =
+                        dem._patch && dem._renderedZoom === 4 && Math.abs(delta.dx) < 1 && Math.abs(delta.dy) < 1;
+                    return committed ? window.drapeState().levels : null;
                 }),
             POLL
         )

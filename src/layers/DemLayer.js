@@ -6,8 +6,10 @@
  * cache and GPU atlas for every DEM).
  * Planar: the tiles under the view at the zoom that covers it, cut to the
  * view, heights on the shared vertical rule (metres × WORLD_Y_PER_METER ×
- * surface or depth exaggeration). Globe: one whole-world texture, the
- * pyramid's data on its own latitudes.
+ * surface or depth exaggeration). Globe: the same engine over the globe's
+ * data viewport box (Kaveh 2026-11-15, "A: patch over the box": setGlobeBox),
+ * its mesh's points placed on the sphere by its atlas shader; without the GPU
+ * atlas one whole-world texture, the pyramid's data on its own latitudes.
  * DEMs draw before every other layer (the scene clears depth after them),
  * so the Outliner order leaves them where they are. A DEM of metres may hold
  * the reference-terrain role (host.terrain, Terrain.js).
@@ -137,6 +139,7 @@ class DemLayer {
         this._visible = false;
         this._mode = host.projection();
         this._view = null;
+        this._globeBox = null; // the globe's data viewport box (setGlobeBox)
         this._exag = { surface: 1, depth: 1 };
         this._clip = null;
         this._drawn = null; // {zoom, x, y, size} of the window the shown tiles were drawn in
@@ -162,9 +165,14 @@ class DemLayer {
             // The mesh's heights read once per commit, not every frame (an 8192
             // plane cost 17 ms a frame: Kaveh 2026-11-13, "Bake the heights")
             bakeHeights: true,
+            // On the globe the plane's engine over the data viewport's box, its points on the sphere
+            // (Kaveh 2026-11-15, "A: patch over the box"; setGlobeBox)
+            globePatch: true,
         });
         r.init();
         r.onTilesRendered = () => this._tilesRendered();
+        // The GPU Atlas row turned the globe's patch on or off: placed again
+        r.onPatchChanged = () => this._sync(true);
         r.onRenderComplete = () => {
             host.terrain?.rendered(this);
             // Tiles land after the input that asked for them: the idle loop must draw them
@@ -319,8 +327,8 @@ class DemLayer {
         const r = this.renderer;
         const was = r._datasetVisible;
         r.setVisible(this._visible);
-        // Tiles were not kept current while hidden
-        if (this._visible && (!was || initial) && this._mode === 'planar') r.renderTiles();
+        // Tiles were not kept current while hidden (the globe's patch is the plane's engine)
+        if (this._visible && (!was || initial) && r.planeEngine) r.renderTiles();
     }
 
     setProjection(mode) {
@@ -329,6 +337,8 @@ class DemLayer {
         this.renderer.setProjection(mode);
         this._applyClip(); // the globe material may be new
         if (mode === 'planar' && this._view) this._sync(true);
+        // On the globe's patch: placed at the box the globe hands over next (setGlobeBox), rendered then
+        if (mode === 'spherical') this._center = null;
     }
 
     /** One view per change ({lonMin…latMax, scaleX, scaleZ}); the tiles follow it. */
@@ -338,14 +348,36 @@ class DemLayer {
     }
 
     /**
+     * The globe's data viewport box (Kaveh 2026-11-15, "A: patch over the box"): on the globe the terrain draws it
+     * with the plane's engine (the box's level, its tiles, atlas and bake), each point placed on the sphere.
+     * @param {{west: number, east: number, south: number, north: number}|null} box - Degrees: its west past its
+     *   east across 180°, every longitude for a polar cap (GlobeViewport.box)
+     */
+    setGlobeBox(box) {
+        this._globeBox = box ? { west: box.west, east: box.east, south: box.south, north: box.north } : null;
+        if (this._loaded && this.renderer._patch) this._sync(false);
+    }
+
+    /** @returns {{lonMin, lonMax, latMin, latMax}|null} The globe's box as the engine's view: east past 180° across it */
+    _globeView() {
+        const b = this._globeBox;
+        if (!b) return null;
+        return { lonMin: b.west, lonMax: b.east > b.west ? b.east : b.east + 360, latMin: b.south, latMax: b.north };
+    }
+
+    /**
      * Place the plane under the view: zoom covering it, offset on its centre,
-     * scale from the rendered coverage, cut at the frame.
+     * scale from the rendered coverage, cut at the frame. On the globe's patch
+     * the same over the globe's box, its points placed by its own shader.
      * @param {boolean} force - Render the tiles even if the centre barely moved
      */
     _sync(force) {
         const r = this.renderer;
-        const view = this._view;
-        if (!r.planeMesh || !r.metadata || !view || r.projection === 'spherical') return;
+        const globe = r.projection === 'spherical';
+        // The whole sphere draws itself; the globe's patch is the plane's engine over the globe's box
+        if (globe && !r._patch) return;
+        const view = globe ? this._globeView() : this._view;
+        if (!r.planeMesh || !r.metadata || !view) return;
         const lonRange = view.lonMax - view.lonMin;
         const latRange = view.latMax - view.latMin;
         const centerLon = (view.lonMin + view.lonMax) / 2;
@@ -392,6 +424,14 @@ class DemLayer {
         // setZoomForProjection centred on its own centre: no cross-zoom offset delta
         if (zoomChanged) r._renderedOffset = { x: r.offset.x, y: r.offset.y };
 
+        if (globe) {
+            // Its points placed on the sphere by its own shader, cut to the box by the clipping box; the box for
+            // its draped tiles (DrapeTiles)
+            r.setViewportClipping(false);
+            r._patchView = view;
+            return;
+        }
+
         // Scale from the RENDERED zoom so the displayed tiles keep their size
         // until the new ones arrive; vertical scale stays 1 (shared metres rule).
         const { lon: covLon, lat: covLat } = demCoverage(r);
@@ -428,7 +468,7 @@ class DemLayer {
         this._renderTimer ??= setTimeout(() => {
             this._renderTimer = null;
             const r = this.renderer;
-            if (this._disposed || !r._datasetVisible || r.projection === 'spherical') return;
+            if (this._disposed || !r._datasetVisible || !r.planeEngine) return;
             this._lastRender = performance.now();
             r.renderTiles();
         }, wait);
@@ -460,7 +500,7 @@ class DemLayer {
             r.planeMesh.position.z = 0;
             if (this._view) this._sync(false);
         }
-        if (!r.planeMesh.visible && r._datasetVisible && r.projection === 'planar') r.planeMesh.visible = true;
+        if (!r.planeMesh.visible && r._datasetVisible && r.planeEngine) r.planeMesh.visible = true;
         // Readers of its values (Raw Data) read the new tiles
         this.host.dataChanged?.(this.dataset.id);
     }
@@ -519,7 +559,10 @@ class DemLayer {
         if (r.sphereMaterial?.uniforms?.clippingValues) r.sphereMaterial.uniforms.clippingValues.value = globe;
     }
 
-    /** @returns {number[]|null} Plane UV bounds of a box, null before the first tiles */
+    /**
+     * @returns {number[]|null} Plane UV bounds of a box, null before the first tiles. Its longitudes on the copy
+     *   nearest the window drawn: a box across 180° (the globe's), a window past it (the globe's patch there)
+     */
     _planarClip(c) {
         const r = this.renderer;
         const m = r.metadata;
@@ -534,7 +577,13 @@ class DemLayer {
         const unit = (x) => Math.min(1, Math.max(0, x));
         const u = (lon) => unit((((lon - m.minX) / m.resX) * scale - left) / drawn.size);
         const v = (lat) => unit(1 - (((lat - m.maxY) / m.resY) * scale + offsetY - top) / drawn.size);
-        return [u(c.west), v(c.south), 0, u(c.east), v(c.north), 1];
+        // Every longitude: none cut; else its west edge nearest the window's middle, its east one its width on
+        const everyLon = c.west <= -180 && c.east >= 180;
+        const width = c.east >= c.west ? c.east - c.west : c.east + 360 - c.west;
+        if (everyLon || width >= 360) return [0, v(c.south), 0, 1, v(c.north), 1];
+        const middle = m.minX + ((left + drawn.size / 2) / scale) * m.resX;
+        const west = c.west + 360 * Math.round((middle - (c.west + width / 2)) / 360);
+        return [u(west), v(c.south), 0, u(west + width), v(c.north), 1];
     }
 
     /** The pyramid's extent and elevation range (metres). */

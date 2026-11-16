@@ -69,16 +69,16 @@ function inTiles(layer) {
 
 /**
  * Whether a terrain renderer reads draped tiles in a projection: its plane while drawn from its GPU tile atlas,
- * its globe always; an atlas of colours made.
+ * its globe always (the whole sphere's shader, or its patch: the plane's atlas shader); an atlas of colours made.
  * @param {Object} dem
  * @param {string} [mode] - 'planar' | 'spherical' (default: the one it shows)
  */
 function readsTiles(dem, mode = dem?.projection) {
     if (typeof dem?.setDrapeTiles !== 'function') return false;
-    const reads =
-        mode === 'spherical'
-            ? !!dem.sphereMaterial?.uniforms?.drapeCount
-            : !!dem._atlasMaterial && dem.planeMaterial === dem._atlasMaterial;
+    const sphere = mode === 'spherical' && !dem.drawsPatch?.(mode);
+    const reads = sphere
+        ? !!dem.sphereMaterial?.uniforms?.drapeCount
+        : !!dem._atlasMaterial && dem.planeMaterial === dem._atlasMaterial;
     return reads && !!drapeAtlasFor(dem._webgl);
 }
 

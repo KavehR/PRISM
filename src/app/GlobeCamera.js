@@ -27,9 +27,11 @@ export function createGlobeCamera(app) {
     const W = new THREE.Matrix4();
     const inverse = new THREE.Matrix4();
     const unturn = new THREE.Quaternion();
-    // The growth the layers were last given, whether the user's frame hangs turned
+    // The growth the layers were last given, whether the user's frame hangs turned; the box they were last given
+    // (none since the globe was left: given again on the way back)
     let grownTo = 1;
     let rootTurned = false;
+    let boxGiven = null;
 
     const onGlobe = () => app.currentProjection === 'spherical' && !!globe;
 
@@ -58,6 +60,7 @@ export function createGlobeCamera(app) {
                 root.matrixWorldNeedsUpdate = true;
                 rootTurned = false;
             }
+            boxGiven = null;
             use(user);
             return;
         }
@@ -94,6 +97,13 @@ export function createGlobeCamera(app) {
         if (k !== grownTo) {
             grownTo = k;
             app.layers?.setGrowth?.(k);
+            app.requestRender?.(2);
+        }
+        // The data viewport's box to the layers that draw it alone (the terrain's patch), when it changed
+        const box = globe.box();
+        if (!boxGiven || ['west', 'east', 'south', 'north'].some((side) => box[side] !== boxGiven[side])) {
+            boxGiven = box;
+            app.layers?.setGlobeBox?.(box);
             app.requestRender?.(2);
         }
     }

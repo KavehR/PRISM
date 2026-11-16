@@ -2371,8 +2371,9 @@
                 : _zoomBase;
             if (_dem) {
                 const _uz = _dem._userZoom;
-                // On the globe: the globe's level (Data Resolution, at most its best whole-world one) and texture
-                const _globe = _dem.projection === 'spherical';
+                // On the globe drawn as a whole sphere: its level (Data Resolution, at most its best whole-world one)
+                // and texture; its patch over the box is the plane's engine
+                const _globe = _dem.projection === 'spherical' && !_dem._patch;
                 const _ez = _globe ? _dem.globeLevel() : (_dem.zoom ?? 0);
                 const _ps = _globe ? _dem._computeGlobePlaneSize(_ez) : (_dem.planeSize ?? '-');
                 // A picked level counts up to what the view allows: the one picked when it caps it

@@ -572,7 +572,9 @@ const TYPE_GLOBAL_ROWS = ['Data Resolution', 'Planar Detail', 'Sphere Detail', '
 
 /**
  * Show the global rows the dataset's type declares and hide the others.
- * Planar Detail shows only in planar, Sphere Detail only in spherical.
+ * Planar Detail shows where the plane's mesh draws: on the plane, and on the
+ * globe when its terrain's patch is that mesh (Kaveh 2026-11-15, "A: patch
+ * over the box"); Sphere Detail on the globe drawn as a whole sphere.
  * @param {Object} app - APP global object
  * @param {Object|null} dataset - Active dataset (none: rows hidden)
  * @param {string[]} [names] - Rows to update (default: all)
@@ -582,10 +584,11 @@ export function syncTypeGlobalRows(app, dataset, names = TYPE_GLOBAL_ROWS) {
     if (!cp) return;
     const declared = typeRegistry.get(dataset?.dataSpec)?.globalControls || [];
     const planar = (app.currentProjection || 'planar') === 'planar';
+    const patch = !planar && !!app.layers?.get?.(dataset?.id)?.renderer?._patch;
     for (const name of names) {
         let vis = declared.includes(name);
-        if (name === 'Planar Detail') vis = vis && planar;
-        if (name === 'Sphere Detail') vis = vis && !planar;
+        if (name === 'Planar Detail') vis = vis && (planar || patch);
+        if (name === 'Sphere Detail') vis = vis && !planar && !patch;
         const row = cp.controls.get(name)?.element?.closest('.prism-control-row');
         if (row) row.style.display = vis ? '' : 'none';
     }

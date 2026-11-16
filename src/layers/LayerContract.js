@@ -47,6 +47,12 @@ export const LAYER_METHODS = Object.freeze([
  * stays": GlobeCamera.js draws it), at least 1: the layer divides its relief
  * and its lift above sea level by k on the globe, so that grown they keep the
  * plane's scale ("Like the plane").
+ *
+ * globeBox: registration `globeBox: true`. setGlobeBox(box) with the globe's
+ * data viewport box ({west, east, south, north}, degrees: its west past its
+ * east across 180°, every longitude for a polar cap; GlobeViewport.box)
+ * whenever it changes on the globe: a layer that draws the box alone there
+ * (the terrain's patch, Kaveh 2026-11-15 "A: patch over the box").
  */
 export const LAYER_CAPABILITIES = Object.freeze({
     timeline: { declaredBy: 'supportsTimeline', methods: ['setProgress'] },
@@ -58,6 +64,7 @@ export const LAYER_CAPABILITIES = Object.freeze({
     gpuBytes: { declaredBy: 'gpuBytes', methods: ['gpuBytes'] },
     sun: { declaredBy: 'sunlit', methods: ['setSun'] },
     growth: { declaredBy: 'grows', methods: ['setGrowth'] },
+    globeBox: { declaredBy: 'globeBox', methods: ['setGlobeBox'] },
 });
 
 /**

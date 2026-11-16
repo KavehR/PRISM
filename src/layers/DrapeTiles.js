@@ -17,7 +17,8 @@
  * layer's whole box at the globe's level plus one (the whole world at level 5),
  * the tiles facing the camera asked for first, found in the globe's shader from
  * the fragment's longitude and latitude. One atlas and the same keys: tiles
- * carry over between the plane and the globe.
+ * carry over between the plane and the globe. A globe drawn as the plane's
+ * engine over its box (the terrain's patch, globePatch) reads them as the plane.
  *
  * @license MIT
  */
@@ -300,7 +301,8 @@ export class DrapeTiles {
             this.onLost?.();
             return;
         }
-        if (dem.projection === 'spherical') {
+        // The whole sphere reads its own; the globe's patch is the plane's engine (globePatch)
+        if (dem.projection === 'spherical' && !dem._patch) {
             const atlas = this._ownAtlas();
             if (atlas) this._commitGlobe(atlas);
             return;
@@ -316,7 +318,8 @@ export class DrapeTiles {
             const y1 = frame.y + frame.size;
             return gridWindow(level, a.cx + frame.x * a.sx, a.cy + frame.y * a.sy, a.cx + x1 * a.sx, a.cy + y1 * a.sy);
         };
-        const view = this.layers[0]._view;
+        // The view: the plane's, on the globe's patch the globe's box (east past 180° across it)
+        const view = dem._patch ? (dem._patchView ?? null) : this.layers[0]._view;
         const viewBox = view ? { west: view.lonMin, east: view.lonMax, south: view.latMin, north: view.latMax } : null;
         const viewAt = (level) => (viewBox ? gridWindow(level, ...boxAt(level, viewBox, 1)) : planeAt(level));
         const counted = new Map();
@@ -504,8 +507,8 @@ export class DrapeTiles {
     _remapNow() {
         const plan = this._plan;
         if (this._disposed || !plan || !this.atlas || !this.layers.length) return;
-        // A plan for the other projection: the commit for this one follows
-        if (!!plan.globe !== (this.dem.projection === 'spherical')) return;
+        // A plan for the other projection: the commit for this one follows (the globe's patch reads as the plane)
+        if (!!plan.globe !== (this.dem.projection === 'spherical' && !this.dem._patch)) return;
         const atlas = this.atlas;
         const parts = plan.layers.filter((p) => p.win && this.layers.includes(p.layer));
         const width = Math.max(1, ...parts.map((p) => p.win.cols));

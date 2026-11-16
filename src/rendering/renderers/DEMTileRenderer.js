@@ -102,6 +102,24 @@ function commitMeshGeo(dem, mat, left, top, zoom) {
 }
 
 /**
+ * A mosaic pixel's longitude and latitude at a zoom, as the atlas shader reads its heights (its alignment shift and
+ * the square mosaic's centred rows folded in, as commitMeshGeo): lon = x + m.x · y, lat = z + m.y · w (degrees).
+ * The globe's patch places its points by it (globePatch).
+ * @param {Object} dem - The renderer (metadata, tileSize)
+ * @param {THREE.Vector4} out
+ * @param {number} zoom - The committed zoom
+ * @param {number} ax - The alignment shift at that zoom, mosaic pixels
+ * @param {number} ay
+ */
+function setGeoAffine(dem, out, zoom, ax, ay) {
+    const md = dem.metadata;
+    const mosaic = dem.tileSize * (1 << zoom);
+    const ms = mosaic / md.width;
+    const offY = (mosaic - md.height * ms) / 2;
+    out.set(md.minX - (ax / ms) * md.resX, md.resX / ms, md.maxY - ((ay + offY) / ms) * md.resY, md.resY / ms);
+}
+
+/**
  * The tile cache's entry for this pyramid's tile (z, tx, ty), as the height reads (sampleAtMosaic) ask for it:
  * remembered by number until the cache changes (its version), the last one kept for a sample's other corners.
  * A read then builds no text key and leaves the cache's order alone; the CPU readers ask about a million a
@@ -489,11 +507,21 @@ function applySphereRelief(dem) {
     const surf = dem._surfaceExaggeration ?? dem._elevationExaggeration ?? 1;
     const depth = dem._depthExaggeration ?? surf;
     dem.settings.sphericalRescaleY = (dem._baseSphericalRescaleY * surf) / k; // legacy
+    const up = (dem._baseSphericalRescaleY * surf) / k;
+    const down = (dem._baseSphericalRescaleY * depth) / k;
     const u = dem.sphereMaterial?.uniforms;
-    if (!u) return;
-    u.rescaleYSurface.value = (dem._baseSphericalRescaleY * surf) / k;
-    u.rescaleYDepth.value = (dem._baseSphericalRescaleY * depth) / k;
-    if (u.sphereRadius) u.sphereRadius.value = grownSphereRadius(dem);
+    if (u) {
+        u.rescaleYSurface.value = up;
+        u.rescaleYDepth.value = down;
+        if (u.sphereRadius) u.sphereRadius.value = grownSphereRadius(dem);
+    }
+    // The globe's patch (the atlas material on the sphere): the same relief and sea level
+    const a = dem._atlasMaterial?.uniforms;
+    if (a?.globeRadius) {
+        a.globeRescaleSurface.value = up;
+        a.globeRescaleDepth.value = down;
+        a.globeRadius.value = grownSphereRadius(dem);
+    }
 }
 
 /**
@@ -542,6 +570,15 @@ export class DEMTileRenderer extends BaseRenderer {
         // Opt-in: the mesh's heights baked at each atlas commit, read by the
         // atlas vertex shader (_bakeMeshHeights; Kaveh 2026-11-13, "Bake the heights")
         this._bakeHeights = options.bakeHeights === true;
+        // Opt-in: on the globe the plane's engine draws the data viewport's box,
+        // its mesh's points placed on the sphere (Kaveh 2026-11-15, "A: patch
+        // over the box"), wherever the GPU atlas draws; the whole-sphere mesh
+        // otherwise. _patch: the globe drawn so now (setProjection)
+        this._globePatch = options.globePatch === true;
+        this._patch = false;
+        // The draped picture of each projection (setOverlayTexture, setGlobeOverlay): the patch shows the globe's
+        this._planeOverlay = null;
+        this._globeOverlay = null;
 
         const pinnedSnapshot = options.snapshotSize;
         this._pinnedSnapshotSize =
@@ -1022,6 +1059,11 @@ export class DEMTileRenderer extends BaseRenderer {
         }
 
         log.info(`GPU Tile Atlas ${this.useAtlas ? 'enabled' : 'disabled'}`);
+        // On the globe the patch comes and goes with the atlas (the whole sphere without it); its host re-places it
+        if (this.projection === 'spherical' && this._patch !== this.drawsPatch()) {
+            this.setProjection('spherical');
+            this.onPatchChanged?.(this._patch);
+        }
         this.renderTiles();
     }
 
@@ -1360,6 +1402,8 @@ export class DEMTileRenderer extends BaseRenderer {
         // Mosaic origin (snapped + aligned, computed early for tile range)
         u.mosaicOrigin.value.x = moX;
         u.mosaicOrigin.value.y = moY;
+        // The globe's patch: its points' longitude and latitude at this zoom
+        if (u.geoAffine) setGeoAffine(this, u.geoAffine.value, z, ax, ay);
 
         // The draped overlay follows the ground just committed, in the same task (commitMeshGeo)
         commitMeshGeo(this, this.planeMaterial, moX - ax, moY - ay, z);
@@ -1763,7 +1807,7 @@ export class DEMTileRenderer extends BaseRenderer {
      * @private
      */
     _computeOptimalSnapshotSize() {
-        if (this.projection === 'spherical') {
+        if (this.projection === 'spherical' && !this._patch) {
             return this._computeGlobePlaneSize(this._globeZoom ?? this.getBestGlobeZoom());
         }
         const auto = this._autoPlaneSize();
@@ -1882,7 +1926,7 @@ export class DEMTileRenderer extends BaseRenderer {
             if (savedTransform) {
                 this.planeMesh.position.copy(savedTransform.position);
                 this.planeMesh.rotation.copy(savedTransform.rotation);
-                this.planeMesh.visible = this._datasetVisible && this.projection === 'planar';
+                this.planeMesh.visible = this._datasetVisible && this.planeEngine;
                 const ratio = oldSize / safeSize;
                 this.planeMesh.scale.set(savedTransform.scale.x * ratio, savedTransform.scale.y * ratio, 1.0);
             } else {
@@ -1891,7 +1935,7 @@ export class DEMTileRenderer extends BaseRenderer {
                     const scaleFactor = this.coordinateScale * (DEFAULT_PLANE_SIZE / safeSize);
                     this.planeMesh.scale.set(scaleFactor, scaleFactor, 1.0);
                 }
-                this.planeMesh.visible = this._datasetVisible && this.projection === 'planar';
+                this.planeMesh.visible = this._datasetVisible && this.planeEngine;
             }
 
             this.planeMesh.frustumCulled = false;
@@ -2192,6 +2236,15 @@ export class DEMTileRenderer extends BaseRenderer {
                 overlayKeepsGround: { value: 0.0 },
                 // Draped layers read tile by tile (setDrapeTiles; src/layers/DrapeTiles.js)
                 ...drapeUniforms(),
+                // The globe's patch (globePatch): 1 while the mesh is placed on the sphere, a mosaic pixel's
+                // longitude (x + m.x y) and latitude (z + m.y w) at the commit's zoom, the sea level and relief
+                // as the globe's grown (applySphereRelief), the Sun in the globe's frame (setSunFrame)
+                uGlobe: { value: 0.0 },
+                geoAffine: { value: new THREE.Vector4(0, 1, 0, -1) },
+                globeRadius: { value: grownSphereRadius(this) },
+                globeRescaleSurface: { value: this.settings.sphericalRescaleY },
+                globeRescaleDepth: { value: this.settings.sphericalRescaleY },
+                uSunDirection: { value: this._sunDirection() },
             },
             vertexShader: this._getAtlasVertexShader(),
             fragmentShader: this._getAtlasFragmentShader(),
@@ -3219,6 +3272,20 @@ ${ATLAS_UNIFORMS_GLSL}
                 return e * (e >= 0.0 ? rescaleYSurface : rescaleYDepth);
             }
 
+            // The globe's patch (globePatch; Kaveh 2026-11-15, "A: patch over the box"): each point on the
+            // sphere at its mosaic pixel's longitude and latitude, in the globe's frame (0°E towards +Z, 90°E
+            // towards +X, north +Y, as lonLatToSphere), its sea level and relief as the globe's grown; the
+            // mesh's model matrix (the plane's place) unused
+            uniform float uGlobe;
+            uniform vec4 geoAffine;
+            uniform float globeRadius;
+            uniform float globeRescaleSurface;
+            uniform float globeRescaleDepth;
+
+            float globeLift(float e) {
+                return e * (e >= 0.0 ? globeRescaleSurface : globeRescaleDepth);
+            }
+
             out vec2 vUv;
             out float vElevation;
             out float vRawElevation;
@@ -3230,6 +3297,35 @@ ${ATLAS_UNIFORMS_GLSL}
             out float vSlopeFactor;
 
 ${ATLAS_SAMPLE_GLSL}
+
+            /**
+             * On the sphere: the point at mosaic pixel m with its height (clamped, metres), and its normal from
+             * its neighbours one mosaic pixel away, east-west and north-south in its own horizon (east, north,
+             * up: no difference of two nearly equal radii)
+             */
+            vec3 globePlace(vec2 m, float h, float l, float r, float u, float d, out vec3 normal) {
+                float latDeg = geoAffine.z + m.y * geoAffine.w;
+                float lon = radians(geoAffine.x + m.x * geoAffine.y);
+                float lat = radians(clamp(latDeg, -90.0, 90.0));
+                vec3 up = vec3(cos(lat) * sin(lon), sin(lat), cos(lat) * cos(lon));
+                vec3 east = vec3(cos(lon), 0.0, -sin(lon));
+                vec3 north = cross(up, east);
+                float radius = globeRadius + globeLift(h);
+                // A mosaic pixel's arc east (shorter towards the poles, never under a fiftieth of its arc north:
+                // the rows by a pole are a few pixels around) and north
+                float stepNorth = radians(abs(geoAffine.w)) * radius;
+                float stepEast = max(radians(abs(geoAffine.y)) * radius * cos(lat), 0.02 * stepNorth);
+                // A neighbour past a pole is no data (the square mosaic's rows beyond): the slope from this side
+                float north1 = latDeg + abs(geoAffine.w);
+                float south1 = latDeg - abs(geoAffine.w);
+                float hu = north1 > 90.0 ? h : u;
+                float hd = south1 < -90.0 ? h : d;
+                float spanNorth = (north1 > 90.0 || south1 < -90.0) ? 1.0 : 2.0;
+                float slopeEast = (globeLift(r) - globeLift(l)) / (2.0 * stepEast);
+                float slopeNorth = (globeLift(hu) - globeLift(hd)) / (spanNorth * stepNorth);
+                normal = normalize(up - slopeEast * east - slopeNorth * north);
+                return up * radius;
+            }
 
             void main() {
                 vUv = uv;
@@ -3267,33 +3363,46 @@ ${ATLAS_SAMPLE_GLSL}
                 float displacement = splitDisp(clampedElevation);
                 vElevation = (clampedElevation - minZ) / (maxZ - minZ);
 
-                vec3 displacedPosition = position;
-                displacedPosition.z = displacement;
-
-                vec4 worldPos = modelMatrix * vec4(displacedPosition, 1.0);
-                vWorldPosition = worldPos.xyz;
-                vViewPosition = (modelViewMatrix * vec4(displacedPosition, 1.0)).xyz;
-
                 vElevGrad = abs(right - left) + abs(down - up);
-
-                // Z-up: plane lies in XY (x east, y north), displacement in Z. Up is the mosaic
-                // row above (north), down the one below: a rise to the north tilts the normal
-                // south (the CPU path's texture runs the other way, its up is south; this one
-                // had the CPU's sign and lit the relief mirrored north-south: Kaveh 2026-11-16)
-                vec3 localNormal = normalize(vec3(
-                    splitDisp(left) - splitDisp(right),
-                    splitDisp(down) - splitDisp(up),
-                    2.0
-                ));
-                vNormal = normalMatrix * localNormal;
-                vSlopeFactor = localNormal.z;
 
                 // Heightmap AO: Laplacian curvature (positive in valleys)
                 float neighborAvg = (left + right + up + down) * 0.25;
                 float curvature = neighborAvg - elevation;
                 vAO = clamp(curvature / (stdDev * 0.1 + 1.0), 0.0, 1.0);
 
-                gl_Position = projectionMatrix * modelViewMatrix * vec4(displacedPosition, 1.0);
+                if (uGlobe > 0.5) {
+                    // On the globe: placed on the sphere (its frame is the world's)
+                    vec3 globeNormal;
+                    vec3 p = globePlace(mosaic, clampedElevation, clamp(left, minZ, maxZ), clamp(right, minZ, maxZ),
+                        clamp(up, minZ, maxZ), clamp(down, minZ, maxZ), globeNormal);
+                    vWorldPosition = p;
+                    vec4 viewPos = viewMatrix * vec4(p, 1.0);
+                    vViewPosition = viewPos.xyz;
+                    vNormal = mat3(viewMatrix) * globeNormal;
+                    vSlopeFactor = max(dot(globeNormal, normalize(p)), 0.0);
+                    gl_Position = projectionMatrix * viewPos;
+                } else {
+                    vec3 displacedPosition = position;
+                    displacedPosition.z = displacement;
+
+                    vec4 worldPos = modelMatrix * vec4(displacedPosition, 1.0);
+                    vWorldPosition = worldPos.xyz;
+                    vViewPosition = (modelViewMatrix * vec4(displacedPosition, 1.0)).xyz;
+
+                    // Z-up: plane lies in XY (x east, y north), displacement in Z. Up is the mosaic
+                    // row above (north), down the one below: a rise to the north tilts the normal
+                    // south (the CPU path's texture runs the other way, its up is south; this one
+                    // had the CPU's sign and lit the relief mirrored north-south: Kaveh 2026-11-16)
+                    vec3 localNormal = normalize(vec3(
+                        splitDisp(left) - splitDisp(right),
+                        splitDisp(down) - splitDisp(up),
+                        2.0
+                    ));
+                    vNormal = normalMatrix * localNormal;
+                    vSlopeFactor = localNormal.z;
+
+                    gl_Position = projectionMatrix * modelViewMatrix * vec4(displacedPosition, 1.0);
+                }
             }
         `;
     }
@@ -3391,6 +3500,9 @@ ${DRAPE_UNIFORMS_GLSL}
             uniform float uLightElevation;
             // 1: Azimuth and Elevation in the camera's frame (Lighting Mode "From Camera")
             uniform float uLightFromCamera;
+            // The globe's patch (globePatch): 1 on the sphere; its Sun in the globe's frame
+            uniform float uGlobe;
+            uniform vec3 uSunDirection;
 
             in vec2 vUv;
             in float vElevation;
@@ -3520,7 +3632,9 @@ ${PLANE_LIGHT_GLSL}
                     vec2 meshSize = meshGeoBounds.zw - meshGeoBounds.xy;
                     vec2 olSize = overlayBounds.zw - overlayBounds.xy;
                     vec2 olUv;
-                    if (abs(meshSize.x - olSize.x) < 0.01 && abs(meshSize.y - olSize.y) < 0.01) {
+                    // On the globe's patch its picture is placed by longitude and latitude, never by the
+                    // plane's pan offset (its composite is the plane's)
+                    if (uGlobe < 0.5 && abs(meshSize.x - olSize.x) < 0.01 && abs(meshSize.y - olSize.y) < 0.01) {
                         olUv = vUv + overlayPanOffset;
                     } else {
                         vec2 geo = meshGeoBounds.xy + vUv * (meshGeoBounds.zw - meshGeoBounds.xy);
@@ -3575,7 +3689,10 @@ ${PLANE_LIGHT_GLSL}
                     vec3 localLight = dirFromAzEl(uLightAzimuth, uLightElevation);
                     // From the camera: the same direction in the camera's frame (Azimuth on screen, Elevation
                     // from the screen towards it); the Sun: in the plane's (east, north, up), its mesh's axes
-                    vec3 L = uLightFromCamera > 0.5 ? localLight : planeToView(localLight);
+                    // On the globe's patch the Sun comes from the data viewport centre's sky, in the globe's frame
+                    vec3 L = uLightFromCamera > 0.5
+                        ? localLight
+                        : uGlobe > 0.5 ? normalize(mat3(viewMatrix) * uSunDirection) : planeToView(localLight);
                     vec3 V = normalize(-vViewPosition);
                     float NdL = max(dot(N, L), 0.0);
                     float diff = NdL;
@@ -3606,7 +3723,12 @@ ${PLANE_LIGHT_GLSL}
                         vec3 H = normalize(L + V);
                         float NdH = max(dot(N, H), 0.0);
                         float rotRad = radians(uAnisoRotation);
-                        vec3 T = normalize(mat3(modelViewMatrix) * vec3(cos(rotRad), sin(rotRad), 0.0));
+                        // On the globe's patch: from the point's own east and north
+                        vec3 gUp = normalize(vWorldPosition);
+                        vec3 gEast = normalize(vec3(gUp.z, 0.0, -gUp.x) + vec3(1e-6, 0.0, 0.0));
+                        vec3 T = uGlobe > 0.5
+                            ? normalize(mat3(viewMatrix) * (gEast * cos(rotRad) + cross(gUp, gEast) * sin(rotRad)))
+                            : normalize(mat3(modelViewMatrix) * vec3(cos(rotRad), sin(rotRad), 0.0));
                         vec3 B = cross(N, T);
                         float TdH = dot(T, H);
                         float BdH = dot(B, H);
@@ -3811,6 +3933,12 @@ ${PLANE_LIGHT_GLSL}
      *     black; unchanged when not given, off without a texture.
      */
     setOverlayTexture(texture, opacity = 1.0, bounds = null, keepGround = undefined) {
+        // The plane's picture, kept for the plane: on the globe's patch its materials show the globe's
+        const prev = this._planeOverlay;
+        this._planeOverlay = texture
+            ? { texture, opacity, bounds: bounds ?? prev?.bounds ?? null, keepGround: keepGround ?? prev?.keepGround }
+            : null;
+        if (this._patch) return;
         // The image's geographic centre, from which commits place it on the
         // ground shown (applyMeshGeo): its box's, as composited (the view's
         // box, ahead of the mosaic while panning, never assumed to match it).
@@ -3864,6 +3992,12 @@ ${PLANE_LIGHT_GLSL}
      *     given, off without a texture.
      */
     setGlobeOverlay(texture, opacity = 1.0, bounds = null, keepGround = undefined) {
+        const prev = this._globeOverlay;
+        this._globeOverlay = texture
+            ? { texture, opacity, bounds: bounds ?? prev?.bounds ?? null, keepGround: keepGround ?? prev?.keepGround }
+            : null;
+        // On the globe's patch the atlas material shows it, placed by longitude and latitude
+        if (this._patch) this._applyOverlays();
         const u = this.sphereMaterial?.uniforms;
         if (!u) return;
         u.overlayTexture.value = texture;
@@ -3872,10 +4006,30 @@ ${PLANE_LIGHT_GLSL}
         if (bounds) u.overlayBounds.value.set(bounds.west, bounds.south, bounds.east, bounds.north);
     }
 
+    /**
+     * The atlas material's picture: on the globe's patch the globe's (its image over its box, north up, as the
+     * sphere takes it), on the plane the plane's composite.
+     * @private
+     */
+    _applyOverlays() {
+        if (!this._patch) {
+            const o = this._planeOverlay;
+            this.setOverlayTexture(o?.texture ?? null, o?.opacity ?? 1.0, o?.bounds ?? null, o?.keepGround);
+            return;
+        }
+        const u = this._atlasMaterial?.uniforms;
+        if (!u?.overlayTexture) return;
+        const o = this._globeOverlay;
+        u.overlayTexture.value = o?.texture ?? null;
+        u.overlayOpacity.value = o ? o.opacity : 0.0;
+        u.overlayKeepsGround.value = o?.keepGround ? 1.0 : 0.0;
+        if (o?.bounds) u.overlayBounds.value.set(o.bounds.west, o.bounds.south, o.bounds.east, o.bounds.north);
+    }
+
     /** The draped overlay's opacity, on the plane and the globe, its images kept. */
     setOverlayOpacity(opacity) {
-        this.setOverlayTexture(this.planeMaterial?.uniforms?.overlayTexture?.value ?? null, opacity);
-        this.setGlobeOverlay(this.sphereMaterial?.uniforms?.overlayTexture?.value ?? null, opacity);
+        this.setOverlayTexture(this._planeOverlay?.texture ?? null, opacity);
+        this.setGlobeOverlay(this._globeOverlay?.texture ?? null, opacity);
     }
 
     /**
@@ -4070,8 +4224,10 @@ ${PLANE_LIGHT_GLSL}
     }
 
     _applySun() {
-        const u = this.sphereMaterial?.uniforms?.uSunDirection;
-        if (u) this._sunDirection(u.value);
+        for (const mat of [this.sphereMaterial, this._atlasMaterial]) {
+            const u = mat?.uniforms?.uSunDirection;
+            if (u) this._sunDirection(u.value);
+        }
     }
     setSamplingMode(v) {
         this.settings.samplingMode = v;
@@ -4085,17 +4241,19 @@ ${PLANE_LIGHT_GLSL}
     setVisible(visible) {
         this._datasetVisible = visible;
         if (this.planeMesh) {
-            this.planeMesh.visible = visible && this.projection === 'planar';
+            this.planeMesh.visible = visible && this.planeEngine;
         }
         if (this.sphereMesh) {
-            this.sphereMesh.visible = visible && this.projection === 'spherical';
+            this.sphereMesh.visible = visible && this.projection === 'spherical' && !this._patch;
         }
-        if (visible && this.projection === 'spherical') {
+        // The whole sphere (no patch): its mesh and its globe texture
+        const sphere = visible && this.projection === 'spherical' && !this._patch;
+        if (sphere) {
             this._globeDetail();
             this._globeAtLevel();
         }
         // If becoming visible in spherical mode, ensure globe texture is loaded
-        if (visible && this.projection === 'spherical' && !this._globeDisplacementTexture) {
+        if (sphere && !this._globeDisplacementTexture) {
             this._loadGlobeTiles();
         }
     }
@@ -4125,20 +4283,62 @@ ${PLANE_LIGHT_GLSL}
         this._globeZoom = level;
     }
 
+    /**
+     * Whether the plane's engine draws (its tiles, atlas, mesh): on the plane, and on the globe as its patch over
+     * the data viewport's box (globePatch; Kaveh 2026-11-15, "A: patch over the box").
+     * @returns {boolean}
+     */
+    get planeEngine() {
+        return this.projection === 'planar' || this._patch;
+    }
+
+    /**
+     * Whether the globe would be drawn as the patch in a projection: asked for (globePatch), on the atlas path
+     * (the patch is its shader) with the atlas there.
+     * @param {string} [mode] - 'planar' | 'spherical' (default: the one shown)
+     * @returns {boolean}
+     */
+    drawsPatch(mode = this.projection) {
+        return (
+            mode === 'spherical' &&
+            this._globePatch &&
+            !!(this._atlasWanted ?? this.useAtlas) &&
+            !!this._tileAtlas &&
+            !!this._atlasMaterial
+        );
+    }
+
+    /**
+     * The patch on or off: its shader places the mesh on the sphere; the atlas material shows the picture of the
+     * projection drawn (the globe's on the patch, the plane's on the plane).
+     * @param {boolean} on
+     * @private
+     */
+    _setPatch(on) {
+        const was = this._patch;
+        this._patch = !!on;
+        const u = this._atlasMaterial?.uniforms;
+        if (u?.uGlobe) u.uGlobe.value = this._patch ? 1.0 : 0.0;
+        if (was !== this._patch) this._applyOverlays();
+    }
+
     setProjection(mode) {
         this.projection = mode;
 
         // Cancel any in-flight globe load
         this._loadingGlobe = false;
 
+        // The globe drawn by the plane's engine over the data viewport's box, where the atlas draws it
+        this._setPatch(this.drawsPatch(mode));
+
         if (this.planeMesh) {
-            this.planeMesh.visible = this._datasetVisible && mode === 'planar';
+            this.planeMesh.visible = this._datasetVisible && this.planeEngine;
         }
         if (this.sphereMesh) {
-            this.sphereMesh.visible = this._datasetVisible && mode === 'spherical';
+            this.sphereMesh.visible = this._datasetVisible && mode === 'spherical' && !this._patch;
         }
 
-        if (mode === 'spherical' && this._datasetVisible) {
+        if (mode === 'spherical' && this._datasetVisible && !this._patch) {
             this._globeDetail();
             this._globeAtLevel();
             // Use cached globe texture if available, otherwise load
@@ -4465,7 +4665,8 @@ ${PLANE_LIGHT_GLSL}
      */
     setZoomForProjection(level) {
         level = Math.max(this.minZoom, Math.min(this.maxZoom, level));
-        if (this.projection === 'spherical') {
+        // The whole sphere's own texture; the globe's patch is the plane's engine (below)
+        if (this.projection === 'spherical' && !this._patch) {
             // Cap at max zoom that gives full-world coverage
             const globeLevel = Math.min(level, this.getBestGlobeZoom());
             if (this._globeDisplacementTexture && this._globeZoom === globeLevel) {
@@ -4861,7 +5062,8 @@ ${PLANE_LIGHT_GLSL}
         // _computeOptimalSnapshotSize() returns globe size (4096) while planeSize
         // is the planar default (2048), triggering _updateSnapshotResolution →
         // _createPlaneGeometry at 4096² which exhausts memory.
-        if (this.projection === 'spherical') return;
+        // The globe's patch is the plane's engine: it renders as the plane does
+        if (!this.planeEngine) return;
 
         const now = performance.now();
         const isBurst = now - this._lastRenderRequest < 100;
@@ -4889,10 +5091,13 @@ ${PLANE_LIGHT_GLSL}
         // path (more tiles than the atlas holds) does not keep the next ones
         // there, the next view that fits returns to it (Kaveh 2026-11-13).
         const doRender = () => {
+            // Asked while the plane's engine drew: not once it no longer does (a switch to the whole sphere, whose
+            // globe load uses the same buffers)
+            if (!this.planeEngine) return;
             this._renderVersion++;
             if (this._fetchAbort) this._fetchAbort.abort();
             this._fetchAbort = new AbortController();
-            return (this._atlasWanted ?? this.useAtlas) && this._tileAtlas && this.projection === 'planar'
+            return (this._atlasWanted ?? this.useAtlas) && this._tileAtlas && this.planeEngine
                 ? this._renderTilesAtlas()
                 : this._renderTilesInternal();
         };
@@ -5274,6 +5479,11 @@ ${PLANE_LIGHT_GLSL}
         // The map is a texture now, so the real limit is atlas layers.
         const atlasSlots = this._tileAtlas?.capacity ?? 256;
         if (tilesX * tilesY > atlasSlots) {
+            // The globe's patch is drawn by the atlas shader only: it keeps what it shows
+            if (this._patch) {
+                log.warn(`Globe patch: ${tilesX * tilesY} tiles past the atlas's ${atlasSlots}, not drawn`);
+                return;
+            }
             this._ensurePlanarMaterial(false);
             return this._renderTilesInternal();
         }
@@ -5566,7 +5776,7 @@ ${PLANE_LIGHT_GLSL}
     async _fetchShown(tiles, zoom, signal, version) {
         let epoch = this._tileEpoch;
         const timer = setInterval(() => {
-            if (version !== this._renderVersion || this._disposed || this.projection !== 'planar') return;
+            if (version !== this._renderVersion || this._disposed || !this.planeEngine) return;
             if (this._tileEpoch === epoch) return;
             epoch = this._tileEpoch;
             this.updateAtlasView({ withParents: true });

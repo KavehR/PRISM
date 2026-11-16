@@ -469,8 +469,11 @@ export function createHover(app) {
             const demLayer = demLayerOf(app, dsId);
             const dem = demLayer?.renderer;
             if (!dem) return;
-            const demMesh = app.currentProjection === 'spherical' ? dem.sphereMesh : dem.planeMesh;
-            if (!demMesh?.visible) {
+            // On the globe its sphere (the globe's frame) whether the whole sphere or its patch draws it
+            const onGlobe = app.currentProjection === 'spherical';
+            const demMesh = onGlobe ? dem.sphereMesh : dem.planeMesh;
+            const shown = onGlobe && dem._patch ? dem.planeMesh?.visible : demMesh?.visible;
+            if (!demMesh || !shown) {
                 hideDemDisc();
                 return;
             }
@@ -594,7 +597,10 @@ export function createHover(app) {
      * (the planar view's), none elsewhere.
      */
     function hoverGlobe(e, demLayer, dem, demMesh, dsId) {
-        const step = 360 / (dem.sphereMaterial.uniforms.displacementMapSize.value.x || 4096);
+        // Its normal from a pixel around: the patch's mosaic pixel, else the whole sphere's texture's
+        const step = dem._patch
+            ? 360 / (dem.tileSize * 2 ** (dem._renderedZoom ?? dem.zoom))
+            : 360 / (dem.sphereMaterial.uniforms.displacementMapSize.value.x || 4096);
         const hit = globeSurfaceHit(
             demRaycaster.ray,
             demMesh,

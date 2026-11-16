@@ -9,7 +9,9 @@
  * in planar reaches the globe when it shows. GEBCO's globe loads are recorded,
  * not run: the level is under test, not the load. Blue Marble's tiles are not
  * reached: the drape asks for them. No globe picture is made. The bottom bar's
- * Data Res reads the globe's level on the globe.
+ * Data Res reads the globe's level on the globe. The whole sphere draws the
+ * globe without GEBCO's GPU atlas (with it, the globe's patch takes levels as
+ * the plane: globe-patch.spec.mjs).
  */
 import { test, expect } from '../fixtures/prism-app.fixture.mjs';
 
@@ -19,7 +21,7 @@ test('the globe and its drape follow Data Resolution: a level picked in planar, 
     await page.route('**/gibs.earthdata.nasa.gov/**', (route) => route.abort());
     // Nor PRISM's own copy of its tiles (its tiles.json read, the images not)
     await page.route('**/data/BlueMarble/500m/**', (route) => route.abort());
-    await page.waitForFunction(() => !!APP.terrainDem?.(), null, { timeout: 60000 });
+    await page.waitForFunction(() => !!APP.terrainDem?.()?._tileAtlas, null, { timeout: 60000 });
     const r = await page.evaluate(async () => {
         const THREE = await import('three');
         const { bundledDataset } = await import('./src/app/BundledData.js');
@@ -27,6 +29,8 @@ test('the globe and its drape follow Data Resolution: a level picked in planar, 
         const marble = bundledDataset(APP.projectManager, 'blueMarble');
         const drape = APP.layers.get(marble.id);
         const gebco = APP.terrainDem();
+        // The whole sphere (its own globe texture and levels): GEBCO without its GPU atlas
+        gebco.setUseAtlas(false);
         // GEBCO's globe loads recorded at the level asked (a texture stands for the load); the globe light
         const loads = [];
         gebco._loadGlobeTiles = () => {
@@ -81,6 +85,7 @@ test('the globe and its drape follow Data Resolution: a level picked in planar, 
         out.past4 = await state();
         APP.setProjection('planar');
         pick('auto');
+        gebco.setUseAtlas(true);
         return out;
     });
     // Level 2 picked in planar: the globe at 2; the drape at 2 too, Level 2's 8 tiles asked for

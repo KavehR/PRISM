@@ -27,6 +27,7 @@ import { fieldLayers } from '../../layers/FieldLayer.js';
 import { vectorFieldGrids } from '../../layers/VectorFieldLayer.js';
 import { ControlFactory } from '../components/ControlFactory.js';
 import { controlExclusions } from '../../app/ControlFolders.js';
+import { globeRelief, globeSurfaceHit } from '../../app/Hover.js';
 
 // R4: types that support the Sting Ray-Probe declare `probe` in their registration.
 // DEM is deferred per Boss — probe fallback code retained but UI hidden.
@@ -615,7 +616,8 @@ export class DataAnalysisPanel {
         if (!dem) return null;
 
         const isSph = APP.currentProjection === 'spherical';
-        const demMesh = isSph ? dem.sphereMesh : dem.planeMesh;
+        if (isSph) return this._sampleGlobeDEM(dem);
+        const demMesh = dem.planeMesh;
         if (!demMesh?.visible) return null;
 
         this._raycaster.setFromCamera(this._mouse, APP.camera);
@@ -645,6 +647,36 @@ export class DataAnalysisPanel {
 
         return {
             samples: [{ depth: 0, value: elevation, norm: 0, u: uv.x, v: uv.y, w: 0 }],
+            unit: 'm',
+            dataType: 'DEM',
+        };
+    }
+
+    /**
+     * On the globe (its whole sphere or its patch, the plane's mesh on the sphere: no mesh of its own to raycast):
+     * the surface under the pointer as the position gizmo finds it, its value from the terrain's tiles.
+     * @param {Object} dem - The terrain's renderer
+     * @returns {{samples: Object[], unit: string, dataType: string}|null}
+     */
+    _sampleGlobeDEM(dem) {
+        const APP = this.APP;
+        const layer = APP.layers?.terrain.layer();
+        const shown = dem._patch ? dem.planeMesh?.visible : dem.sphereMesh?.visible;
+        if (!layer || !dem.sphereMesh || !dem.sphereMaterial || !shown) return null;
+        this._raycaster.setFromCamera(this._mouse, APP.camera);
+        const step = dem._patch
+            ? 360 / (dem.tileSize * 2 ** (dem._renderedZoom ?? dem.zoom))
+            : 360 / (dem.sphereMaterial.uniforms.displacementMapSize.value.x || 4096);
+        const hit = globeSurfaceHit(
+            this._raycaster.ray,
+            dem.sphereMesh,
+            globeRelief(dem),
+            (lon, lat) => layer.elevationAt(lon, lat),
+            step
+        );
+        if (!hit || Number.isNaN(hit.value)) return null;
+        return {
+            samples: [{ depth: 0, value: hit.value, norm: 0, u: (hit.lon + 180) / 360, v: (hit.lat + 90) / 180, w: 0 }],
             unit: 'm',
             dataType: 'DEM',
         };

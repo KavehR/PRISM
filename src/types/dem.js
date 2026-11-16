@@ -22,6 +22,8 @@ typeRegistry.register({
     sunlit: true,
     // Its relief keeps the plane's scale as the globe grows (Kaveh 2026-11-15)
     grows: true,
+    // On the globe it draws the data viewport's box with the plane's engine (Kaveh 2026-11-15, "A: patch over the box")
+    globeBox: true,
     controls: demControls,
     bridge: createDEMBridge,
     createLayer: createDemLayer,

@@ -27,6 +27,7 @@ export class LayerList {
         this._ticking = new Set(); // layers whose type declares `tick`
         this._sun = null; // the globe's Sun (setSun), null on the plane
         this._growth = 1; // how many times the globe is grown (setGrowth)
+        this._globeBox = null; // the globe's data viewport box (setGlobeBox)
     }
 
     /**
@@ -49,6 +50,7 @@ export class LayerList {
         layer.setExaggeration(surface, depth);
         if (declares(type, 'sun', dataset)) layer.setSun(this._sun);
         if (declares(type, 'growth', dataset)) layer.setGrowth(this._growth);
+        if (declares(type, 'globeBox', dataset)) layer.setGlobeBox(this._globeBox);
         this._show(dataset.id, dataset.visualization?.visible !== false, mode);
         this.terrain.update();
         return layer;
@@ -73,6 +75,16 @@ export class LayerList {
     setGrowth(k) {
         this._growth = k;
         for (const [, layer] of this.declaring('growth')) layer.setGrowth(k);
+    }
+
+    /**
+     * The globe's data viewport box, to every layer that draws it alone on the globe (Kaveh 2026-11-15, "A: patch
+     * over the box": the terrain).
+     * @param {{west: number, east: number, south: number, north: number}|null} box - Degrees (GlobeViewport.box)
+     */
+    setGlobeBox(box) {
+        this._globeBox = box;
+        for (const [, layer] of this.declaring('globeBox')) layer.setGlobeBox(box);
     }
 
     /** Switch every layer to `mode`, hiding those whose type does not register it. */

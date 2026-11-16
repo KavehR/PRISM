@@ -416,16 +416,18 @@ function addProjectionFolder(app, panel) {
         const demLayer = activeDemLayer(app);
         const dem = demLayer?.renderer;
         if (dem) {
+            // The whole sphere has its own globe texture; the globe's patch takes levels as the plane (resync below)
+            const sphere = dem.projection === 'spherical' && !dem._patch;
             if (value === 'auto') {
                 dem._userZoom = null; // re-enable auto-zoom
                 // The globe back to its best level
-                if (dem.projection === 'spherical') dem.setZoomForProjection(dem.globeLevel());
+                if (sphere) dem.setZoomForProjection(dem.globeLevel());
             } else {
                 const zoom = Math.max(dem.minZoom, Math.min(dem.maxZoom, parseInt(value)));
                 dem._userZoom = zoom;
                 // The globe reloads at it (as far as its memory allows); the
                 // plane takes it as far as the view allows (resync below)
-                if (dem.projection === 'spherical') dem.setZoomForProjection(zoom);
+                if (sphere) dem.setZoomForProjection(zoom);
             }
         }
         // WMS overlays' tiles follow the Data Resolution

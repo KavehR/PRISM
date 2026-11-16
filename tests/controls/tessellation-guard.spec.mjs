@@ -88,12 +88,15 @@ test.describe('R19 — Tessellation Guard', () => {
         expect(result.preserved).toBe(true);
     });
 
-    test('the globe shows at level 6 the first time, the menu saying so; a level set before stays', async ({
+    test('the whole sphere shows at level 6 the first time, the menu saying so; a level set before stays', async ({
         prismPage: page,
     }) => {
-        await page.waitForFunction(() => !!APP.terrainDem?.(), null, { timeout: 60000 });
+        await page.waitForFunction(() => !!APP.terrainDem?.()?._tileAtlas, null, { timeout: 60000 });
         const result = await page.evaluate(() => {
             const r = APP.terrainDem();
+            // The whole sphere draws the globe without the GPU atlas (with it, the globe's patch: the plane's mesh,
+            // Kaveh 2026-11-15, "A: patch over the box")
+            r.setUseAtlas(false);
             const segments = () => r.sphereGeometry.parameters.widthSegments;
             const planar = [r._sphereTessellation, segments()];
             APP.setProjection('spherical');
@@ -104,6 +107,7 @@ test.describe('R19 — Tessellation Guard', () => {
             APP.setProjection('spherical');
             const kept = [r._sphereTessellation, segments()];
             APP.setProjection('planar');
+            r.setUseAtlas(true);
             return { planar, globe, kept };
         });
         // Planar boots keep the light level 3 (256 × 128 segments); the globe 2048 × 1024 (Kaveh 2026-10-24)

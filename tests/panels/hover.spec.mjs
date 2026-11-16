@@ -90,8 +90,13 @@ test('on the globe the pointer over the selected DEM reads the point under it: i
     page,
 }) => {
     await page.evaluate(() => APP.setProjection('spherical'));
+    // The globe drawn: its patch committed (the plane's engine over its box), else the whole sphere's texture
     await page.waitForFunction(
-        () => !!APP.terrainDem()._globeDisplacementTexture && !APP.terrainDem()._loadingGlobe,
+        () => {
+            const dem = APP.terrainDem();
+            if (dem._patch) return !!dem._patchView && dem._renderedZoom === dem.zoom && dem.planeMesh.visible;
+            return !!dem._globeDisplacementTexture && !dem._loadingGlobe;
+        },
         null,
         {
             timeout: 60000,
