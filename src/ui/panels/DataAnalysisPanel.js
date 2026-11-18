@@ -28,6 +28,7 @@ import { vectorFieldGrids } from '../../layers/VectorFieldLayer.js';
 import { ControlFactory } from '../components/ControlFactory.js';
 import { controlExclusions } from '../../app/ControlFolders.js';
 import { globeRelief, globeSurfaceHit } from '../../app/Hover.js';
+import { inGlobeBox } from '../../layers/grownGlobe.js';
 
 // R4: types that support the Sting Ray-Probe declare `probe` in their registration.
 // DEM is deferred per Boss — probe fallback code retained but UI hidden.
@@ -675,6 +676,8 @@ export class DataAnalysisPanel {
             step
         );
         if (!hit || Number.isNaN(hit.value)) return null;
+        // Only inside the globe's data viewport box, where the terrain is drawn (Kaveh 2026-11-16)
+        if (!inGlobeBox(APP.viewportManager?.globe?.box?.() ?? null, hit.lon, hit.lat)) return null;
         return {
             samples: [{ depth: 0, value: hit.value, norm: 0, u: (hit.lon + 180) / 360, v: (hit.lat + 90) / 180, w: 0 }],
             unit: 'm',

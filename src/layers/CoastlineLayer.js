@@ -3,15 +3,17 @@
  * (CoastlineRenderer: the line strings of one JSON file at dataSource.path)
  * or the HD pyramid (CoastlineTileRenderer: tiles under dataSource.path,
  * dataSource.type 'tiles', loaded for the view). Either sits at sea level
- * plus its stacking offset and is cut to the view.
+ * plus its stacking offset and is cut to the view; on the globe to its data
+ * viewport box, its lift divided by the globe's growth (grownGlobe.js).
  */
 import * as THREE from 'three';
 import { CoastlineRenderer } from '../rendering/renderers/CoastlineRenderer.js';
 import { CoastlineTileRenderer } from '../rendering/renderers/CoastlineTileRenderer.js';
-import { STACK_OFFSET_M, metersToWorldY } from '../utils/CoordinateTransforms.js';
+import { GLOBE_R, STACK_OFFSET_M, metersToWorldY } from '../utils/CoordinateTransforms.js';
 import { dataUrl } from '../utils/appUrls.js';
 import { createLogger } from '../utils/Logger.js';
 import { datasetOpacity } from './common.js';
+import { GlobeBoxClip, grownRadius } from './grownGlobe.js';
 
 const log = createLogger('CoastlineLayer');
 
@@ -46,14 +48,17 @@ class CoastlineLayer {
         this._order = null;
         this.tiled = isTiled(dataset);
         this._opacity = datasetOpacity(dataset, this.tiled ? 0.9 : 0.8);
+        this._clip = new GlobeBoxClip(); // on the globe, only inside its data viewport box
+        this._growth = 1;
         this.renderer = null;
         if (this.tiled) {
             // Tiles load for each view as it comes
-            const r = new CoastlineTileRenderer(this.root, { tileDir: dataset.dataSource.path });
+            const r = new CoastlineTileRenderer(this.root, { tileDir: dataset.dataSource.path, globeClip: this._clip });
             r.setCamera(host.camera?.());
             r.setPlanarYOffset(metersToWorldY(STACK_OFFSET_M.coastHD));
             r.setOpacity(this._opacity);
             this.renderer = r;
+            this._applyGrowth();
             // Drawn after the terrain (1) and its depth clear (2) until the Outliner orders it
             this.setRenderOrder(100);
             this.ready = Promise.resolve(true);
@@ -67,11 +72,17 @@ class CoastlineLayer {
     }
 
     async _load() {
-        const r = new CoastlineRenderer(this.root, { color: 0xffffff, opacity: this._opacity, projection: this._mode });
+        const r = new CoastlineRenderer(this.root, {
+            color: 0xffffff,
+            opacity: this._opacity,
+            projection: this._mode,
+            globeClip: this._clip,
+        });
         if (!(await r.loadData(dataUrl(this.dataset.dataSource?.path || ''))) || this._disposed) return false;
         r.init(this.host.camera?.());
         r.setPlanarYOffset(metersToWorldY(STACK_OFFSET_M.coast));
         this.renderer = r;
+        this._applyGrowth();
         r.setProjection(this._mode);
         r.setVisible(this._visible);
         if (this._view) this.setViewport(this._view);
@@ -91,7 +102,24 @@ class CoastlineLayer {
 
     setProjection(mode) {
         this._mode = mode;
+        this._clip.set(this._clip.box, mode === 'spherical');
         this.renderer?.setProjection(mode);
+    }
+
+    /** The globe grown k times: its lift above sea level divided by k (one radius: the group scaled). */
+    setGrowth(k) {
+        this._growth = k;
+        this._applyGrowth();
+    }
+
+    _applyGrowth() {
+        this.renderer?.groupSpherical?.scale.setScalar(grownRadius(GLOBE_R.coast, this._growth) / GLOBE_R.coast);
+    }
+
+    /** The globe's data viewport box: drawn only inside it; the HD tiles under it. */
+    setGlobeBox(box) {
+        this._clip.set(box, this._mode === 'spherical');
+        if (this.tiled) this.renderer?.setGlobeBox(box);
     }
 
     setViewport(view) {

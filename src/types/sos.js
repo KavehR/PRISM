@@ -10,6 +10,9 @@ typeRegistry.register({
     aliases: ['SOS Stations'],
     renderModes: [{ value: 'points', label: 'Station Points' }],
     projections: PLANAR_SPHERICAL,
+    // On the grown globe: its lift and heights over the growth, drawn only inside the data viewport box
+    grows: true,
+    globeBox: true,
     supportsTimeline: true,
     // Stations are asked before vector features (16)
     hover: { priority: 15 },

@@ -129,7 +129,7 @@ export class S111ParticleLayer {
         geom.setAttribute('color', new THREE.BufferAttribute(this._colors, 3));
         geom.setAttribute('alpha', new THREE.BufferAttribute(this._alphas, 1));
 
-        const mat = createS111LineMaterial(this._layer.opacity ?? 1, this._parent.clipPlanes);
+        const mat = this._parent.cut(createS111LineMaterial(this._layer.opacity ?? 1, this._parent.clipPlanes));
 
         const lines = new THREE.LineSegments(geom, mat);
         lines.name = 's111-particles-' + this._layer.layerIndex;

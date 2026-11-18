@@ -29,6 +29,7 @@ import { createLogger } from '../../utils/Logger.js';
 import { GLOBE_R, lonLatToSphere } from '../../utils/CoordinateTransforms.js';
 import { VIRIDIS_STOPS, rampColour } from '../../utils/gradientRamp.js';
 import { placedR, placedY } from '../../utils/placement.js';
+import { grownRadius } from '../../layers/grownGlobe.js';
 
 const log = createLogger('SOSStationRenderer');
 
@@ -91,9 +92,12 @@ export class SOSStationRenderer {
      * @param {number} [options.pointSize=10]    — screen-space pixels
      * @param {number} [options.yPosition=0]
      * @param {string} [options.projection='planar']
+     * @param {Object} [options.globeClip] — GlobeBoxClip: on the globe only the stations inside its box are drawn
      */
     constructor(scene, options = {}) {
         this.scene = scene;
+        this.globeClip = options.globeClip ?? null;
+        this._growth = 1; // how many times the globe is grown (setGrowth)
         this.datasetId = options.datasetId || '';
         this.opacity = Number.isFinite(options.opacity) ? options.opacity : DEFAULT_OPACITY;
         this.pointSize = Number.isFinite(options.pointSize) ? options.pointSize : DEFAULT_POINT_SIZE;
@@ -136,6 +140,8 @@ export class SOSStationRenderer {
             depthTest: false,
             depthWrite: false,
         });
+        // On the globe only inside its data viewport box (nothing cut on the plane)
+        this.globeClip?.patch(this._pointMat);
 
         this._planarMesh = null;
         this._sphericalMesh = null;
@@ -343,7 +349,8 @@ export class SOSStationRenderer {
         for (let i = 0; i < n; i++) {
             const st = this._stations[i];
             const r = this._altitudeAt ? placedR(this._altitudeAt(st.lon, st.lat, i), this._exag) + GLOBE_LIFT : _SPHERE_R;
-            lonLatToSphere(st.lon, st.lat, r, positions, i * 3);
+            // Lift and height over the globe's growth
+            lonLatToSphere(st.lon, st.lat, grownRadius(r, this._growth), positions, i * 3);
         }
         const geom = new THREE.BufferGeometry();
         geom.setAttribute('position', new THREE.BufferAttribute(positions, 3));
@@ -398,6 +405,21 @@ export class SOSStationRenderer {
 
     setProjection(projection) {
         this.projection = projection === 'spherical' ? 'spherical' : 'planar';
+        this._updateVisibility();
+    }
+
+    /**
+     * The globe grown k times (Kaveh 2026-11-15, "Like the plane"): the stations' lift and height over k.
+     * @param {number} k - At least 1
+     */
+    setGrowth(k) {
+        if (k === this._growth) return;
+        this._growth = k;
+        if (!this._sphericalMesh) return;
+        this._group.remove(this._sphericalMesh);
+        this._sphericalMesh.geometry?.dispose?.();
+        this._sphericalMesh = null;
+        this._rebuildSpherical();
         this._updateVisibility();
     }
 

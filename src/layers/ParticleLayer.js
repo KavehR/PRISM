@@ -21,6 +21,7 @@ import { GLOBE_R, GLOBE_Y_PER_METER, metersToWorldY } from '../utils/CoordinateT
 import { SPEED_STOPS, VIRIDIS_STOPS, rampLUT } from '../utils/gradientRamp.js';
 import { createLogger } from '../utils/Logger.js';
 import { datasetBBox, datasetOpacity, followTerrain, parseTime, shownDate } from './common.js';
+import { GlobeBoxClip, throttled } from './grownGlobe.js';
 
 const log = createLogger('ParticleLayer');
 
@@ -115,6 +116,10 @@ class ParticleLayer {
         this.renderer = null; // ParticleRenderer, made by _start (three stays out of the core imports)
         this._visible = true;
         this._mode = host.projection();
+        this._clip = new GlobeBoxClip(); // on the globe, only inside its data viewport box
+        this._growth = 1;
+        // Placed again when held keys grow the globe or move its box: at most every 100 ms
+        this._redraw = throttled(() => this._draw());
         this._view = null;
         this._exag = null;
         this._order = null;
@@ -318,6 +323,8 @@ class ParticleLayer {
         r.time = this._time;
         r.view = this._view;
         r.projection = this._mode;
+        r.growth = this._mode === 'spherical' ? this._growth : 1;
+        r.globeBox = this._clip.cutting;
         r.exaggeration = this._exag ?? this.host.exaggeration();
         r.terrain = this.host.terrain ?? null;
         r.update();
@@ -427,6 +434,8 @@ class ParticleLayer {
             globeR: (m) => GLOBE_R.dem + m * GLOBE_Y_PER_METER * exagAt(m),
             camera: () => this.host.camera?.(),
             canvas: () => this.host.canvas?.(),
+            growth: () => this._growth,
+            globeClip: this._clip,
         });
         arrows.setGradientLUT(rampLUT(SPEED_STOPS));
         arrows.arrowScale = CURRENT_ARROW_SCALE;
@@ -531,7 +540,20 @@ class ParticleLayer {
 
     setProjection(mode) {
         this._mode = mode;
+        this._clip.set(this._clip.box, mode === 'spherical');
         this._draw();
+    }
+
+    /** The globe grown k times: lifts and heights over k. */
+    setGrowth(k) {
+        this._growth = k;
+        this._redraw();
+    }
+
+    /** The globe's data viewport box: particles, trails, currents and picks only inside it. */
+    setGlobeBox(box) {
+        this._clip.set(box, this._mode === 'spherical');
+        this._redraw();
     }
 
     setViewport(view) {
@@ -560,6 +582,7 @@ class ParticleLayer {
     }
 
     dispose() {
+        this._redraw.cancel();
         this._disposed = true;
         this._abort?.abort();
         this._currentsAbort?.abort();

@@ -18,6 +18,9 @@ typeRegistry.register({
     supportsTimeline: true,
     hover: { priority: 10 },
     tick: true, // screen-space arrows, particle and smoke flow
+    // On the grown globe: lifts and depths over the growth, drawn only inside the data viewport box
+    grows: true,
+    globeBox: true,
     // The ramp's stops travel with the dataset's source (s111Metadata).
     controls: () => [...elevationEntries(), colorRampControl(null), opacityControl(1.0)],
     bridge: createS111Bridge,

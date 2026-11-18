@@ -23,6 +23,7 @@ import { eventBus } from '../../utils/EventBus.js';
 import { createLogger } from '../../utils/Logger.js';
 import { GLOBE_R, LEGACY_PLANAR_Y, lonLatToSphere } from '../../utils/CoordinateTransforms.js';
 import { FEATURE_CAPS, PLAYBACK_DURATION_S } from '../../utils/EngineConfig.js';
+import { FAT_LINE_POINT, boxCentre } from '../../layers/grownGlobe.js';
 
 const log = createLogger('TrackingRenderer');
 
@@ -68,6 +69,10 @@ export class TrackingRenderer extends BaseRenderer {
 
         // Projection mode: 'planar' or 'spherical'
         this.projection = options.projection || 'planar';
+
+        // The layer's cut at the globe's data viewport box (GlobeBoxClip): on the globe every material draws only
+        // inside it, markers and tooltips too (Kaveh 2026-11-16, "Inside the box only")
+        this.globeClip = options.globeClip ?? null;
 
         // Animation state
         this.currentProgress = 0;
@@ -331,6 +336,7 @@ export class TrackingRenderer extends BaseRenderer {
             depthTest: false,
             clippingPlanes: this._clipPlanes,
         });
+        this.globeClip?.patch(material);
 
         const line = new THREE.Line(geometry, material);
         line.renderOrder = 10;
@@ -357,6 +363,7 @@ export class TrackingRenderer extends BaseRenderer {
             clippingPlanes: this._clipPlanes,
         });
         line2Material.resolution.set(window.innerWidth, window.innerHeight);
+        this.globeClip?.patch(line2Material, FAT_LINE_POINT);
 
         const line2 = new Line2(line2Geometry, line2Material);
         // Note: computeLineDistances() is called in updatePositions() after positions are set
@@ -411,6 +418,7 @@ export class TrackingRenderer extends BaseRenderer {
             sizeAttenuation: false,
             clippingPlanes: this._clipPlanes,
         });
+        this.globeClip?.patch(material);
 
         const points = new THREE.Points(geometry, material);
         points.renderOrder = 11;
@@ -498,10 +506,10 @@ export class TrackingRenderer extends BaseRenderer {
 
     /**
      * @param {THREE.Vector3} p - Scene position
-     * @returns {boolean} Whether `p` lies in the data viewport (always on the globe)
+     * @returns {boolean} Whether `p` lies in the data viewport (on the globe: its box)
      */
     inFrame(p) {
-        if (this.projection === 'spherical') return true;
+        if (this.projection === 'spherical') return this.globeClip ? this.globeClip.hasAt(p.x, p.y, p.z) : true;
         return Math.abs(p.x) <= this.meshScale.x / 2 && Math.abs(p.z) <= this.meshScale.z / 2;
     }
 
@@ -1082,6 +1090,7 @@ export class TrackingRenderer extends BaseRenderer {
             `,
         });
 
+        this.globeClip?.patch(mat);
         this._arrowMesh = new THREE.LineSegments(geom, mat);
         this._arrowMesh.renderOrder = 999;
         this._arrowMesh.visible = this.arrowMode;
@@ -1127,6 +1136,7 @@ export class TrackingRenderer extends BaseRenderer {
             );
         };
         trailMat.resolution.set(window.innerWidth, window.innerHeight);
+        this.globeClip?.patch(trailMat, FAT_LINE_POINT);
         this._trailMat = trailMat;
         this._trailMesh = new LineSegments2(trailGeom, trailMat);
         this._trailMesh.renderOrder = 998; // below arrows (999)
@@ -1160,14 +1170,17 @@ export class TrackingRenderer extends BaseRenderer {
             return (cam.right - cam.left) / (cam.zoom * canvas.clientWidth);
         }
 
-        // Perspective: distance from camera to center of tracking data
+        // Perspective: distance from camera to center of tracking data (on the globe, cut to its box: the box's
+        // centre, where the arrows shown are; at the radius drawn, the layer's growth scaling the root)
         let rx, ry, rz;
         const b = this.dataLoader.bounds;
         if (b) {
             const midLat = (b.latMin + b.latMax) / 2;
             const midLon = (b.lonMin + b.lonMax) / 2;
             if (this.projection === 'spherical') {
-                [rx, ry, rz] = lonLatToSphere(midLon, midLat, SPHERICAL_TRACKING_RADIUS);
+                const box = this.globeClip?.cutting;
+                const at = box ? boxCentre(box) : { lon: midLon, lat: midLat };
+                [rx, ry, rz] = lonLatToSphere(at.lon, at.lat, SPHERICAL_TRACKING_RADIUS * (this.root?.scale.x ?? 1));
             } else {
                 const vp = this.viewport;
                 rx = ((midLon - vp.lonMin) / (vp.lonMax - vp.lonMin) - 0.5) * this.meshScale.x;

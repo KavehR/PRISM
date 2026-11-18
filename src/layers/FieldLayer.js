@@ -15,11 +15,12 @@
 import * as THREE from 'three';
 import { decodeCoverage } from '../data/decoders/GeoTIFFDecoder.js';
 import { FieldSurface, loadFieldShaders, noDataFloor } from '../rendering/renderers/FieldSurface.js';
-import { GLOBE_Y_PER_METER, WORLD_Y_PER_METER } from '../utils/CoordinateTransforms.js';
+import { GLOBE_R, GLOBE_Y_PER_METER, WORLD_Y_PER_METER } from '../utils/CoordinateTransforms.js';
 import { dataUrl } from '../utils/appUrls.js';
 import { VIRIDIS_STOPS, rampColour } from '../utils/gradientRamp.js';
 import { createLogger } from '../utils/Logger.js';
 import { currentTiles, datasetBBox, datasetOpacity, parseTime, shownDate, stepAt } from './common.js';
+import { GlobeBoxClip, grownRadius } from './grownGlobe.js';
 
 const log = createLogger('FieldLayer');
 
@@ -66,6 +67,8 @@ class FieldLayer {
         this._mode = host.projection();
         this._view = null;
         this._exag = { surface: 1, depth: 1 };
+        this._clip = new GlobeBoxClip(); // on the globe, only inside its data viewport box
+        this._growth = 1;
         this._opacity = datasetOpacity(dataset, 1);
         this._sun = null; // the scene's light (setSun): the camera's or the globe's Sun
         this._range = { min: 0, max: 1 }; // raw values, set once loaded
@@ -100,6 +103,7 @@ class FieldLayer {
             const saved = fm.tiles?.[i] || {};
             const frame = g.steps > 1 ? new Float32Array(g.frameSize) : g.data.subarray(0, g.frameSize);
             const surface = new FieldSurface(this.root, shaders, g, this.gradient.texture, frame);
+            this._clip.patch(surface.sphereMaterial);
             this.tiles.push({
                 ...g,
                 name: saved.name ?? g.name,
@@ -191,21 +195,39 @@ class FieldLayer {
         for (const t of this.tiles) t.surface.setShown(this._visible && t.visible && t.onNow !== false, this._mode);
     }
 
-    /** Sign of the heights and lift per metre above / below 0, from the relief setting. */
+    /**
+     * Sign of the heights and lift per metre above / below 0, from the relief setting. On the grown globe its sea
+     * level's lift and its relief over the growth k (Kaveh 2026-11-15, "Like the plane"): the sphere segment, built
+     * at GLOBE_R.field, scaled to its grown radius, its relief over k in that scaled frame.
+     */
     _applyLift() {
         const relief = this.dataset.fieldMetadata.relief;
         const sign = relief === 'depth' ? -1 : 1;
         const on = relief === 'height' || relief === 'depth' ? 1 : 0;
         const { surface, depth } = this._exag;
+        const scale = grownRadius(GLOBE_R.field, this._growth) / GLOBE_R.field;
+        const globe = (on * GLOBE_Y_PER_METER) / (this._growth * scale);
         for (const t of this.tiles) {
+            t.surface.sphere.scale.setScalar(scale);
             t.surface.setLift(
                 sign,
                 on * WORLD_Y_PER_METER * surface,
                 on * WORLD_Y_PER_METER * depth,
-                on * GLOBE_Y_PER_METER * surface,
-                on * GLOBE_Y_PER_METER * depth
+                globe * surface,
+                globe * depth
             );
         }
+    }
+
+    /** The globe grown k times: its lift and relief over k. */
+    setGrowth(k) {
+        this._growth = k;
+        this._applyLift();
+    }
+
+    /** The globe's data viewport box: drawn only inside it. */
+    setGlobeBox(box) {
+        this._clip.set(box, this._mode === 'spherical');
     }
 
     /** Colour range in heights (depths flip), shared by the tiles and the gradient editor's labels. */
@@ -256,6 +278,8 @@ class FieldLayer {
             if (!mesh) continue;
             const hit = raycaster.intersectObject(mesh, false)[0];
             if (!hit?.uv || (best && hit.distance >= best.distance)) continue;
+            // On the globe only inside its data viewport box
+            if (!this._clip.hasAt(hit.point.x, hit.point.y, hit.point.z)) continue;
             let { x: u, y: v } = hit.uv;
             if (mesh === t.surface.planar) {
                 const w = t.surface.planarMaterial.uniforms;
@@ -292,6 +316,7 @@ class FieldLayer {
 
     setProjection(mode) {
         this._mode = mode;
+        this._clip.set(this._clip.box, mode === 'spherical');
         this._applyShown();
     }
 

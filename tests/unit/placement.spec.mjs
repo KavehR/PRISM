@@ -254,10 +254,12 @@ test.describe('placed layers', () => {
             { high: DEM_DATASETS.dem.a, quakes: QUAKES }
         );
         expect(r.onGround).toBe(true);
-        // Globe: inside the globe at true proportions (10 km and 40 km deep)
-        const R = 1.012;
-        expect(r.atDepth.rs[0]).toBeCloseTo(R * (1 - 10 / 6371), 6);
-        expect(r.atDepth.rs[1]).toBeCloseTo(R * (1 - 40 / 6371), 6);
+        // Globe: inside the globe at the volumes' depth scale (Kaveh 2026-11-16, "Like the plane"): true proportions
+        // while the plane's would reach deeper, the plane's once it is the shallower, as here at exaggeration 1
+        // (10 km and 40 km deep; no volume to follow)
+        const perMetre = Math.min(1 / 6371000, 0.5 / 6000000);
+        expect(r.atDepth.rs[0]).toBeCloseTo(1 - 10000 * perMetre, 6);
+        expect(r.atDepth.rs[1]).toBeCloseTo(1 - 40000 * perMetre, 6);
         // Back to their depth, as first placed
         expect(r.back.ys.map((v) => +v.toFixed(9))).toEqual(r.atDepth.ys.map((v) => +v.toFixed(9)));
         expect(r.back.rs.map((v) => +v.toFixed(9))).toEqual(r.atDepth.rs.map((v) => +v.toFixed(9)));

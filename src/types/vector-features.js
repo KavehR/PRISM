@@ -19,6 +19,9 @@ typeRegistry.register({
     label: 'Vector Features',
     aliases: ['Geo-Tectonic', 'wfs', 'WFS Vector'],
     projections: PLANAR_SPHERICAL,
+    // On the grown globe: lifts and heights over the growth, drawn only inside the data viewport box
+    grows: true,
+    globeBox: true,
     // Colour-quantified layers (seismicity) reveal over time.
     supportsTimeline: (ds) => !!ds.dataMetadata?.colorQuantified,
     hover: { priority: 16 },

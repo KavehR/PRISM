@@ -21,6 +21,9 @@ typeRegistry.register({
     supportsTimeline: isTimed,
     // Its light on the globe comes from the data viewport centre's sky (Kaveh 2026-11-14)
     sunlit: true,
+    // On the grown globe: its lift and relief over the growth, drawn only inside the data viewport box
+    grows: true,
+    globeBox: true,
     controls: fieldControls,
     bridge: createFieldBridge,
     createLayer: createFieldLayer,

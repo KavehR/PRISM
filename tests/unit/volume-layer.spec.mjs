@@ -129,7 +129,9 @@ test('frames follow the timeline by time; a hidden volume catches up when shown'
     expect(out).toEqual({ mid: 0.2, hidden: 0.2, shown: 0.3, back: 0.1, frames: 3 });
 });
 
-test('clipping in the texture box within the view, on the globe in its own box; true proportions', async ({ page }) => {
+test("clipping in the texture box within the view, on the globe in its own box; the shell at true proportions while the plane's depth scale would reach deeper, the plane's once it is the shallower", async ({
+    page,
+}) => {
     await setup(page);
     const out = await page.evaluate(async () => {
         const { volume, view } = window.T;
@@ -150,17 +152,27 @@ test('clipping in the texture box within the view, on the globe in its own box; 
         const radii = [u.outerRadius.value, +u.innerRadius.value.toFixed(6)];
         layer.setExaggeration(10, 250);
         const afterExag = [u.outerRadius.value, +u.innerRadius.value.toFixed(6)];
+        // Dug in: the globe grown 20 times, the depth exaggeration 7
+        layer.setExaggeration(10, 7);
+        layer.setGrowth(20);
+        const dug = u.innerRadius.value;
         const box = [u.geoLonMin, u.geoLonMax, u.geoLatMin, u.geoLatMax].map(
             (x) => +((x.value * 180) / Math.PI).toFixed(3)
         );
-        return { planar, globe, radii, afterExag, box };
+        return { planar, globe, radii, afterExag, dug, box };
     });
     // Planar: west/east cut by the view (lon 10..15 of 10..20), lat 42..48 of 40..50, half the depth
     expect(out.planar).toEqual([0, 0.2, 0, 0.5, 0.8, 0.5]);
     // Globe: the box the shell maps the grid into (lon 10..20, lat 40..50), not the view
     expect(out.globe).toEqual([0, 0.2, 0, 1, 0.8, 0.5]);
-    expect(out.radii).toEqual([1, 0.999]);
-    expect(out.afterExag).toEqual(out.radii);
+    // Kaveh 2026-11-16, "Like the plane": per metre min(1 / R_earth, WORLD_Y_PER_METER × exaggeration / growth)
+    const W = 0.5 / 6000000;
+    // Exaggeration 1: the plane's scale is the shallower (6.371 km × W)
+    expect(out.radii).toEqual([1, +(1 - 6371 * W).toFixed(6)]);
+    // 250×: true proportions (6.371 km of 6371 km)
+    expect(out.afterExag).toEqual([1, 0.999]);
+    // Grown 20 times at 7×: the plane's depth in the user's frame (× 20)
+    expect((1 - out.dug) * 20).toBeCloseTo(6371 * W * 7, 9);
     expect(out.box).toEqual([10, 20, 40, 50]);
 });
 

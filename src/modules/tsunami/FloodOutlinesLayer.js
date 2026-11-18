@@ -21,6 +21,7 @@ import { dataUrl } from '../../utils/appUrls.js';
 import { GLOBE_R, lonLatToSphere } from '../../utils/CoordinateTransforms.js';
 import { createLogger } from '../../utils/Logger.js';
 import { FinestGround, placedR, placedY, placementMetres } from '../../utils/placement.js';
+import { FAT_LINE_POINT, GlobeBoxClip, grownRadius, throttled } from '../../layers/grownGlobe.js';
 import { datasetOpacity, followTerrain } from '../../layers/common.js';
 import { decodeLineTile, planarLevel, tileBox, tilesOver } from './lineTiles.js';
 
@@ -63,6 +64,10 @@ class FloodOutlinesLayer {
         ];
         // The globe's near side: points p with p·ĉ ≥ R²/|c| (c the camera)
         this._horizon = new THREE.Plane(new THREE.Vector3(0, 0, 1), 0);
+        // On the globe only inside its data viewport box; lifts and heights over its growth
+        this._globeClip = new GlobeBoxClip();
+        this._growth = 1;
+        this._regrow = throttled(() => this._place());
         this._materials = {
             planarHalo: this._material(false, true),
             planarLine: this._material(true, true),
@@ -103,6 +108,7 @@ class FloodOutlinesLayer {
             depthWrite: false,
         });
         m.clippingPlanes = planar ? this._clip : [this._horizon];
+        if (!planar) this._globeClip.patch(m, FAT_LINE_POINT);
         return m;
     }
 
@@ -127,7 +133,11 @@ class FloodOutlinesLayer {
         return true;
     }
 
-    /** The tiles the view asks for: the data viewport's at the drape's level, or the globe's at the terrain's globe level. */
+    /**
+     * The tiles the view asks for: the data viewport's at the drape's level; on the globe the whole globe's at the
+     * terrain's globe level, its data viewport box's at the level the plane takes for a view that wide (never
+     * coarser).
+     */
     _wanted() {
         if (!this.meta) return null;
         const max = this.meta.maxZoom ?? 9;
@@ -135,7 +145,22 @@ class FloodOutlinesLayer {
         if (this._mode === 'spherical') {
             const level = this.host.terrain?.layer()?.renderer?.globeLevel?.();
             z = Math.max(0, Math.min(max, Number.isFinite(level) ? level : 4));
-            tiles = tilesOver(z, -180, 180, -90, 90);
+            const box = this._globeClip.cutting;
+            if (!box) {
+                tiles = tilesOver(z, -180, 180, -90, 90);
+            } else {
+                const everyLon = box.west <= -180 && box.east >= 180;
+                const height = box.north - box.south;
+                const width = everyLon ? 2 * height : box.east - box.west + (box.west > box.east ? 360 : 0);
+                z = Math.max(z, planarLevel(width, max));
+                tiles =
+                    everyLon || box.west <= box.east
+                        ? tilesOver(z, box.west, box.east, box.south, box.north)
+                        : [
+                              ...tilesOver(z, box.west, 180, box.south, box.north),
+                              ...tilesOver(z, -180, box.east, box.south, box.north),
+                          ];
+            }
         } else {
             const v = this._view;
             if (!v) return null;
@@ -255,16 +280,29 @@ class FloodOutlinesLayer {
         (this._meshes ?? []).forEach((mesh, i) => (mesh.renderOrder = this._order + i));
     }
 
-    /** Each rendered frame: the globe's horizon follows the camera. */
+    /** Each rendered frame: the globe's horizon follows the camera (its sea level as the globe has grown). */
     tick() {
         if (this._mode !== 'spherical' || !this._visible) return;
         const camera = this.host.camera?.();
         if (!camera) return;
         const c = camera.position;
         const d = c.length();
-        if (!(d > GLOBE_R.dem)) return;
+        const R = grownRadius(GLOBE_R.dem, this._growth);
+        if (!(d > R)) return;
         this._horizon.normal.copy(c).divideScalar(d);
-        this._horizon.constant = -(GLOBE_R.dem * GLOBE_R.dem) / d;
+        this._horizon.constant = -(R * R) / d;
+    }
+
+    /** The globe grown k times: the lines' heights over k. */
+    setGrowth(k) {
+        this._growth = k;
+        if (this._builtPlanar === false) this._regrow();
+    }
+
+    /** The globe's data viewport box: the lines only inside it, the box's tiles. */
+    setGlobeBox(box) {
+        this._globeClip.set(box, this._mode === 'spherical');
+        if (this._mode === 'spherical') this._update();
     }
 
     /**
@@ -288,7 +326,13 @@ class FloodOutlinesLayer {
                 pos[o + 1] = placedY(heights[k], this._exag) + PLANAR_LIFT;
                 pos[o + 2] = -lat;
             } else {
-                lonLatToSphere(lon, lat, placedR(heights[k], this._exag) + GLOBE_LIFT, pos, o);
+                lonLatToSphere(
+                    lon,
+                    lat,
+                    grownRadius(placedR(heights[k], this._exag) + GLOBE_LIFT, this._growth),
+                    pos,
+                    o
+                );
             }
         };
         for (let s = 0; s < first.length; s++) {
@@ -333,6 +377,7 @@ class FloodOutlinesLayer {
 
     setProjection(mode) {
         this._mode = mode;
+        this._globeClip.set(this._globeClip.box, mode === 'spherical');
         this._show();
         this._update();
         this.host.requestRender?.(2);
@@ -408,6 +453,7 @@ class FloodOutlinesLayer {
 
     dispose() {
         this._disposed = true;
+        this._regrow.cancel();
         this._abort.abort();
         this._follow.dispose();
         this._clear();

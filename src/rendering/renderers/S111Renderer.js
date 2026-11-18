@@ -11,7 +11,8 @@
 
 import * as THREE from 'three';
 import { createLogger } from '../../utils/Logger.js';
-import { GLOBE_R, STACK_OFFSET_M } from '../../utils/CoordinateTransforms.js';
+import { GLOBE_R, STACK_OFFSET_M, lonLatToSphere } from '../../utils/CoordinateTransforms.js';
+import { boxCentre, grownRadius } from '../../layers/grownGlobe.js';
 import { SPEED_STOPS, rampLUT } from '../../utils/gradientRamp.js';
 import { createS111LineMaterial } from './S111LineMaterial.js';
 import { S111ParticleLayer } from './S111ParticleLayer.js';
@@ -56,7 +57,9 @@ export class S111Renderer {
      *     nothing is drawn outside it;
      *   planarY(m), globeR(m) — world Y and globe radius of a signed altitude in metres;
      *   camera?(), canvas?() — screen-space arrow size (a fixed share of the frame without them);
-     *   seabedAt?(lon, lat) — seabed depth in metres (Infinity: unknown), culls what lies below
+     *   seabedAt?(lon, lat) — seabed depth in metres (Infinity: unknown), culls what lies below;
+     *   growth?() — how many times the globe is grown (its lifts and depths divided by it: grownRadius);
+     *   globeClip? — the layer's GlobeBoxClip: on the globe only what lies inside its box is drawn and hovered
      */
     constructor(ctx) {
         this._ctx = ctx;
@@ -230,14 +233,32 @@ export class S111Renderer {
         return depthM > 0 ? this._ctx.planarY(-depthM) : this._ctx.planarY(STACK_OFFSET_M.s111);
     }
 
-    /** Globe radius at `depthM` metres below sea level; the surface (0) sits on the stacking radius. */
+    /**
+     * Globe radius at `depthM` metres below sea level; the surface (0) sits on the stacking radius. Lift and depth
+     * over the globe's growth (Kaveh 2026-11-15, "Like the plane").
+     */
     globeDepthR(depthM) {
-        return depthM > 0 ? this._ctx.globeR(-depthM) : GLOBE_R.s111;
+        return grownRadius(depthM > 0 ? this._ctx.globeR(-depthM) : GLOBE_R.s111, this._ctx.growth?.() ?? 1);
     }
 
-    /** Whether (lon, lat) lies in the view (always on the globe). */
+    /** How many times the globe is grown (1 on the plane): world-sized marks keep their size on screen over it. */
+    get growth() {
+        return this.projection === 'spherical' ? (this._ctx.growth?.() ?? 1) : 1;
+    }
+
+    /**
+     * A material cut at the globe's data viewport box (the layer's GlobeBoxClip; on the plane it cuts nothing).
+     * @param {THREE.Material} material
+     * @param {string} [point] - GlobeBoxClip.patch
+     * @returns {THREE.Material} The material
+     */
+    cut(material, point) {
+        return this._ctx.globeClip ? this._ctx.globeClip.patch(material, point) : material;
+    }
+
+    /** Whether (lon, lat) lies in the view (on the globe: its data viewport box). */
     inFrame(lon, lat) {
-        if (this.projection === 'spherical') return true;
+        if (this.projection === 'spherical') return this._ctx.globeClip ? this._ctx.globeClip.has(lon, lat) : true;
         const v = this._cachedScale || this._ctx.view();
         return lon >= v.lonMin && lon <= v.lonMax && lat >= v.latMin && lat <= v.latMax;
     }
@@ -616,7 +637,7 @@ export class S111Renderer {
         geom.setAttribute('color', new THREE.BufferAttribute(colors, 3));
         geom.setAttribute('alpha', new THREE.BufferAttribute(alphas, 1));
 
-        const mat = createS111LineMaterial(1.0, self.clipPlanes);
+        const mat = self.cut(createS111LineMaterial(1.0, self.clipPlanes));
         const lines = new THREE.LineSegments(geom, mat);
         const layerIndex = self._nextLayerIndex++;
         lines.name = 's111-currents-' + layerIndex;
@@ -645,8 +666,17 @@ export class S111Renderer {
             } else if (cam.isOrthographicCamera) {
                 worldPerPx = (cam.right - cam.left) / (cam.zoom * canvas.clientWidth);
             } else if (isSpherical) {
-                const midIdx = (Math.floor(nLat / 2) * nLon + Math.floor(nLon / 2)) * 3;
-                self._projA.set(_sphDir[midIdx], _sphDir[midIdx + 1], _sphDir[midIdx + 2]).multiplyScalar(GLOBE_R.s111);
+                // The grid's centre; cut to the globe's box, the box's (the arrows shown are there)
+                const box = self._ctx.globeClip?.cutting;
+                if (box) {
+                    const c = boxCentre(box);
+                    self._projA.fromArray(lonLatToSphere(c.lon, c.lat, self.globeDepthR(0)));
+                } else {
+                    const midIdx = (Math.floor(nLat / 2) * nLon + Math.floor(nLon / 2)) * 3;
+                    self._projA
+                        .set(_sphDir[midIdx], _sphDir[midIdx + 1], _sphDir[midIdx + 2])
+                        .multiplyScalar(self.globeDepthR(0));
+                }
                 const dist = cam.position.distanceTo(self._projA);
                 worldPerPx = (2 * dist * Math.tan((cam.fov * Math.PI) / 360)) / canvas.clientHeight;
             } else {
@@ -710,7 +740,7 @@ export class S111Renderer {
                 // Surface (z=0) on the stacking offset, deeper slices at
                 // their depth (2-D layers: one slice at the surface).
                 const zYLayer = z === 0 ? surfaceY : self.planarDepthY(zDepth);
-                const zR = z === 0 ? GLOBE_R.s111 : self.globeDepthR(zDepth);
+                const zR = self.globeDepthR(z === 0 ? 0 : zDepth);
                 const sliceBase = z * cellsPerSlice;
                 for (let row = 0; row < nLat; row++) {
                     for (let col = 0; col < nLon; col++) {

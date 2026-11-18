@@ -495,7 +495,7 @@ test.describe('Globe data viewport', () => {
         close(r.reset, [-10, 50, 8, 68]);
     });
 
-    test("a regional plane view under a whole-world clipping box (an example's): the globe keeps the whole globe, its first keys cut nothing; an untouched return leaves the plane's view", async ({
+    test("a regional plane view under a whole-world clipping box (an example's): the globe opens on that view, the clipping set to it (Kaveh 2026-11-16, 'What the plane shows'); turned, the clipping follows; an untouched return leaves the plane's view", async ({
         prismPage: page,
     }) => {
         const r = await page.evaluate(async () => {
@@ -522,13 +522,19 @@ test.describe('Globe data viewport', () => {
             await G.sleep(200);
             return { range, entered, turned, range2, back: vm.getEffectiveLatLonRange(), clip: G.box() };
         });
-        // Centred on the view, the whole globe as the clipping box
-        expect(r.entered.state).toMatchObject({ width: 360, height: 180, heading: 0 });
-        expect(Math.abs(r.entered.state.lon - (r.range.lonMin + r.range.lonMax) / 2)).toBeLessThan(0.5);
-        expect(r.entered.clip).toEqual([-180, 180, -90, 90]);
-        expect(r.turned).toEqual([-180, 180, -90, 90]);
+        // Centred on the view, its size, the clipping its box (cut from the start)
+        const s = r.entered.state;
+        expect(s.heading).toBe(0);
+        expect(s.width).toBeLessThan(60);
+        expect(Math.abs(s.lon - (r.range.lonMin + r.range.lonMax) / 2)).toBeLessThan(0.5);
+        const box = [s.lon - s.width / 2, s.lon + s.width / 2, s.lat - s.height / 2, s.lat + s.height / 2];
+        r.entered.clip.forEach((v, i) => expect(Math.abs(v - box[i])).toBeLessThan(1e-3));
+        // Turned east: the clipping follows the box
+        expect(r.turned[0]).toBeGreaterThan(r.entered.clip[0]);
+        expect(r.turned[1] - r.turned[0]).toBeCloseTo(r.entered.clip[1] - r.entered.clip[0], 6);
+        // Untouched: the plane's own view; the clipping the box it showed
         expect(r.back).toEqual(r.range2);
-        expect(r.clip).toEqual([-180, 180, -90, 90]);
+        r.clip.forEach((v, i) => expect(Math.abs(v - box[i])).toBeLessThan(1e-3));
     });
 
     test("mouse drags on the globe: the Orbit Mode's, Auto-Center from the start (Kaveh 2026-11-15): sideways about the vertical through the orbit's target ('Globe turns, camera stays'), the camera's right level, reversed upside down as Blender; its pivot in the volume under the pointer, in the user's frame; back on the plane north up", async ({

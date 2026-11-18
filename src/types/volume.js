@@ -21,6 +21,8 @@ typeRegistry.register({
     renderModes: RENDER_MODES,
     projections: PLANAR_SPHERICAL,
     supportsClipping: true,
+    // On the grown globe its shell takes the plane's depth scale once it is the shallower (Kaveh 2026-11-16)
+    grows: true,
     // Top / Bottom cut it (km down), not only West / East / South / North
     clipsDepth: true,
     supportsLasso: true,

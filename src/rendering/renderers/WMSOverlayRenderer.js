@@ -251,9 +251,12 @@ export class WMSOverlayRenderer {
      * @param {{width: number, height: number, pixels: Uint8ClampedArray, bounds: Object} | null}
      *     [options.picture] — a picture held in memory (PictureSource.js),
      *     drawn whole: no image is fetched
+     * @param {Object|null} [options.globeClip] — GlobeBoxClip: on the globe the sphere segment is drawn only
+     *     inside its box
      */
     constructor(scene, options = {}) {
         this.scene = scene;
+        this.globeClip = options.globeClip ?? null;
         this.serverUrl = options.serverUrl || '';
         this.layerName = options.layerName || '';
         this.version = options.version || '1.3.0';
@@ -410,6 +413,7 @@ export class WMSOverlayRenderer {
             // Its outward faces only: the globe's far side is not drawn over its near one
             side: THREE.FrontSide,
         });
+        this.globeClip?.patch(this.sphereMaterial);
         this.sphereMesh = new THREE.Mesh(this.sphereGeometry, this.sphereMaterial);
         this.sphereMesh.frustumCulled = false;
         this.sphereMesh.name = `wms-overlay-sphere:${this.layerName}`;

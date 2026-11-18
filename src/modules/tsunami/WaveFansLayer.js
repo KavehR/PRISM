@@ -25,6 +25,7 @@ import { dataUrl } from '../../utils/appUrls.js';
 import { GLOBE_R, lonLatToSphere } from '../../utils/CoordinateTransforms.js';
 import { createLogger } from '../../utils/Logger.js';
 import { placedR, placedY } from '../../utils/placement.js';
+import { GlobeBoxClip, grownRadius } from '../../layers/grownGlobe.js';
 import { datasetOpacity } from '../../layers/common.js';
 import { arrowShape, boxGrid, fansAt, frontPlanes, frontTexels, unwrapLon } from './fanShapes.js';
 
@@ -158,8 +159,11 @@ class WaveFansLayer {
             uClipMin: { value: new THREE.Vector2(-0.5, -0.5) },
             uClipMax: { value: new THREE.Vector2(0.5, 0.5) },
         };
-        // The globe needs no viewport clipping: its own uniforms, sharing time, opacity and colour
+        // The globe needs no viewport clipping: its own uniforms, sharing time, opacity and colour; it is cut at
+        // the globe's data viewport box instead (its sphere materials), its lift over the globe's growth
         this.sphereUniforms = { ...this.uniforms, uClip: { value: 0 } };
+        this._globeClip = new GlobeBoxClip();
+        this._growth = 1;
         this.planar = new THREE.Group();
         this.planar.name = 'wave-fans-planar';
         this.sphere = new THREE.Group();
@@ -276,7 +280,9 @@ class WaveFansLayer {
             lat = -local.z;
         } else {
             const camera = this.host.camera?.();
-            if (camera && p.dot(camera.position) < GLOBE_R.dem * GLOBE_R.dem) return null;
+            const R = grownRadius(GLOBE_R.dem, this._growth);
+            if (camera && p.dot(camera.position) < R * R) return null;
+            if (!this._globeClip.hasAt(p.x, p.y, p.z)) return null;
             lon = Math.atan2(p.x, p.z) / DEG;
             lat = Math.asin(p.y / p.length()) / DEG;
         }
@@ -332,6 +338,7 @@ class WaveFansLayer {
             side: THREE.DoubleSide,
         });
         this._materials.push(material);
+        if (mode === 'spherical') this._globeClip.patch(material);
         const mesh = new THREE.Mesh(geom, material);
         mesh.renderOrder = order;
         mesh.frustumCulled = false;
@@ -347,7 +354,20 @@ class WaveFansLayer {
 
     setProjection(mode) {
         this._mode = mode;
+        this._globeClip.set(this._globeClip.box, mode === 'spherical');
         this._show();
+        this.host.requestRender?.(2);
+    }
+
+    /** The globe grown k times: its lift over k. */
+    setGrowth(k) {
+        this._growth = k;
+        this._applyViewport();
+    }
+
+    /** The globe's data viewport box: the waves only inside it. */
+    setGlobeBox(box) {
+        this._globeClip.set(box, this._mode === 'spherical');
         this.host.requestRender?.(2);
     }
 
@@ -368,7 +388,7 @@ class WaveFansLayer {
      */
     _applyViewport() {
         const lift = placedY(LIFT_M, this._exag);
-        this.sphere.scale.setScalar(placedR(LIFT_M, this._exag));
+        this.sphere.scale.setScalar(grownRadius(placedR(LIFT_M, this._exag), this._growth));
         this.sphere.updateMatrixWorld(true);
         const v = this._view;
         if (v) {

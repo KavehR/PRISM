@@ -29,9 +29,6 @@
  * // Set projection mode
  * coastlines.setProjection('spherical');
  *
- * // Update each frame (for spherical shader)
- * coastlines.update(camera);
- *
  * @license MIT
  */
 
@@ -97,6 +94,7 @@ export class CoastlineRenderer extends BaseRenderer {
      * @param {number} [options.color=0xffffff] - Line color
      * @param {number} [options.opacity=0.8] - Line opacity
      * @param {string} [options.projection='planar'] - Initial projection mode
+     * @param {Object} [options.globeClip] - GlobeBoxClip: on the globe only what lies inside its box is drawn
      */
     constructor(scene, options = {}) {
         super('coastline', scene, options);
@@ -154,6 +152,12 @@ export class CoastlineRenderer extends BaseRenderer {
          * @type {THREE.ShaderMaterial|null}
          */
         this.sphericalMaterial = null;
+
+        /**
+         * The layer's cut at the globe's data viewport box (GlobeBoxClip), or null
+         * @type {Object|null}
+         */
+        this.globeClip = options.globeClip ?? null;
 
         /**
          * Camera reference
@@ -394,12 +398,12 @@ export class CoastlineRenderer extends BaseRenderer {
         // Clear existing
         this._clearGroup(this.groupSpherical);
 
-        // Create shader material for view-dependent opacity
+        // Create shader material for view-dependent opacity. cameraPosition is three's own (the camera drawn with):
+        // a uniform of that name here would hold the camera where it was at the start and win over it.
         this.sphericalMaterial = new THREE.ShaderMaterial({
             uniforms: {
                 color: { value: new THREE.Color(this.color) },
                 baseOpacity: { value: this.opacity },
-                cameraPosition: { value: this.camera ? this.camera.position.clone() : new THREE.Vector3() },
             },
             vertexShader: this._getSphericalVertexShader(),
             fragmentShader: this._getSphericalFragmentShader(),
@@ -407,6 +411,8 @@ export class CoastlineRenderer extends BaseRenderer {
             depthTest: false,
             depthWrite: false,
         });
+        // Only inside the globe's data viewport box (the layer's cut)
+        this.globeClip?.patch(this.sphericalMaterial);
         this.trackDisposable(this.sphericalMaterial);
 
         // Create line segments
@@ -500,17 +506,12 @@ export class CoastlineRenderer extends BaseRenderer {
     // ========================================================================
 
     /**
-     * Update per-frame (for spherical shader camera position)
-     * @param {THREE.Camera} [camera] - Optional camera override
+     * Kept for older pages: the globe's shader reads three's own cameraPosition (the camera drawn with), so nothing
+     * needs updating per frame.
+     * @param {THREE.Camera} [camera]
      */
     update(camera) {
-        const cam = camera || this.camera;
-        if (!cam) return;
-
-        // Update spherical shader camera position
-        if (this.sphericalMaterial && this.projection === ProjectionMode.SPHERICAL) {
-            this.sphericalMaterial.uniforms.cameraPosition.value.copy(cam.position);
-        }
+        if (camera) this.camera = camera;
     }
 
     /**

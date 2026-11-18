@@ -193,6 +193,7 @@ export class S111SmokeLayer {
             `,
         });
 
+        this._parent.cut(mat);
         const points = new THREE.Points(geom, mat);
         points.name = 's111-smoke-' + this._layer.layerIndex;
         points.renderOrder = 998;
@@ -641,6 +642,8 @@ export class S111SmokeLayer {
         const parent = this._parent;
         const isSpherical = parent.projection === 'spherical';
         parent.refreshScale();
+        // Puffs sized by their distance: on the grown globe the camera is k times nearer in the globe's frame
+        if (this._material) this._material.uniforms.uPointSize.value = this.pointSize / parent.growth;
 
         for (let i = 0; i < N; i++) {
             const lon = this._positions[i * 2];
@@ -745,7 +748,7 @@ export class S111SmokeLayer {
         geom.setAttribute('color', new THREE.BufferAttribute(this._trailColors, 3));
         geom.setAttribute('alpha', new THREE.BufferAttribute(this._trailAlphas, 1));
 
-        const mat = createS111LineMaterial(this._layer.opacity ?? 1, this._parent.clipPlanes);
+        const mat = this._parent.cut(createS111LineMaterial(this._layer.opacity ?? 1, this._parent.clipPlanes));
 
         const lines = new THREE.LineSegments(geom, mat);
         lines.name = 's111-smoke-trail-' + this._layer.layerIndex;

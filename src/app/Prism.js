@@ -237,7 +237,8 @@ export function applyView(app, view) {
         const plane = vm.planeView();
         if (view.globe) vm.globe.setState(view.globe);
         else vm.globe.fromPlane(plane, app.clippingManager?.box() ?? null);
-        vm.globe.handed(plane.key);
+        // Saved on the globe: its own while the clipping stays the file's (GlobeViewport.enter)
+        vm.globe.handed(plane.key, view.globe ? (app.clippingManager?.box() ?? null) : null);
     }
     // The camera drawn with follows the user's and the globe's
     app.syncCamera?.();

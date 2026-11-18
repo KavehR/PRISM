@@ -25,6 +25,7 @@ import { eventBus } from '../utils/EventBus.js';
 import { MAGNITUDE_RAMP } from '../utils/gradientRamp.js';
 import { createLogger } from '../utils/Logger.js';
 import { datasetBBox, datasetOpacity, followTerrain, progressIn, shownDate } from './common.js';
+import { GlobeBoxClip, throttled } from './grownGlobe.js';
 
 const log = createLogger('VectorFeaturesLayer');
 
@@ -98,6 +99,11 @@ class VectorFeaturesLayer {
         this._abort = new AbortController();
         this._visible = true;
         this._mode = host.projection();
+        this._clip = new GlobeBoxClip(); // on the globe, only inside its data viewport box
+        this._growth = 1;
+        // The CPU's positions on the globe again when held keys grow it, at most every 100 ms (the earthquake dots
+        // follow at once on the GPU: setGrowth)
+        this._regrow = throttled(() => this.renderer?.placeGlobe());
         this._view = null;
         this._order = this._wfs ? WFS_RENDER_ORDER : null;
         this._opacity = null;
@@ -147,6 +153,8 @@ class VectorFeaturesLayer {
         const { GeoTectonicRenderer } = await import('../rendering/renderers/GeoTectonicRenderer.js');
         if (this._disposed) return false;
         const r = new GeoTectonicRenderer();
+        r.globeClip = this._clip;
+        r.setGrowth(this._growth);
         r.terrain = this.host.terrain ?? null;
         r.depthReference = () => this.host.depthReference?.() ?? null;
         if (this.gradient) r.magnitudeStops = this.gradient.gradientStops;
@@ -337,7 +345,21 @@ class VectorFeaturesLayer {
 
     setProjection(mode) {
         this._mode = mode;
+        this._clip.set(this._clip.box, mode === 'spherical');
         this.renderer?.setProjection(mode);
+    }
+
+    /** The globe grown k times: lifts and heights over k, earthquakes at the volume's depth scale. */
+    setGrowth(k) {
+        this._growth = k;
+        if (!this.renderer) return;
+        this.renderer.setGrowth(k);
+        this._regrow();
+    }
+
+    /** The globe's data viewport box: drawn and picked only inside it. */
+    setGlobeBox(box) {
+        this._clip.set(box, this._mode === 'spherical');
     }
 
     setViewport(view) {
@@ -399,6 +421,7 @@ class VectorFeaturesLayer {
     }
 
     dispose() {
+        this._regrow.cancel();
         this._disposed = true;
         cancelAnimationFrame(this._blinkFrame);
         this._abort.abort();

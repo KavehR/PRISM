@@ -16,6 +16,7 @@ import { LineSegmentsGeometry } from 'three/addons/lines/LineSegmentsGeometry.js
 import { lonLatToSphere } from '../../utils/CoordinateTransforms.js';
 import { GRADIENT_WIDTH, rampLUT } from '../../utils/gradientRamp.js';
 import { placedR, placedY } from '../../utils/placement.js';
+import { grownRadius, inGlobeBox } from '../../layers/grownGlobe.js';
 
 const TRAIL_SEGMENTS = 24; // however long, a trail is drawn in this many segments
 const TRAIL_ALPHA = 0.85; // a trail's newest part; its oldest is clear
@@ -73,6 +74,8 @@ export class ParticleRenderer {
         this.view = null; // {lonMin, lonMax, latMin, latMax, scaleX, scaleZ}
         this.projection = 'planar';
         this.exaggeration = { surface: 1, depth: 1 };
+        this.growth = 1; // the globe's growth: lifts and heights over it (grownGlobe.js)
+        this.globeBox = null; // the globe's data viewport box cutting it (degrees), null: none
         this.terrain = null; // {elevationAt(lon, lat)}: the ground particles stay above
         this.trailSteps = 48; // records a trail spans
         this.shown = null; // Uint8Array: particle p drawn (its group's eye on)
@@ -253,11 +256,12 @@ export class ParticleRenderer {
             at.y = placedY(at.metres, this.exaggeration) + PLANAR_LIFT;
             at.z = ((v.latMax - at.lat) / latRange - 0.5) * v.scaleZ;
         } else {
-            const xyz = lonLatToSphere(at.lon, at.lat, placedR(at.metres, this.exaggeration) + GLOBE_LIFT, this._xyz);
+            const r = grownRadius(placedR(at.metres, this.exaggeration) + GLOBE_LIFT, this.growth);
+            const xyz = lonLatToSphere(at.lon, at.lat, r, this._xyz);
             at.x = xyz[0];
             at.y = xyz[1];
             at.z = xyz[2];
-            at.inView = true;
+            at.inView = inGlobeBox(this.globeBox, at.lon, at.lat);
         }
     }
 

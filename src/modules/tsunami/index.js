@@ -41,6 +41,9 @@ typeRegistry.register({
     id: 'wave-fans',
     label: 'Tsunami waves',
     projections: PLANAR_SPHERICAL,
+    // On the grown globe: its lift over the growth, drawn only inside the data viewport box
+    grows: true,
+    globeBox: true,
     controls: () => [opacityControl(1)],
     ...bridges,
     createLayer: createWaveFansLayer,
@@ -59,6 +62,9 @@ typeRegistry.register({
     id: 'flood-outlines',
     label: 'Flood outlines',
     projections: PLANAR_SPHERICAL,
+    // On the grown globe: heights over the growth, drawn only inside the data viewport box (its tiles)
+    grows: true,
+    globeBox: true,
     controls: () => [
         opacityControl(1),
         {

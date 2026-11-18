@@ -9,10 +9,11 @@
  */
 import { createTrackingTooltipProvider } from '../ui/providers/TrackingTooltipProvider.js';
 import { OLDER_TRACK_PROFILE } from '../data/import/trackProfiles.js';
-import { STACK_OFFSET_M, metersToWorldY } from '../utils/CoordinateTransforms.js';
+import { GLOBE_R, STACK_OFFSET_M, metersToWorldY } from '../utils/CoordinateTransforms.js';
 import { dataUrl } from '../utils/appUrls.js';
 import { createLogger } from '../utils/Logger.js';
 import { datasetBBox, progressIn, shownDate } from './common.js';
+import { GlobeBoxClip, grownRadius, throttled } from './grownGlobe.js';
 
 const log = createLogger('TrackLayer');
 
@@ -56,6 +57,10 @@ class TrackLayer {
         this._view = null;
         this._opacity = null; // materials take the layer's opacity once made
         this._order = null;
+        this._clip = new GlobeBoxClip(); // on the globe, only inside its data viewport box
+        this._growth = 1;
+        // The head markers (labels) follow the box at most every 100 ms while keys move it
+        this._replace = throttled(() => this.renderer?.updatePositions());
         this._hover = createTrackingTooltipProvider(null, () => (this.renderer ? [this.renderer] : []));
         /** Resolves true once the tracks are drawn, false when they could not load. */
         this.ready = this._load().catch((err) => {
@@ -70,9 +75,11 @@ class TrackLayer {
         const r = new TrackingRenderer(this.host.scene, {
             yOffset: metersToWorldY(STACK_OFFSET_M.tracking),
             projection: this._mode,
+            globeClip: this._clip,
         });
         r.init();
         this.renderer = r;
+        this._applyGrowth();
         r.root.visible = this._visible;
         if (this._order !== null) r.root.renderOrder = this._order;
         if (this._view) this.setViewport(this._view);
@@ -168,7 +175,26 @@ class TrackLayer {
 
     setProjection(mode) {
         this._mode = mode;
+        this._clip.set(this._clip.box, mode === 'spherical');
+        this._applyGrowth();
         this.renderer?.setProjection(mode);
+    }
+
+    /** The globe grown k times: its lift divided by k (every track at one radius: the root scaled, globe only). */
+    setGrowth(k) {
+        this._growth = k;
+        this._applyGrowth();
+    }
+
+    _applyGrowth() {
+        const s = this._mode === 'spherical' ? grownRadius(GLOBE_R.tracking, this._growth) / GLOBE_R.tracking : 1;
+        this.renderer?.root?.scale.setScalar(s);
+    }
+
+    /** The globe's data viewport box: drawn, hovered and marked only inside it. */
+    setGlobeBox(box) {
+        this._clip.set(box, this._mode === 'spherical');
+        this._replace();
     }
 
     setViewport(view) {
@@ -201,6 +227,7 @@ class TrackLayer {
 
     dispose() {
         this._disposed = true;
+        this._replace.cancel();
         this.host.timeline?.unregister(this);
         this.renderer?.dispose();
         this.renderer = null;

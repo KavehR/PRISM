@@ -37,6 +37,9 @@ typeRegistry.register({
     id: 'particles',
     label: 'Particle Trajectories',
     projections: PLANAR_SPHERICAL,
+    // On the grown globe: lifts and heights over the growth, drawn only inside the data viewport box
+    grows: true,
+    globeBox: true,
     supportsTimeline: true,
     tick: true, // the currents' arrows keep their size on screen
     hover: { priority: 25 },

@@ -69,6 +69,31 @@ function sameBox(a, b) {
     return ['west', 'east', 'south', 'north'].every((side) => Math.abs(a[side] - b[side]) < 1e-9);
 }
 
+/**
+ * The part of the plane's view (never across 180°) a clipping box keeps, the clipping box across 180° too.
+ * @returns {{west: number, east: number, south: number, north: number}|null} Its west past its east when it keeps
+ *   both sides of 180°; null when they do not meet
+ */
+function overlap(view, clip) {
+    const south = Math.max(view.south, clip.south);
+    const north = Math.min(view.north, clip.north);
+    if (!(north > south)) return null;
+    const sides =
+        clip.west <= clip.east
+            ? [[clip.west, clip.east]]
+            : [
+                  [clip.west, 180],
+                  [-180, clip.east],
+              ];
+    const kept = sides
+        .map(([west, east]) => [Math.max(view.west, west), Math.min(view.east, east)])
+        .filter(([west, east]) => east > west);
+    if (!kept.length) return null;
+    // Both sides kept (a view of every longitude): across 180°
+    const [west, east] = kept.length === 1 ? kept[0] : [kept[0][0], kept[1][1]];
+    return { west, east, south, north };
+}
+
 export class GlobeViewport {
     constructor() {
         /** The centre's frame: the centre (local +Z), its east (+X) and north (+Y) as the arrows move them */
@@ -308,43 +333,58 @@ export class GlobeViewport {
     }
 
     /**
-     * Switched to the globe: the centre north up on the plane's view centre, the box the plane's view (Kaveh
-     * 2026-11-15, "One data viewport for both"), the clipping box when that is not the plane's view (Kaveh's spec,
-     * item 6: "box = the clipping box"); the globe keeps its own centre and turn while the plane's view is the one it
-     * handed over (a round trip that moved nothing on the plane loses nothing: the plane cannot hold a centre past
-     * 180°, over a pole or on a whole-world view), its own box too while the clipping is the box the plane took.
+     * Switched to the globe: what the plane shows (Kaveh 2026-11-16, "What the plane shows": its view, Kaveh
+     * 2026-11-15 "One data viewport for both", cut by the clipping box, Kaveh's spec item 6 "box = the clipping
+     * box"), the clipping then set to that box (cut from the start: an example's narrowed area kept); the globe keeps
+     * its own centre and turn while the plane's view is the one it handed over (a round trip that moved nothing on
+     * the plane loses nothing: the plane cannot hold a centre past 180°, over a pole or on a whole-world view), its
+     * own box too while the clipping is the box the plane took.
      * @param {{lon: number, lat: number, width: number, height: number, edges: Object, key: string}} plane -
      *   ViewportManager.planeView
      * @param {{west: number, east: number, south: number, north: number}} [clip] - The clipping box now
-     * @returns {{west: number, east: number, south: number, north: number}|null} The box the clipping takes back
-     *   (the globe's own), else null: the clipping stays as it is
+     * @returns {{west: number, east: number, south: number, north: number}|null} The box the clipping takes (the
+     *   globe's), else null: the clipping stays as it is
      */
     enter(plane, clip = null) {
-        if (plane.key !== this._handed) {
-            this.fromPlane(plane, clip);
-            return null;
-        }
         const kept = this._handedClip;
-        if (!kept || !clip || !['west', 'east', 'south', 'north'].every((s) => clip[s] === kept[s])) return null;
+        const own =
+            plane.key === this._handed &&
+            !!kept &&
+            !!clip &&
+            ['west', 'east', 'south', 'north'].every((s) => clip[s] === kept[s]);
+        // Not its own (handed by the plane or a view restored there, or the clipping changed since): what the plane
+        // shows now
+        if (!own) {
+            this.fromPlane(plane, clip);
+            return this.box();
+        }
         // Its own box again: back on the plane, the plane takes it again
         this._moved = true;
         return this.box();
     }
 
     /**
-     * The centre north up on the plane's view centre, the box the plane's view as it draws it (its width and height,
-     * between whole cells while + and − move it); a clipping box that is not the plane's view gives its own size (an
-     * example's whole world over a regional view: the globe's first key then cuts nothing). It stands while the
-     * plane's view does.
+     * What the plane shows (Kaveh 2026-11-16, "What the plane shows"): the centre north up on the plane's view
+     * centre, the box the plane's view as it draws it (its width and height, between whole cells while + and − move
+     * it); cut by a clipping box narrower than the view, the part of the view it keeps (an example's whole world over
+     * a regional view: the view). It stands while the plane's view does.
      * @param {{lon: number, lat: number, width: number, height: number, edges: Object, key: string}} plane -
      *   ViewportManager.planeView
      * @param {{west: number, east: number, south: number, north: number}} [clip]
      */
     fromPlane(plane, clip = null) {
-        this.setCentre(plane.lon, plane.lat);
-        const own = !!clip && !(plane.edges && sameBox(clip, plane.edges));
-        this.width = clamp(own ? lonWidth(clip) : plane.width, MIN_SPAN, 360);
-        this.height = clamp(own ? clip.north - clip.south : plane.height, MIN_SPAN, 180);
+        const shown = clip && plane.edges ? overlap(plane.edges, clip) : null;
+        if (shown && !sameBox(shown, plane.edges)) {
+            const width = lonWidth(shown);
+            const lon = shown.west + width / 2;
+            this.setCentre(lon > 180 ? lon - 360 : lon, (shown.south + shown.north) / 2);
+            this.width = clamp(width, MIN_SPAN, 360);
+            this.height = clamp(shown.north - shown.south, MIN_SPAN, 180);
+        } else {
+            this.setCentre(plane.lon, plane.lat);
+            this.width = clamp(plane.width, MIN_SPAN, 360);
+            this.height = clamp(plane.height, MIN_SPAN, 180);
+        }
         this._moved = false;
         this.handed(plane.key);
     }

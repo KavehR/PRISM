@@ -15,7 +15,7 @@
  */
 import * as THREE from 'three';
 import { VolumeRenderer } from '../rendering/renderers/VolumeRenderer.js';
-import { EARTH_RADIUS_KM, VOLUME_SCALE, WORLD_Y_PER_METER } from '../utils/CoordinateTransforms.js';
+import { VOLUME_SCALE, WORLD_Y_PER_METER } from '../utils/CoordinateTransforms.js';
 import { codeUrl, dataUrl } from '../utils/appUrls.js';
 import { depthLevelsKm, depthToTexFrac, rulerDepths, volumeDepthKm } from '../utils/depthMapping.js';
 import {
@@ -28,10 +28,10 @@ import {
 import { createLogger } from '../utils/Logger.js';
 import { texelOf } from '../utils/volumeTexels.js';
 import { datasetBBox, datasetOpacity, shownDate, stepAt } from './common.js';
+import { globePerMetre } from './grownGlobe.js';
 
 const log = createLogger('VolumeLayer');
 
-const EARTH_R_M = EARTH_RADIUS_KM * 1000;
 const DEG = Math.PI / 180;
 const MIN_GAP = 0.008; // a volume below sea level starts at least this fraction of its height down
 const REVEAL_CHUNKS = 8; // a fresh stream fills in over this many frames
@@ -92,6 +92,7 @@ class VolumeLayer {
         this._mode = host.projection();
         this._view = null;
         this._exag = { surface: 1, depth: 1 };
+        this._growth = 1; // how many times the globe is grown (setGrowth): its shell's depth scale
         this._clip = null; // clipping box from the host (west…north, topDepth/bottomDepth km down)
         this._abort = new AbortController();
         this._grid = null; // {nx, ny, nz, frames|cache, times}
@@ -448,16 +449,34 @@ class VolumeLayer {
             }
         }
 
-        // The globe: true Earth proportions; a world grid spans the whole sphere
+        // The globe: its shell's depths (_applyShell); a world grid spans the whole sphere
+        this._applyShell();
         const u = this.slot.materialSpherical.uniforms;
-        u.outerRadius.value = 1 + topM / EARTH_R_M;
-        u.innerRadius.value = 1 + bottomM / EARTH_R_M;
         const b = this._globeBox();
         u.geoLonMin.value = b.west * DEG;
         u.geoLonMax.value = b.east * DEG;
         u.geoLatMin.value = b.south * DEG;
         u.geoLatMax.value = b.north * DEG;
         this._applyShown();
+    }
+
+    /**
+     * The globe's shell: true Earth proportions while the plane's exaggerated depth would reach deeper (it cannot fit
+     * inside the globe at the world view), the plane's scale (over the globe's growth) once it is the shallower, so
+     * that the deepest zoom matches the plane (Kaveh 2026-11-16, "Like the plane"; globePerMetre).
+     */
+    _applyShell() {
+        const { topM, bottomM } = this.alt;
+        const { surface, depth } = this._exag;
+        const u = this.slot.materialSpherical.uniforms;
+        u.outerRadius.value = 1 + topM * globePerMetre(this._growth, topM >= 0 ? surface : depth);
+        u.innerRadius.value = 1 + bottomM * globePerMetre(this._growth, bottomM >= 0 ? surface : depth);
+    }
+
+    /** The globe grown k times: the shell's depth scale (_applyShell). */
+    setGrowth(k) {
+        this._growth = k;
+        this._applyShell();
     }
 
     /** The globe's frame: the whole sphere for a world grid, else the grid's own box. */

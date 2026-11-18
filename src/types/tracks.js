@@ -33,6 +33,9 @@ typeRegistry.register({
     aliases: ['Tracking Data'],
     renderModes: RENDER_MODES,
     projections: PLANAR_SPHERICAL,
+    // On the grown globe: its lift over the growth, drawn only inside the data viewport box
+    grows: true,
+    globeBox: true,
     supportsTimeline: true,
     hover: { priority: 20 },
     tick: true, // screen-space arrows follow the camera

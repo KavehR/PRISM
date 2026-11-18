@@ -14,6 +14,7 @@ import * as THREE from 'three';
 import { LabelBoard, LabelCollider } from '../../ui/labels/LabelBoard.js';
 import { lonLatToSphere } from '../../utils/CoordinateTransforms.js';
 import { placedR, placedY } from '../../utils/placement.js';
+import { grownRadius, inGlobeBox, wholeGlobe } from '../../layers/grownGlobe.js';
 import { dataUrl } from '../../utils/appUrls.js';
 import { PLACES_FILE, PLACE_KINDS, SEAFLOOR_FAMILIES, SEAFLOOR_FILE, familyOfTerm } from './families.js';
 
@@ -158,7 +159,9 @@ class NamesBoard extends LabelBoard {
                     z = (f.latC - la) * f.kz;
                     y = placedY(e, exag);
                 } else {
-                    lonLatToSphere(lo, la, placedR(e, exag), _p);
+                    // Nothing outside the globe's data viewport box; heights over its growth
+                    if (f.box && !inGlobeBox(f.box, lo, la)) continue;
+                    lonLatToSphere(lo, la, grownRadius(placedR(e, exag), f.growth), _p);
                     x = _p[0];
                     y = _p[1];
                     z = _p[2];
@@ -291,6 +294,9 @@ export function namesStage(host) {
 class NamesStage {
     constructor(host) {
         this.host = host;
+        // The globe's growth and data viewport box, from the member layers (setGrowth, setGlobeBox)
+        this.growth = 1;
+        this.globeBox = null;
         this.collider = new LabelCollider(512);
         this.layer = document.createElement('div');
         this.layer.className = 'names-layer';
@@ -356,8 +362,11 @@ class NamesStage {
         const v = this.host.view();
         const lonRange = v.lonMax - v.lonMin,
             latRange = v.latMax - v.latMin;
+        const planar = this.host.projection() !== 'spherical';
         const f = {
-            planar: this.host.projection() !== 'spherical',
+            planar,
+            growth: planar ? 1 : this.growth,
+            box: planar || wholeGlobe(this.globeBox) ? null : this.globeBox,
             lonMin: v.lonMin,
             lonMax: v.lonMax,
             latMin: v.latMin,

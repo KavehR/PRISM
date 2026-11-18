@@ -31,6 +31,9 @@ typeRegistry.register({
     aliases: ['WMS Overlay'],
     renderModes: [{ value: 'overlay', label: 'Raster Overlay' }],
     projections: PLANAR_SPHERICAL,
+    // On the grown globe: its sphere segment's lift over the growth, drawn only inside the data viewport box
+    grows: true,
+    globeBox: true,
     controls: wmsControls,
     bridge: createWmsBridge,
     createLayer: createWmsLayer,

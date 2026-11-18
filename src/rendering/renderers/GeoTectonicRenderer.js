@@ -17,14 +17,9 @@ import { LineMaterial } from 'three/addons/lines/LineMaterial.js';
 import { createLogger } from '../../utils/Logger.js';
 import { depthToTexFrac } from '../../utils/depthMapping.js';
 import { MAGNITUDE_RAMP, magnitudeColour } from '../../utils/gradientRamp.js';
-import {
-    GLOBE_R,
-    LEGACY_PLANAR_Y,
-    EARTH_RADIUS_KM,
-    lonLatToSphere,
-    metersToWorldY,
-} from '../../utils/CoordinateTransforms.js';
+import { GLOBE_R, LEGACY_PLANAR_Y, lonLatToSphere, metersToWorldY } from '../../utils/CoordinateTransforms.js';
 import { FinestGround, placedR, placedY, placementMetres } from '../../utils/placement.js';
+import { globePerMetre, grownRadius } from '../../layers/grownGlobe.js';
 import { loadShapefile } from '../../data/loaders/ShapefileLoader.js';
 import { featureStyle, quakeFields } from '../../data/featureStyles.js';
 
@@ -345,6 +340,10 @@ export class GeoTectonicRenderer {
         // () → {levelsKm, topM, bottomM} of the volume earthquake dots line up with, or null; set by the layer
         this.depthReference = null;
         this.magnitudeStops = MAGNITUDE_RAMP.stops; // earthquake colours: the dataset's own stops, set by the layer
+        // The layer's cut at the globe's data viewport box (GlobeBoxClip), set by the layer: on the globe every
+        // material draws only inside it, picks too (Kaveh 2026-11-16, "Inside the box only")
+        this.globeClip = null;
+        this._growth = 1; // how many times the globe is grown (setGrowth)
         this.layers = new Map();
         this.groupPlanar = new THREE.Group();
         this.groupPlanar.name = 'geotectonic-planar';
@@ -450,6 +449,46 @@ export class GeoTectonicRenderer {
         this._seismicityExag = newE;
         // Update GEOMETRY positions (not just shader) so raycasting stays in sync
         this.refreshSeismicDepths();
+        this._applyQuakeDepths();
+    }
+
+    /**
+     * The globe grown k times (Kaveh 2026-11-15, "Like the plane"): the features' lifts and heights over k, the
+     * earthquakes at the volume's depth scale (globePerMetre). Placed again on the globe.
+     * @param {number} k - At least 1
+     */
+    setGrowth(k) {
+        if (k === this._growth) return;
+        this._growth = k;
+        this._applyQuakeDepths();
+    }
+
+    /** The globe's positions again on the CPU (the features' lifts and heights; the dots' picks), after setGrowth. */
+    placeGlobe() {
+        for (const layer of this.layers.values()) this._placeLayer(layer, true);
+    }
+
+    /**
+     * The globe's earthquake dots at their depth on the GPU, every frame the growth or the depth exaggeration
+     * changes (their shader: the per-metre scale; at their own depth or as placed on the CPU).
+     */
+    _applyQuakeDepths() {
+        const perMetre = globePerMetre(this._growth, this._seismicityExag || 1);
+        for (const layer of this.layers.values()) {
+            const u = layer.spherePoints?.material?.uniforms;
+            if (!u?.uPerMetre) continue;
+            u.uPerMetre.value = perMetre;
+            u.uAtDepth.value = layer.placement === 'data' ? 1 : 0;
+        }
+    }
+
+    /**
+     * Globe radius of an earthquake at `depthKm` (Kaveh 2026-11-16, "Like the plane": "Earthquakes follow the
+     * volume"): where the reference volume shows that depth (_depthMetres, as on the plane), at true Earth
+     * proportions while the plane's exaggerated scale would reach deeper, the plane's scale once it is the shallower.
+     */
+    _globeQuakeR(depthKm) {
+        return 1 + this._depthMetres(depthKm) * globePerMetre(this._growth, this._seismicityExag || 1);
     }
 
     /**
@@ -534,6 +573,7 @@ export class GeoTectonicRenderer {
         if (!layer) return;
         layer.placement = placement;
         this._placeLayer(layer);
+        this._applyQuakeDepths();
     }
 
     /** Place every layer again, on both projections (terrain or exaggeration changed). */
@@ -541,19 +581,23 @@ export class GeoTectonicRenderer {
         for (const layer of this.layers.values()) this._placeLayer(layer);
     }
 
-    _placeLayer(layer) {
+    /**
+     * @param {Object} layer
+     * @param {boolean} [globeOnly] - The globe alone (its growth changed)
+     */
+    _placeLayer(layer, globeOnly = false) {
         const placement = layer.placement;
         // Earthquakes at their own depth
         const quakesAtDepth = !!layer.style?.seismicity && placement === 'data';
         const ownDepth = (key) => quakesAtDepth && key.endsWith('Points');
         if (quakesAtDepth) {
-            if (layer.meshPoints) this._placeQuakesPlanar(layer.meshPoints);
+            if (layer.meshPoints && !globeOnly) this._placeQuakesPlanar(layer.meshPoints);
             if (layer.spherePoints) this._placeQuakesGlobe(layer.spherePoints);
         }
         const exag = this._exaggeration();
 
         // Planar geometry is in lon/lat space (X=lon, Z=-lat)
-        for (const key of this._viewport ? PLANAR_MESH_KEYS : []) {
+        for (const key of this._viewport && !globeOnly ? PLANAR_MESH_KEYS : []) {
             const mesh = layer[key];
             if (!mesh || ownDepth(key)) continue;
             const lift = key === 'meshFill' ? PLANAR_FILL_LIFT : PLANAR_LIFT;
@@ -586,7 +630,8 @@ export class GeoTectonicRenderer {
                 const lat = Math.asin(pos[i + 1] / r) * RAD2DEG;
                 const lon = Math.atan2(pos[i], pos[i + 2]) * RAD2DEG;
                 const metres = this._placedMetres(mesh, i / 3, lon, lat, placement);
-                const s = (placedR(metres, exag) + GLOBE_LIFT) / r;
+                // Lift and height over the globe's growth
+                const s = grownRadius(placedR(metres, exag) + GLOBE_LIFT, this._growth) / r;
                 pos[i] *= s;
                 pos[i + 1] *= s;
                 pos[i + 2] *= s;
@@ -607,21 +652,24 @@ export class GeoTectonicRenderer {
         mesh.geometry.computeBoundingSphere();
     }
 
-    /** Globe earthquake dots at their depth inside the globe (true proportions). */
+    /** Globe earthquake dots at their depth inside the globe (_globeQuakeR: as the volume shows it). */
     _placeQuakesGlobe(mesh) {
         const depths = mesh.userData.depthKm;
         if (!depths) return;
         const pos = mesh.geometry.attributes.position.array;
+        const metres = mesh.geometry.attributes.aDepthM;
         for (let i = 0; i < depths.length; i++) {
             const k = i * 3;
             const r = Math.hypot(pos[k], pos[k + 1], pos[k + 2]);
             if (!(r > 0)) continue;
-            const s = (SPHERE_R * (1.0 - Math.abs(depths[i]) / EARTH_RADIUS_KM)) / r;
+            if (metres) metres.array[i] = this._depthMetres(depths[i]);
+            const s = this._globeQuakeR(depths[i]) / r;
             pos[k] *= s;
             pos[k + 1] *= s;
             pos[k + 2] *= s;
         }
         mesh.geometry.attributes.position.needsUpdate = true;
+        if (metres) metres.needsUpdate = true;
         mesh.geometry.computeBoundingSphere();
     }
 
@@ -811,28 +859,40 @@ export class GeoTectonicRenderer {
      * _seismicityExag, the layer's depth exaggeration.
      */
     _depthToWorldY(depthKm) {
+        return metersToWorldY(this._depthMetres(depthKm));
+    }
+
+    /**
+     * Earthquake depth (km below surface) as the reference volume shows it, in signed metres: through its depth
+     * levels' texture fraction (the volume's top to bottom), else the depth itself. Both projections place the dots
+     * with it (the plane in world Y, the globe in its radius).
+     */
+    _depthMetres(depthKm) {
         // Texture-fraction mapping through the reference volume's depth levels
         const ref = this.depthReference?.();
         if (ref?.levelsKm?.length > 1) {
             const texFrac = depthToTexFrac(depthKm, ref.levelsKm);
-            const topY = metersToWorldY(ref.topM);
-            const botY = metersToWorldY(ref.bottomM);
-            return topY + (botY - topY) * texFrac;
+            return ref.topM + (ref.bottomM - ref.topM) * texFrac;
         }
 
         // Fallback: linear physical depth
-        return metersToWorldY(-Math.abs(depthKm) * 1000);
+        return -Math.abs(depthKm) * 1000;
     }
 
-    /** Place the planar earthquake dots again, after the reference volume changed (depthReference). */
+    /** Place the earthquake dots again, after the reference volume or the depth exaggeration changed. */
     refreshSeismicDepths() {
         for (const layer of this.layers.values()) {
-            if (layer.meshPoints && layer.placement === 'data') this._placeQuakesPlanar(layer.meshPoints);
+            if (layer.placement !== 'data') continue;
+            if (layer.meshPoints) this._placeQuakesPlanar(layer.meshPoints);
+            if (layer.spherePoints) this._placeQuakesGlobe(layer.spherePoints);
         }
     }
 
-    /** Check if a world-space point falls within the data viewport bounds. */
+    /** Check if a world-space point falls within the data viewport bounds (on the globe: its box). */
     isPointInViewport(point) {
+        if (this._projection === 'spherical') {
+            return this.globeClip ? this.globeClip.hasAt(point.x, point.y, point.z) : true;
+        }
         const hx = this._meshScale.x / 2;
         const hz = this._meshScale.z / 2;
         return point.x >= -hx && point.x <= hx && point.z >= -hz && point.z <= hz;
@@ -1333,7 +1393,8 @@ export class GeoTectonicRenderer {
         const decorType = style.decor || DECOR.NONE;
         const decorSpacing = style.decorSpacing || 0.5;
         const overlay = style.overlay;
-        const R = overlay?.sphereR ?? SPHERE_R;
+        // Its lift over the globe's growth (placed again on its heights by _placeLayer)
+        const R = grownRadius(overlay?.sphereR ?? SPHERE_R, this._growth);
 
         const lineVerts = [],
             pointVerts = [],
@@ -1363,7 +1424,7 @@ export class GeoTectonicRenderer {
                         const depth = coord[2] || f.properties?.[fields.depth] || 0;
                         const mag = f.properties?.[fields.magnitude] || 4;
                         // Place at depth inside the globe
-                        const depthR = SPHERE_R * (1.0 - Math.abs(depth) / EARTH_RADIUS_KM);
+                        const depthR = this._globeQuakeR(depth);
                         const [x, y, z] = toSphere(coord[0], coord[1], depthR);
                         pointVerts.push(x, y, z);
                         quakeDepthKm.push(depth);
@@ -1463,19 +1524,34 @@ export class GeoTectonicRenderer {
                     for (let i = 0; i < nPts; i++) timeNorms[i] = (pointTimes[i] - minT) / range;
                 }
                 geom.setAttribute('timeNorm', new THREE.Float32BufferAttribute(timeNorms, 1));
+                // Each dot's depth as the volume shows it, in signed metres (_depthMetres): the shader places it
+                // every frame as the globe grows (uPerMetre), as the volume's shell follows it
+                geom.setAttribute(
+                    'aDepthM',
+                    new THREE.Float32BufferAttribute(Float32Array.from(quakeDepthKm, (d) => this._depthMetres(d)), 1)
+                );
                 mat = new THREE.ShaderMaterial({
-                    uniforms: { u_timeThreshold: { value: -0.001 } },
+                    uniforms: {
+                        u_timeThreshold: { value: -0.001 },
+                        uPerMetre: { value: globePerMetre(this._growth, this._seismicityExag || 1) },
+                        uAtDepth: { value: layer.placement === 'data' ? 1 : 0 },
+                    },
                     vertexShader: `
                         attribute float pointSize;
                         attribute float timeNorm;
                         attribute vec3 color;
+                        attribute float aDepthM;
                         uniform float u_timeThreshold;
+                        uniform float uPerMetre;
+                        uniform float uAtDepth;
                         varying vec3 vColor;
                         varying float vTimeNorm;
                         void main() {
                             vColor = color;
                             vTimeNorm = timeNorm;
-                            vec4 mvPosition = modelViewMatrix * vec4(position, 1.0);
+                            // At their own depth: on the volume's depth scale now (the CPU's positions are for picks)
+                            vec3 placed = uAtDepth > 0.5 ? normalize(position) * (1.0 + aDepthM * uPerMetre) : position;
+                            vec4 mvPosition = modelViewMatrix * vec4(placed, 1.0);
                             float age = u_timeThreshold - timeNorm;
                             float pulse = 1.0 + 4.0 * (1.0 - smoothstep(0.0, 0.03, age));
                             gl_PointSize = pointSize * pulse;
@@ -1524,6 +1600,9 @@ export class GeoTectonicRenderer {
             layer.spherePoints = mesh;
             this.groupSpherical.add(mesh);
         }
+
+        // On the globe only inside its data viewport box
+        for (const key of SPHERE_MESH_KEYS) if (layer[key]) this.globeClip?.patch(layer[key].material);
     }
 
     // ========================================================================

@@ -15,6 +15,9 @@ typeRegistry.register({
     id: 'names',
     label: 'Names',
     projections: PLANAR_SPHERICAL,
+    // On the grown globe: heights over the growth, names only inside the data viewport box
+    grows: true,
+    globeBox: true,
     controls: () => [
         opacityControl(1),
         {

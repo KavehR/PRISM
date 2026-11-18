@@ -21,6 +21,7 @@ import { SPEED_STOPS, rampLUT } from '../utils/gradientRamp.js';
 import { createLogger } from '../utils/Logger.js';
 import { typeRegistry } from '../types/TypeRegistry.js';
 import { currentTiles, datasetBBox, datasetOpacity, parseTime, shownDate, stepAt } from './common.js';
+import { GlobeBoxClip } from './grownGlobe.js';
 
 const log = createLogger('VectorFieldLayer');
 
@@ -120,6 +121,8 @@ class VectorFieldLayer {
         this._mode = host.projection();
         this._view = null;
         this._exag = { surface: 1, depth: 1 };
+        this._clip = new GlobeBoxClip(); // on the globe, only inside its data viewport box
+        this._growth = 1;
         this._opacity = datasetOpacity(dataset, 1);
         this._progress = host.timeline?.progress?.() ?? 0;
         const exagAt = (m) => (m >= 0 ? this._exag.surface : this._exag.depth);
@@ -132,6 +135,8 @@ class VectorFieldLayer {
             camera: () => host.camera?.(),
             canvas: () => host.canvas?.(),
             seabedAt: (lon, lat) => this._seabedAt(lon, lat),
+            growth: () => this._growth,
+            globeClip: this._clip,
         });
         // Another terrain: the arrows below its sea floor go
         this._offTerrain = host.terrain?.onChange((what) => {
@@ -376,6 +381,19 @@ class VectorFieldLayer {
 
     setProjection(mode) {
         this._mode = mode;
+        this._clip.set(this._clip.box, mode === 'spherical');
+        this.renderer.updatePositions();
+    }
+
+    /** The globe grown k times: lifts and depths over k (the arrows are placed again each frame). */
+    setGrowth(k) {
+        this._growth = k;
+        this.renderer.updatePositions();
+    }
+
+    /** The globe's data viewport box: drawn and hovered only inside it. */
+    setGlobeBox(box) {
+        this._clip.set(box, this._mode === 'spherical');
         this.renderer.updatePositions();
     }
 

@@ -10,6 +10,9 @@ typeRegistry.register({
     aliases: ['Coastlines'],
     renderModes: [{ value: 'lines', label: 'Lines' }],
     projections: PLANAR_SPHERICAL,
+    // On the grown globe: its lift over the growth, drawn only inside the data viewport box
+    grows: true,
+    globeBox: true,
     controls: () => [...elevationEntries(), opacityControl(1.0)],
     bridge: createCoastlineBridge,
     createLayer: createCoastlineLayer,

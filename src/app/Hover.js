@@ -16,6 +16,7 @@ import { DataSpec } from '../project/Dataset.js';
 import { TooltipDispatcher } from '../ui/TooltipDispatcher.js';
 import { eventBus } from '../utils/EventBus.js';
 import { lonLatToSphere } from '../utils/CoordinateTransforms.js';
+import { inGlobeBox } from '../layers/grownGlobe.js';
 
 const DEG = 180 / Math.PI;
 
@@ -608,7 +609,8 @@ export function createHover(app) {
             (lon, lat) => demLayer.elevationAt(lon, lat),
             step
         );
-        if (!hit) {
+        // Only inside the globe's data viewport box, where the terrain is drawn (Kaveh 2026-11-16)
+        if (!hit || !inGlobeBox(app.viewportManager?.globe?.box?.() ?? null, hit.lon, hit.lat)) {
             hideDemDisc();
             return;
         }

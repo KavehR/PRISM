@@ -296,8 +296,8 @@ export function createControlFolders(app, page) {
             if (app.lassoTool.vertices.length > 0) app.lassoTool.reprojectVertices(mode);
         }
 
-        // The globe's data viewport from the plane's view centre and width (unless the plane's view is the one the
-        // globe handed it)
+        // The globe's data viewport: what the plane shows, the clipping set to it (unless the plane's view is the one
+        // the globe handed it)
         const globeBox = planar ? null : (vm?.globe?.enter(vm.planeView(), cm?.box()) ?? null);
 
         // The clipping box as it was (Kaveh 2026-11-14): its values for the shaders follow the mode; the plane's view

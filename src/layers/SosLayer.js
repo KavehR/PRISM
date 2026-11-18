@@ -12,6 +12,7 @@ import { parseObservations } from '../data/parsers/sos/OmObservationParser.js';
 import { createLogger } from '../utils/Logger.js';
 import { FinestGround, placementMetres } from '../utils/placement.js';
 import { datasetBBox, datasetOpacity, followTerrain, progressIn, shownDate } from './common.js';
+import { GlobeBoxClip, throttled } from './grownGlobe.js';
 
 const log = createLogger('SosLayer');
 
@@ -54,10 +55,16 @@ class SosLayer {
         this._visible = true;
         this._exag = { surface: 1, depth: 1 };
         this._placement = stationsPlacement(dataset);
+        this._mode = host.projection();
+        this._clip = new GlobeBoxClip(); // on the globe, only inside its data viewport box
+        this._growth = 1;
+        // Placed again on the globe when held keys grow it: at most every 100 ms
+        this._regrow = throttled(() => this.renderer.setGrowth(this._growth));
         this.renderer = new SOSStationRenderer(host.scene, {
             datasetId: dataset.id,
             opacity: datasetOpacity(dataset, 0.92),
             projection: host.projection(),
+            globeClip: this._clip,
         });
         this._hover = createSOSTooltipProvider(null, () => [{ dataset, renderer: this.renderer }]);
         this._follow = followTerrain(
@@ -181,6 +188,8 @@ class SosLayer {
     }
 
     hoverInfo(hit, event) {
+        // On the globe only inside its data viewport box
+        if (hit?.point && !this._clip.hasAt(hit.point.x, hit.point.y, hit.point.z)) return null;
         return this._hover.onHit(hit, event);
     }
 
@@ -212,7 +221,20 @@ class SosLayer {
     }
 
     setProjection(mode) {
+        this._mode = mode;
+        this._clip.set(this._clip.box, mode === 'spherical');
         this.renderer.setProjection(mode);
+    }
+
+    /** The globe grown k times: the stations' lift and height over k. */
+    setGrowth(k) {
+        this._growth = k;
+        this._regrow();
+    }
+
+    /** The globe's data viewport box: drawn and hovered only inside it. */
+    setGlobeBox(box) {
+        this._clip.set(box, this._mode === 'spherical');
     }
 
     setViewport(view) {
@@ -238,6 +260,7 @@ class SosLayer {
 
     dispose() {
         this._disposed = true;
+        this._regrow.cancel();
         this._abort.abort();
         this._follow.dispose();
         this.host.timeline?.unregister(this);

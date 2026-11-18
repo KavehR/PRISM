@@ -46,13 +46,18 @@ export const LAYER_METHODS = Object.freeze([
  * globe is grown under the camera (Kaveh 2026-11-15, "Globe grows, camera
  * stays": GlobeCamera.js draws it), at least 1: the layer divides its relief
  * and its lift above sea level by k on the globe, so that grown they keep the
- * plane's scale ("Like the plane").
+ * plane's scale ("Like the plane": grownGlobe.js grownRadius); volumes and
+ * earthquakes take the plane's depth scale once it is the shallower (Kaveh
+ * 2026-11-16, "Like the plane": globePerMetre). Given when k changes on the
+ * globe; a layer made later gets the last k and applies it on the globe only.
  *
  * globeBox: registration `globeBox: true`. setGlobeBox(box) with the globe's
  * data viewport box ({west, east, south, north}, degrees: its west past its
  * east across 180°, every longitude for a polar cap; GlobeViewport.box)
- * whenever it changes on the globe: a layer that draws the box alone there
- * (the terrain's patch, Kaveh 2026-11-15 "A: patch over the box").
+ * whenever it changes on the globe (again on each return to it): the layer
+ * draws, hovers and labels only inside it (Kaveh 2026-11-16, "Inside the box
+ * only": grownGlobe.js GlobeBoxClip); the terrain's patch draws the box alone
+ * (Kaveh 2026-11-15, "A: patch over the box").
  */
 export const LAYER_CAPABILITIES = Object.freeze({
     timeline: { declaredBy: 'supportsTimeline', methods: ['setProgress'] },

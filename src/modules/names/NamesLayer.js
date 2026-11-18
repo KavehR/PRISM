@@ -92,6 +92,18 @@ class NamesLayer {
         this.host.requestRender?.(2);
     }
 
+    /** The globe grown k times: the names' heights over k (Kaveh 2026-11-15, "Like the plane"). */
+    setGrowth(k) {
+        this._stage.growth = k;
+        this.host.requestRender?.(2);
+    }
+
+    /** The globe's data viewport box: names only inside it (Kaveh 2026-11-16, "Inside the box only"). */
+    setGlobeBox(box) {
+        this._stage.globeBox = box;
+        this.host.requestRender?.(2);
+    }
+
     setViewport() {
         this.host.requestRender?.(2);
     }

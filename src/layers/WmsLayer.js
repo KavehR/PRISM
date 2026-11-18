@@ -26,6 +26,8 @@ import { readTileGrid } from '../rendering/renderers/tileGrid.js';
 import { drapeAtlasFor } from '../rendering/DrapeAtlas.js';
 import { DrapeTiles, DRAPE_MAX_LAYERS } from './DrapeTiles.js';
 import { datasetBBox, datasetOpacity } from './common.js';
+import { GlobeBoxClip, grownRadius } from './grownGlobe.js';
+import { GLOBE_R } from '../utils/CoordinateTransforms.js';
 import { dataUrl } from '../utils/appUrls.js';
 import { createLogger } from '../utils/Logger.js';
 
@@ -285,7 +287,10 @@ class WmsLayer {
         this.root.renderOrder = 100;
         host.scene.add(this.root);
         this.scene = host.scene;
+        this._mode = host.projection();
+        this._clip = new GlobeBoxClip(); // on the globe, its sphere segment only inside the data viewport box
         this.renderer = new WMSOverlayRenderer(this.root, {
+            globeClip: this._clip,
             serverUrl: wm.serverUrl,
             layerName: wm.layerName,
             version: wm.version || '1.3.0',
@@ -532,7 +537,22 @@ class WmsLayer {
         repaint(this._dem);
     }
 
+    /**
+     * The globe grown k times: its sphere segment's lift divided by k (one radius: the mesh scaled). A draped layer
+     * paints the terrain, which grows itself.
+     */
+    setGrowth(k) {
+        this.renderer.sphereMesh?.scale.setScalar(grownRadius(GLOBE_R.wms, k) / GLOBE_R.wms);
+    }
+
+    /** The globe's data viewport box: its sphere segment drawn only inside it. */
+    setGlobeBox(box) {
+        this._clip.set(box, this._mode === 'spherical');
+    }
+
     setProjection(mode) {
+        this._mode = mode;
+        this._clip.set(this._clip.box, mode === 'spherical');
         this.renderer.setProjection(mode);
         this._reclip();
         if (!this.draped || !this.paintsTerrain) return;

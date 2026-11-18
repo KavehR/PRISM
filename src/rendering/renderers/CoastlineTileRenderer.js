@@ -39,6 +39,23 @@ function zoomForViewport(lonRange) {
 }
 
 /**
+ * @param {number} z - Level
+ * @param {number[][]} columns - [first, last] tile columns (two across 180°)
+ * @param {number} firstRow - Northernmost tile row
+ * @param {number} lastRow - Southernmost tile row
+ * @returns {Set<string>} The tiles' "z/x/y" keys
+ */
+function tileKeys(z, columns, firstRow, lastRow) {
+    const keys = new Set();
+    for (const [first, last] of columns) {
+        for (let tx = first; tx <= last; tx++) {
+            for (let ty = firstRow; ty <= lastRow; ty++) keys.add(`${z}/${tx}/${ty}`);
+        }
+    }
+    return keys;
+}
+
+/**
  * CoastlineTileRenderer
  */
 const SPHERE_RADIUS = GLOBE_R.coast; // matches CoastlineRenderer
@@ -47,11 +64,14 @@ const _xyz = [0, 0, 0]; // lonLatToSphere scratch
 export class CoastlineTileRenderer {
     /**
      * @param {THREE.Object3D} scene - Holds the line groups
-     * @param {{tileDir?: string}} [options] - tileDir: tile folder under the data root
+     * @param {{tileDir?: string, globeClip?: Object}} [options] - tileDir: tile folder under the data root;
+     *   globeClip: GlobeBoxClip, on the globe only what lies inside its box is drawn
      */
-    constructor(scene, { tileDir = TILE_DIR } = {}) {
+    constructor(scene, { tileDir = TILE_DIR, globeClip = null } = {}) {
         this.scene = scene;
         this.tileDir = tileDir;
+        this.globeClip = globeClip;
+        this.globeBox = null; // the globe's data viewport box (setGlobeBox), null: the whole globe
 
         // Planar group
         this.groupPlanar = new THREE.Group();
@@ -96,9 +116,16 @@ export class CoastlineTileRenderer {
 
     setViewport(lonMin, lonMax, latMin, latMax) {
         this.viewport = { lonMin, lonMax, latMin, latMax };
-        // Throttle tile loading: fire immediately if ≥100ms since last load,
-        // otherwise schedule a trailing call. Pure debounce starved during
-        // continuous per-frame panning (timer reset every 16ms, never fired).
+        this._throttledLoad();
+    }
+
+    /**
+     * Throttle tile loading: fire immediately if ≥100ms since last load,
+     * otherwise schedule a trailing call. Pure debounce starved during
+     * continuous per-frame panning (timer reset every 16ms, never fired).
+     * @private
+     */
+    _throttledLoad() {
         const now = performance.now();
         if (!this._lastTileLoadTime || now - this._lastTileLoadTime >= 100) {
             this._lastTileLoadTime = now;
@@ -170,47 +197,36 @@ export class CoastlineTileRenderer {
     _loadVisibleTiles() {
         if (!this.visible) return;
 
-        const { lonMin, lonMax, latMin, latMax } = this.viewport;
-        const lonRange = lonMax - lonMin;
-
-        // For spherical mode: use z=3 for the whole globe
-        // For planar mode: skip HD tiles for very wide viewports (z0-z2
-        // tiles are 30-60MB each). z3 tiles (32 tiles, ~52MB total binary)
-        // are fine — the cutoff only blocks the oversized z0-z2 range.
-        if (this.projection === 'planar' && lonRange > 360) {
-            this._clearRendered();
-            return;
-        }
-
-        const z =
-            this.projection === 'spherical'
-                ? 3 // fixed z3 for spherical (32 tiles, simplified — keeps WebGL manageable)
-                : Math.max(3, zoomForViewport(lonRange));
-        this._currentZoom = z;
-
-        // Compute which tiles overlap the viewport (or all tiles for spherical)
-        const nx = 2 ** z;
-        const ny = 2 ** (z - 1);
-        let txMin, txMax, tyMin, tyMax;
+        let z;
+        let neededKeys;
         if (this.projection === 'spherical') {
-            // Load all tiles for the globe
-            txMin = 0;
-            txMax = nx - 1;
-            tyMin = 0;
-            tyMax = ny - 1;
+            ({ z, keys: neededKeys } = this._globeTiles());
         } else {
-            txMin = Math.max(0, Math.floor(((lonMin + 180) / 360) * nx));
-            txMax = Math.min(nx - 1, Math.floor(((lonMax + 180) / 360) * nx));
-            tyMin = Math.max(0, Math.floor(((90 - latMax) / 180) * ny));
-            tyMax = Math.min(ny - 1, Math.floor(((90 - latMin) / 180) * ny));
-        }
-
-        const neededKeys = new Set();
-        for (let tx = txMin; tx <= txMax; tx++) {
-            for (let ty = tyMin; ty <= tyMax; ty++) {
-                neededKeys.add(`${z}/${tx}/${ty}`);
+            const { lonMin, lonMax, latMin, latMax } = this.viewport;
+            const lonRange = lonMax - lonMin;
+            // Skip HD tiles for very wide viewports (z0-z2 tiles are 30-60MB
+            // each). z3 tiles (32 tiles, ~52MB total binary) are fine — the
+            // cutoff only blocks the oversized z0-z2 range.
+            if (lonRange > 360) {
+                this._clearRendered();
+                return;
             }
+            z = Math.max(3, zoomForViewport(lonRange));
+            const nx = 2 ** z;
+            const ny = 2 ** (z - 1);
+            neededKeys = tileKeys(
+                z,
+                [
+                    [
+                        Math.max(0, Math.floor(((lonMin + 180) / 360) * nx)),
+                        Math.min(nx - 1, Math.floor(((lonMax + 180) / 360) * nx)),
+                    ],
+                ],
+                Math.max(0, Math.floor(((90 - latMax) / 180) * ny)),
+                Math.min(ny - 1, Math.floor(((90 - latMin) / 180) * ny))
+            );
         }
+        this._currentZoom = z;
 
         // Remove tiles that are no longer needed
         for (const key of this._loadedTileKeys) {
@@ -233,6 +249,44 @@ export class CoastlineTileRenderer {
 
         // Rebuild geometry from all loaded tiles
         this._rebuildGeometry();
+    }
+
+    /**
+     * The globe's tiles: those under its data viewport box at the level the plane takes for a view that wide (the
+     * whole globe: z3, 32 tiles), its lines cut at the box's edges by the layer's GlobeBoxClip (Kaveh 2026-11-16,
+     * "Inside the box only").
+     * @private
+     * @returns {{z: number, keys: Set<string>}}
+     */
+    _globeTiles() {
+        const box = this.globeBox ?? { west: -180, east: 180, south: -90, north: 90 };
+        const everyLon = box.west <= -180 && box.east >= 180;
+        const width = everyLon ? 360 : box.east - box.west + (box.west > box.east ? 360 : 0);
+        // A polar cap (every longitude, part of the latitudes): sized by its height, drawn 2:1 as the plane's world
+        const height = box.north - box.south;
+        const z = Math.max(3, zoomForViewport(everyLon && height < 180 ? 2 * height : width));
+        const nx = 2 ** z;
+        const ny = 2 ** (z - 1);
+        const column = (lon) => Math.min(nx - 1, Math.max(0, Math.floor(((lon + 180) / 360) * nx)));
+        let columns;
+        if (everyLon) columns = [[0, nx - 1]];
+        else if (box.west <= box.east) columns = [[column(box.west), column(box.east)]];
+        else
+            columns = [
+                [column(box.west), nx - 1],
+                [0, column(box.east)],
+            ]; // across 180°
+        const rows = (lat) => Math.min(ny - 1, Math.max(0, Math.floor(((90 - lat) / 180) * ny)));
+        return { z, keys: tileKeys(z, columns, rows(box.north), rows(box.south)) };
+    }
+
+    /**
+     * The globe's data viewport box: the tiles under it are drawn (GlobeViewport.box).
+     * @param {{west: number, east: number, south: number, north: number}|null} box - Degrees; null: the whole globe
+     */
+    setGlobeBox(box) {
+        this.globeBox = box ?? null;
+        if (this.projection === 'spherical') this._throttledLoad();
     }
 
     /**
@@ -397,17 +451,17 @@ export class CoastlineTileRenderer {
         // Prevents redundant 6.7M-vertex rebuilds during rapid setViewport calls.
         const zoom = this._currentZoom;
         const vp = this.viewport;
-        let tileCount = 0;
-        let tileHash = 0;
+        const tiles = [];
         for (const key of this._loadedTileKeys) {
             if (!key.startsWith(`${zoom}/`)) continue;
             const c = this._tileCache.get(key);
-            if (c && c.lines && !c.fetching) {
-                tileCount++;
-                tileHash = (tileHash * 31 + key.length) | 0;
-            }
+            if (c && c.lines && !c.fetching) tiles.push(key);
         }
-        const buildKey = `${zoom}|${tileCount}|${tileHash}|${vp.lonMin}|${vp.lonMax}|${vp.latMin}|${vp.latMax}`;
+        // The projection too (the same tiles serve the plane's world view and the globe's); the plane's lines are
+        // baked in its view, the globe's in its tiles alone (the layer's GlobeBoxClip cuts them at the box: no
+        // rebuild while the box moves over the same tiles)
+        const where = this.projection === 'spherical' ? '' : `${vp.lonMin}|${vp.lonMax}|${vp.latMin}|${vp.latMax}`;
+        const buildKey = `${this.projection}|${zoom}|${tiles.sort().join(',')}|${where}`;
         if (buildKey === this._lastBuildKey) return;
         this._lastBuildKey = buildKey;
 
@@ -539,6 +593,8 @@ export class CoastlineTileRenderer {
                 depthTest: false,
                 depthWrite: false,
             });
+            // Only inside the globe's data viewport box (the layer's cut)
+            this.globeClip?.patch(this._sphericalMaterial);
         }
 
         const zoom = this._currentZoom;

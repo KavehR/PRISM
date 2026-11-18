@@ -352,7 +352,7 @@ test("the Sun: azimuth from the centre's north towards its east, elevation above
     expect(r.northOver[1]).toBeLessThan(0);
 });
 
-test("a switch: from the plane's centre and its view's width and height as drawn (the clipping box's own when it is not the view), unless the plane's view is the one handed over (then its own centre, turn and box); the plane takes it back once moved; saved state back; Go to layer", async ({
+test("a switch: what the plane shows (Kaveh 2026-11-16): its centre and its view's width and height as drawn, cut by a narrower clipping box (across 180° too), the clipping then set to the box; its own centre, turn and box while the plane's view is the one handed over and the clipping unchanged; the plane takes it back once moved; saved state back; Go to layer", async ({
     page,
 }) => {
     const r = await page.evaluate(async () => {
@@ -367,15 +367,15 @@ test("a switch: from the plane's centre and its view's width and height as drawn
         // Not square (a saved view, Go to layer on a wide layer): as it is
         g.enter({ lon: 0, lat: 0, width: 300, height: 90, key: 'n' }, null);
         out.notSquare = sizes();
-        // A regional view whose clipping box is the whole world: the globe's box is the whole globe (no cut at the
-        // first key)
+        // A regional view whose clipping box is the whole world (an example's): the view (Kaveh 2026-11-16, "What
+        // the plane shows")
         const view = { west: -5, east: 35, south: 18, north: 58 };
         g.enter(
             { lon: 15, lat: 38, width: 40, height: 40, edges: view, key: 'w' },
             { west: -180, east: 180, south: -90, north: 90 }
         );
         out.wholeClip = g.state();
-        // A clipping box across 180°: its width round the date line, its height
+        // A clipping box across 180° over a view up to 180°: the part of the view it keeps (170°E to 180°)
         g.enter(
             {
                 lon: 160,
@@ -404,8 +404,11 @@ test("a switch: from the plane's centre and its view's width and height as drawn
         out.expectedKept = kept;
         g.handedBack('b');
         g.handed('b', handedClip);
-        // The clipping edited on the plane since: it stays, nothing to take back
-        out.editedBox = g.enter(whole, { ...handedClip, west: 0 });
+        // The clipping edited on the plane since: what the plane shows now (the edited box), nothing taken back
+        out.editedBox = g.enter(
+            { ...whole, edges: { west: -180, east: 180, south: -90, north: 90 } },
+            { ...handedClip, west: 0, north: 80 }
+        );
         out.editedMoved = g.moved;
         // The plane's view moved: the globe takes its centre and sizes, north up
         out.newPlane = g.enter({ lon: -40, lat: -10, width: 90, height: 90, key: 'c' }, null);
@@ -441,23 +444,27 @@ test("a switch: from the plane's centre and its view's width and height as drawn
         out.legacyWide = [h.width, h.height];
         return out;
     });
-    expect(r.first).toBeNull();
+    // The clipping takes the globe's box (the view as drawn)
+    expect(r.first.west).toBeCloseTo(-10.15, 9);
+    expect(r.first.east).toBeCloseTo(30.15, 9);
     expect(round(r.fromPlane.centre.lon)).toBe(10);
     expect(round(r.fromPlane.centre.lat)).toBe(20);
     expect(r.fromPlane.sizes).toEqual([40.3, 40.3]);
     expect(r.fromPlane.moved).toBe(false);
     expect(r.notSquare).toEqual([300, 90]);
-    expect(r.wholeClip).toEqual({ lon: 15, lat: 38, width: 360, height: 180, heading: 0 });
-    expect(r.acrossClip.map((v) => round(v))).toEqual([20, 20]);
+    expect(r.wholeClip).toEqual({ lon: 15, lat: 38, width: 40, height: 40, heading: 0 });
+    expect(r.acrossClip.map((v) => round(v))).toEqual([10, 20]);
     expect(r.moved).toBe(true);
     expect(r.afterHandBack).toBe(false);
     expect(r.kept).toEqual(r.expectedKept);
     expect(Math.abs(r.kept.heading)).toBe(180);
     expect(r.keptBox).not.toBeNull();
     expect(r.keptMoved).toBe(true);
-    expect(r.editedBox).toBeNull();
+    for (const [side, v] of Object.entries({ west: 0, east: 180, south: 30, north: 80 })) {
+        expect(r.editedBox[side]).toBeCloseTo(v, 9);
+    }
     expect(r.editedMoved).toBe(false);
-    expect(r.newPlane).toBeNull();
+    expect(r.newPlane).not.toBeNull();
     expect(r.newState).toEqual({ lon: -40, lat: -10, width: 90, height: 90, heading: 0 });
     expect(r.saved).toMatchObject({ lon: -100, lat: 70, width: 30, height: 25 });
     expect(Math.abs(r.saved.heading)).toBe(180);
