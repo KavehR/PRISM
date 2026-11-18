@@ -177,6 +177,10 @@ test("held keys move it a frame at the plane's speeds, + and − by the plane's 
         const { DATA_EXTENTS, WORLD_SIZE } = await import('../../src/utils/CoordinateTransforms.js');
         const g = new GlobeViewport();
         const out = { cell: CELL_DEG, min: MIN_SPAN };
+        // + and − are off on the globe (Kaveh 2026-11-18, "just unfold the sphere towards the planar projection's plane
+        // shape"): they move nothing; their rule stays tested switched on
+        out.offByDefault = g.navigate({ '+': true }, 0.5);
+        g.zoomKeys = true;
         out.none = g.navigate({}, 0.5);
         const right = g.navigate({ ArrowRight: true }, 0.5);
         out.right = { lon: g.centre().lon, turned: !!right.turn, boxChanged: right.boxChanged };
@@ -222,6 +226,7 @@ test("held keys move it a frame at the plane's speeds, + and − by the plane's 
         out.narrowest = g.navigate({ NumpadAdd: true }, 0.5);
         return out;
     });
+    expect(r.offByDefault).toBeNull();
     expect(r.none).toBeNull();
     expect(round(r.right.lon, 6)).toBe(round(0.5 * r.cell, 6));
     expect(r.right.turned).toBe(true);

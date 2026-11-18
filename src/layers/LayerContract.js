@@ -58,6 +58,13 @@ export const LAYER_METHODS = Object.freeze([
  * draws, hovers and labels only inside it (Kaveh 2026-11-16, "Inside the box
  * only": grownGlobe.js GlobeBoxClip); the terrain's patch draws the box alone
  * (Kaveh 2026-11-15, "A: patch over the box").
+ *
+ * globeView: registration `globeView: true`. setGlobeView(box) with what the
+ * camera sees of the globe ({west, east, south, north}, degrees, as globeBox;
+ * GlobeVisible.visibleBox) whenever it changes on the globe (again on each
+ * return to it): the terrain's patch draws that, inside the data viewport box,
+ * so its level and mesh follow the camera's distance (Kaveh 2026-11-18, "Globe
+ * Detail by Distance": A, "Visible patch").
  */
 export const LAYER_CAPABILITIES = Object.freeze({
     timeline: { declaredBy: 'supportsTimeline', methods: ['setProgress'] },
@@ -70,6 +77,7 @@ export const LAYER_CAPABILITIES = Object.freeze({
     sun: { declaredBy: 'sunlit', methods: ['setSun'] },
     growth: { declaredBy: 'grows', methods: ['setGrowth'] },
     globeBox: { declaredBy: 'globeBox', methods: ['setGlobeBox'] },
+    globeView: { declaredBy: 'globeView', methods: ['setGlobeView'] },
 });
 
 /**

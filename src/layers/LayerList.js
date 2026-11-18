@@ -28,6 +28,7 @@ export class LayerList {
         this._sun = null; // the globe's Sun (setSun), null on the plane
         this._growth = 1; // how many times the globe is grown (setGrowth)
         this._globeBox = null; // the globe's data viewport box (setGlobeBox)
+        this._globeView = null; // what the camera sees of the globe (setGlobeView)
     }
 
     /**
@@ -50,6 +51,7 @@ export class LayerList {
         layer.setExaggeration(surface, depth);
         if (declares(type, 'sun', dataset)) layer.setSun(this._sun);
         if (declares(type, 'growth', dataset)) layer.setGrowth(this._growth);
+        if (declares(type, 'globeView', dataset)) layer.setGlobeView(this._globeView);
         if (declares(type, 'globeBox', dataset)) layer.setGlobeBox(this._globeBox);
         this._show(dataset.id, dataset.visualization?.visible !== false, mode);
         this.terrain.update();
@@ -85,6 +87,16 @@ export class LayerList {
     setGlobeBox(box) {
         this._globeBox = box;
         for (const [, layer] of this.declaring('globeBox')) layer.setGlobeBox(box);
+    }
+
+    /**
+     * What the camera sees of the globe, to every layer that draws only that (Kaveh 2026-11-18, "Globe Detail by
+     * Distance": the terrain's patch, its level and mesh following the camera's distance).
+     * @param {{west: number, east: number, south: number, north: number}|null} box - Degrees (GlobeVisible.visibleBox)
+     */
+    setGlobeView(box) {
+        this._globeView = box;
+        for (const [, layer] of this.declaring('globeView')) layer.setGlobeView(box);
     }
 
     /** Switch every layer to `mode`, hiding those whose type does not register it. */

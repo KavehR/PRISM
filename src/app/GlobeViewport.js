@@ -102,6 +102,11 @@ export class GlobeViewport {
          *  the plane's view, 2:1 at the world view */
         this.width = 360;
         this.height = 180;
+        /** Whether + and − narrow and widen the box (navigate). Off (Kaveh 2026-11-18): "I don't want to associate
+         *  zoom keys '-' and '+' to clipping planes in spherical projection, but just unfold the sphere towards the
+         *  planar projection's plane shape. Just desactivate that": until the unfold, the keys leave the box, its
+         *  clipping and the growth as they are */
+        this.zoomKeys = false;
         /** Bumped at every turn of the frame (the Sun and the labels follow) */
         this.version = 0;
         // Moved on the globe since the plane handed it over: back on the plane, its view takes the globe's box
@@ -245,7 +250,7 @@ export class GlobeViewport {
     /**
      * The held keys' move this frame: the arrows turn the centre `moveSpeed` cells of the plane's grid a frame as
      * Blender's turntable does (turn), + and − narrow and widen the box at the plane's rate (one frame at 60 a
-     * second, as there).
+     * second, as there) while `zoomKeys` (off since Kaveh 2026-11-18).
      * @param {Object} keys - Held keys (ViewportManager.keys)
      * @param {number} moveSpeed - Cells a frame
      * @returns {{turn: THREE.Quaternion|null, before: number, after: number, boxChanged: boolean}|null} null when
@@ -256,8 +261,8 @@ export class GlobeViewport {
         const dRight = (keys.ArrowRight ? step : 0) - (keys.ArrowLeft ? step : 0);
         const dUp = (keys.ArrowUp ? step : 0) - (keys.ArrowDown ? step : 0);
         let factor = 1;
-        if (keys['+'] || keys['='] || keys.NumpadAdd) factor *= ZOOM_IN;
-        if (keys['-'] || keys['_'] || keys.NumpadSubtract) factor *= ZOOM_OUT;
+        if (this.zoomKeys && (keys['+'] || keys['='] || keys.NumpadAdd)) factor *= ZOOM_IN;
+        if (this.zoomKeys && (keys['-'] || keys['_'] || keys.NumpadSubtract)) factor *= ZOOM_OUT;
         if (!dRight && !dUp && factor === 1) return null;
         const boxBefore = this.box();
         const before = this.width;

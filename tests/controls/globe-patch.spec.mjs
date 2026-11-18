@@ -75,6 +75,8 @@ test.describe('Globe terrain patch', () => {
     test.beforeEach(async ({ prismPage: page }) => {
         await page.evaluate(HELPERS);
         await page.waitForFunction(() => !!APP.terrainDem?.()?._tileAtlas, null, { timeout: 60000 });
+        // The boot's end (its last step sets the camera's pose, which the patch now follows: Kaveh 2026-11-18)
+        await page.waitForFunction(() => typeof APP.handleExampleLoad === 'function', null, { timeout: 120000 });
     });
 
     test.afterEach(async ({ prismPage: page }) => {
@@ -95,6 +97,10 @@ test.describe('Globe terrain patch', () => {
             const dem = G.dem();
             const mo = dem._atlasMaterial.uniforms.mosaicOrigin.value;
             out.middle = G.placed(mo.x + dem.planeSize / 2, mo.y + dem.planeSize / 2);
+            // The box the patch drew: what the camera sees of the data viewport box (Kaveh 2026-11-18, "Globe Detail
+            // by Distance"); the whole box when it sees all of it
+            const v = dem._patchView;
+            out.view = { lon: (v.lonMin + v.lonMax) / 2, lat: (v.latMin + v.latMax) / 2 };
             out.pixel = 360 / (dem.tileSize * 2 ** dem._renderedZoom);
             return out;
         });
@@ -108,8 +114,10 @@ test.describe('Globe terrain patch', () => {
             size: 8192,
             viewportClip: 0,
         });
-        // The world's rows in the middle half of the square mosaic, every longitude
-        expect(r.world.clip).toEqual([0, 0.25, 0, 1, 0.75, 1]);
+        // The world's rows: half of the square mosaic's height, every longitude (the window centred on what the camera
+        // sees of the world, Kaveh 2026-11-18: no longer on the equator)
+        expect([r.world.clip[0], r.world.clip[3]]).toEqual([0, 1]);
+        expect(r.world.clip[4] - r.world.clip[1]).toBeCloseTo(0.5, 3);
         // No 2048-segment sphere made for a globe the patch draws (Sphere Detail's first-time level 6)
         expect(r.sphereSegments).toBeLessThan(2048);
         expect(r.narrow).toMatchObject({ drawn: true, patch: true, zoom: 8, size: 2048 });
@@ -117,9 +125,11 @@ test.describe('Globe terrain patch', () => {
         expect(r.narrow.clip[0]).toBeGreaterThan(0);
         expect(r.narrow.clip[3]).toBeLessThan(1);
         expect(r.narrow.clip[0]).toBeLessThan(r.narrow.clip[3]);
-        // The window centred on the box (a mosaic pixel or two at most)
-        expect(Math.abs(r.middle.lon - 37.35)).toBeLessThan(2 * r.pixel);
-        expect(Math.abs(r.middle.lat + 3.07)).toBeLessThan(2 * r.pixel);
+        // The window centred on the box it drew (a mosaic pixel or two at most), its middle in the 10° box
+        expect(Math.abs(r.middle.lon - r.view.lon)).toBeLessThan(2 * r.pixel);
+        expect(Math.abs(r.middle.lat - r.view.lat)).toBeLessThan(2 * r.pixel);
+        expect(Math.abs(r.view.lon - 37.35)).toBeLessThan(5);
+        expect(Math.abs(r.view.lat + 3.07)).toBeLessThan(5);
     });
 
     test('a box across 180° drawn whole: its window past 180°, its clip on the copy nearest it; a polar cap from the whole width', async ({
@@ -154,6 +164,78 @@ test.describe('Globe terrain patch', () => {
         expect(r.cap).toMatchObject({ drawn: true, patch: true, zoom: 5 });
         expect(r.cap.clip[0]).toBe(0);
         expect(r.cap.clip[3]).toBe(1);
+    });
+
+    test('a window of every longitude closes on itself at 180° (Kaveh 2026-11-18, the seam): its east edge and the pixel past it read the tiles its west edge starts with', async ({
+        prismPage: page,
+    }) => {
+        const r = await page.evaluate(async () => {
+            APP.setProjection('spherical', { user: true });
+            for (let i = 0; i < 50 && !APP.controls.enabled; i++) await G.sleep(100);
+            // The whole world's data viewport (the page may start on a narrower view)
+            G.box(0, 0, 360, 180);
+            // Over the North Pacific, the north pole on screen: what is seen spans every longitude
+            const D = Math.PI / 180;
+            const at = (lon, lat, r) =>
+                APP.camera.position
+                    .clone()
+                    .set(
+                        Math.cos(lat * D) * Math.sin(lon * D),
+                        Math.sin(lat * D),
+                        Math.cos(lat * D) * Math.cos(lon * D)
+                    )
+                    .multiplyScalar(r);
+            const c = APP.controls;
+            const centre = APP.globeCamera.toUser(at(0, 0, 0));
+            c.target.copy(centre);
+            c.object.position.copy(APP.globeCamera.toUser(at(175, 40, 2.6)));
+            c.object.up.set(0, 1, 0);
+            c.object.lookAt(centre);
+            c.syncFromCamera();
+            c.update();
+            APP.syncCamera();
+            // Drawn where the layer sent it: settled at its level and window
+            const layer = [...APP.layers.values()].find((l) => l.renderer === G.dem());
+            let last = '';
+            for (let still = 0, i = 0; still < 5 && i < 300; i++) {
+                await G.sleep(200);
+                const dem = G.dem();
+                const key = JSON.stringify([dem._renderedZoom, dem.zoom, layer._patchBox]);
+                still = dem._renderedZoom === dem.zoom && key === last ? still + 1 : 0;
+                last = key;
+            }
+            const dem = G.dem();
+            const u = dem._atlasMaterial.uniforms;
+            const ts = dem.tileSize;
+            const ps = dem.planeSize;
+            const mo = u.mosaicOrigin.value;
+            const cols = u.visibleTileCount.value.x;
+            const sX = u.tileOrigin.value.x;
+            const row = Math.floor(u.visibleTileCount.value.y / 2);
+            // A map entry: its tile's atlas layer, else its parent's and how many levels up (tiles still arriving)
+            const layerAt = (x) => {
+                const o = (row * cols + Math.floor(x / ts) - sX) * 4;
+                return [...dem._tileMapData.slice(o, o + 3)];
+            };
+            return {
+                box: layer._patchBox,
+                world: ps === ts * 2 ** dem._renderedZoom,
+                inMap: Math.floor((mo.x + ps + 1) / ts) - sX < cols && Math.floor((mo.x - 1) / ts) - sX >= 0,
+                // The 180° meridian from both sides: the east edge and the pixel past it, the west edge and the pixel before it
+                east: [layerAt(mo.x + ps), layerAt(mo.x + ps + 1)],
+                west: [layerAt(mo.x), layerAt(mo.x + 1)],
+                eastBefore: layerAt(mo.x + ps - 1),
+                westBefore: layerAt(mo.x - 1),
+            };
+        });
+        expect(r.box).toMatchObject({ west: -180, east: 180 });
+        expect(r.world).toBe(true);
+        expect(r.inMap).toBe(true);
+        // The tiles at 180° from the east edge are those of the west edge (wrapped), each in the atlas or its parent
+        expect(r.east).toEqual(r.west);
+        expect(r.westBefore).toEqual(r.eastBefore);
+        for (const [layer, parent] of [...r.east, r.westBefore])
+            expect(Math.max(layer, parent)).toBeGreaterThanOrEqual(0);
     });
 
     test("Data Resolution on the globe's patch as on the plane: a level picked, Auto, one past what the box allows", async ({

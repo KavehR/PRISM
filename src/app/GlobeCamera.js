@@ -14,6 +14,13 @@
  * @license MIT
  */
 import * as THREE from 'three';
+import { visibleBox } from './GlobeVisible.js';
+import { EARTH_RADIUS_KM } from '../utils/CoordinateTransforms.js';
+
+// A wheel notch on the globe (Kaveh 2026-11-18, "Step by height"): the camera's height above sea level kept by a
+// notch in (divided by it out), never below WHEEL_FLOOR_KM
+const WHEEL_KEEP = 0.8;
+const WHEEL_FLOOR_KM = 1;
 
 /**
  * @param {Object} app - userCamera, userRoot (SceneFactory), viewportManager.globe, currentProjection; layers and
@@ -27,13 +34,28 @@ export function createGlobeCamera(app) {
     const W = new THREE.Matrix4();
     const inverse = new THREE.Matrix4();
     const unturn = new THREE.Quaternion();
+    const toUserFrame = new THREE.Matrix4();
+    const centre = new THREE.Vector3();
     // The growth the layers were last given, whether the user's frame hangs turned; the box they were last given
     // (none since the globe was left: given again on the way back)
     let grownTo = 1;
     let rootTurned = false;
     let boxGiven = null;
+    // What the camera saw of the globe as last given (none since the globe was left)
+    let seenGiven = null;
+    // The orbits bound (bind): the page's first is made after this camera (prism-app.html: linkViewport, then
+    // createScene), so sync binds whichever the app has
+    const bound = new WeakSet();
 
     const onGlobe = () => app.currentProjection === 'spherical' && !!globe;
+
+    /** An orbit's moves followed at once (pointer and wheel move it between frames); its wheel on the globe by height */
+    function bind(controls) {
+        if (!controls || bound.has(controls)) return;
+        bound.add(controls);
+        controls.addEventListener?.('change', sync);
+        controls.wheelDistance = (notches) => (onGlobe() ? wheelStep(notches, controls.zoomSpeed) : undefined);
+    }
 
     /** The camera the scene is drawn and picked with; the lasso picks with it too */
     function use(camera) {
@@ -44,12 +66,14 @@ export function createGlobeCamera(app) {
 
     /**
      * The camera drawn with, from the user's camera and the globe's turn and growth now; the user's frame (W⁻¹ on the
-     * globe); the layers' growth when it changed (their relief and lifts keep the plane's scale: decision 6). Every
-     * frame after the input, and whenever the user's camera or the projection changes.
+     * globe); the layers' growth when it changed (their relief and lifts keep the plane's scale: decision 6); what the
+     * camera sees of the globe and the data viewport's box when they changed. Every frame after the input, and
+     * whenever the user's camera or the projection changes.
      */
     function sync() {
         const user = app.userCamera;
         if (!user) return;
+        bind(app.controls);
         // Its own matrices too: on the globe no render updates them, and the orbit reads them (its pan's axes, its
         // pivot seen on screen)
         user.updateMatrixWorld();
@@ -61,6 +85,7 @@ export function createGlobeCamera(app) {
                 rootTurned = false;
             }
             boxGiven = null;
+            seenGiven = null;
             use(user);
             return;
         }
@@ -99,6 +124,14 @@ export function createGlobeCamera(app) {
             app.layers?.setGrowth?.(k);
             app.requestRender?.(2);
         }
+        // What the camera sees of the globe, to the layers that draw only that (the terrain's patch: Kaveh 2026-11-18,
+        // "Globe Detail by Distance"), when it changed; before the data viewport's box, so that a return to the globe
+        // places the patch once. Kept while the camera is under sea level or sees none of the globe
+        const seen = visibleBox(twin);
+        if (seen && (!seenGiven || ['west', 'east', 'south', 'north'].some((side) => seen[side] !== seenGiven[side]))) {
+            seenGiven = seen;
+            app.layers?.setGlobeView?.(seen);
+        }
         // The data viewport's box to the layers that draw it alone (the terrain's patch), when it changed
         const box = globe.box();
         if (!boxGiven || ['west', 'east', 'south', 'north'].some((side) => box[side] !== boxGiven[side])) {
@@ -108,12 +141,31 @@ export function createGlobeCamera(app) {
         }
     }
 
+    /**
+     * How far a wheel moves the user's camera on the globe (Kaveh 2026-11-18, "Step by height"): along its view by a
+     * fifth of its height above sea level a notch in (WHEEL_KEEP), as much more a notch out, never below
+     * WHEEL_FLOOR_KM; the user's frame, where the globe is k times its radius.
+     * @param {number} notches - Negative: in
+     * @param {number} [speed] - The orbit's zoomSpeed
+     * @returns {number} Units along the view, negative forward
+     */
+    function wheelStep(notches, speed = 1) {
+        const k = globe.growth();
+        centre.set(0, 0, 0).applyMatrix4(globe.matrix(toUserFrame));
+        const height = app.userCamera.position.distanceTo(centre) - k;
+        const floor = (k * WHEEL_FLOOR_KM) / EARTH_RADIUS_KM;
+        const steps = Math.abs(notches) * speed;
+        if (notches < 0) return -Math.max(0, height - Math.max(floor, height * WHEEL_KEEP ** steps));
+        return Math.max(0, Math.max(height, floor) / WHEEL_KEEP ** steps - height);
+    }
+
     return {
         sync,
-        /** An orbit's moves are followed at once (pointer and wheel move it between frames) */
-        bindControls(controls) {
-            controls?.addEventListener?.('change', sync);
-        },
+        /**
+         * An orbit's moves are followed at once (pointer and wheel move it between frames); its wheel on the globe
+         * steps by the camera's height (Kaveh 2026-11-18, "Step by height"); sync binds the app's own too
+         */
+        bindControls: bind,
         /** @returns {number} How many times the globe is grown (1 on the plane) */
         growth: () => (onGlobe() ? globe.growth() : 1),
         /** A point of the globe's frame in the user's (in place); as it is on the plane */

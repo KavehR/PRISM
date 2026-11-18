@@ -24,6 +24,8 @@ typeRegistry.register({
     grows: true,
     // On the globe it draws the data viewport's box with the plane's engine (Kaveh 2026-11-15, "A: patch over the box")
     globeBox: true,
+    // There, only what the camera sees: its level and mesh follow the camera's distance (Kaveh 2026-11-18)
+    globeView: true,
     controls: demControls,
     bridge: createDEMBridge,
     createLayer: createDemLayer,

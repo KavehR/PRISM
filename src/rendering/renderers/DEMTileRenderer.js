@@ -1165,6 +1165,8 @@ export class DEMTileRenderer extends BaseRenderer {
             eX = Math.floor((moX + ps) / ts);
             sY = Math.floor(moY / ts);
             eY = Math.floor((moY + ps) / ts);
+        } else if (this._patch) {
+            ({ sX, eX, sY, eY } = this._patchTileRange(moX, moY));
         } else {
             sX = Math.floor(-ox / ts);
             eX = Math.floor((ps - ox - 1) / ts);
@@ -4293,6 +4295,26 @@ ${PLANE_LIGHT_GLSL}
     }
 
     /**
+     * The tiles the globe's patch reads (Kaveh 2026-11-18, the seam at 180°): its window's mosaic pixels from its
+     * origin, its last column (UV 1) and the pixel past each side its points' normals read. A window of every
+     * longitude closes on itself: its east edge reads the tiles its west edge starts with, wrapped, where the
+     * plane's range (its last pixel, CoordinateTransforms.calculateVisibleTileRange) left a wall at the antimeridian.
+     * @param {number} moX - The window's mosaic origin (snapped, aligned)
+     * @param {number} moY
+     * @returns {{sX: number, eX: number, sY: number, eY: number}} Tile columns and rows, unwrapped
+     */
+    _patchTileRange(moX, moY) {
+        const ts = this.tileSize;
+        const ps = this.planeSize;
+        return {
+            sX: Math.floor((moX - 1) / ts),
+            eX: Math.floor((moX + ps + 1) / ts),
+            sY: Math.floor((moY - 1) / ts),
+            eY: Math.floor((moY + ps + 1) / ts),
+        };
+    }
+
+    /**
      * Whether the globe would be drawn as the patch in a projection: asked for (globePatch), on the atlas path
      * (the patch is its shader) with the atlas there.
      * @param {string} [mode] - 'planar' | 'spherical' (default: the one shown)
@@ -5456,6 +5478,10 @@ ${PLANE_LIGHT_GLSL}
             endX = Math.floor((moX + this.planeSize) / this.tileSize);
             startY = Math.floor(moY / this.tileSize);
             endY = Math.floor((moY + this.planeSize) / this.tileSize);
+        } else if (this._patch) {
+            // The globe's patch: its window, its last column and the pixel past each side (_patchTileRange)
+            numTiles = Math.pow(2, renderZoom);
+            ({ sX: startX, eX: endX, sY: startY, eY: endY } = this._patchTileRange(moX, moY));
         } else {
             // Original range from unsnapped offset
             ({ startX, endX, startY, endY, numTiles } = calculateVisibleTileRange(

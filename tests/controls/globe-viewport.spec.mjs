@@ -50,9 +50,15 @@ const HELPERS = () => {
             await hold(keys, turns);
             vm.moveSpeed = 0.5;
         },
-        /** Hold + or − for `steps` frames that change the box, or until the whole globe */
+        /**
+         * Hold + or − for `steps` frames that change the box, or until the whole globe: switched on for it (off on the
+         * globe since Kaveh 2026-11-18, "just unfold the sphere towards the planar projection's plane shape"; their
+         * rule stays tested)
+         */
         async zoom(key, steps) {
+            g.zoomKeys = true;
             await hold([key], steps, () => key === '-' && g.width >= 360 && g.height >= 180);
+            g.zoomKeys = false;
         },
         /** The camera the user moves: its position, orbit target and up */
         pose() {

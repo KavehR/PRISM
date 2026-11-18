@@ -73,6 +73,10 @@ class PrismOrbitControls extends EventDispatcher {
 
         this.rotateSpeed = 0.5;
         this.zoomSpeed = 1.0;
+        // A perspective wheel's move for `notches` (units along the view, negative forward) from the host, undefined
+        // for the constant step: on the globe a share of the camera's height (GlobeCamera.bindControls; Kaveh
+        // 2026-11-18, "Step by height")
+        this.wheelDistance = null;
         this.panSpeed = 1.0;
         this.keyPanSpeed = 7.0;
 
@@ -841,11 +845,12 @@ class PrismOrbitControls extends EventDispatcher {
             else if (dy > 0) this._dollyOut(this._getZoomScale(dy));
         } else {
             // Perspective: translate camera + target along view direction
-            // at constant speed (FlyControls style — no asymptotic slowdown).
+            // at constant speed (FlyControls style — no asymptotic slowdown),
+            // or as far as the host says (the globe: by the camera's height).
             // Both must move together so _offset stays unchanged and
             // _syncFromCamera doesn't undo the translation.
             const notches = dy / 100;
-            const dist = notches * this.zoomSpeed * 0.3;
+            const dist = this.wheelDistance?.(notches) ?? notches * this.zoomSpeed * 0.3;
             _v.set(0, 0, 1).applyQuaternion(this.object.quaternion).multiplyScalar(dist);
             this.target.add(_v);
             this.object.position.add(_v);
