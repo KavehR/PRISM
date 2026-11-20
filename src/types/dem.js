@@ -36,7 +36,8 @@ typeRegistry.register({
         tileMetadata: pick(ds.tileMetadata, ['alignment', 'gradientStops']),
     }),
     restore: ({ id, name, type, source }) => ({ id, name, dataSpec: type, ...source }),
-    globalControls: ['Data Resolution', 'Planar Detail', 'Sphere Detail', 'GPU Atlas'],
+    // The globe's Acceleration Structure (Kaveh 2026-11-20): Visible Patch or Quadtree, on the globe
+    globalControls: ['Data Resolution', 'Planar Detail', 'Sphere Detail', 'GPU Atlas', 'Acceleration Structure'],
     // Each DEM layer carries its own ramp
     loadGradient(app, ds) {
         const gradient = app.layers?.get(ds.id)?.gradient;

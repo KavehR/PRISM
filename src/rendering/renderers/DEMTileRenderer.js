@@ -25,6 +25,17 @@ import {
 } from '../../utils/CoordinateTransforms.js';
 import { TODAY_FORMATS, hasFormat } from '../../utils/demPyramid.js';
 import { ELEVATION_STOPS } from '../../utils/gradientRamp.js';
+import {
+    ATLAS_SAMPLE_GLSL,
+    ATLAS_UNIFORMS_GLSL,
+    DRAPE_TILES_GLSL,
+    DRAPE_UNIFORMS_GLSL,
+    PLANE_LIGHT_GLSL,
+    TERRAIN_COLOUR_GLSL,
+    TERRAIN_FRAGMENT_HEAD_GLSL,
+    drapeUniforms,
+} from './terrainShading.js';
+import { GlobeQuadtree } from './GlobeQuadtree.js';
 
 const log = createLogger('DEMTileRenderer');
 
@@ -208,228 +219,6 @@ function applyMeshGeo(dem, mat) {
     }
 }
 
-/**
- * The GPU tile atlas's uniforms and its height lookup (sampleAtlas: tile map, packed slot, parent
- * fallback), shared by the atlas vertex shader and the mesh height bake (bakeHeights).
- */
-const ATLAS_UNIFORMS_GLSL = `
-            precision highp sampler2DArray;
-
-            // Atlas-specific
-            // One sampler per atlas array texture.  GLSL ES 3.00 cannot
-            // index an array of samplers dynamically, so the slot decode
-            // picks between them with an explicit branch chain.
-            uniform sampler2DArray tileAtlas0;
-            uniform sampler2DArray tileAtlas1;
-            uniform sampler2DArray tileAtlas2;
-            uniform sampler2DArray tileAtlas3;
-            uniform sampler2DArray tileAtlas4;
-            uniform sampler2DArray tileAtlas5;
-            uniform float atlasLayersPerTex;
-            uniform vec2 visibleTileCount;   // (tilesX, tilesY) as float
-            uniform vec2 tileOrigin;         // (startX, startY) as float
-            // Tile indirection map (RGBA32F, one texel per visible tile):
-            //   r = atlas layer (-1 = absent)
-            //   g = parent atlas layer for LOD fallback (-1 = none)
-            //   b = zoom levels up to that parent
-            // Was three uniform int[256] arrays, which capped the atlas at
-            // 256 visible tiles; a texture has no such bound.
-            uniform highp sampler2D tileMap;
-            // Tiles per atlas layer side (1 = one tile per layer).
-            uniform float atlasPackSide;
-            uniform vec2 mosaicOrigin;
-            uniform float tileSize;
-
-            // Y-wrap uniforms (continuous latitude scrolling)
-            uniform float wrapY;           // >0.5 enables Y wrapping
-            uniform float dataOffsetY;     // start of data in mosaic Y pixels
-            uniform float dataHeight;      // data height in mosaic Y pixels
-            uniform float wrapDataTilesY;  // dataTilesY (full period for mod grid)
-`;
-
-const ATLAS_SAMPLE_GLSL = `
-            // Resolve a packed atlas slot: layer = slot / slotsPerLayer,
-            // quadrant = slot % slotsPerLayer.  UV is clamped to the tile's
-            // own texel centres so linear filtering cannot bleed across a
-            // quadrant boundary into an unrelated tile — this reproduces the
-            // per-layer ClampToEdge behaviour of the unpacked layout exactly.
-            float sampleAtlasSlot(int slot, vec2 uv) {
-                int ps = int(atlasPackSide);
-                int spl = ps * ps;
-                int layer = slot / spl;
-                int q = slot - layer * spl;
-                vec2 qOff = vec2(float(q - (q / ps) * ps), float(q / ps));
-                float ht = 0.5 / tileSize;
-                vec2 puv = (clamp(uv, ht, 1.0 - ht) + qOff) / atlasPackSide;
-
-                // Layers are split across several array textures so no single
-                // GL resource exceeds the driver's byte ceiling.
-                int lpt = int(atlasLayersPerTex);
-                int ti = layer / lpt;
-                vec3 c = vec3(puv, float(layer - ti * lpt));
-                // One return: Direct3D's compiler took early ones for a path without a value (Firefox shows its warnings)
-                float height;
-                if (ti == 0) height = texture(tileAtlas0, c).r;
-                else if (ti == 1) height = texture(tileAtlas1, c).r;
-                else if (ti == 2) height = texture(tileAtlas2, c).r;
-                else if (ti == 3) height = texture(tileAtlas3, c).r;
-                else if (ti == 4) height = texture(tileAtlas4, c).r;
-                else height = texture(tileAtlas5, c).r;
-                return height;
-            }
-
-            float sampleAtlas(vec2 mosaic) {
-                // Y wrap: canonicalize mosaic.y into data range before
-                // any tile/UV computation.  Handles both sub-tile padding
-                // (z0/z1) and cross-edge tile wrapping (z2+).
-                if (wrapY > 0.5) {
-                    mosaic.y = dataOffsetY + mod(mosaic.y - dataOffsetY, dataHeight);
-                }
-
-                int gx = int(floor(mosaic.x / tileSize)) - int(tileOrigin.x);
-                int gy;
-                if (wrapY > 0.5) {
-                    // Viewport-anchored modular grid.
-                    // tileOrigin.y = anchorTileY (first canonical tile in view).
-                    // Modulus = wrapDataTilesY (full data-tile period) — any
-                    // tilesY consecutive canonical tiles map to distinct gy
-                    // values because tilesY <= dataTilesY.
-                    int canonTileY = int(floor(mosaic.y / tileSize));
-                    int wdty = int(wrapDataTilesY);
-                    gy = ((canonTileY - int(tileOrigin.y)) % wdty + wdty) % wdty;
-                } else {
-                    gy = int(floor(mosaic.y / tileSize)) - int(tileOrigin.y);
-                }
-
-                if (gx < 0 || gx >= int(visibleTileCount.x) ||
-                    gy < 0 || gy >= int(visibleTileCount.y))
-                    return 0.0;
-                vec4 tmEntry = texelFetch(tileMap, ivec2(gx, gy), 0);
-
-                int layer = int(tmEntry.r);
-                vec2 localUV = fract(mosaic / tileSize);
-
-                if (layer >= 0) {
-                    return sampleAtlasSlot(layer, localUV);
-                }
-
-                // LOD: sample parent tile at sub-quadrant UV
-                int parentLayer = int(tmEntry.g);
-                if (parentLayer < 0) return mean;
-
-                int zd = int(tmEntry.b);
-                int scale = 1 << zd;
-                int childTX = int(tileOrigin.x) + gx;
-                // Parent quadrant must use the canonical source tileY,
-                // not the mod-reduced grid position.
-                int childTY;
-                if (wrapY > 0.5) {
-                    childTY = int(floor(mosaic.y / tileSize));
-                } else {
-                    childTY = int(tileOrigin.y) + gy;
-                }
-                // Bitwise AND gives correct positive modulo for power-of-2
-                // (GLSL int division truncates toward zero — wrong for negatives)
-                int qx = childTX & (scale - 1);
-                int qy = childTY & (scale - 1);
-
-                vec2 parentUV = (localUV + vec2(float(qx), float(qy))) / float(scale);
-                return sampleAtlasSlot(parentLayer, parentUV);
-            }
-`;
-
-/**
- * Draped layers read tile by tile (setDrapeTiles; src/layers/DrapeTiles.js), on the plane drawn from the atlas
- * and on the globe: their tiles in one array texture, a map per layer of its tiles' slots (r), else its nearest
- * parent's (g) and the levels up to it (b).
- */
-const DRAPE_UNIFORMS_GLSL = `
-            uniform highp sampler2DArray drapeAtlas;
-            uniform highp sampler2D drapeMap;
-            uniform int drapeCount;
-            uniform vec4 drapeAffine;    // the overlay grid at the finest layer's level: cx, sx, cy, sy (of the plane's mosaic pixel, of the globe's longitude and latitude)
-            uniform vec4 drapeBox[4];    // per layer: its first column and row, its columns and rows (its level)
-            uniform vec4 drapeLayer[4];  // per layer: its first row in the map, its scale from the finest level, opacity
-            uniform float drapeKeepsGround; // 1: a transparent bottom layer, the gradient stays under it
-`;
-
-/**
- * The draped layers over a colour, bottom to top, given the overlay grid's coordinate at the finest layer's
- * level (columns within the world) and its gradients (from a coordinate without jumps: their mipmap level).
- */
-const DRAPE_TILES_GLSL = `
-            // The draped layers over base, bottom to top (DrapeTiles.js): each layer's cell at its level, its
-            // tile or its nearest parent's quarter, mipmapped from the continuous coordinate's gradients (no
-            // seam at tile edges), its colours premultiplied, at its opacity. cover: how much they covered.
-            vec3 drapeTiles(vec3 base, vec2 g, vec2 gdx, vec2 gdy, out float cover) {
-                vec3 color = base;
-                cover = 0.0;
-                for (int i = 0; i < 4; i++) {
-                    if (i >= drapeCount) break;
-                    vec4 box = drapeBox[i];
-                    vec4 info = drapeLayer[i];
-                    vec2 p = g * info.y;
-                    vec2 cell = floor(p);
-                    ivec2 m = ivec2(cell - box.xy);
-                    if (m.x < 0 || m.y < 0 || m.x >= int(box.z) || m.y >= int(box.w)) continue;
-                    vec4 entry = texelFetch(drapeMap, ivec2(m.x, m.y + int(info.x)), 0);
-                    float slot = entry.r;
-                    vec2 uv = p - cell;
-                    float k = info.y;
-                    if (slot < 0.0) {
-                        if (entry.g < 0.0) continue;
-                        // The parent's quarter this cell covers (power-of-two AND: columns past 180 deg too)
-                        int s = 1 << int(entry.b);
-                        ivec2 ci = ivec2(cell);
-                        uv = (uv + vec2(float(ci.x & (s - 1)), float(ci.y & (s - 1)))) / float(s);
-                        k /= float(s);
-                        slot = entry.g;
-                    }
-                    vec4 c = textureGrad(drapeAtlas, vec3(uv, slot), gdx * k, gdy * k);
-                    color = color * (1.0 - c.a * info.z) + c.rgb * info.z;
-                    cover = max(cover, c.a * info.z);
-                }
-                return color;
-            }
-`;
-
-/**
- * The plane's light from its Light Azimuth and Elevation (x east, y north, z up: the mesh's own axes), in the
- * camera's frame: through the mesh's axes without their scale (a thousandth across, 1 up), which through
- * modelViewMatrix tipped the light overhead and lost its azimuth (Kaveh 2026-11-16, Lighting Mode "Sun"). Both
- * plane fragment shaders (CPU and atlas).
- */
-const PLANE_LIGHT_GLSL = `
-            uniform mat4 modelMatrix;
-
-            // Planar: plane lies in XY, Z = elevation (up)
-            vec3 dirFromAzEl(float az, float el) {
-                float a = radians(az);
-                float e = radians(el);
-                return normalize(vec3(sin(a)*cos(e), cos(a)*cos(e), sin(e)));
-            }
-
-            // A direction of the plane's (east, north, up) in the camera's frame
-            vec3 planeToView(vec3 local) {
-                mat3 m = mat3(modelMatrix);
-                vec3 world = normalize(m[0]) * local.x + normalize(m[1]) * local.y + normalize(m[2]) * local.z;
-                return normalize(mat3(viewMatrix) * world);
-            }
-`;
-
-/** The draped tiles' uniforms (setDrapeTiles): the plane's atlas material's and the globe's, alike. */
-function drapeUniforms() {
-    return {
-        drapeAtlas: { value: null },
-        drapeMap: { value: null },
-        drapeCount: { value: 0 },
-        drapeAffine: { value: new THREE.Vector4(0, 1, 0, 1) },
-        drapeBox: { value: Array.from({ length: 4 }, () => new THREE.Vector4()) },
-        drapeLayer: { value: Array.from({ length: 4 }, () => new THREE.Vector4()) },
-        drapeKeepsGround: { value: 0.0 },
-    };
-}
-
 /** The atlas material's uniforms the height bake reads (the same objects: each commit reaches it). */
 const BAKE_SHARED_UNIFORMS = Object.freeze([
     'tileAtlas0',
@@ -520,13 +309,15 @@ function applySphereRelief(dem) {
         u.rescaleYDepth.value = down;
         if (u.sphereRadius) u.sphereRadius.value = grownSphereRadius(dem);
     }
-    // The globe's patch (the atlas material on the sphere): the same relief and sea level
-    const a = dem._atlasMaterial?.uniforms;
-    if (a?.globeRadius) {
+    // The globe's patch (the atlas material on the sphere) and its quadtree: the same relief and sea level
+    for (const a of [dem._atlasMaterial?.uniforms, dem._globeQuadtree?.material?.uniforms]) {
+        if (!a?.globeRadius) continue;
         a.globeRescaleSurface.value = up;
         a.globeRescaleDepth.value = down;
         a.globeRadius.value = grownSphereRadius(dem);
     }
+    // The quadtree's culling reads the relief's bounds
+    dem._globeQuadtree?.reliefChanged();
 }
 
 /**
@@ -581,6 +372,11 @@ export class DEMTileRenderer extends BaseRenderer {
         // otherwise. _patch: the globe drawn so now (setProjection)
         this._globePatch = options.globePatch === true;
         this._patch = false;
+        // The globe's Acceleration Structure (Kaveh 2026-11-20): 'patch' (Visible Patch, above) or 'quadtree' (GEBCO's
+        // own tiles by distance, GlobeQuadtree.js), wherever the GPU atlas draws; _quadtree: the globe drawn so now
+        this._globeStructure = options.globeStructure === 'quadtree' ? 'quadtree' : 'patch';
+        this._quadtree = false;
+        this._globeQuadtree = null;
         // The patch has shown a level since it was set: its next levels without the ladder's middle steps
         // (_renderTilesAtlas; Kaveh 2026-11-19, "Cut the cost now")
         this._patchShown = false;
@@ -1070,8 +866,12 @@ export class DEMTileRenderer extends BaseRenderer {
         }
 
         log.info(`GPU Tile Atlas ${this.useAtlas ? 'enabled' : 'disabled'}`);
-        // On the globe the patch comes and goes with the atlas (the whole sphere without it); its host re-places it
-        if (this.projection === 'spherical' && this._patch !== this.drawsPatch()) {
+        // On the globe the patch (or the quadtree) comes and goes with the atlas (the whole sphere without it); its host
+        // re-places it
+        if (
+            this.projection === 'spherical' &&
+            (this._patch !== this.drawsPatch() || this._quadtree !== this.drawsQuadtree())
+        ) {
             this.setProjection('spherical');
             this.onPatchChanged?.(this._patch);
         }
@@ -3447,179 +3247,7 @@ ${ATLAS_SAMPLE_GLSL}
      * @private
      */
     _getAtlasFragmentShader() {
-        return `
-            precision highp float;
-            precision highp sampler2DArray;
-
-            uniform mat4 modelViewMatrix;
-            uniform float planeSize;
-            uniform sampler2D rampTexture;
-            uniform float opacity;
-            uniform float debugLandWater;
-            uniform float viewportClipEnabled;
-            uniform vec2 viewportClipMin;
-            uniform vec2 viewportClipMax;
-            uniform float circularClipEnabled;
-            uniform vec2 circularClipCenter;
-            uniform float circularClipRadius;
-            uniform float contourEnabled;
-            uniform float contourInterval;
-            uniform float contourMajorInterval;
-            uniform vec3 contourColor;
-            uniform float contourOpacity;
-            uniform float contourWidth;
-            uniform float contourMajorWidth;
-            uniform float clippingValues[6];
-
-            // WMS overlay texture (drape-on-terrain mode)
-            uniform sampler2D overlayTexture;
-            uniform float overlayOpacity;
-            uniform vec4 overlayBounds;  // vec4(west, south, east, north) of composite canvas
-            uniform vec4 meshGeoBounds;  // vec4(west, south, east, north) of DEM mesh coverage
-            uniform vec2 overlayPanOffset; // mosaic drift since last composite
-            uniform float overlayKeepsGround; // 1: the gradient stays under the overlay (a picture)
-
-            // Draped layers read tile by tile (DrapeTiles.js)
-${DRAPE_UNIFORMS_GLSL}
-            // Per-fragment sampling uniforms
-            // One sampler per atlas array texture.  GLSL ES 3.00 cannot
-            // index an array of samplers dynamically, so the slot decode
-            // picks between them with an explicit branch chain.
-            uniform sampler2DArray tileAtlas0;
-            uniform sampler2DArray tileAtlas1;
-            uniform sampler2DArray tileAtlas2;
-            uniform sampler2DArray tileAtlas3;
-            uniform sampler2DArray tileAtlas4;
-            uniform sampler2DArray tileAtlas5;
-            uniform float atlasLayersPerTex;
-            uniform vec2 visibleTileCount;
-            uniform vec2 tileOrigin;
-            // Tile indirection map (RGBA32F, one texel per visible tile):
-            //   r = atlas layer (-1 = absent)
-            //   g = parent atlas layer for LOD fallback (-1 = none)
-            //   b = zoom levels up to that parent
-            // Was three uniform int[256] arrays, which capped the atlas at
-            // 256 visible tiles; a texture has no such bound.
-            uniform highp sampler2D tileMap;
-            // Tiles per atlas layer side (1 = one tile per layer).
-            uniform float atlasPackSide;
-            uniform vec2 mosaicOrigin;
-            uniform float tileSize;
-            uniform float wrapY;
-            uniform float dataOffsetY;
-            uniform float dataHeight;
-            uniform float wrapDataTilesY;
-            uniform float mean;
-            uniform float stdDev;
-            uniform float stdDev_mult;
-            uniform float normMin;
-            uniform float normMax;
-            uniform int samplingMode;
-            uniform float debugRampStops;
-
-            // Shading — 0=unlit 1=lambert 2=phong 3=blinn-phong 4=anisotropic
-            uniform int shadingModel;
-            uniform float uAmbient;
-            uniform float uDiffuseIntensity;
-            uniform float uSpecularIntensity;
-            uniform vec3 uSpecularColor;
-            uniform float uShininess;
-            uniform float uGlossiness;
-            uniform float uFresnelBoost;
-            uniform float uRoughness;
-            uniform float uAnisotropy;
-            uniform float uAnisoRotation;
-            uniform float uAoIntensity;
-            uniform float uLightAzimuth;
-            uniform float uLightElevation;
-            // 1: Azimuth and Elevation in the camera's frame (Lighting Mode "From Camera")
-            uniform float uLightFromCamera;
-            // The globe's patch (globePatch): 1 on the sphere; its Sun in the globe's frame
-            uniform float uGlobe;
-            uniform vec3 uSunDirection;
-
-            in vec2 vUv;
-            in float vElevation;
-            in float vRawElevation;
-            in float vElevGrad;
-            in vec3 vNormal;
-            in vec3 vWorldPosition;
-            in vec3 vViewPosition;
-            in float vAO;
-            in float vSlopeFactor;
-
-            layout(location = 0) out vec4 fragColor;
-
-            // Atlas sampling (duplicated from vertex shader for per-fragment path)
-            // Resolve a packed atlas slot: layer = slot / slotsPerLayer,
-            // quadrant = slot % slotsPerLayer.  UV is clamped to the tile's
-            // own texel centres so linear filtering cannot bleed across a
-            // quadrant boundary into an unrelated tile — this reproduces the
-            // per-layer ClampToEdge behaviour of the unpacked layout exactly.
-            float sampleAtlasSlot(int slot, vec2 uv) {
-                int ps = int(atlasPackSide);
-                int spl = ps * ps;
-                int layer = slot / spl;
-                int q = slot - layer * spl;
-                vec2 qOff = vec2(float(q - (q / ps) * ps), float(q / ps));
-                float ht = 0.5 / tileSize;
-                vec2 puv = (clamp(uv, ht, 1.0 - ht) + qOff) / atlasPackSide;
-
-                // Layers are split across several array textures so no single
-                // GL resource exceeds the driver's byte ceiling.
-                int lpt = int(atlasLayersPerTex);
-                int ti = layer / lpt;
-                vec3 c = vec3(puv, float(layer - ti * lpt));
-                // One return: Direct3D's compiler took early ones for a path without a value (Firefox shows its warnings)
-                float height;
-                if (ti == 0) height = texture(tileAtlas0, c).r;
-                else if (ti == 1) height = texture(tileAtlas1, c).r;
-                else if (ti == 2) height = texture(tileAtlas2, c).r;
-                else if (ti == 3) height = texture(tileAtlas3, c).r;
-                else if (ti == 4) height = texture(tileAtlas4, c).r;
-                else height = texture(tileAtlas5, c).r;
-                return height;
-            }
-
-            float sampleAtlasFrag(vec2 mosaic) {
-                if (wrapY > 0.5) {
-                    mosaic.y = dataOffsetY + mod(mosaic.y - dataOffsetY, dataHeight);
-                }
-                int gx = int(floor(mosaic.x / tileSize)) - int(tileOrigin.x);
-                int gy;
-                if (wrapY > 0.5) {
-                    int canonTileY = int(floor(mosaic.y / tileSize));
-                    int wdty = int(wrapDataTilesY);
-                    gy = ((canonTileY - int(tileOrigin.y)) % wdty + wdty) % wdty;
-                } else {
-                    gy = int(floor(mosaic.y / tileSize)) - int(tileOrigin.y);
-                }
-                if (gx < 0 || gx >= int(visibleTileCount.x) ||
-                    gy < 0 || gy >= int(visibleTileCount.y))
-                    return 0.0;
-                vec4 tmEntry = texelFetch(tileMap, ivec2(gx, gy), 0);
-                int layer = int(tmEntry.r);
-                vec2 localUV = fract(mosaic / tileSize);
-                if (layer >= 0) return sampleAtlasSlot(layer, localUV);
-                int parentLayer = int(tmEntry.g);
-                if (parentLayer < 0) return mean;
-                int zd = int(tmEntry.b);
-                int scale = 1 << zd;
-                int childTX = int(tileOrigin.x) + gx;
-                int childTY;
-                if (wrapY > 0.5) {
-                    childTY = int(floor(mosaic.y / tileSize));
-                } else {
-                    childTY = int(tileOrigin.y) + gy;
-                }
-                int qx = childTX & (scale - 1);
-                int qy = childTY & (scale - 1);
-                vec2 parentUV = (localUV + vec2(float(qx), float(qy))) / float(scale);
-                return sampleAtlasSlot(parentLayer, parentUV);
-            }
-${DRAPE_TILES_GLSL}
-${PLANE_LIGHT_GLSL}
-            void main() {
+        return `${TERRAIN_FRAGMENT_HEAD_GLSL}            void main() {
                 // The draped tiles' grid coordinate, from the same mosaic pixel as the heights, and its
                 // gradients (their mipmap level), taken before any branch
                 vec2 drapeMosaic = vec2(mosaicOrigin.x + vUv.x * planeSize, mosaicOrigin.y + (1.0 - vUv.y) * planeSize);
@@ -3679,118 +3307,7 @@ ${PLANE_LIGHT_GLSL}
                     }
                 }
 
-                // Base DEM color: gradient ramp or debug land/water
-                vec4 color;
-                if (debugLandWater > 0.5) {
-                    if (fragRawElev > 0.0) {
-                        float landIntensity = clamp(fragRawElev / 3000.0, 0.0, 1.0);
-                        color = vec4(1.0, landIntensity * 0.7, 0.0, 1.0);
-                    } else {
-                        float waterDepth = clamp(-fragRawElev / 5000.0, 0.0, 1.0);
-                        color = vec4(0.0, 0.3 + (1.0 - waterDepth) * 0.4, 0.7 + (1.0 - waterDepth) * 0.3, 1.0);
-                    }
-                } else {
-                    float rampU = fragElev;
-                    if (debugRampStops > 0.5) {
-                        rampU = (0.5 + fragElev * (debugRampStops - 1.0)) / debugRampStops;
-                    }
-                    color = texture(rampTexture, vec2(rampU, 0.5));
-                }
-                float drapeCover = 0.0;
-                if (drapeCount > 0) {
-                    // Draped tiles: black under an opaque bottom layer (as its picture's ground), the
-                    // gradient under a transparent one
-                    if (drapeKeepsGround < 0.5) color.rgb = vec3(0.0);
-                    color.rgb = drapeTiles(color.rgb, drapeG, drapeGdx, drapeGdy, drapeCover);
-                    if (drapeCover > 0.01) color.a = 1.0;
-                } else {
-                    // When overlay is active, suppress gradient to black so the
-                    // DEM surface keeps specularity but shows only the overlay color.
-                    // A picture keeps the terrain's colours around it and under its clear pixels.
-                    if (overlayOpacity > 0.0 && overlayKeepsGround < 0.5) {
-                        color.rgb = vec3(0.0);
-                    }
-                    // Blend WMS overlay on top using overlayOpacity
-                    if (overlayColor.a > 0.01) {
-                        float oa = overlayColor.a * overlayOpacity;
-                        color = vec4(mix(color.rgb, overlayColor.rgb, oa), 1.0);
-                    }
-                }
-
-                // Lighting — user-controlled via shading dropdown.
-                if (shadingModel > 0) {
-                    vec3 N = normalize(vNormal);
-                    vec3 localLight = dirFromAzEl(uLightAzimuth, uLightElevation);
-                    // From the camera: the same direction in the camera's frame (Azimuth on screen, Elevation
-                    // from the screen towards it); the Sun: in the plane's (east, north, up), its mesh's axes
-                    // On the globe's patch the Sun comes from the data viewport centre's sky, in the globe's frame
-                    vec3 L = uLightFromCamera > 0.5
-                        ? localLight
-                        : uGlobe > 0.5 ? normalize(mat3(viewMatrix) * uSunDirection) : planeToView(localLight);
-                    vec3 V = normalize(-vViewPosition);
-                    float NdL = max(dot(N, L), 0.0);
-                    float diff = NdL;
-                    vec3 specTerm = vec3(0.0);
-
-                    if (shadingModel == 1) {
-                        diff = NdL;
-                    } else if (shadingModel == 2) {
-                        // Phong: reflection vector specular
-                        vec3 R = reflect(-L, N);
-                        float RdV = max(dot(R, V), 0.0);
-                        float spec = pow(RdV, uShininess);
-                        float specNorm = (uShininess + 2.0) / (2.0 * 3.14159);
-                        specTerm = uSpecularColor * uSpecularIntensity * spec * specNorm * NdL;
-                    } else if (shadingModel == 3) {
-                        // Blinn-Phong: half-vector with Schlick Fresnel
-                        vec3 H = normalize(L + V);
-                        float NdH = max(dot(N, H), 0.0);
-                        float exponent = exp2(uGlossiness * 10.0 + 1.0);
-                        float spec = pow(NdH, exponent);
-                        float specNorm = (exponent + 2.0) / 8.0;
-                        float LdH = max(dot(L, H), 0.0);
-                        float F0 = uFresnelBoost;
-                        float fresnel = F0 + (1.0 - F0) * pow(1.0 - LdH, 5.0);
-                        specTerm = uSpecularColor * uSpecularIntensity * spec * specNorm * fresnel * NdL;
-                    } else if (shadingModel == 4) {
-                        // Anisotropic: Ward model
-                        vec3 H = normalize(L + V);
-                        float NdH = max(dot(N, H), 0.0);
-                        float rotRad = radians(uAnisoRotation);
-                        // On the globe's patch: from the point's own east and north
-                        vec3 gUp = normalize(vWorldPosition);
-                        vec3 gEast = normalize(vec3(gUp.z, 0.0, -gUp.x) + vec3(1e-6, 0.0, 0.0));
-                        vec3 T = uGlobe > 0.5
-                            ? normalize(mat3(viewMatrix) * (gEast * cos(rotRad) + cross(gUp, gEast) * sin(rotRad)))
-                            : normalize(mat3(modelViewMatrix) * vec3(cos(rotRad), sin(rotRad), 0.0));
-                        vec3 B = cross(N, T);
-                        float TdH = dot(T, H);
-                        float BdH = dot(B, H);
-                        float alphaT = uRoughness * (1.0 - uAnisotropy * 0.9);
-                        float alphaB = uRoughness;
-                        float exponent = -((TdH * TdH) / (alphaT * alphaT) + (BdH * BdH) / (alphaB * alphaB)) / max(NdH * NdH, 0.001);
-                        float ward = exp(exponent) / (4.0 * 3.14159 * alphaT * alphaB * sqrt(max(NdL * max(dot(N, V), 0.0), 0.001)));
-                        specTerm = uSpecularColor * uSpecularIntensity * ward * NdL;
-                    }
-
-                    float ao = 1.0 - vAO * uAoIntensity;
-                    float diffLight = (uAmbient + diff * uDiffuseIntensity) * ao;
-                    color.rgb = color.rgb * clamp(diffLight, 0.0, 1.5) + specTerm * ao;
-                }
-
-                // Contour lines — skipped when overlay active (a picture or draped tiles).
-                if (contourEnabled > 0.5 && overlayColor.a <= 0.01 && drapeCover <= 0.01) {
-                    float elev = fragRawElev;
-                    float dElev = fragElevGrad;
-                    float minorDist = abs(mod(elev + contourInterval * 0.5, contourInterval) - contourInterval * 0.5);
-                    float minorLine = 1.0 - smoothstep(0.0, dElev * contourWidth, minorDist);
-                    float majorDist = abs(mod(elev + contourMajorInterval * 0.5, contourMajorInterval) - contourMajorInterval * 0.5);
-                    float majorLine = 1.0 - smoothstep(0.0, dElev * contourMajorWidth, majorDist);
-                    float contourMask = max(minorLine * 0.5, majorLine);
-                    color.rgb = mix(color.rgb, contourColor, contourMask * contourOpacity);
-                }
-
-                fragColor = vec4(color.rgb, color.a * opacity);
+${TERRAIN_COLOUR_GLSL}
             }
         `;
     }
@@ -3856,6 +3373,17 @@ ${PLANE_LIGHT_GLSL}
         uniforms.normMax.value = this.settings.normMax || 0;
         uniforms.rescaleY.value = this.settings.rescaleY;
         uniforms.opacity.value = this.settings.opacity;
+
+        // The globe's quadtree: the same normalisation and opacity
+        const qu = this._globeQuadtree?.material?.uniforms;
+        if (qu) {
+            qu.mean.value = this.settings.mean || 0;
+            qu.stdDev.value = this.settings.stdDev || 1;
+            qu.stdDev_mult.value = this.settings.stdDevMult;
+            qu.normMin.value = this.settings.normMin || 0;
+            qu.normMax.value = this.settings.normMax || 0;
+            qu.opacity.value = this.settings.opacity;
+        }
 
         // Sync shared uniforms to spherical material
         if (this.sphereMaterial) {
@@ -3950,6 +3478,8 @@ ${PLANE_LIGHT_GLSL}
         if (this.sphereMaterial) {
             this.sphereMaterial.uniforms.opacity.value = value;
         }
+        const qu = this._globeQuadtree?.material?.uniforms;
+        if (qu) qu.opacity.value = value;
     }
 
     /**
@@ -4144,12 +3674,18 @@ ${PLANE_LIGHT_GLSL}
     }
 
     /**
-     * Set a shading uniform across all materials (planar CPU, atlas, spherical).
+     * Set a shading uniform across all materials (planar CPU, atlas, spherical, the globe's quadtree).
      * @param {string} name - Uniform name (e.g. 'shadingModel')
      * @param {*} value
      */
     _setShadingUniform(name, value) {
-        const mats = [this.planeMaterial, this._cpuMaterial, this._atlasMaterial, this.sphereMaterial];
+        const mats = [
+            this.planeMaterial,
+            this._cpuMaterial,
+            this._atlasMaterial,
+            this.sphereMaterial,
+            this._globeQuadtree?.material,
+        ];
         for (const m of mats) {
             if (m && m.uniforms[name]) m.uniforms[name].value = value;
         }
@@ -4181,7 +3717,13 @@ ${PLANE_LIGHT_GLSL}
         } else {
             this.settings.specularColor = v;
         }
-        const mats = [this.planeMaterial, this._cpuMaterial, this._atlasMaterial, this.sphereMaterial];
+        const mats = [
+            this.planeMaterial,
+            this._cpuMaterial,
+            this._atlasMaterial,
+            this.sphereMaterial,
+            this._globeQuadtree?.material,
+        ];
         for (const m of mats) {
             if (m && m.uniforms.uSpecularColor) {
                 m.uniforms.uSpecularColor.value.set(...this.settings.specularColor);
@@ -4258,7 +3800,7 @@ ${PLANE_LIGHT_GLSL}
     }
 
     _applySun() {
-        for (const mat of [this.sphereMaterial, this._atlasMaterial]) {
+        for (const mat of [this.sphereMaterial, this._atlasMaterial, this._globeQuadtree?.material]) {
             const u = mat?.uniforms?.uSunDirection;
             if (u) this._sunDirection(u.value);
         }
@@ -4278,8 +3820,10 @@ ${PLANE_LIGHT_GLSL}
             this.planeMesh.visible = visible && this.planeEngine;
         }
         this._showSphere();
-        // The whole sphere (no patch): its mesh and its globe texture
-        const sphere = visible && this.projection === 'spherical' && !this._patch;
+        // The quadtree: drawn and fed while shown
+        this._globeQuadtree?.setShown(visible && this._quadtree);
+        // The whole sphere (no patch, no quadtree): its mesh and its globe texture
+        const sphere = visible && this.projection === 'spherical' && !this._patch && !this._quadtree;
         if (sphere) {
             this._globeDetail();
             this._globeAtLevel();
@@ -4390,10 +3934,73 @@ ${PLANE_LIGHT_GLSL}
         return (
             mode === 'spherical' &&
             this._globePatch &&
+            this._globeStructure !== 'quadtree' &&
             !!(this._atlasWanted ?? this.useAtlas) &&
             !!this._tileAtlas &&
             !!this._atlasMaterial
         );
+    }
+
+    /**
+     * Whether the globe would be drawn as the quadtree in a projection (Kaveh 2026-11-20, Acceleration Structure
+     * "Quadtree"): asked for, on the atlas path (its shader reads the atlas) with the atlas there, 256-pixel tiles.
+     * @param {string} [mode] - 'planar' | 'spherical' (default: the one shown)
+     * @returns {boolean}
+     */
+    drawsQuadtree(mode = this.projection) {
+        return (
+            mode === 'spherical' &&
+            this._globeStructure === 'quadtree' &&
+            this.tileSize === 256 &&
+            !!(this._atlasWanted ?? this.useAtlas) &&
+            !!this._tileAtlas &&
+            !!this._atlasMaterial
+        );
+    }
+
+    /**
+     * The globe's Acceleration Structure (Kaveh 2026-11-20): 'patch' (Visible Patch) or 'quadtree'. On the globe it
+     * takes over at once (its host places it: onPatchChanged).
+     * @param {'patch'|'quadtree'} structure
+     */
+    setGlobeStructure(structure) {
+        const next = structure === 'quadtree' ? 'quadtree' : 'patch';
+        if (next === this._globeStructure) return;
+        this._globeStructure = next;
+        const changed = this._patch !== this.drawsPatch() || this._quadtree !== this.drawsQuadtree();
+        if (this.projection === 'spherical' && changed) {
+            this.setProjection('spherical');
+            this.onPatchChanged?.(this._patch);
+        }
+    }
+
+    /**
+     * The quadtree on or off (GlobeQuadtree.js): made the first time, its group under this renderer's; on, the plane's
+     * engine stops (its renders superseded, its tiles unpinned: the atlas is the quadtree's); off, its tiles unpinned.
+     * @param {boolean} on
+     * @private
+     */
+    _setQuadtree(on) {
+        this._quadtree = !!on;
+        if (this._quadtree && !this._globeQuadtree) {
+            this._globeQuadtree = new GlobeQuadtree(this);
+            this._globeQuadtree.onCommit = () => this.onQuadtreeCommit?.(this);
+            this.addToScene(this._globeQuadtree.group);
+        }
+        if (this._quadtree) {
+            this._renderVersion++;
+            this._fetchAbort?.abort();
+            clearTimeout(this._renderTimer);
+            clearTimeout(this._settleTimer);
+            clearTimeout(this._postRenderFillTimer);
+            clearTimeout(this._ghostRefetchTimer);
+            this._ghostRefetchTimer = null;
+            this._tileAtlas?.unpin(this);
+        }
+        const q = this._globeQuadtree;
+        if (!q) return;
+        q.setActive(this._quadtree);
+        q.setShown(this._datasetVisible && this._quadtree);
     }
 
     /**
@@ -4416,10 +4023,13 @@ ${PLANE_LIGHT_GLSL}
         if (!this._patch) this.setUnderlay(null);
     }
 
-    /** The sphere mesh shown: the whole sphere (no patch), or the coarse globe under the patch (setUnderlay) */
+    /**
+     * The sphere mesh shown: the whole sphere (no patch, no quadtree), or the coarse globe under the patch
+     * (setUnderlay)
+     */
     _showSphere() {
         if (!this.sphereMesh) return;
-        const globe = this._datasetVisible && this.projection === 'spherical';
+        const globe = this._datasetVisible && this.projection === 'spherical' && !this._quadtree;
         this.sphereMesh.visible = globe && (!this._patch || (this._underlay && !!this._underlayTexture));
     }
 
@@ -4528,15 +4138,17 @@ ${PLANE_LIGHT_GLSL}
         // Cancel any in-flight globe load
         this._loadingGlobe = false;
 
-        // The globe drawn by the plane's engine over the data viewport's box, where the atlas draws it
+        // The globe drawn by the plane's engine over the data viewport's box, where the atlas draws it, or as the
+        // quadtree (the Acceleration Structure)
         this._setPatch(this.drawsPatch(mode));
+        this._setQuadtree(this.drawsQuadtree(mode));
 
         if (this.planeMesh) {
             this.planeMesh.visible = this._datasetVisible && this.planeEngine;
         }
         this._showSphere();
 
-        if (mode === 'spherical' && this._datasetVisible && !this._patch) {
+        if (mode === 'spherical' && this._datasetVisible && !this._patch && !this._quadtree) {
             this._globeDetail();
             this._globeAtLevel();
             // Use cached globe texture if available, otherwise load
@@ -4867,6 +4479,8 @@ ${PLANE_LIGHT_GLSL}
      * @param {number} level - Zoom level (minZoom to maxZoom)
      */
     setZoomForProjection(level) {
+        // The quadtree chooses its levels node by node (GlobeQuadtree.js)
+        if (this._quadtree) return;
         level = Math.max(this.minZoom, Math.min(this.maxZoom, level));
         // The whole sphere's own texture; the globe's patch is the plane's engine (below)
         if (this.projection === 'spherical' && !this._patch) {
@@ -5070,6 +4684,8 @@ ${PLANE_LIGHT_GLSL}
             this.planeMaterial.uniforms.debugLandWater.value = enabled ? 1 : 0;
             log.info(`Debug land/water mode: ${enabled ? 'ON (land=red, water=blue)' : 'OFF'}`);
         }
+        const qu = this._globeQuadtree?.material?.uniforms;
+        if (qu) qu.debugLandWater.value = enabled ? 1 : 0;
     }
 
     /**
@@ -5084,7 +4700,7 @@ ${PLANE_LIGHT_GLSL}
      * @param {number} [settings.majorWidth] - Major contour line width
      */
     setContourSettings(settings) {
-        const materials = [this.planeMaterial, this.sphereMaterial].filter(Boolean);
+        const materials = [this.planeMaterial, this.sphereMaterial, this._globeQuadtree?.material].filter(Boolean);
 
         for (const mat of materials) {
             const u = mat.uniforms;
@@ -5186,6 +4802,10 @@ ${PLANE_LIGHT_GLSL}
         }
         if (this.sphereMaterial) {
             this.sphereMaterial.uniforms.rampTexture.value = this.gradientTexture;
+        }
+        // The atlas material while the CPU's draws the plane (GPU Atlas off), and the globe's quadtree
+        for (const mat of [this._atlasMaterial, this._globeQuadtree?.material]) {
+            if (mat?.uniforms?.rampTexture) mat.uniforms.rampTexture.value = this.gradientTexture;
         }
 
         this.trackDisposable(this.gradientTexture);
@@ -5619,7 +5239,8 @@ ${PLANE_LIGHT_GLSL}
      * @private
      */
     async _renderTilesAtlas() {
-        if (!this.metadata || !this._tileAtlas) {
+        // Not once the plane's engine stopped drawing (a post-render fill set before a switch to the quadtree)
+        if (!this.metadata || !this._tileAtlas || !this.planeEngine) {
             return;
         }
         // workerPool is only required for LZ4 decompression.
@@ -6913,6 +6534,8 @@ ${PLANE_LIGHT_GLSL}
         }
         this.workerPool = null;
         this._inFlightFetches.clear();
+        this._globeQuadtree?.dispose();
+        this._globeQuadtree = null;
 
         if (this.displacementTexture) {
             this.displacementTexture.dispose();

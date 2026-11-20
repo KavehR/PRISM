@@ -65,10 +65,13 @@ export const LAYER_METHODS = Object.freeze([
  * radii, null for an orthographic camera; `pixel`: a screen pixel's size on
  * the ground under the camera, radians of arc; `size`: the whole globe's
  * diameter on screen over the 3-D view's height; `centre`: the ground in the
- * middle of the screen, {lon, lat} or null) whenever it changes on the globe
- * (again on each return to it): the terrain's patch draws that, inside the
- * data viewport box, so its level and mesh follow the camera's distance (Kaveh
- * 2026-11-18, "Globe Detail by Distance": A, "Visible patch").
+ * middle of the screen, {lon, lat} or null; `camera`: the camera the globe is
+ * drawn with, its matrices current; `rows`: the canvas's pixel rows) whenever
+ * it changes on the globe (again on each return to it): the terrain's patch
+ * draws that, inside the data viewport box, so its level and mesh follow the
+ * camera's distance (Kaveh 2026-11-18, "Globe Detail by Distance": A,
+ * "Visible patch"); its quadtree chooses each node's level by its distance
+ * from that camera (Kaveh 2026-11-20, "Globe Quadtree").
  */
 export const LAYER_CAPABILITIES = Object.freeze({
     timeline: { declaredBy: 'supportsTimeline', methods: ['setProgress'] },

@@ -9,7 +9,7 @@
  */
 import * as THREE from 'three';
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
-import { activeDemLayer, demLayerOf } from '../layers/DemLayer.js';
+import { GLOBE_STRUCTURES, activeDemLayer, demLayerOf, globeStructure, setGlobeStructure } from '../layers/DemLayer.js';
 import { DataSpec } from '../project/Dataset.js';
 import { ProjectEvents } from '../project/ProjectManager.js';
 import { DEMTileRenderer } from '../rendering/renderers/DEMTileRenderer.js';
@@ -216,9 +216,14 @@ export function createControlFolders(app, page) {
     const panel = new ControlPanel({ title: 'Visualization Controls', width: 300, position: 'right' });
     app.controlPanel = panel;
 
-    // Planar Detail in planar, Sphere Detail on the globe, when the selected type declares them
+    // Planar Detail in planar, Sphere Detail on the globe, the Acceleration Structure on the globe, when the selected
+    // type declares them
     const syncDetailRows = () =>
-        syncTypeGlobalRows(app, app.projectManager?.getActiveDataset?.(), ['Planar Detail', 'Sphere Detail']);
+        syncTypeGlobalRows(app, app.projectManager?.getActiveDataset?.(), [
+            'Planar Detail',
+            'Sphere Detail',
+            'Acceleration Structure',
+        ]);
 
     // The camera's pose on the plane when the user switched to the globe: back there on the user's switch to Planar
     let planePose = null;
@@ -401,6 +406,13 @@ function addProjectionFolder(app, panel) {
     folder.addDropdown('Projection', ['Planar', 'Spherical'], 'Planar', (value) =>
         app.setProjection(value.toLowerCase(), { user: true })
     );
+    // How the globe's terrain is drawn (Kaveh 2026-11-20): the Visible Patch (one level over what the camera sees) or
+    // the Quadtree (GEBCO's own tiles, each at the level its distance needs); one choice for every DEM, on the globe
+    // until the plane has its quadtree, not saved
+    folder.addDropdown('Acceleration Structure', [...GLOBE_STRUCTURES], globeStructure(app), (value) => {
+        setGlobeStructure(app, value);
+        syncTypeGlobalRows(app, app.projectManager?.getActiveDataset?.(), ['Planar Detail', 'Sphere Detail']);
+    });
 
     // Data Resolution (the tile pyramid's level): the selected DEM's own
     // levels; levels 0-9 otherwise (WMS overlays)
@@ -416,8 +428,9 @@ function addProjectionFolder(app, panel) {
         const demLayer = activeDemLayer(app);
         const dem = demLayer?.renderer;
         if (dem) {
-            // The whole sphere has its own globe texture; the globe's patch takes levels as the plane (resync below)
-            const sphere = dem.projection === 'spherical' && !dem._patch;
+            // The whole sphere has its own globe texture; the globe's patch takes levels as the plane (resync below),
+            // its quadtree its own
+            const sphere = dem.projection === 'spherical' && !dem._patch && !dem._quadtree;
             if (value === 'auto') {
                 dem._userZoom = null; // re-enable auto-zoom
                 // The globe back to its best level

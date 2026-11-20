@@ -66,6 +66,17 @@ export const GLOBE_LEVELS = {
     baselineSize: 0.5,
     floor: 3,
 };
+/**
+ * The globe's Acceleration Structures (Kaveh 2026-11-20, Visualization Controls › Projection › Acceleration Structure):
+ * the Visible Patch (one level over what the camera sees, the plane's engine) and the Quadtree (GEBCO's own tiles, each
+ * at the level its distance needs: GlobeQuadtree.js). One choice for every DEM, kept by the shared engine; not saved.
+ */
+export const GLOBE_STRUCTURES = Object.freeze([
+    { value: 'patch', label: 'Visible Patch' },
+    { value: 'quadtree', label: 'Quadtree' },
+]);
+/** The structure every load starts with: the Visible Patch until the Quadtree's phase 4 (Kaveh 2026-11-20, [1/3]) */
+export const DEFAULT_GLOBE_STRUCTURE = 'patch';
 // A centre shift under about one viewport grid cell is zoom rounding, not a pan (H04 grid)
 const CELL_LON = (DATA_EXTENTS.lonMax - DATA_EXTENTS.lonMin) / WORLD_SIZE.x;
 const CELL_LAT = (DATA_EXTENTS.latMax - DATA_EXTENTS.latMin) / WORLD_SIZE.y;
@@ -147,6 +158,25 @@ export function activeDemLayer(app) {
     return demLayerOf(app, app.projectManager.activeDatasetId) ?? app.layers?.terrain.layer() ?? firstDemLayer(app);
 }
 
+/** @returns {'patch'|'quadtree'} The globe's Acceleration Structure now (every DEM's) */
+export function globeStructure(app) {
+    return app?.demEngine?.globeStructure ?? DEFAULT_GLOBE_STRUCTURE;
+}
+
+/**
+ * The globe's Acceleration Structure for every DEM (Kaveh 2026-11-20): kept by the shared engine for the DEMs made
+ * later, each DEM switched now (on the globe the new one takes over at once).
+ * @param {Object} app
+ * @param {'patch'|'quadtree'} structure
+ */
+export function setGlobeStructure(app, structure) {
+    const next = structure === 'quadtree' ? 'quadtree' : 'patch';
+    const engine = app?.layers?.host?.dems ?? app?.demEngine;
+    if (engine) engine.globeStructure = next;
+    for (const layer of demLayers(app)) layer.setStructure(next);
+    app?.requestRender?.(2);
+}
+
 function engineOf(host) {
     if (host.dems) return host.dems;
     let engine = engines.get(host.scene);
@@ -176,6 +206,8 @@ class DemLayer {
         this._seenSize = null; // the globe's diameter on screen then, over the 3-D view's height
         this._seenPixel = null; // a screen pixel's size on the ground under the camera then, radians of arc
         this._seenMiddle = null; // the ground in the middle of the screen then, {lon, lat}
+        this._seenCamera = null; // the camera the globe is drawn with then (the quadtree's selection)
+        this._seenRows = 0; // the canvas's pixel rows then
         this._patchBox = null; // the box the globe's patch draws (_repatch)
         this._patchZoom = null; // its level (null: the plane's rule over the data viewport box)
         this._patchHeld = false; // a picked level held over its window, the coarse globe around it
@@ -207,11 +239,15 @@ class DemLayer {
             // On the globe the plane's engine over the data viewport's box, its points on the sphere
             // (Kaveh 2026-11-15, "A: patch over the box"; setGlobeBox)
             globePatch: true,
+            // Or GEBCO's own tiles by distance (Kaveh 2026-11-20, the Acceleration Structure): every DEM's choice
+            globeStructure: this.engine.globeStructure ?? DEFAULT_GLOBE_STRUCTURE,
         });
         r.init();
         r.onTilesRendered = () => this._tilesRendered();
-        // The GPU Atlas row turned the globe's patch on or off: placed again
-        r.onPatchChanged = () => this._sync(true);
+        // The GPU Atlas row or the Acceleration Structure turned the globe's patch or quadtree on or off: placed again
+        r.onPatchChanged = () => this._placeGlobe();
+        // The quadtree's tiles shown: the terrain's readers follow, the idle loop draws them
+        r.onQuadtreeCommit = () => this._quadtreeRendered();
         r.onRenderComplete = () => {
             host.terrain?.rendered(this);
             // Tiles land after the input that asked for them: the idle loop must draw them
@@ -295,6 +331,8 @@ class DemLayer {
         r.setProjection(this._mode);
         this._applyVisible(true);
         if (this._view) this._sync(true);
+        // The globe's quadtree from the camera and the box handed over while the pyramid was read
+        if (r._quadtree) this._placeGlobe();
         this.host.terrain?.update();
         return true;
     }
@@ -351,7 +389,13 @@ class DemLayer {
     /** The Render Mode's wireframe, on the plane and on the globe (Kaveh 2026-11-16: "to check the tessellation") */
     setWireframe(on) {
         const r = this.renderer;
-        for (const m of [r.planeMaterial, r._cpuMaterial, r._atlasMaterial, r.sphereMaterial])
+        for (const m of [
+            r.planeMaterial,
+            r._cpuMaterial,
+            r._atlasMaterial,
+            r.sphereMaterial,
+            r._globeQuadtree?.material,
+        ])
             if (m) m.wireframe = !!on;
         r.settings.wireframe = !!on;
         this.host.requestRender?.(2);
@@ -374,6 +418,7 @@ class DemLayer {
         // What the camera sees and the boxes are the globe's: handed again on the way back (GlobeCamera.sync)
         if (mode !== this._mode) {
             this._seen = this._seenHeight = this._seenPixel = this._seenSize = this._seenMiddle = null;
+            this._seenCamera = null;
             this._globeBox = this._patchBox = this._patchZoom = null;
             this._patchHeld = false;
         }
@@ -400,6 +445,8 @@ class DemLayer {
      */
     setGlobeBox(box) {
         this._globeBox = box ? { west: box.west, east: box.east, south: box.south, north: box.north } : null;
+        // The quadtree draws no node outside it
+        if (this.renderer._quadtree) this.renderer._globeQuadtree?.setBox(this._globeBox);
         this._repatch();
     }
 
@@ -418,7 +465,56 @@ class DemLayer {
         this._seenPixel = box?.pixel ?? null;
         this._seenSize = box?.size ?? null;
         this._seenMiddle = box?.centre ?? null;
+        // The camera the globe is drawn with and the canvas's rows: the quadtree's nodes by distance (Kaveh
+        // 2026-11-20); the patch keeps its box's level
+        this._seenCamera = box?.camera ?? null;
+        this._seenRows = box?.rows ?? 0;
+        if (this.renderer._quadtree && this._seenCamera) {
+            this.renderer._globeQuadtree?.setView(this._seenCamera, this._seenRows);
+        }
         this._repatch();
+    }
+
+    /**
+     * The globe's Acceleration Structure (Kaveh 2026-11-20): 'patch' (Visible Patch) or 'quadtree'. On the globe the
+     * new one is placed at once from what the camera sees now.
+     * @param {'patch'|'quadtree'} structure
+     */
+    setStructure(structure) {
+        this.renderer.setGlobeStructure(structure);
+    }
+
+    /**
+     * The globe drawn again after a change of what draws it (the Acceleration Structure, the GPU Atlas row): the
+     * quadtree from the camera and the box held; the patch from scratch (its box and level chosen again); the plane
+     * and the whole sphere as before.
+     */
+    _placeGlobe() {
+        const r = this.renderer;
+        if (!this._loaded) return;
+        if (r.projection === 'spherical' && r._quadtree) {
+            const q = r._globeQuadtree;
+            q?.setBox(this._globeBox);
+            if (this._seenCamera) q?.setView(this._seenCamera, this._seenRows);
+            return;
+        }
+        if (r.projection === 'spherical' && r._patch) {
+            this._patchBox = this._patchZoom = null;
+            this._patchHeld = false;
+            this._center = null;
+            this._applyClip();
+            if (this._globeBox) this._repatch(true);
+            return;
+        }
+        this._sync(true);
+    }
+
+    /** The quadtree's tiles shown (GlobeQuadtree commits): drawn from now, the terrain's readers and a redraw follow */
+    _quadtreeRendered() {
+        this.root.visible = true;
+        this.host.terrain?.rendered(this);
+        this.host.requestRender?.(2);
+        this.host.dataChanged?.(this.dataset.id);
     }
 
     /**
@@ -685,6 +781,11 @@ class DemLayer {
     /** Re-place and re-render under the current view (after a zoom or detail change). */
     resync() {
         if (!this._loaded) return;
+        // The globe's quadtree: its nodes chosen again
+        if (this.renderer._quadtree && this.renderer.projection === 'spherical') {
+            this.renderer._globeQuadtree?.update(true);
+            return;
+        }
         // On the globe's patch its level and box are chosen again (a Data Resolution pick, Auto)
         if (this.renderer._patch && this.renderer.projection === 'spherical') return this._repatch(true);
         if (this._view) this._sync(true);

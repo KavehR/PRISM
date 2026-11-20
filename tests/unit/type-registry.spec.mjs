@@ -387,7 +387,7 @@ test('global rows and gradient editor follow the registrations', async ({ page }
     const r = await page.evaluate(async () => {
         const { Dataset } = await import('../../src/project/Dataset.js');
         const { syncGlobalControls } = await import('../../src/ui/bridges/ControlBridges.js');
-        const ROWS = ['Data Resolution', 'Planar Detail', 'Sphere Detail', 'GPU Atlas'];
+        const ROWS = ['Data Resolution', 'Planar Detail', 'Sphere Detail', 'GPU Atlas', 'Acceleration Structure'];
         const controls = new Map(
             ROWS.map((name) => {
                 const row = document.createElement('div');
@@ -452,9 +452,10 @@ test('global rows and gradient editor follow the registrations', async ({ page }
     expect(r.volume).toEqual({ rows: [], gradients: ['volume:v1'], editor: 'flex' });
     expect(r.quakes).toEqual({ rows: [], gradients: ['SEISMIC'], editor: 'flex' });
     expect(r.coast).toEqual({ rows: [], gradients: [], editor: 'none' });
-    expect(r.demSphere.rows).toEqual(['Data Resolution', 'Sphere Detail', 'GPU Atlas']);
+    // On the globe the Acceleration Structure too (Kaveh 2026-11-20: Visible Patch or Quadtree)
+    expect(r.demSphere.rows).toEqual(['Data Resolution', 'Sphere Detail', 'GPU Atlas', 'Acceleration Structure']);
     expect(r.otherDem).toEqual({
-        rows: ['Data Resolution', 'Sphere Detail', 'GPU Atlas'],
+        rows: ['Data Resolution', 'Sphere Detail', 'GPU Atlas', 'Acceleration Structure'],
         gradients: ['DEM 3'],
         editor: 'flex',
     });

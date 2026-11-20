@@ -11,10 +11,12 @@ test('DEM-only rows follow the active dataset type', async ({ prismPage: page })
         const { Dataset, DataSpec } = await import('./src/project/Dataset.js');
         const rows = () =>
             Object.fromEntries(
-                ['Data Resolution', 'Planar Detail', 'Sphere Detail', 'GPU Atlas'].map((name) => {
-                    const row = APP.controlPanel.controls.get(name)?.element?.closest('.prism-control-row');
-                    return [name, !!row && row.style.display !== 'none'];
-                })
+                ['Data Resolution', 'Planar Detail', 'Sphere Detail', 'GPU Atlas', 'Acceleration Structure'].map(
+                    (name) => {
+                        const row = APP.controlPanel.controls.get(name)?.element?.closest('.prism-control-row');
+                        return [name, !!row && row.style.display !== 'none'];
+                    }
+                )
             );
         const settle = () => new Promise((res) => setTimeout(res, 300));
 
@@ -39,17 +41,21 @@ test('DEM-only rows follow the active dataset type', async ({ prismPage: page })
         'Planar Detail': true,
         'Sphere Detail': false,
         'GPU Atlas': true,
+        // On the globe only (Kaveh 2026-11-20)
+        'Acceleration Structure': false,
     });
     expect(r.tracking).toEqual({
         'Data Resolution': false,
         'Planar Detail': false,
         'Sphere Detail': false,
         'GPU Atlas': false,
+        'Acceleration Structure': false,
     });
     expect(r.wms).toEqual({
         'Data Resolution': true,
         'Planar Detail': false,
         'Sphere Detail': false,
         'GPU Atlas': false,
+        'Acceleration Structure': false,
     });
 });

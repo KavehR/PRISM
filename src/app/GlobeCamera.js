@@ -151,6 +151,10 @@ export function createGlobeCamera(app) {
             // The ground at the middle of the screen: a picked level held there (Kaveh 2026-11-18, "Hold it in the
             // centre")
             seen.centre = groundAtMiddle(twin);
+            // The camera itself and the canvas's rows: the terrain's quadtree chooses its nodes by their distance
+            // (Kaveh 2026-11-20, "Globe Quadtree")
+            seen.camera = twin;
+            seen.rows = rows;
         }
         const moved = (a, b) => (a && b ? a.lon !== b.lon || a.lat !== b.lat : a !== b);
         if (
