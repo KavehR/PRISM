@@ -24,7 +24,8 @@ test.beforeEach(async ({ page }) => {
 
 test('box helpers: width, span, cut, grow and hold, across 180° and for every longitude', async ({ page }) => {
     const r = await page.evaluate(async () => {
-        const { lonWidth, boxSpan, cutBox, growBox, holdsBox, sameBox } = await import('../../src/app/GlobeVisible.js');
+        const { lonWidth, boxSpan, cutBox, growBox, holdsBox, sameBox, boxAround, boxMiddle } =
+            await import('../../src/app/GlobeVisible.js');
         const B = (west, east, south, north) => ({ west, east, south, north });
         const round = (b) => b && Object.fromEntries(Object.entries(b).map(([k, v]) => [k, +v.toFixed(6)]));
         return {
@@ -41,6 +42,12 @@ test('box helpers: width, span, cut, grow and hold, across 180° and for every l
             growPole: round(growBox(B(-10, 10, 70, 88), 0.2)),
             growAcross: round(growBox(B(175, -175, 0, 10), 0.2)),
             growAll: round(growBox(B(-170, 170, 0, 10), 0.2)),
+            // Never past a window: 100° grown at most to 110° wide (the 20 % a side cut), 10° high grown as usual
+            growCapped: round(growBox(B(-50, 50, 0, 10), 0.2, 0, 110)),
+            // A box past it already: not grown that way
+            growPast: round(growBox(B(-80, 80, 0, 10), 0.2, 0, 110)),
+            around: [round(boxAround(10, 20, 30)), round(boxAround(175, 0, 20)), round(boxAround(0, 85, 20))],
+            middles: [boxMiddle(B(0, 10, 0, 20)), boxMiddle(B(170, -170, -10, 10))],
             holds: [
                 holdsBox(B(0, 10, 0, 10), B(2, 8, 2, 8)),
                 holdsBox(B(0, 10, 0, 10), B(-1, 8, 2, 8)),
@@ -65,6 +72,17 @@ test('box helpers: width, span, cut, grow and hold, across 180° and for every l
     expect(r.growPole).toEqual({ west: -14, east: 14, south: 66.4, north: 90 });
     expect(r.growAcross).toEqual({ west: 173, east: -173, south: -2, north: 12 });
     expect(r.growAll).toEqual({ west: -180, east: 180, south: -2, north: 12 });
+    expect(r.growCapped).toEqual({ west: -55, east: 55, south: -2, north: 12 });
+    expect(r.growPast).toEqual({ west: -80, east: 80, south: -2, north: 12 });
+    expect(r.around).toEqual([
+        { west: -5, east: 25, south: 5, north: 35 },
+        { west: 165, east: -175, south: -10, north: 10 },
+        { west: -10, east: 10, south: 75, north: 90 },
+    ]);
+    expect(r.middles).toEqual([
+        { lon: 5, lat: 10 },
+        { lon: -180, lat: 0 },
+    ]);
     expect(r.holds).toEqual([true, false, true, false, true, true, false]);
     expect(r.same).toEqual([true, false, true]);
 });

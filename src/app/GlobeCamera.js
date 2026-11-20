@@ -14,7 +14,7 @@
  * @license MIT
  */
 import * as THREE from 'three';
-import { visibleBox } from './GlobeVisible.js';
+import { groundAtMiddle, visibleBox } from './GlobeVisible.js';
 import { EARTH_RADIUS_KM } from '../utils/CoordinateTransforms.js';
 
 // A wheel notch on the globe (Kaveh 2026-11-18, "Step by height"): the camera's height above sea level kept by a
@@ -128,7 +128,39 @@ export function createGlobeCamera(app) {
         // "Globe Detail by Distance"), when it changed; before the data viewport's box, so that a return to the globe
         // places the patch once. Kept while the camera is under sea level or sees none of the globe
         const seen = visibleBox(twin);
-        if (seen && (!seenGiven || ['west', 'east', 'south', 'north'].some((side) => seen[side] !== seenGiven[side]))) {
+        // With the camera's height above sea level (globe radii; none for an orthographic camera): the levels farther
+        // out (Kaveh 2026-11-18, "5, 4 and 3"); and a screen pixel's size on the ground under it (radians of arc):
+        // the crisp level ("ideally crisped")
+        if (seen) {
+            // The view's height on the ground under the camera (its frustum there), over the canvas's pixel rows
+            const rows = app.renderer?.domElement?.height || 0;
+            seen.height = twin.isPerspectiveCamera ? twin.position.length() - 1 : null;
+            const tall = twin.isPerspectiveCamera
+                ? seen.height * 2 * Math.tan((twin.fov * Math.PI) / 360)
+                : twin.top - twin.bottom;
+            seen.pixel = rows > 0 && tall > 0 ? tall / twin.zoom / rows : null;
+            // The globe's diameter on screen over the view's height (Kaveh 2026-11-19: L6 "only when the whole earth
+            // ... occupy only half of 3D render viewport"): perspective, its silhouette's angular radius asin(1 / d)
+            // through the lens; orthographic, its diameter over the frustum's height
+            const d = twin.position.length();
+            seen.size = twin.isPerspectiveCamera
+                ? d > 1
+                    ? (Math.tan(Math.asin(1 / d)) * twin.zoom) / Math.tan((twin.fov * Math.PI) / 360)
+                    : null
+                : (2 * twin.zoom) / (twin.top - twin.bottom);
+            // The ground at the middle of the screen: a picked level held there (Kaveh 2026-11-18, "Hold it in the
+            // centre")
+            seen.centre = groundAtMiddle(twin);
+        }
+        const moved = (a, b) => (a && b ? a.lon !== b.lon || a.lat !== b.lat : a !== b);
+        if (
+            seen &&
+            (!seenGiven ||
+                ['west', 'east', 'south', 'north', 'height', 'pixel', 'size'].some(
+                    (side) => seen[side] !== seenGiven[side]
+                ) ||
+                moved(seen.centre, seenGiven.centre))
+        ) {
             seenGiven = seen;
             app.layers?.setGlobeView?.(seen);
         }

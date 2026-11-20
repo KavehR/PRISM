@@ -211,7 +211,7 @@ test("C6's Depth colours over Blue Marble: three layers read together at the wor
     expect(hidden).toMatchObject({ perTile: [true, true], count: 2, keepsGround: 1, pictures: 0 });
 });
 
-test("C6 on the globe: its three layers read tile by tile at level 5 in the patch's shader (the plane's engine over the globe's box), no globe picture; Blue Marble hidden, the ground kept; back on the plane, the plane reads them", async ({
+test("C6 on the globe: its three layers read tile by tile at level 5 in the patch's shader (the plane's engine over the globe's box, at level 6), no globe picture; Blue Marble hidden, the ground kept; back on the plane, the plane reads them", async ({
     page,
 }) => {
     await page.evaluate(async () => {
@@ -230,10 +230,10 @@ test("C6 on the globe: its three layers read tile by tile at level 5 in the patc
         .toBe(3);
     expect(await page.evaluate(() => window.drapeSettled())).toBe(true);
     const globe = await page.evaluate(() => ({ ...window.drapeState(), sphere: window.globeState() }));
-    // The globe's whole box at Auto's level 5, the drape as far as the whole world fits: level 5; the sphere's
-    // shader reads none, no globe picture
+    // The globe's whole box at level 6 (every longitude: the finest one 16,384-px window holds, Kaveh 2026-11-19),
+    // the drape as far as the whole world fits: level 5; the sphere's shader reads none, no globe picture
     expect(globe).toMatchObject({
-        zoom: 5,
+        zoom: 6,
         perTile: [true, true, true],
         levels: [5, 5, 5],
         count: 3,

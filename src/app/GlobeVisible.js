@@ -49,6 +49,23 @@ function fromLongitudes(west, east, south, north) {
 }
 
 /**
+ * @returns {{west, east, south, north}} A box `span` degrees wide and high around a point, its latitudes within the
+ *   poles, across 180° as it falls
+ */
+export function boxAround(lon, lat, span) {
+    const half = span / 2;
+    return fromLongitudes(lon - half, lon + half, Math.max(-90, lat - half), Math.min(90, lat + half));
+}
+
+/** @returns {{lon: number, lat: number}} A box's middle (across 180° too) */
+export function boxMiddle(box) {
+    return {
+        lon: wrapLon(box.west + lonWidth(box) / 2),
+        lat: (box.south + box.north) / 2,
+    };
+}
+
+/**
  * The part of box a inside box b; their longitudes meeting twice (round the back of the globe), the span holding
  * both parts.
  * @returns {{west, east, south, north}|null} null when they do not meet
@@ -73,15 +90,18 @@ export function cutBox(a, b) {
 }
 
 /**
- * A box grown on every side by `margin` of its size, at least `minPad` degrees, its latitudes within the poles.
+ * A box grown on every side by `margin` of its size, at least `minPad` degrees, never past `maxSpan` degrees wide
+ * or high (a box already past it not grown that way), its latitudes within the poles.
  * @param {{west, east, south, north}} box
  * @param {number} margin - Of its width (longitudes) and height (latitudes), each side
  * @param {number} [minPad] - Degrees
+ * @param {number} [maxSpan] - Degrees
  */
-export function growBox(box, margin, minPad = 0) {
+export function growBox(box, margin, minPad = 0, maxSpan = Infinity) {
     const width = lonWidth(box);
-    const padLon = Math.max(width * margin, minPad);
-    const padLat = Math.max((box.north - box.south) * margin, minPad);
+    const height = box.north - box.south;
+    const padLon = Math.max(0, Math.min(Math.max(width * margin, minPad), (maxSpan - width) / 2));
+    const padLat = Math.max(0, Math.min(Math.max(height * margin, minPad), (maxSpan - height) / 2));
     const south = Math.max(-90, box.south - padLat);
     const north = Math.min(90, box.north + padLat);
     if (width >= 360) return { west: -180, east: 180, south, north };
@@ -115,6 +135,17 @@ const _projected = new THREE.Vector3();
 function onScreen(camera, point) {
     _projected.copy(point).project(camera);
     return _projected.z >= -1 && _projected.z <= 1 && Math.abs(_projected.x) <= 1 && Math.abs(_projected.y) <= 1;
+}
+
+/**
+ * @param {THREE.Camera} camera - As visibleBox's
+ * @returns {{lon: number, lat: number}|null} The sea-level ground point at the middle of the screen, degrees; null
+ *   when the middle misses the globe
+ */
+export function groundAtMiddle(camera) {
+    _ray.setFromCamera(_ndc.set(0, 0), camera);
+    if (!_ray.ray.intersectSphere(_globe, _point)) return null;
+    return { lon: Math.atan2(_point.x, _point.z) * DEG, lat: Math.asin(Math.max(-1, Math.min(1, _point.y))) * DEG };
 }
 
 /**

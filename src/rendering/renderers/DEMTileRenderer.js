@@ -38,6 +38,11 @@ const DEFAULT_PLANE_SIZE = 2048;
 const MAX_SEGMENTS_PER_TILE = 1024;
 // The largest plane a level above the auto one grows to (mosaic px a side)
 const MAX_PLANE_SIZE = 16384;
+// The coarse globe under the globe's patch while a picked level is held in the middle (setUnderlay): the whole
+// world at this level (32 tiles, a 2048-px texture)
+const UNDERLAY_LEVEL = 3;
+// A window's tiles and the coarser levels shown under them while they arrive: a third more (1/4 + 1/16 + ...)
+const WINDOW_ROOM = 4 / 3;
 // Coarse first (coarseFirst): a render with more tiles than this to fetch
 // first fetches and shows the coarser levels under them, from the first with
 // at most this many tiles up (the world at level 5: level 3, then level 4)
@@ -576,6 +581,12 @@ export class DEMTileRenderer extends BaseRenderer {
         // otherwise. _patch: the globe drawn so now (setProjection)
         this._globePatch = options.globePatch === true;
         this._patch = false;
+        // The patch has shown a level since it was set: its next levels without the ladder's middle steps
+        // (_renderTilesAtlas; Kaveh 2026-11-19, "Cut the cost now")
+        this._patchShown = false;
+        // The box the globe's patch draws, as the engine's view (DemLayer: east past 180° across it): its tiles alone
+        // are fetched (_patchTileBox)
+        this._patchView = null;
         // The draped picture of each projection (setOverlayTexture, setGlobeOverlay): the patch shows the globe's
         this._planeOverlay = null;
         this._globeOverlay = null;
@@ -1175,6 +1186,8 @@ export class DEMTileRenderer extends BaseRenderer {
         }
         const tilesX = eX - sX + 1;
         const tilesY = eY - sY + 1;
+        // The globe's patch reads only its box's tiles (Kaveh 2026-11-19, "Cut the cost now")
+        const box = this._patch ? this._patchTileBox(z, sX, eX, sY, eY) : null;
 
         // Valid tile bounds — cache per zoom (doesn't change within a zoom)
         if (this._validBoundsZoom !== z) {
@@ -1271,6 +1284,15 @@ export class DEMTileRenderer extends BaseRenderer {
                 if (!(vExists && tileX >= txMin && tileX <= txMax && tileY >= tyMin && tileY <= tyMax)) continue;
 
                 const cacheKey = `${folder}/${z}/${tileX}/${tileY}`;
+
+                // The globe's patch past its box (out of view, never fetched: _patchTileBox): the tile if the atlas
+                // holds it, else its parent; not needed
+                if (box && (i < box.startX || i > box.endX || j < box.startY || j > box.endY)) {
+                    const layer = atlas.tileToLayer.get(cacheKey);
+                    if (layer !== undefined && layer >= 0) lm[fi] = layer;
+                    else if (withParents) this._findParentInAtlas(tileX, tileY, fi, plm, pzd, z);
+                    continue;
+                }
 
                 // Failed tiles: parent fallback in withParents mode, a hole
                 // without a parent (no data there); skip entirely in fast
@@ -2530,6 +2552,9 @@ export class DEMTileRenderer extends BaseRenderer {
                 contourMajorWidth: { value: 2.5 },
                 // Geographic clipping (shared with volume renderer)
                 clippingValues: { value: [0.0, 0.0, 0.0, 1.0, 1.0, 1.0] },
+                // As the coarse globe under the patch: no ground where the patch draws (setUnderlay)
+                holeOn: { value: 0.0 },
+                holeBox: { value: new THREE.Vector4() },
                 // Shading / lighting
                 shadingModel: { value: this.settings.shadingModel },
                 uAmbient: { value: this.settings.ambient },
@@ -2733,6 +2758,8 @@ export class DEMTileRenderer extends BaseRenderer {
             uniform float contourWidth;
             uniform float contourMajorWidth;
             uniform float clippingValues[6];
+            uniform float holeOn;
+            uniform vec4 holeBox;
             uniform float dataYMin;
             uniform float dataYMax;
             uniform float dataLatMin;
@@ -2802,6 +2829,11 @@ ${DRAPE_TILES_GLSL}
                     if (clipX > clippingValues[3] && clipX < clippingValues[0]) discard;
                 }
                 if (clipY < clippingValues[1] || clipY > clippingValues[4]) discard;
+                // Where the globe's patch draws, the coarse globe under it leaves the ground to it (Kaveh 2026-11-18,
+                // "Hold it in the centre"; holeBox west, south, east, north as clipX / clipY, west past east across 180)
+                if (holeOn > 0.5 && clipY >= holeBox.y && clipY <= holeBox.w &&
+                    (holeBox.x <= holeBox.z ? (clipX >= holeBox.x && clipX <= holeBox.z)
+                                            : (clipX >= holeBox.x || clipX <= holeBox.z))) discard;
 
                 float fragElevation = texture(displacementMap, vUv).r;
                 float minZ = (normMin != 0.0 || normMax != 0.0) ? normMin : mean - (stdDev_mult * stdDev);
@@ -4245,9 +4277,7 @@ ${PLANE_LIGHT_GLSL}
         if (this.planeMesh) {
             this.planeMesh.visible = visible && this.planeEngine;
         }
-        if (this.sphereMesh) {
-            this.sphereMesh.visible = visible && this.projection === 'spherical' && !this._patch;
-        }
+        this._showSphere();
         // The whole sphere (no patch): its mesh and its globe texture
         const sphere = visible && this.projection === 'spherical' && !this._patch;
         if (sphere) {
@@ -4315,6 +4345,42 @@ ${PLANE_LIGHT_GLSL}
     }
 
     /**
+     * The tiles of the globe patch's box inside its window (Kaveh 2026-11-19, "Cut the cost now"): its box (what the
+     * camera sees with its margin, _patchView) and a tile around it, its columns on the copy nearest the window's
+     * (both unwrapped). The window's square holds more (a wide box's rows above and below it): those are out of view,
+     * neither fetched nor needed (their parents in the map).
+     * @param {number} zoom
+     * @param {number} sX - The window's tile columns and rows (unwrapped)
+     * @param {number} eX
+     * @param {number} sY
+     * @param {number} eY
+     * @returns {{startX: number, endX: number, startY: number, endY: number}|null} null: no box
+     */
+    _patchTileBox(zoom, sX, eX, sY, eY) {
+        const v = this._patchView;
+        const m = this.metadata;
+        if (!v || !m) return null;
+        const ts = this.tileSize;
+        const n = 1 << zoom;
+        const mosaic = ts * n;
+        const ms = mosaic / m.width;
+        const offY = (mosaic - m.height * ms) / 2;
+        // As latLonToMosaicPixel, unwrapped: a box east past 180° or down to the south pole must not fold
+        const col = (lon) => Math.floor((((lon - m.minX) / m.resX) * ms) / ts);
+        const row = (lat) => Math.floor((((lat - m.maxY) / m.resY) * ms + offY) / ts);
+        let x0 = col(v.lonMin) - 1;
+        let x1 = col(v.lonMax) + 1;
+        // The box's columns on the copy nearest the window's
+        const shift = Math.round((sX + eX - x0 - x1) / 2 / n) * n;
+        x0 = Math.max(sX, x0 + shift);
+        x1 = Math.min(eX, x1 + shift);
+        const y0 = Math.max(sY, row(v.latMax) - 1);
+        const y1 = Math.min(eY, row(v.latMin) + 1);
+        if (x1 < x0 || y1 < y0) return null;
+        return { startX: x0, endX: x1, startY: y0, endY: y1 };
+    }
+
+    /**
      * Whether the globe would be drawn as the patch in a projection: asked for (globePatch), on the atlas path
      * (the patch is its shader) with the atlas there.
      * @param {string} [mode] - 'planar' | 'spherical' (default: the one shown)
@@ -4341,7 +4407,119 @@ ${PLANE_LIGHT_GLSL}
         this._patch = !!on;
         const u = this._atlasMaterial?.uniforms;
         if (u?.uGlobe) u.uGlobe.value = this._patch ? 1.0 : 0.0;
-        if (was !== this._patch) this._applyOverlays();
+        if (was !== this._patch) {
+            this._applyOverlays();
+            // Its first render climbs the whole ladder again (cached mostly)
+            this._patchShown = false;
+        }
+        // The whole sphere drawn for itself again: no coarse globe under a patch
+        if (!this._patch) this.setUnderlay(null);
+    }
+
+    /** The sphere mesh shown: the whole sphere (no patch), or the coarse globe under the patch (setUnderlay) */
+    _showSphere() {
+        if (!this.sphereMesh) return;
+        const globe = this._datasetVisible && this.projection === 'spherical';
+        this.sphereMesh.visible = globe && (!this._patch || (this._underlay && !!this._underlayTexture));
+    }
+
+    /**
+     * The coarse whole globe under the patch (Kaveh 2026-11-18, "Hold it in the centre": a Data Resolution level
+     * picked past what one window holds is drawn over the window it fills, the globe at UNDERLAY_LEVEL around it),
+     * with a hole where the patch draws. Its own world texture (_loadUnderlay), never the plane's state.
+     * @param {{west: number, east: number, south: number, north: number}|null} hole - Degrees, west past east across
+     *   180°: the patch's drawn window; null: no coarse globe
+     */
+    setUnderlay(hole) {
+        this._underlay = !!hole;
+        const u = this.sphereMaterial?.uniforms;
+        if (u?.holeOn) {
+            u.holeOn.value = hole ? 1.0 : 0.0;
+            if (hole) {
+                const west = (hole.west + 180) / 360;
+                const east = (hole.east + 180) / 360;
+                u.holeBox.value.set(west, (hole.south + 90) / 180, east >= 1 ? 1 : east, (hole.north + 90) / 180);
+            }
+        }
+        if (hole) {
+            this._globeDetail();
+            if (this._underlayTexture) this._applyUnderlayTexture();
+            else this._loadUnderlay();
+        }
+        this._showSphere();
+    }
+
+    /**
+     * The coarse globe's texture: the pyramid's whole world at UNDERLAY_LEVEL from its tiles (cached or fetched), laid
+     * out as the whole sphere's (_loadGlobeTiles: south row first, the world in the square mosaic's middle rows)
+     * @private
+     */
+    async _loadUnderlay() {
+        if (this._underlayLoading || !this.metadata) return;
+        this._underlayLoading = true;
+        try {
+            const z = Math.max(this.minZoom, Math.min(UNDERLAY_LEVEL, this.maxZoom));
+            const ts = this.tileSize;
+            const size = ts * (1 << z);
+            const folder = this.options.folder || 'dem';
+            const b = calculateValidTileBounds(this.metadata, z, this.maxZoom, ts);
+            const keyOf = (x, y) => `${folder}/${z}/${x}/${y}`;
+            const missing = [];
+            for (let x = b.validTxMin; x <= b.validTxMax; x++) {
+                for (let y = b.validTyMin; y <= b.validTyMax; y++) {
+                    const cached = this.tileCache.get(keyOf(x, y));
+                    if (cached?.floatData) continue;
+                    // Its CPU copy given back once on the GPU: fetched again
+                    if (cached) this.tileCache.delete(keyOf(x, y));
+                    missing.push({ key: keyOf(x, y), url: this._tileUrl(z, x, y) });
+                }
+            }
+            // At once, before the window's next tiles (urgent): the globe around a held pick
+            if (missing.length) await this._fetchIntoCache(missing, z, undefined, { urgent: true });
+            if (this._disposed) return;
+            const data = new Float32Array(size * size).fill(NaN);
+            for (let x = b.validTxMin; x <= b.validTxMax; x++) {
+                for (let y = b.validTyMin; y <= b.validTyMax; y++) {
+                    const tile = this.tileCache.get(keyOf(x, y))?.floatData;
+                    if (!tile) continue;
+                    for (let row = 0; row < ts; row++) {
+                        const at = (size - 1 - (y * ts + row)) * size + x * ts;
+                        data.set(tile.subarray(row * ts, row * ts + ts), at);
+                    }
+                }
+            }
+            const tex = new THREE.DataTexture(data, size, size, THREE.RedFormat, THREE.FloatType);
+            tex.minFilter = THREE.LinearFilter;
+            tex.magFilter = THREE.LinearFilter;
+            tex.wrapS = THREE.RepeatWrapping;
+            tex.wrapT = THREE.ClampToEdgeWrapping;
+            tex.needsUpdate = true;
+            this.trackDisposable(tex);
+            this._underlayTexture = tex;
+            this._underlayZoom = z;
+            if (this._underlay) this._applyUnderlayTexture();
+            this._showSphere();
+        } finally {
+            this._underlayLoading = false;
+        }
+    }
+
+    /** The coarse globe's texture on the sphere's material (its data rows as _loadGlobeTiles places them) */
+    _applyUnderlayTexture() {
+        const u = this.sphereMaterial?.uniforms;
+        const tex = this._underlayTexture;
+        if (!u || !tex || !this.metadata) return;
+        const size = tex.image.width;
+        const mosaicSize = this.tileSize * (1 << this._underlayZoom);
+        const scaledH = this.metadata.height * (mosaicSize / this.metadata.width);
+        const offsetY = (mosaicSize - scaledH) / 2;
+        u.dataYMin.value = (size - offsetY - scaledH) / size;
+        u.dataYMax.value = (size - offsetY) / size;
+        u.dataLatMin.value = this.metadata.minY ?? -90;
+        u.dataLatMax.value = this.metadata.maxY ?? 90;
+        u.displacementMap.value = tex;
+        u.displacementMapSize.value.set(size, size);
+        if (this.gradientTexture) u.rampTexture.value = this.gradientTexture;
     }
 
     setProjection(mode) {
@@ -4356,9 +4534,7 @@ ${PLANE_LIGHT_GLSL}
         if (this.planeMesh) {
             this.planeMesh.visible = this._datasetVisible && this.planeEngine;
         }
-        if (this.sphereMesh) {
-            this.sphereMesh.visible = this._datasetVisible && mode === 'spherical' && !this._patch;
-        }
+        this._showSphere();
 
         if (mode === 'spherical' && this._datasetVisible && !this._patch) {
             this._globeDetail();
@@ -4673,8 +4849,13 @@ ${PLANE_LIGHT_GLSL}
         const auto = this._autoPlaneSize();
         const slots = this._tileAtlas?.capacity;
         if (!slots || !(this._atlasWanted ?? this.useAtlas)) return Math.max(auto, MEMORY_CAPS.demTexturePx);
+        // A window's tiles, its edges (the globe's patch reads a pixel past each: +3 a side) and the coarser ones shown
+        // under them while they arrive (WINDOW_ROOM) must fit the atlas: its slots on screen are pinned. The CPU tile
+        // cache need not hold it: past what it holds, a tile the atlas holds is not fetched again (_renderTilesAtlas),
+        // the CPU reading a dropped tile's parent (sampleAtMosaic)
+        const room = slots / WINDOW_ROOM;
         let plane = auto;
-        while (plane < MAX_PLANE_SIZE && ((2 * plane) / this.tileSize + 1) ** 2 <= slots) plane *= 2;
+        while (plane < MAX_PLANE_SIZE && ((2 * plane) / this.tileSize + 3) ** 2 <= room) plane *= 2;
         return plane;
     }
 
@@ -5529,9 +5710,25 @@ ${PLANE_LIGHT_GLSL}
         const dataTilesYFetch = wrapLat ? (validTyMax - validTyMin + 1) : 0;
         const fetchSeen = wrapLat ? new Set() : null;
 
-        for (let i = startX; i <= endX; i++) {
+        // The globe's patch fetches its box's tiles only, one around (Kaveh 2026-11-19, "Cut the cost now": the
+        // window's square holds a wide box's out-of-view rows too); the plane its window
+        const reach = (this._patch && this._patchTileBox(renderZoom, startX, endX, startY, endY)) || {
+            startX,
+            endX,
+            startY,
+            endY,
+        };
+        // A tile the atlas holds though the cache dropped its entry is fetched again (the CPU's reads: hover, stings,
+        // placement) only while the tiles reached and the levels under them fit the cache; past it they would push
+        // one another out for ever (Kaveh 2026-11-19: an L7 window, 4,096 tiles where the browser keeps its memory to
+        // itself, Firefox): drawn from the atlas, the CPU reading its parent (sampleAtMosaic)
+        const reached = (reach.endX - reach.startX + 1) * (reach.endY - reach.startY + 1);
+        const refetchHeld = reached * WINDOW_ROOM <= this.tileCache.maxSize;
+        const held = this._tileAtlas.tileToLayer;
+
+        for (let i = reach.startX; i <= reach.endX; i++) {
             const tileX = this._mod(i, numTiles);
-            for (let j = startY; j <= endY; j++) {
+            for (let j = reach.startY; j <= reach.endY; j++) {
                 let tileY;
                 if (wrapLat) {
                     const rawTileY = this._mod(j, numTiles);
@@ -5571,7 +5768,7 @@ ${PLANE_LIGHT_GLSL}
                     }
                     // Already cached (floatData or atlas-resident) — updateAtlasView
                     // will upload/commit it.
-                } else {
+                } else if (refetchHeld || !held.has(cacheKey)) {
                     tilesToFetch.push({
                         key: cacheKey,
                         url: this._tileUrl(renderZoom, tileX, tileY),
@@ -5590,10 +5787,14 @@ ${PLANE_LIGHT_GLSL}
                 // first shown whole, the tiles of the finer ones as they
                 // arrive, over the coarser through the atlas's parent
                 // fallback; from the view's centre out (Kaveh 2026-11-13:
-                // level 3 at once, then 4, then 5)
+                // level 3 at once, then 4, then 5). The globe's patch once it
+                // has shown a level: the coarsest step alone (every tile under
+                // something; cached mostly), then its own tiles over what it
+                // shows, no level between (Kaveh 2026-11-19, "Cut the cost now")
                 if (this._coarseFirst && !wrapLat && tilesToFetch.length > COARSE_FIRST_TILES) {
-                    const centre = { x: (startX + endX + 1) / 2, y: (startY + endY + 1) / 2 };
-                    const ladder = this._coarseLadder(tilesToFetch, renderZoom, centre);
+                    const centre = { x: (reach.startX + reach.endX + 1) / 2, y: (reach.startY + reach.endY + 1) / 2 };
+                    const steps = this._coarseLadder(tilesToFetch, renderZoom, centre);
+                    const ladder = this._patch && this._patchShown ? steps.slice(0, 1) : steps;
                     for (let i = 0; i < ladder.length; i++) {
                         const { zoom, list } = ladder[i];
                         // The first level whole (a tile missing under nothing
@@ -5677,11 +5878,18 @@ ${PLANE_LIGHT_GLSL}
             );
         }
 
+        // The globe's patch has shown its level: coarser steps from now on
+        // only as the coarsest of a ladder (above)
+        if (this._patch) this._patchShown = true;
+
         // Prefetch border + parent tiles.
         // Pass renderZoom (frozen at render start) — this.zoom may have
         // changed across the await boundary during a moving zoom transition.
+        // Not on the globe's patch (Kaveh 2026-11-19, "Cut the cost now"):
+        // its box has its margin, its levels come as the camera asks (a
+        // ring of 5 tiles and two levels up were ~2,000 tiles more at L7)
         const visibleRange = { startX, endX, startY, endY, numTiles };
-        const prefetchTiles = [
+        const prefetchTiles = this._patch ? [] : [
             ...this._prefetchBorderTiles(visibleRange, validTxMin, validTxMax, validTyMin, validTyMax, dataExists, renderZoom),
             ...this._prefetchParentTiles(visibleRange, validTxMin, validTxMax, validTyMin, validTyMax, dataExists, renderZoom),
         ];
@@ -5711,11 +5919,12 @@ ${PLANE_LIGHT_GLSL}
      * @param {{key: string, url: string}[]} tiles
      * @param {number} zoom - Their level
      * @param {AbortSignal} [signal]
+     * @param {{urgent?: boolean}} [options] - urgent: past the renderer's in-flight budget (_fetchTilesRaw)
      * @private
      */
-    async _fetchIntoCache(tiles, zoom, signal) {
+    async _fetchIntoCache(tiles, zoom, signal, options) {
         const decompressedTiles = hasFormat(this.formats, 'bin', zoom)
-            ? await this._fetchTilesRaw(tiles, signal)
+            ? await this._fetchTilesRaw(tiles, signal, options)
             : await this._fetchTilesDistributed(tiles);
 
         // _fetchTilesRaw caches tiles individually on success.
@@ -5779,7 +5988,7 @@ ${PLANE_LIGHT_GLSL}
                 const key = `${folder}/${z}/${x >> d}/${y >> d}`;
                 if (seen.has(key)) continue;
                 seen.add(key);
-                if (!this.tileCache.has(key) && !this._failedTiles.has(key))
+                if (!this.tileCache.has(key) && !this._failedTiles.has(key) && !this._tileAtlas?.tileToLayer?.has(key))
                     list.push({ key, url: this._tileUrl(z, x >> d, y >> d) });
             }
             const scale = 1 << d;
@@ -5830,9 +6039,16 @@ ${PLANE_LIGHT_GLSL}
      * Tiles that 404 (e.g., VGG has no .bin pyramid) are collected into a
      * fallback list and decompressed via the worker pool as .lz4.
      * Returns a { key: ArrayBuffer } map matching _fetchTilesDistributed's API.
+     * An urgent batch (the coarse globe's few tiles) goes past the in-flight
+     * budget: asked for at once, the browser serves them before the next of
+     * a window's, which wait for its slots (a waiting batch could otherwise
+     * wait for a busy one to end: its workers take back each slot they free).
+     * @param {{key: string, url: string}[]} tiles
+     * @param {AbortSignal} [signal] - Aborted: none of its tiles asked for from then
+     * @param {{urgent?: boolean}} [options]
      * @private
      */
-    async _fetchTilesRaw(tiles, signal) {
+    async _fetchTilesRaw(tiles, signal, { urgent = false } = {}) {
         const expected = this.tileSize * this.tileSize * 4;
         const results = {};
         const fallback = [];
@@ -5899,13 +6115,19 @@ ${PLANE_LIGHT_GLSL}
 
         // Semaphore: limit TOTAL in-flight across all batches to
         // CONCURRENCY.  Each worker waits for an in-flight slot.
-        const activeWorkers = Math.min(CONCURRENCY, tiles.length);
+        const activeWorkers = urgent ? tiles.length : Math.min(CONCURRENCY, tiles.length);
         const worker = async () => {
             while (!stopped && cursor < tiles.length) {
-                // Respect renderer-wide in-flight budget
-                while (inFlight.size >= CONCURRENCY && !stopped) {
+                // Respect renderer-wide in-flight budget (not an urgent batch)
+                while (!urgent && inFlight.size >= CONCURRENCY && !stopped) {
                     await new Promise(r => setTimeout(r, 10));
                 }
+                // A render superseded (its signal, aborted when a newer one
+                // starts): none of its tiles asked for from here, those in
+                // flight still land in the cache (Kaveh 2026-11-19, "Cut the
+                // cost now": the switch's 4,000 tiles fetched on while the
+                // next level and the coarse globe waited)
+                if (signal?.aborted) break;
                 const idx = cursor++;
                 if (idx >= tiles.length) break;
                 await fetchOne(tiles[idx]);

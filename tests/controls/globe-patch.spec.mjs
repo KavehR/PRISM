@@ -1,10 +1,11 @@
 /**
  * Test: the terrain's patch on the globe (Kaveh 2026-11-15, "A: patch over the box"). On the globe the terrain is
  * drawn by the plane's engine over the globe's data viewport box (its level, tiles, atlas and height bake), each
- * point of its mesh placed on the sphere by its atlas shader: the whole world at Auto's level 5, a narrow box at
- * the plane's level for it, a box across 180° and a polar cap; the clipping box cuts it in the window it was drawn
- * in; Data Resolution as on the plane; draped tiles read as on the plane; the probe reads the surface under the
- * pointer; the whole sphere comes back without the GPU atlas; back on the plane the plane as before.
+ * point of its mesh placed on the sphere by its atlas shader: the half of the world facing the camera at the
+ * baseline level 7 (Kaveh 2026-11-19), a narrow box two levels finer than the plane's rule, a box across 180° and a
+ * polar cap; its box's tiles alone, its windows as large as the atlas holds; the clipping box cuts it in the window
+ * it was drawn in; Data Resolution as on the plane; draped tiles read as on the plane; the probe reads the surface
+ * under the pointer; the whole sphere comes back without the GPU atlas; back on the plane the plane as before.
  */
 /* global G, bundledId */
 import { test, expect } from '../fixtures/prism-app.fixture.mjs';
@@ -24,13 +25,17 @@ const HELPERS = () => {
             APP.clippingManager.setGlobeClippingToViewport(g.box());
             APP.syncCamera();
         },
-        /** Until the patch is drawn for the globe's box: committed, settled, at the level its view asks */
+        /**
+         * Until the patch is drawn for the box its layer chose (what the camera sees of the globe's box: Kaveh
+         * 2026-11-18, "Globe Detail by Distance"): committed, settled, at the level its view asks
+         */
         async drawn(timeout = 60000) {
             const t0 = performance.now();
             for (;;) {
                 const dem = G.dem();
                 const view = dem._patchView;
-                const box = APP.viewportManager.globe.box();
+                const layer = [...APP.layers.values()].find((l) => l.renderer === dem);
+                const box = layer?._patchBox ?? APP.viewportManager.globe.box();
                 const east = box.east > box.west ? box.east : box.east + 360;
                 // Committed where asked: its level, its plane, its window (no offset left to draw)
                 const delta = dem.getOffsetDelta();
@@ -83,15 +88,17 @@ test.describe('Globe terrain patch', () => {
         await page.evaluate(() => APP.setProjection('planar'));
     });
 
-    test("the whole world at Auto's level 5, the plane's mesh on the sphere, the sphere mesh hidden and left light; a narrow box at the plane's level for it, its window's middle placed at the box's middle", async ({
+    test("the whole world from the switch's pose at the globe's baseline level 7 (Kaveh 2026-11-19), the plane's mesh on the sphere, the sphere mesh hidden and left light; a narrow box two levels finer than the plane's rule, its window's middle placed at the box's middle", async ({
         prismPage: page,
     }) => {
         const r = await page.evaluate(async () => {
-            APP.setProjection('spherical');
+            // The switch's pose (Front): what the camera sees of the world is the half facing it, 143° across
+            APP.setProjection('spherical', { user: true });
+            for (let i = 0; i < 50 && !APP.controls.enabled; i++) await G.sleep(100);
             G.box(0, 0, 360, 180);
             const out = { world: { drawn: await G.drawn(), ...G.state() } };
             out.sphereSegments = G.dem().sphereGeometry.parameters.widthSegments;
-            // 10° on Kilimanjaro: the plane's level for a 10° view
+            // 10° on Kilimanjaro: the plane's level for a 10° view, 8, + 2 (GEBCO's finest, 9)
             G.box(37.35, -3.07, 10);
             out.narrow = { drawn: await G.drawn(), ...G.state() };
             const dem = G.dem();
@@ -110,17 +117,18 @@ test.describe('Globe terrain patch', () => {
             plane: true,
             sphere: false,
             globe: 1,
-            zoom: 5,
-            size: 8192,
+            zoom: 7,
+            size: 16384,
             viewportClip: 0,
         });
-        // The world's rows: half of the square mosaic's height, every longitude (the window centred on what the camera
-        // sees of the world, Kaveh 2026-11-18: no longer on the equator)
+        // Level 7's window (16,384 px: 180° a side) on the half facing the camera, centred on 0°E 0°N: every longitude
+        // it spans and every latitude, the world's rows filling it
         expect([r.world.clip[0], r.world.clip[3]]).toEqual([0, 1]);
-        expect(r.world.clip[4] - r.world.clip[1]).toBeCloseTo(0.5, 3);
+        expect(r.world.clip[1]).toBeCloseTo(0, 2);
+        expect(r.world.clip[4]).toBeCloseTo(1, 2);
         // No 2048-segment sphere made for a globe the patch draws (Sphere Detail's first-time level 6)
         expect(r.sphereSegments).toBeLessThan(2048);
-        expect(r.narrow).toMatchObject({ drawn: true, patch: true, zoom: 8, size: 2048 });
+        expect(r.narrow).toMatchObject({ drawn: true, patch: true, zoom: 9, size: 4096 });
         // The box inside its window, cut on both sides
         expect(r.narrow.clip[0]).toBeGreaterThan(0);
         expect(r.narrow.clip[3]).toBeLessThan(1);
@@ -149,7 +157,8 @@ test.describe('Globe terrain patch', () => {
             out.cap = { drawn: await G.drawn(), ...G.state(), box: APP.viewportManager.globe.box() };
             return out;
         });
-        expect(r.across).toMatchObject({ drawn: true, patch: true, zoom: 7 });
+        // The globe's Auto two levels finer than the plane's rule (Kaveh 2026-11-19): 9 for a 12° box
+        expect(r.across).toMatchObject({ drawn: true, patch: true, zoom: 9 });
         expect(r.across.view).toEqual({ lonMin: 173, lonMax: 185, latMin: -23.5, latMax: -11.5 });
         // Its window spans 180°: the west edge east of 160°E, the east one past 180°
         expect(r.west).toBeLessThan(180);
@@ -159,9 +168,9 @@ test.describe('Globe terrain patch', () => {
         expect(u0).toBeGreaterThan(0.1);
         expect(u1).toBeLessThan(0.9);
         expect(u1 - u0).toBeGreaterThan(0.4);
-        // A polar cap: every longitude from 65°N, the whole world's window at its level
+        // A polar cap: every longitude from 65°N, the whole world's window at its level (16,384 px: level 6)
         expect(r.cap.box).toMatchObject({ west: -180, east: 180, north: 90 });
-        expect(r.cap).toMatchObject({ drawn: true, patch: true, zoom: 5 });
+        expect(r.cap).toMatchObject({ drawn: true, patch: true, zoom: 6 });
         expect(r.cap.clip[0]).toBe(0);
         expect(r.cap.clip[3]).toBe(1);
     });
@@ -255,24 +264,38 @@ test.describe('Globe terrain patch', () => {
             pick('6');
             await G.drawn();
             out.picked = G.state().zoom;
-            // The whole world cannot be drawn at level 9 (the atlas holds an 8192 plane): as fine as it allows
+            // The whole world cannot be drawn at level 9 (one window holds 45°): the pick held over the window it
+            // fills in the middle of the screen, the coarse globe around it (Kaveh 2026-11-18, "Hold it in the centre")
             G.box(0, 0, 360, 180);
             pick('9');
             await G.drawn();
-            out.past = { zoom: G.state().zoom, user: G.dem()._userZoom };
+            const layer = [...APP.layers.values()].find((l) => l.renderer === G.dem());
+            for (let i = 0; i < 100 && !(G.dem()._underlayTexture && G.dem().sphereMesh.visible); i++)
+                await G.sleep(100);
+            out.past = {
+                zoom: G.state().zoom,
+                user: G.dem()._userZoom,
+                held: layer._patchHeld,
+                around: G.state().sphere,
+                hole: G.dem().sphereMaterial.uniforms.holeOn.value,
+            };
             pick('auto');
             await G.drawn();
-            out.back = G.state().zoom;
+            for (let i = 0; i < 50 && G.dem().sphereMesh.visible; i++) await G.sleep(100);
+            out.back = { zoom: G.state().zoom, held: layer._patchHeld, around: G.state().sphere };
             // The Projection folder shows the patch's mesh detail, not the whole sphere's
             const row = (name) =>
                 APP.controlPanel.controls.get(name)?.element?.closest('.prism-control-row')?.style.display;
             out.rows = { planar: row('Planar Detail'), sphere: row('Sphere Detail') };
             return out;
         });
-        expect(r.auto).toBe(7);
+        // Auto over a 20° box: the +2 rule's level 9 (8 when it sees the box wider)
+        expect(r.auto).toBeGreaterThanOrEqual(8);
         expect(r.picked).toBe(6);
-        expect(r.past).toEqual({ zoom: 5, user: 9 });
-        expect(r.back).toBe(5);
+        expect(r.past).toEqual({ zoom: 9, user: 9, held: true, around: true, hole: 1 });
+        // Auto again from the plane's camera pose, the north pole on screen: every longitude, level 6 at most (the
+        // whole world's 16,384-px window), nothing held, no coarse globe
+        expect(r.back).toEqual({ zoom: 6, held: false, around: false });
         expect(r.rows).toEqual({ planar: '', sphere: 'none' });
     });
 
@@ -321,7 +344,7 @@ test.describe('Globe terrain patch', () => {
         expect(r.plane).toMatchObject({ patch: false, plane: true, sphere: false, globe: 0, viewportClip: 1 });
     });
 
-    test("NASA's Blue Marble on the patch: read tile by tile in its atlas shader, one level finer than the terrain's; none in the sphere's", async ({
+    test("NASA's Blue Marble on the patch: read tile by tile in its atlas shader, one level finer than the terrain's, at most its finest (8); none in the sphere's", async ({
         prismPage: page,
     }) => {
         // Its tiles not reached: the drape asks for them, the level is under test
@@ -346,6 +369,57 @@ test.describe('Globe terrain patch', () => {
                 pictures: !!layer.renderer._globeTexture,
             };
         });
-        expect(r).toEqual({ zoom: 7, perTile: true, levels: [8], patch: 1, sphere: 0, pictures: false });
+        // The terrain at 8 or 9 over the 20° box (the +2 rule): Blue Marble's finest, 8
+        expect(r).toMatchObject({ perTile: true, levels: [8], patch: 1, sphere: 0, pictures: false });
+        expect(r.zoom).toBeGreaterThanOrEqual(8);
+    });
+
+    test("the patch's tiles: its box's and one around, on its window's copy, never folded at 180° or the south pole; its windows as large as the atlas holds with room for the levels under them, whatever the CPU tile cache (Kaveh 2026-11-19, 'Cut the cost now')", async ({
+        prismPage: page,
+    }) => {
+        const r = await page.evaluate(() => {
+            const dem = G.dem();
+            const was = dem._patchView;
+            const tiles = (view, zoom, sX, eX, sY, eY) => {
+                dem._patchView = view;
+                return dem._patchTileBox(zoom, sX, eX, sY, eY);
+            };
+            const out = {
+                // 12° across 180° at level 9 (columns of 360° / 512), in a window past the last column (511), then
+                // in one on the copy a period west
+                across: tiles({ lonMin: 173, lonMax: 185, latMin: -23.5, latMax: -11.5 }, 9, 490, 530, 250, 310),
+                west: tiles({ lonMin: 173, lonMax: 185, latMin: -23.5, latMax: -11.5 }, 9, -22, 18, 250, 310),
+                // Down to the south pole at level 6: its rows past the data's last (47), not folded to the top
+                south: tiles({ lonMin: -30, lonMax: 30, latMin: -90, latMax: -60 }, 6, 0, 63, 0, 63),
+                // Cut by the window
+                cut: tiles({ lonMin: -30, lonMax: 30, latMin: -90, latMax: -60 }, 6, 30, 63, 45, 63),
+            };
+            dem._patchView = was;
+            // The largest window by the atlas's slots: (2 × plane / 256 + 3)² tiles and a third more under them
+            const atlas = dem._tileAtlas;
+            const slots = atlas.capacity;
+            const cache = dem.tileCache.maxSize;
+            const plane = (capacity, cacheSize) => {
+                atlas.capacity = capacity;
+                dem.tileCache.maxSize = cacheSize;
+                return dem.getMaxPlaneSize();
+            };
+            out.planes = [
+                plane(6656, 6500),
+                plane(6656, 1000),
+                plane(5120, 6500),
+                plane(2048, 6500),
+                plane(1000, 6500),
+            ];
+            atlas.capacity = slots;
+            dem.tileCache.maxSize = cache;
+            return out;
+        });
+        expect(r.across).toEqual({ startX: 501, endX: 520, startY: 271, endY: 290 });
+        expect(r.west).toEqual({ startX: -11, endX: 8, startY: 271, endY: 290 });
+        expect(r.south).toEqual({ startX: 25, endX: 38, startY: 41, endY: 49 });
+        expect(r.cut).toEqual({ startX: 30, endX: 38, startY: 45, endY: 49 });
+        // 16,384 px from 4,992 slots of room (4,489 tiles), whatever the cache; 8,192 below that; 4,096 past 750
+        expect(r.planes).toEqual([16384, 16384, 8192, 8192, 4096]);
     });
 });

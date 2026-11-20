@@ -21,7 +21,8 @@ test('engine budgets keep their values', () => {
     expect(cfg.CACHE_CAPS).toEqual({ erddapResponseBytes: 200 * MiB, wmsTiles: 1024 });
     expect(cfg.MEMORY_CAPS).toEqual({
         demTexturePx: 4096,
-        demTileCache: { deviceMemoryShare: 0.25, defaultDeviceMemoryGB: 4, minTiles: 200, maxTiles: 4000 },
+        // maxTiles 6500: an L7 window of the globe's patch and its coarser levels (Kaveh 2026-11-19, "Bigger caches")
+        demTileCache: { deviceMemoryShare: 0.25, defaultDeviceMemoryGB: 4, minTiles: 200, maxTiles: 6500 },
         atlasResourceBytes: 1000 * MiB,
         vectorArrowCells: 1_000_000,
     });

@@ -14,6 +14,12 @@ import { createLogger } from '../../utils/Logger.js';
 const log = createLogger('DEMEngine');
 
 const ATLAS_LAYERS = 2048; // one DEM's atlas until now; TileAtlas caps it by hardware and resource size
+// Tiles the shared atlas holds at least (Kaveh 2026-11-19, "Double the atlas", then "Bigger caches"): 16,384-px
+// windows on the globe ((16384 / 256 + 3)² = 4,489 with the patch's edges, a third more for the coarser levels shown
+// while they load: DEMTileRenderer.getMaxPlaneSize), L7 over the 143° the switch's view sees; packed four a layer
+// (TileAtlas.plan: 512-px layers in two textures of 832), 1.63 GB of heights; a GPU granting less keeps what its probe
+// gives, and its windows what that holds
+const ATLAS_SLOTS = 6656;
 const AUTOSCALE_MS = 30000;
 
 /** Tiles the cache holds: a share of device memory, clamped (EngineConfig). */
@@ -69,7 +75,7 @@ export class DEMEngine {
     atlasFor(renderer, requiredSlots) {
         if (this.atlas || !renderer || !supportsAtlas(renderer)) return this.atlas;
         try {
-            this.atlas = new TileAtlas(renderer, this.tileSize, ATLAS_LAYERS, requiredSlots);
+            this.atlas = new TileAtlas(renderer, this.tileSize, ATLAS_LAYERS, Math.max(requiredSlots, ATLAS_SLOTS));
             this.atlas.initGL();
         } catch (err) {
             log.warn('GPU tile atlas init failed:', err.message);

@@ -32,19 +32,40 @@ import { demPyramid } from '../utils/demPyramid.js';
 import { demValueAt } from '../utils/DemSample.js';
 import { createLogger } from '../utils/Logger.js';
 import { datasetOpacity } from './common.js';
-import { boxSpan, cutBox, growBox, holdsBox, sameBox } from '../app/GlobeVisible.js';
+import { boxAround, boxMiddle, boxSpan, cutBox, growBox, holdsBox, lonWidth, sameBox } from '../app/GlobeVisible.js';
 
 const log = createLogger('DemLayer');
 
 const RENDER_THROTTLE_MS = 500; // tiles re-render at most this often while the view moves
 // The globe's patch (Kaveh 2026-11-18, "Globe Detail by Distance": A, "Margin around the box"): what the camera sees
-// inside the data viewport box, grown by this much of its size on every side (at least PATCH_MIN_PAD degrees); a new
-// box only when what is seen leaves it, or once a box PATCH_SHRINK of its size would do (a finer level)
+// inside the data viewport box, grown by this much of its size on every side (at least PATCH_MIN_PAD degrees, never
+// past the one window its level draws); a new box only when what is seen leaves it, once a box PATCH_SHRINK of its
+// size would do, or when its level changes
 const PATCH_MARGIN = 0.2;
 const PATCH_MIN_PAD = 0.05;
 const PATCH_SHRINK = 0.7;
 // Auto (follow viewport) never draws a coarser level, even fully zoomed out (Kaveh 2026-11-13: was 3)
 export const AUTO_MIN_LEVEL = 5;
+/**
+ * The globe's Auto levels (Kaveh 2026-11-18: "shift the default baseline to L6 ... all next layers depending the
+ * camera distance ... +1 ... further ... 5, 4 and 3, and stay baselined to 3 at the furthest", then "switch to 7, 8
+ * and 9 sooner to always keep the planet ideally crisped"; 2026-11-19: "Transpose again the whole Auto Data
+ * Resolution levels ... the default baseline set now to 7 ... switch to 6, only when the whole earth is entirely
+ * visible and small enough to have its size occupy only half of 3D render viewport"): past the baseline, the finer
+ * of `shift` levels above the plane's rule for the box the patch draws and, with `crisp`, the level whose samples are
+ * no larger than 1 / `samplesPerPixel` screen pixel on the ground under the camera; else `baseline` while the globe's
+ * diameter on screen is more than `baselineSize` of the 3-D view's height (the switch's Front pose: 0.57), a level
+ * less from there and each time it halves again, never below `floor`. The plane keeps AUTO_MIN_LEVEL. Read on each
+ * choice (tests and measures may set it).
+ */
+export const GLOBE_LEVELS = {
+    crisp: true,
+    samplesPerPixel: 2,
+    shift: 2,
+    baseline: 7,
+    baselineSize: 0.5,
+    floor: 3,
+};
 // A centre shift under about one viewport grid cell is zoom rounding, not a pan (H04 grid)
 const CELL_LON = (DATA_EXTENTS.lonMax - DATA_EXTENTS.lonMin) / WORLD_SIZE.x;
 const CELL_LAT = (DATA_EXTENTS.latMax - DATA_EXTENTS.latMin) / WORLD_SIZE.y;
@@ -151,7 +172,13 @@ class DemLayer {
         this._view = null;
         this._globeBox = null; // the globe's data viewport box (setGlobeBox)
         this._seen = null; // what the camera sees of the globe (setGlobeView)
+        this._seenHeight = null; // the camera's height above sea level then, globe radii (null: orthographic)
+        this._seenSize = null; // the globe's diameter on screen then, over the 3-D view's height
+        this._seenPixel = null; // a screen pixel's size on the ground under the camera then, radians of arc
+        this._seenMiddle = null; // the ground in the middle of the screen then, {lon, lat}
         this._patchBox = null; // the box the globe's patch draws (_repatch)
+        this._patchZoom = null; // its level (null: the plane's rule over the data viewport box)
+        this._patchHeld = false; // a picked level held over its window, the coarse globe around it
         this._exag = { surface: 1, depth: 1 };
         this._clip = null;
         this._drawn = null; // {zoom, x, y, size} of the window the shown tiles were drawn in
@@ -345,7 +372,11 @@ class DemLayer {
 
     setProjection(mode) {
         // What the camera sees and the boxes are the globe's: handed again on the way back (GlobeCamera.sync)
-        if (mode !== this._mode) this._seen = this._globeBox = this._patchBox = null;
+        if (mode !== this._mode) {
+            this._seen = this._seenHeight = this._seenPixel = this._seenSize = this._seenMiddle = null;
+            this._globeBox = this._patchBox = this._patchZoom = null;
+            this._patchHeld = false;
+        }
         this._mode = mode;
         if (!this._loaded) return;
         this.renderer.setProjection(mode);
@@ -375,52 +406,152 @@ class DemLayer {
     /**
      * What the camera sees of the globe (Kaveh 2026-11-18, "Globe Detail by Distance": A, "Visible patch"): the
      * patch draws only that, inside the data viewport box, so its level and mesh follow the camera's distance.
-     * @param {{west: number, east: number, south: number, north: number}|null} box - Degrees (GlobeVisible.visibleBox)
+     * @param {{west: number, east: number, south: number, north: number, height?: number|null, pixel?: number|null,
+     *   size?: number|null, centre?: {lon: number, lat: number}|null}|null} box - Degrees (GlobeVisible.visibleBox);
+     *   `height`: the camera's above sea level, globe radii (null: orthographic); `pixel`: a screen pixel's size on
+     *   the ground under the camera, radians of arc; `size`: the globe's diameter on screen over the 3-D view's height;
+     *   `centre`: the ground in the middle of the screen
      */
     setGlobeView(box) {
         this._seen = box ? { west: box.west, east: box.east, south: box.south, north: box.north } : null;
+        this._seenHeight = box?.height ?? null;
+        this._seenPixel = box?.pixel ?? null;
+        this._seenSize = box?.size ?? null;
+        this._seenMiddle = box?.centre ?? null;
         this._repatch();
     }
 
     /**
-     * @returns {{west, east, south, north}|null} The box the patch would draw now: what the camera sees inside the
-     *   data viewport box with its margin, cut there; the data viewport box until the camera's view is known; the
-     *   patch's own box while none of the data viewport box is in view
+     * The globe patch's level for what is seen (Kaveh 2026-11-18): a Data Resolution level picked as it is, the
+     * camera's distance no longer choosing it ("let the user manually pick whatever level he wants"); else Auto,
+     * GLOBE_LEVELS: past the baseline the finer of `shift` above the plane's rule for the box with its margin and the
+     * crisp level (its samples no larger than 1 / samplesPerPixel screen pixel on the ground under the camera: "ideally
+     * crisped"); else `baseline` while the globe's diameter on screen is more than `baselineSize` of the view's height,
+     * a level less from there and each time it halves again, never below `floor`; as far as one window of the atlas
+     * holds what is seen (16,384 px with the doubled atlas, Kaveh 2026-11-19: L7 holds 180°, L9 45°; every
+     * longitude, a pole on screen, to L6). A pick past it is held (Kaveh 2026-11-18, "Hold it in the centre"): drawn
+     * over the window it fills in the middle of the screen, the coarse globe around it (_choosePatch, setUnderlay).
+     * @param {{west, east, south, north}} seen - What is seen inside the data viewport box
+     * @returns {{level: number, held: boolean}}
      */
-    _patchTarget() {
+    _globeLevel(seen) {
+        const r = this.renderer;
+        const span = boxSpan(seen);
+        const fit = r.getMaxZoomForPlane(span);
+        if (r._userZoom != null) {
+            const level = Math.max(r.minZoom, Math.min(r._userZoom, r.maxZoom));
+            return { level, held: level > fit };
+        }
+        const L = GLOBE_LEVELS;
+        let finer = r.getMaxZoomForCoverage(Math.min(360, span * (1 + 2 * PATCH_MARGIN))) + L.shift;
+        // A sample of level z spans 2π / (tileSize × 2^z) of the globe's arc, at most a screen pixel `_seenPixel` there
+        // over samplesPerPixel
+        const px = this._seenPixel;
+        if (L.crisp && px > 0) {
+            finer = Math.max(finer, Math.ceil(Math.log2((2 * Math.PI * L.samplesPerPixel) / (r.tileSize * px))));
+        }
+        const size = this._seenSize;
+        let level;
+        if (finer > L.baseline) level = finer;
+        else if (!(size > 0) || size > L.baselineSize) level = L.baseline;
+        else level = Math.max(L.floor, L.baseline - 1 - Math.floor(Math.log2(L.baselineSize / size)));
+        return { level: Math.max(r.minZoom, Math.min(level, fit, r.maxZoom)), held: false };
+    }
+
+    /** @returns {number} Degrees one window of the patch covers at a level (the largest plane the atlas holds) */
+    _windowCover(level) {
+        const r = this.renderer;
+        return (r.getMaxPlaneSize() / (r.tileSize * 2 ** level)) * 360;
+    }
+
+    /**
+     * The patch's box and level now: what the camera sees inside the data viewport box with its margin (never past
+     * the window its level draws), cut there, at _globeLevel; a held pick over the window it fills around the
+     * ground in the middle of the screen; the data viewport box at the plane's rule until the camera's view is known;
+     * the patch as it is while none of the data viewport box is in view.
+     * @returns {{box: Object, level: number|null, held?: boolean, seen?: Object, middle?: Object}|null}
+     */
+    _choosePatch() {
         const data = this._globeBox;
         if (!data) return null;
-        if (!this._seen) return data;
+        if (!this._seen) return { box: data, level: null };
         const seen = cutBox(this._seen, data);
-        if (!seen) return this._patchBox ?? data;
-        return cutBox(growBox(seen, PATCH_MARGIN, PATCH_MIN_PAD), data) ?? seen;
+        if (!seen) {
+            return this._patchBox
+                ? { box: this._patchBox, level: this._patchZoom, held: this._patchHeld }
+                : { box: data, level: null };
+        }
+        const { level, held } = this._globeLevel(seen);
+        if (held) {
+            const middle = this._seenMiddle ?? boxMiddle(seen);
+            // A hair inside its window: the window's plane holds it whole
+            const around = boxAround(middle.lon, middle.lat, this._windowCover(level) * 0.98);
+            return { box: cutBox(around, data) ?? around, level, held, seen, middle };
+        }
+        const grown = growBox(seen, PATCH_MARGIN, PATCH_MIN_PAD, this._windowCover(level));
+        return { box: cutBox(grown, data) ?? seen, level, held, seen };
     }
 
     /**
      * A new box for the patch, only on a real change: what the camera sees inside the data viewport box has left the
-     * patch's box, or a box PATCH_SHRINK of its size would hold it (the camera came closer: a finer level), or the
-     * data viewport box no longer holds the patch's box.
+     * patch's box, a box PATCH_SHRINK of its size would hold it (the camera came closer), its level is another (the
+     * camera's distance, a Data Resolution pick), or the data viewport box no longer holds it; a held pick's window
+     * once the middle of the screen leaves the middle fifth-and-more of it.
+     * @param {boolean} [force] - Chosen again and placed even when it holds (Data Resolution, detail rows)
      */
-    _repatch() {
+    _repatch(force = false) {
         const r = this.renderer;
-        const data = this._globeBox;
-        if (!this._loaded || !r._patch || !data) return;
+        if (!this._loaded || !r._patch || !this._globeBox) return;
         const now = this._patchBox;
-        const seen = this._seen && cutBox(this._seen, data);
-        if (now && holdsBox(data, now)) {
-            if (!seen) return;
-            const grown = cutBox(growBox(seen, PATCH_MARGIN, PATCH_MIN_PAD), data) ?? seen;
-            if (holdsBox(now, seen) && boxSpan(grown) >= PATCH_SHRINK * boxSpan(now)) return;
+        const next = this._choosePatch();
+        if (!next) return;
+        const same = next.level === this._patchZoom && !!next.held === !!this._patchHeld;
+        if (!force && now && next.seen && same && holdsBox(this._globeBox, now)) {
+            if (next.held) {
+                const m = boxMiddle(now);
+                const dLon = Math.abs(((((next.middle.lon - m.lon + 180) % 360) + 360) % 360) - 180);
+                if (dLon < 0.2 * lonWidth(now) && Math.abs(next.middle.lat - m.lat) < 0.2 * (now.north - now.south)) {
+                    return;
+                }
+            } else if (holdsBox(now, next.seen) && boxSpan(next.box) >= PATCH_SHRINK * boxSpan(now)) return;
         }
-        const next = this._patchTarget();
-        if (!next || sameBox(next, now)) return;
-        this._patchBox = next;
-        this._sync(false);
+        if (!force && sameBox(next.box, now) && same) return;
+        this._patchBox = next.box;
+        this._patchZoom = next.level;
+        this._patchHeld = !!next.held;
+        // A held pick: the coarse globe's texture asked for before the window's tiles, ready when its first tiles
+        // land (it was asked at that commit, its 32 tiles behind the window's thousands: seconds of no globe around)
+        if (this._patchHeld && !r._underlayTexture) r._loadUnderlay();
+        this._sync(force);
+    }
+
+    /**
+     * @returns {{west, east, south, north}|null} The globe patch's window as its tiles were last drawn (the atlas's
+     *   origin and plane at that commit), cut at the data viewport box: the coarse globe's hole
+     */
+    _drawnWindow() {
+        const r = this.renderer;
+        const u = r._atlasMaterial?.uniforms;
+        if (!u?.geoAffine || !u.mosaicOrigin) return null;
+        const a = u.geoAffine.value;
+        const mo = u.mosaicOrigin.value;
+        const size = r._renderedPlaneSize ?? r.planeSize;
+        const west = a.x + mo.x * a.y;
+        const east = a.x + (mo.x + size) * a.y;
+        const north = a.z + mo.y * a.w;
+        const south = a.z + (mo.y + size) * a.w;
+        const window = boxAround((west + east) / 2, (north + south) / 2, east - west);
+        return (this._globeBox && cutBox(window, this._globeBox)) ?? window;
     }
 
     /** @returns {{lonMin, lonMax, latMin, latMax}|null} The patch's box as the engine's view: east past 180° across it */
     _globeView() {
-        this._patchBox ??= this._patchTarget();
+        if (!this._patchBox) {
+            const chosen = this._choosePatch();
+            this._patchBox = chosen?.box ?? null;
+            this._patchZoom = chosen?.level ?? null;
+            this._patchHeld = !!chosen?.held;
+        }
         const b = this._patchBox;
         if (!b) return null;
         return { lonMin: b.west, lonMax: b.east > b.west ? b.east : b.east + 360, latMin: b.south, latMax: b.north };
@@ -439,6 +570,9 @@ class DemLayer {
         if (globe && !r._patch) return;
         const view = globe ? this._globeView() : this._view;
         if (!r.planeMesh || !r.metadata || !view) return;
+        // The box the patch draws, before its render: its tiles alone are fetched (DEMTileRenderer._patchTileBox); its
+        // draped tiles' box (DrapeTiles)
+        if (globe) r._patchView = view;
         const lonRange = view.lonMax - view.lonMin;
         const latRange = view.latMax - view.latMin;
         const centerLon = (view.lonMin + view.lonMax) / 2;
@@ -465,9 +599,12 @@ class DemLayer {
         // Data Resolution: the picked level, else Auto (the level whose plane
         // covers the view, never below AUTO_MIN_LEVEL: Kaveh 2026-11-13), as
         // far as the view allows (the largest plane drawn): a level past it
-        // shows the finest it can rather than stalling
-        const wanted = r._userZoom ?? Math.max(r.getMaxZoomForCoverage(span), Math.min(AUTO_MIN_LEVEL, r.maxZoom));
-        const zoom = Math.max(r.minZoom, Math.min(wanted, r.getMaxZoomForPlane(span)));
+        // shows the finest it can rather than stalling. On the globe once the
+        // camera's view is known: the level chosen with the patch (_globeLevel)
+        const patchZoom = globe ? this._patchZoom : null;
+        const wanted =
+            patchZoom ?? r._userZoom ?? Math.max(r.getMaxZoomForCoverage(span), Math.min(AUTO_MIN_LEVEL, r.maxZoom));
+        const zoom = Math.max(r.minZoom, Math.min(wanted, patchZoom ?? r.getMaxZoomForPlane(span), r.maxZoom));
         const zoomChanged = zoom !== r.zoom;
         // setZoomForProjection re-centres, which renders: a hidden DEM fetches nothing
         if (zoomChanged) {
@@ -493,10 +630,8 @@ class DemLayer {
         if (zoomChanged) r._renderedOffset = { x: r.offset.x, y: r.offset.y };
 
         if (globe) {
-            // Its points placed on the sphere by its own shader, cut to the box by the clipping box; the box for
-            // its draped tiles (DrapeTiles)
+            // Its points placed on the sphere by its own shader, cut to the box by the clipping box
             r.setViewportClipping(false);
-            r._patchView = view;
             return;
         }
 
@@ -549,7 +684,10 @@ class DemLayer {
 
     /** Re-place and re-render under the current view (after a zoom or detail change). */
     resync() {
-        if (this._loaded && this._view) this._sync(true);
+        if (!this._loaded) return;
+        // On the globe's patch its level and box are chosen again (a Data Resolution pick, Auto)
+        if (this.renderer._patch && this.renderer.projection === 'spherical') return this._repatch(true);
+        if (this._view) this._sync(true);
     }
 
     _tilesRendered() {
@@ -561,6 +699,9 @@ class DemLayer {
         if (at) this._drawn = { zoom: r._renderedZoom, x: at.x, y: at.y, size: r.planeSize };
         // The clip box follows the window the tiles were drawn in
         this._applyClip();
+        // A held pick on the globe (Kaveh 2026-11-18, "Hold it in the centre"): the coarse globe around the window
+        // these tiles were drawn in; none once the patch holds what is seen
+        if (r._patch && r.projection === 'spherical') r.setUnderlay(this._patchHeld ? this._drawnWindow() : null);
         if (!r.planeMesh) return;
         // Settled: the mesh offset folds back into the new tiles
         if (r._isSettled) {

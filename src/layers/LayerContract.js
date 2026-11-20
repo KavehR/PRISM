@@ -61,10 +61,14 @@ export const LAYER_METHODS = Object.freeze([
  *
  * globeView: registration `globeView: true`. setGlobeView(box) with what the
  * camera sees of the globe ({west, east, south, north}, degrees, as globeBox;
- * GlobeVisible.visibleBox) whenever it changes on the globe (again on each
- * return to it): the terrain's patch draws that, inside the data viewport box,
- * so its level and mesh follow the camera's distance (Kaveh 2026-11-18, "Globe
- * Detail by Distance": A, "Visible patch").
+ * GlobeVisible.visibleBox; `height`: the camera's above sea level, in globe
+ * radii, null for an orthographic camera; `pixel`: a screen pixel's size on
+ * the ground under the camera, radians of arc; `size`: the whole globe's
+ * diameter on screen over the 3-D view's height; `centre`: the ground in the
+ * middle of the screen, {lon, lat} or null) whenever it changes on the globe
+ * (again on each return to it): the terrain's patch draws that, inside the
+ * data viewport box, so its level and mesh follow the camera's distance (Kaveh
+ * 2026-11-18, "Globe Detail by Distance": A, "Visible patch").
  */
 export const LAYER_CAPABILITIES = Object.freeze({
     timeline: { declaredBy: 'supportsTimeline', methods: ['setProgress'] },

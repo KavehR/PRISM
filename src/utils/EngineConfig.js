@@ -62,7 +62,9 @@ export const MEMORY_CAPS = Object.freeze({
     demTexturePx: 4096,
     // DEM tile cache: share of navigator.deviceMemory (GB, 4 when unknown),
     // clamped to [minTiles, maxTiles].
-    demTileCache: Object.freeze({ deviceMemoryShare: 0.25, defaultDeviceMemoryGB: 4, minTiles: 200, maxTiles: 4000 }),
+    // maxTiles 6500 (Kaveh 2026-11-19, "Bigger caches"): an L7 window of the globe's patch and its coarser levels
+    // (~5,800 tiles, 1.6 GB) without fetching them again; smaller devices take their share and smaller windows
+    demTileCache: Object.freeze({ deviceMemoryShare: 0.25, defaultDeviceMemoryGB: 4, minTiles: 200, maxTiles: 6500 }),
     // Largest single GL resource of the GPU tile atlas. Measured on
     // ANGLE/D3D11 + RTX 5080: 512x512x1057 (1057 MB) succeeds, 512x512x1321
     // (1321 MB) returns INVALID_OPERATION. Held slightly under that.
