@@ -12,6 +12,7 @@
 import { test, expect } from '@playwright/test';
 import { APP_BASE } from '../helpers/app-base.mjs';
 import { installBundledIds } from '../helpers/bundled.mjs';
+import { useGlobeStructure } from '../helpers/app-helpers.mjs';
 
 test.setTimeout(240000);
 
@@ -221,6 +222,8 @@ test("C6 on the globe: its three layers read tile by tile at level 5 in the patc
         APP.viewportManager.recreateTexture?.();
     });
     await expect.poll(() => page.evaluate(() => window.drapeState().count), POLL).toBe(3);
+    // The patch's shader under test: the Quadtree is the globe's default from its phase 4 (Kaveh 2026-11-21)
+    await useGlobeStructure(page, 'patch');
     await page.evaluate(() => APP.setProjection('spherical'));
     await expect
         .poll(
@@ -265,6 +268,8 @@ test("on the globe's patch the tiles lie where the globe's picture lies, at its 
 }) => {
     await page.evaluate(() => APP.bundles.step('nasaBlueMarble'));
     await expect.poll(() => page.evaluate(() => window.drapeState().count), POLL).toBe(1);
+    // The patch under test: the Quadtree is the globe's default from its phase 4 (Kaveh 2026-11-21)
+    await useGlobeStructure(page, 'patch');
     await page.evaluate(() => {
         // Data Resolution 4, as a click sets it: the globe picture's level (GEBCO's best whole-world one); then the globe
         const select = APP.controlPanel.controls.get('Data Resolution').element;

@@ -37,6 +37,28 @@ import { boxAround, boxMiddle, boxSpan, cutBox, growBox, holdsBox, lonWidth, sam
 const log = createLogger('DemLayer');
 
 const RENDER_THROTTLE_MS = 500; // tiles re-render at most this often while the view moves
+// The globe's Quadtree commits at every camera move that changes its nodes, and as its tiles stream in (Kaveh
+// 2026-11-21, phase 4): the layers placed on the ground (each re-places every point: C6's outlines 0.9 s) hear its
+// 'tiles' once its commits rest this long; with the camera still, new heights at least every QUADTREE_TILES_MS
+// while they keep coming
+export const QUADTREE_REST_MS = 300;
+export const QUADTREE_TILES_MS = 1000;
+
+/**
+ * How long the layers placed on the globe's Quadtree wait, from a commit, to hear its 'tiles' (Kaveh 2026-11-21,
+ * phase 4): until its commits rest QUADTREE_REST_MS; with the camera still, new heights waiting since `heightsSince`
+ * at most QUADTREE_TILES_MS since then
+ * @param {number} now - ms (performance.now)
+ * @param {number} movedAt - When the camera last moved
+ * @param {number|null} heightsSince - Since when new heights wait (null: none)
+ * @returns {number} ms
+ */
+export function quadtreeGroundWait(now, movedAt, heightsSince) {
+    const still = !(now - movedAt < QUADTREE_REST_MS);
+    const last = still && heightsSince != null ? heightsSince + QUADTREE_TILES_MS - now : Infinity;
+    return Math.max(0, Math.min(QUADTREE_REST_MS, last));
+}
+
 // The globe's patch (Kaveh 2026-11-18, "Globe Detail by Distance": A, "Margin around the box"): what the camera sees
 // inside the data viewport box, grown by this much of its size on every side (at least PATCH_MIN_PAD degrees, never
 // past the one window its level draws); a new box only when what is seen leaves it, once a box PATCH_SHRINK of its
@@ -75,8 +97,11 @@ export const GLOBE_STRUCTURES = Object.freeze([
     { value: 'patch', label: 'Visible Patch' },
     { value: 'quadtree', label: 'Quadtree' },
 ]);
-/** The structure every load starts with: the Visible Patch until the Quadtree's phase 4 (Kaveh 2026-11-20, [1/3]) */
-export const DEFAULT_GLOBE_STRUCTURE = 'patch';
+/**
+ * The structure every load starts with: the Quadtree from its phase 4, once his Firefox look passed (Kaveh 2026-11-20,
+ * [1/3]; 2026-11-21); the Visible Patch before
+ */
+export const DEFAULT_GLOBE_STRUCTURE = 'quadtree';
 // A centre shift under about one viewport grid cell is zoom rounding, not a pan (H04 grid)
 const CELL_LON = (DATA_EXTENTS.lonMax - DATA_EXTENTS.lonMin) / WORLD_SIZE.x;
 const CELL_LAT = (DATA_EXTENTS.latMax - DATA_EXTENTS.latMin) / WORLD_SIZE.y;
@@ -218,6 +243,11 @@ class DemLayer {
         this._lonRange = 0;
         this._lastRender = 0;
         this._renderTimer = null; // a throttled render of the view a move ended on
+        // The quadtree's ground told to the layers placed on it once its commits rest (_quadtreeRendered): the timer,
+        // since when new heights wait, when the camera last moved
+        this._groundTimer = null;
+        this._heightsSince = null;
+        this._movedAt = -Infinity;
 
         const src = dataset.dataSource || {};
         const r = new DEMTileRenderer(this.root, {
@@ -246,8 +276,8 @@ class DemLayer {
         r.onTilesRendered = () => this._tilesRendered();
         // The GPU Atlas row or the Acceleration Structure turned the globe's patch or quadtree on or off: placed again
         r.onPatchChanged = () => this._placeGlobe();
-        // The quadtree's tiles shown: the terrain's readers follow, the idle loop draws them
-        r.onQuadtreeCommit = () => this._quadtreeRendered();
+        // The quadtree's tiles or nodes shown: the terrain's readers follow, the idle loop draws them
+        r.onQuadtreeCommit = (_, heights) => this._quadtreeRendered(heights);
         // Made on the first switch to it: cut at the clipping box from the start
         r.onQuadtreeMade = (q) => q.setClip(this._clip);
         r.onRenderComplete = () => {
@@ -471,6 +501,7 @@ class DemLayer {
         // 2026-11-20); the patch keeps its box's level
         this._seenCamera = box?.camera ?? null;
         this._seenRows = box?.rows ?? 0;
+        this._movedAt = performance.now();
         if (this.renderer._quadtree && this._seenCamera) {
             this.renderer._globeQuadtree?.setView(this._seenCamera, this._seenRows);
         }
@@ -511,11 +542,32 @@ class DemLayer {
         this._sync(true);
     }
 
-    /** The quadtree's tiles shown (GlobeQuadtree commits): drawn from now, the terrain's readers and a redraw follow */
-    _quadtreeRendered() {
+    /**
+     * The quadtree showed something new (GlobeQuadtree commits): drawn from now, a redraw follows; the drape follows
+     * its nodes at once ('nodes'); the layers placed on the ground and the readers of its values once its commits
+     * rest, and with the camera still new heights at least every QUADTREE_TILES_MS ('tiles': Kaveh 2026-11-21, phase
+     * 4, "cut if it costs frames")
+     * @param {boolean} [heights] - Tiles newly drawn or the terrain shown; false: its nodes alone (the camera moved)
+     */
+    _quadtreeRendered(heights = true) {
         this.root.visible = true;
-        this.host.terrain?.rendered(this);
         this.host.requestRender?.(2);
+        this.host.terrain?.rendered(this, 'nodes');
+        const now = performance.now();
+        if (heights) this._heightsSince ??= now;
+        clearTimeout(this._groundTimer);
+        this._groundTimer = setTimeout(
+            () => this._groundChanged(),
+            quadtreeGroundWait(now, this._movedAt, this._heightsSince)
+        );
+    }
+
+    /** The quadtree's ground told to its readers: the layers placed on it, the values' readers */
+    _groundChanged() {
+        this._groundTimer = null;
+        this._heightsSince = null;
+        if (this._disposed) return;
+        this.host.terrain?.rendered(this);
         this.host.dataChanged?.(this.dataset.id);
     }
 
@@ -915,6 +967,7 @@ class DemLayer {
     dispose() {
         this._disposed = true;
         clearTimeout(this._renderTimer);
+        clearTimeout(this._groundTimer);
         this.renderer.dispose();
         this.host.scene.remove(this.root);
     }

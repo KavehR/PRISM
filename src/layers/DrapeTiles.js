@@ -54,6 +54,12 @@ const UPLOAD_SLICE_MS = 6;
 /** Arrivals shown at most this often: one map for several tiles. */
 const REMAP_MS = 100;
 
+/**
+ * The globe's Quadtree's nodes followed at most this often (its last nodes always): moving, it commits a frame, and
+ * a plan cost 6 ms a frame at Alps 3,000 km (Kaveh 2026-11-21, phase 4). Meanwhile new nodes read a coarser band.
+ */
+const QUADTREE_REPLAN_MS = 100;
+
 /** Rounding allowed on a cell line, in cells (the grid's affine is not exact in binary). */
 const GRID_EPS = 1e-7;
 
@@ -424,6 +430,9 @@ export class DrapeTiles {
         this._remapTimer = null;
         this._commitQueued = false;
         this._forced = false; // a commit asked other than by the terrain's notice
+        // The quadtree's last plan made when, and the plan for its last nodes waiting (QUADTREE_REPLAN_MS)
+        this._replannedAt = -Infinity;
+        this._replanTimer = null;
         this._disposed = false;
     }
 
@@ -642,13 +651,24 @@ export class DrapeTiles {
         }
         const specs = this.layers.map((layer) => this._spec(layer));
         const was = this._plan;
-        const same =
+        const sameLayers =
             was?.mode === 'quadtree' &&
-            was.leaves === nodes.leaves &&
-            was.nodePlan === nodes.plan &&
             was.layers.length === specs.length &&
             was.layers.every((p, i) => p.layer === this.layers[i] && p.spec.max === specs[i].max);
+        const same = sameLayers && was.leaves === nodes.leaves && was.nodePlan === nodes.plan;
         if (same && !forced) return;
+        // Its nodes alone changed: planned again at most every QUADTREE_REPLAN_MS, the last change always
+        if (sameLayers && !forced) {
+            const wait = this._replannedAt + QUADTREE_REPLAN_MS - performance.now();
+            if (wait > 0) {
+                this._replanTimer ??= setTimeout(() => {
+                    this._replanTimer = null;
+                    this.commit(true);
+                }, wait);
+                return;
+            }
+        }
+        this._replannedAt = performance.now();
         const parts = drawnParts(nodes.grid, nodes.leaves, nodes.plan);
         const { shift, tiles } = quadtreeDrapeFit(parts, specs, atlas.capacity - HEADROOM);
         this._plan = {
@@ -963,7 +983,8 @@ export class DrapeTiles {
     _release() {
         clearTimeout(this._uploadTimer);
         clearTimeout(this._remapTimer);
-        this._uploadTimer = this._remapTimer = null;
+        clearTimeout(this._replanTimer);
+        this._uploadTimer = this._remapTimer = this._replanTimer = null;
         this._uploads.length = 0;
         this._queued.clear();
         this._plan = null;

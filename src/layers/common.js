@@ -15,7 +15,10 @@ export function datasetBBox(dataset) {
 
 /**
  * Place a layer again when the reference terrain changes (another DEM,
- * finer tiles): after `delayMs` while it shows, else once shown again.
+ * finer tiles): after `delayMs` while it shows, else once shown again. Not
+ * for the levels the globe's Quadtree draws as the camera moves ('nodes':
+ * each move would place every point again; its 'tiles' follows once the
+ * camera rests).
  * @param {Object|null} terrain - host.terrain (Terrain.js)
  * @param {Function} place - Places the layer on the current ground
  * @param {Function} shown - Whether the layer shows
@@ -25,7 +28,8 @@ export function datasetBBox(dataset) {
 export function followTerrain(terrain, place, shown, delayMs = 200) {
     let stale = false;
     let timer = null;
-    const changed = () => {
+    const changed = (what) => {
+        if (what === 'nodes') return;
         stale = true;
         if (timer || !shown()) return;
         timer = setTimeout(() => {

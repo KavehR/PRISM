@@ -10,6 +10,7 @@
  */
 /* global G */
 import { test, expect } from '../fixtures/prism-app.fixture.mjs';
+import { useGlobeStructure } from '../helpers/app-helpers.mjs';
 
 test.setTimeout(240000);
 
@@ -96,6 +97,8 @@ test.describe('Globe detail by distance', () => {
         await page.waitForFunction(() => !!APP.terrainDem?.()?._tileAtlas, null, { timeout: 60000 });
         // The boot's end (its last step sets the camera's pose): set when every dataset is in
         await page.waitForFunction(() => typeof APP.handleExampleLoad === 'function', null, { timeout: 120000 });
+        // The Visible Patch's levels by distance: the Quadtree is the globe's default from its phase 4 (Kaveh 2026-11-21)
+        await useGlobeStructure(page, 'patch');
     });
 
     test.afterEach(async ({ prismPage: page }) => {

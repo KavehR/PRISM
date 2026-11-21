@@ -13,6 +13,27 @@ export async function startupOver(page) {
 }
 
 /**
+ * The globe's Acceleration Structure for this page's DEMs (Visualization
+ * Controls › Projection): the tests of the Visible Patch choose it, the
+ * Quadtree being the default from its phase 4 (Kaveh 2026-11-21). Where the
+ * row is not built (no DEM selected yet), through the engine's setter.
+ * @param {import('@playwright/test').Page} page
+ * @param {'patch'|'quadtree'} structure
+ */
+export async function useGlobeStructure(page, structure) {
+    await page.evaluate(async (s) => {
+        const select = APP.controlPanel?.controls?.get('Acceleration Structure')?.element;
+        if (select) {
+            select.value = s;
+            select.dispatchEvent(new Event('change'));
+            return;
+        }
+        const { setGlobeStructure } = await import('./src/layers/DemLayer.js');
+        setGlobeStructure(APP, s);
+    }, structure);
+}
+
+/**
  * Activate a bundled dataset by its source key (e.g. 'uup07'; see
  * tests/helpers/bundled.mjs).
  */

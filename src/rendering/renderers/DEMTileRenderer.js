@@ -4040,7 +4040,7 @@ ${TERRAIN_COLOUR_GLSL}
         this._quadtree = !!on;
         if (this._quadtree && !this._globeQuadtree) {
             this._globeQuadtree = new GlobeQuadtree(this);
-            this._globeQuadtree.onCommit = () => this.onQuadtreeCommit?.(this);
+            this._globeQuadtree.onCommit = (q, heights) => this.onQuadtreeCommit?.(this, heights);
             this.addToScene(this._globeQuadtree.group);
             // The clipping box handed over before it was made (DemLayer._applyClip)
             this.onQuadtreeMade?.(this._globeQuadtree);

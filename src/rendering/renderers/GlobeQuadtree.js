@@ -6,8 +6,8 @@
  * nearest the camera, covers fewer than 8 of its samples (distance only: no incidence), so the mesh is finer under the
  * camera and coarser towards the horizon; past the pyramid's last level it splits on, up to three levels more (12 for
  * GEBCO), reading that last level's tile. Nodes off screen, behind the horizon (the highest relief over the lowest) or
- * outside the globe's data viewport box are not drawn. When the tiles wanted pass three quarters of the atlas, the
- * samples a pixel go down until they fit.
+ * outside the globe's data viewport box are not drawn. When the tiles wanted pass three quarters of the atlas (or the
+ * nodes MAX_NODES), the samples a pixel go down until they fit.
  *
  * Each node draws one 33 × 33 grid, all nodes in one instanced mesh (batches of 2,048). Where the node across an edge
  * is coarser, the edge's points are placed as that node draws its edge (on its level; between its points, on its
@@ -31,6 +31,13 @@
  * "Drawn level − 2"), within each layer's own levels, their tiles found from the point's own longitude and latitude (the
  * place its height is drawn at: no drift), mipmapped from the node's longitude as it runs (no seam at 180°); a draped
  * picture (not in tiles) is placed by the same longitude and latitude.
+ *
+ * Phase 4, "Speed, limits" (Kaveh 2026-11-21): the heights stay read in the vertex shader (0.02 to 1 ms a frame at
+ * his views on his GPU, under the 2 ms a per-node bake was for); a camera move costs one selection (the samples a
+ * pixel kept from the last move; no logarithm a node, trigonometry only off its longitudes; the neighbours' walk
+ * stopped at the first node split); past the atlas's share or MAX_NODES the samples a pixel go down by as little as
+ * fits and up again where they fit; a commit of its nodes alone (the camera moving) tells its layer so (onCommit's
+ * `heights` false): the drape follows, the layers placed on the ground wait for the camera to rest.
  *
  * @license MIT
  */
@@ -70,6 +77,14 @@ export const INCIDENCE = 0;
 export const BATCH = 2048;
 /** Of the atlas the wanted tiles may take before the samples a pixel go down (and a held pick's box with them) */
 export const ATLAS_SHARE = 0.75;
+/**
+ * Nodes drawn at most, the samples a pixel lowered as for the atlas past it (Kaveh 2026-11-21, phase 4): past the
+ * pyramid's last level the mesh splits on without a new tile, so on a 4K screen (six times his pixels) a view straight
+ * down at 1,350 km drew 16,175 nodes (33 M triangles); his heaviest view draws 10,939. Six batches.
+ */
+export const MAX_NODES = 6 * BATCH;
+/** Lowered by the atlas's share or the nodes' limit, the samples a pixel aim at this much of it (room to move a little) */
+const BUDGET_AIM = 0.95;
 /** The atlas's slots when the renderer has none yet (DEMEngine's ATLAS_SLOTS): a held pick's box is never unbounded */
 const DEFAULT_CAPACITY = 6656;
 /** A held pick's box moves once the middle of the screen leaves its middle part (this share of its side from its centre) */
@@ -222,8 +237,10 @@ const SHAPES_MAX = 200000;
 
 /**
  * A node's fixed geometry, made once per grid and node: its box in degrees, its middle's direction (cx, cy, cz) and
- * its angular radius (rho; the farthest point of a longitude-latitude box from its middle is a corner)
- * @returns {{nb: Object, cx: number, cy: number, cz: number, rho: number, cosRho: number}}
+ * its angular radius (rho; the farthest point of a longitude-latitude box from its middle is a corner); its middle
+ * longitude and half width, the sines and cosines of its south and north latitudes (nearestCos without trigonometry)
+ * @returns {{nb: Object, cx: number, cy: number, cz: number, rho: number, cosRho: number, mid: number, half: number,
+ *   sinS: number, cosS: number, sinN: number, cosN: number}}
  */
 function nodeShape(grid, z, x, y) {
     const shapes = (grid.shapes ??= new Map());
@@ -246,7 +263,30 @@ function nodeShape(grid, z, x, y) {
         }
     }
     cosRho = Math.max(-1, Math.min(1, cosRho));
-    shape = { nb, cx, cy, cz, rho: Math.acos(cosRho), cosRho };
+    shape = {
+        nb,
+        cx,
+        cy,
+        cz,
+        rho: Math.acos(cosRho),
+        cosRho,
+        mid: midLon,
+        half: (nb.e - nb.w) / 2,
+        sinS: Math.sin(nb.s * DEG),
+        cosS: Math.cos(nb.s * DEG),
+        sinN: Math.sin(nb.n * DEG),
+        cosN: Math.cos(nb.n * DEG),
+        // The sphere round its relief and its reach past the horizon, kept for the relief they were made for
+        // (nodeVisible)
+        rMin: NaN,
+        rMax: NaN,
+        t: 0,
+        radius: 0,
+        occluder: NaN,
+        lift: 0,
+        cosLift: 1,
+        sinLift: 0,
+    };
     if (shapes.size >= SHAPES_MAX) shapes.clear();
     shapes.set(key, shape);
     return shape;
@@ -307,24 +347,36 @@ export function wantedLevel(view, d, spp = SAMPLES_PER_PIXEL) {
 }
 
 /**
- * The distance from the camera to a node's nearest point on the sea-level sphere: the camera's longitude and
- * latitude clamped into its box (off its longitudes, along the nearer meridian edge to the point nearest the camera);
- * with an incidence factor, lengthened as the ground there slants away from the line of sight.
+ * The cosine of the angle from the point under the camera to a node's nearest point on the sea-level sphere: the
+ * camera's longitude and latitude clamped into its box (off its longitudes, along the nearer meridian edge to the point
+ * nearest the camera). Trigonometry only off its longitudes, one cosine (Kaveh 2026-11-21, phase 4: the selection a
+ * camera move costs): on that meridian the latitude nearest the camera is atan2(a, b), whose cosine there is |(a, b)|;
+ * past its latitudes, its nearer edge's (their sines and cosines kept by nodeShape).
  */
-function nearestDistance(nb, view, incidence = INCIDENCE) {
-    const half = (nb.e - nb.w) / 2;
-    const dl = wrapLon(view.lon - (nb.w + half));
-    let cos;
+function nearestCos(shape, view) {
+    const half = shape.half;
+    const dl = wrapLon(view.lon - shape.mid);
     if (Math.abs(dl) <= half) {
-        const lat = Math.max(nb.s, Math.min(nb.n, view.lat)) * DEG;
-        cos = Math.sin(lat) * view.sinLat + Math.cos(lat) * view.cosLat;
-    } else {
-        // From the nearer edge to the camera's longitude; on that meridian the latitude nearest the camera
-        const cosLon = Math.cos((dl > 0 ? dl - half : dl + half) * DEG);
-        const star = Math.atan2(view.sinLat, view.cosLat * cosLon) / DEG;
-        const lat = Math.max(nb.s, Math.min(nb.n, star)) * DEG;
-        cos = Math.sin(lat) * view.sinLat + Math.cos(lat) * view.cosLat * cosLon;
+        if (view.lat < shape.nb.s) return shape.sinS * view.sinLat + shape.cosS * view.cosLat;
+        if (view.lat > shape.nb.n) return shape.sinN * view.sinLat + shape.cosN * view.cosLat;
+        return 1;
     }
+    // From the nearer edge to the camera's longitude
+    const cosLon = Math.cos((dl > 0 ? dl - half : dl + half) * DEG);
+    const a = view.sinLat;
+    const b = view.cosLat * cosLon;
+    // North of its north (or over the pole, past 90°), south of its south (or past -90°), else within its latitudes
+    if (b < 0 ? a >= 0 : b * shape.sinN - a * shape.cosN < 0) return shape.sinN * a + shape.cosN * b;
+    if (b < 0 || a * shape.cosS - b * shape.sinS < 0) return shape.sinS * a + shape.cosS * b;
+    return Math.sqrt(a * a + b * b);
+}
+
+/**
+ * The distance from the camera to a node's nearest point on the sea-level sphere (nearestCos); with an incidence
+ * factor, lengthened as the ground there slants away from the line of sight.
+ */
+function nearestDistance(shape, view, incidence = INCIDENCE) {
+    const cos = nearestCos(shape, view);
     const dc = view.distance;
     const d = Math.sqrt(Math.max(0, dc * dc + 1 - 2 * dc * cos));
     if (!incidence || !(d > 0)) return d;
@@ -335,35 +387,48 @@ function nearestDistance(nb, view, incidence = INCIDENCE) {
 
 /**
  * Whether a node may show: in front of the horizon (its relief's highest over the globe's lowest terrain), in the
- * camera's frustum (a sphere round its relief).
+ * camera's frustum (a sphere round its relief). What depends on the relief alone is kept on its shape.
  * @param {Object} shape - nodeShape
  * @param {Object} view - cameraView, with `horizon`: the angle from the point under the camera to the tangent of the
- *   globe's lowest terrain (Infinity: none)
+ *   globe's lowest terrain (Infinity: none), and its cosine and sine
  * @param {number} rMin - The node's lowest radius
  * @param {number} rMax - Its highest
  * @param {number} occluder - The globe's lowest radius: no line of sight passes under it
  */
 function nodeVisible(shape, view, rMin, rMax, occluder) {
-    // Behind the horizon: past the tangent from the camera to the lowest terrain, by what its highest relief adds
-    const reach = view.horizon + (rMax > occluder ? Math.acos(occluder / rMax) : 0) + shape.rho;
-    if (reach < Math.PI) {
-        const b = view.back;
-        if (shape.cx * b.x + shape.cy * b.y + shape.cz * b.z < Math.cos(reach)) return false;
+    if (shape.rMin !== rMin || shape.rMax !== rMax || shape.occluder !== occluder) {
+        // What its highest relief adds past the horizon; a sphere round its relief: from its middle at the lowest,
+        // round its rim at the highest
+        const lift = (rMax > occluder ? Math.acos(occluder / rMax) : 0) + shape.rho;
+        const cosRho = Math.max(0, shape.cosRho);
+        const t = (rMin * cosRho + rMax) / 2;
+        shape.radius =
+            1.0001 *
+            Math.max(
+                Math.abs(rMax - t),
+                Math.abs(rMin - t),
+                Math.sqrt(Math.max(0, rMax * rMax + t * t - 2 * rMax * t * cosRho)),
+                Math.sqrt(Math.max(0, rMin * rMin + t * t - 2 * rMin * t * cosRho))
+            );
+        shape.t = t;
+        shape.lift = lift;
+        shape.cosLift = Math.cos(lift);
+        shape.sinLift = Math.sin(lift);
+        shape.rMin = rMin;
+        shape.rMax = rMax;
+        shape.occluder = occluder;
     }
-    // A sphere round its relief: from its middle at the lowest, round its rim at the highest
-    const cosRho = Math.max(0, shape.cosRho);
-    const t = (rMin * cosRho + rMax) / 2;
-    const radius =
-        1.0001 *
-        Math.max(
-            Math.abs(rMax - t),
-            Math.abs(rMin - t),
-            Math.sqrt(Math.max(0, rMax * rMax + t * t - 2 * rMax * t * cosRho)),
-            Math.sqrt(Math.max(0, rMin * rMin + t * t - 2 * rMin * t * cosRho))
-        );
+    // Behind the horizon: past the tangent from the camera to the lowest terrain, by what its highest relief adds
+    if (view.horizon + shape.lift < Math.PI) {
+        const b = view.back;
+        const cosReach = view.cosHorizon * shape.cosLift - view.sinHorizon * shape.sinLift;
+        if (shape.cx * b.x + shape.cy * b.y + shape.cz * b.z < cosReach) return false;
+    }
+    const t = shape.t;
     const px = shape.cx * t;
     const py = shape.cy * t;
     const pz = shape.cz * t;
+    const radius = shape.radius;
     for (const plane of view.frustum) {
         const n = plane.normal;
         if (n.x * px + n.y * py + n.z * pz + plane.constant < -radius) return false;
@@ -396,17 +461,33 @@ export function selectNodes(grid, view, options = {}) {
     const occluder = relief.rMin;
     if (view.persp) view.horizon = view.distance > occluder ? Math.acos(occluder / view.distance) : Infinity;
     else view.horizon = Math.PI / 2;
+    view.cosHorizon = Math.cos(view.horizon);
+    view.sinHorizon = Math.sin(view.horizon);
+    // A node splits while the level its nearest point wants (wantedLevel: log2(k / d), perspective) passes its own
+    // (by the hysteresis less when it was split): while d < k / 2^z, no logarithm a node; orthographic, one level for all
+    const k = (2 * Math.PI * spp) / (TILE * view.pixel);
+    const reach = new Float64Array(grid.levels.length);
+    const reachWas = new Float64Array(grid.levels.length);
+    for (let z = 0; z < reach.length; z++) {
+        reach[z] = k / 2 ** z;
+        reachWas[z] = k / 2 ** (z - hysteresis);
+    }
+    const flat = view.persp ? 0 : Math.log2(k);
     const visit = (z, x, y) => {
         const shape = nodeShape(grid, z, x, y);
-        const nb = shape.nb;
-        if (box && !meetsBox(nb, box)) return;
+        if (box && !meetsBox(shape.nb, box)) return;
         const own = reliefOf?.(z, x, y) ?? relief;
         if (!nodeVisible(shape, view, own.rMin, own.rMax, occluder)) return;
         const key = nodeKey(z, x, y);
-        const level = wantedLevel(view, view.persp ? nearestDistance(nb, view, incidence) : 0, spp);
         const next = grid.levels[z + 1];
-        const margin = was?.has(key) ? -hysteresis : 0;
-        if (z < meshMax && next?.exists && level > z + margin) {
+        let splits = z < meshMax && !!next?.exists;
+        if (splits) {
+            const wasSplit = !!was?.has(key);
+            splits = view.persp
+                ? nearestDistance(shape, view, incidence) < (wasSplit ? reachWas[z] : reach[z])
+                : flat > z - (wasSplit ? hysteresis : 0);
+        }
+        if (splits) {
             split.add(key);
             for (let dy = 0; dy < 2; dy++) {
                 for (let dx = 0; dx < 2; dx++) {
@@ -430,10 +511,13 @@ export function selectNodes(grid, view, options = {}) {
  * the leaves meeting there. Columns round the world where the pyramid wraps; past a pole, none.
  * @param {Object} grid
  * @param {{z: number, x: number, y: number}[]} leaves
+ * @param {Set<number>|null} [split] - The nodes split (selectNodes): the walk up from a cell stops at the first (its
+ *   leaves finer, or the part holding it not drawn: none), every ancestor of a split node being split
+ * @param {Set<number>|null} [set] - The leaves' nodeKeys, when already made
  * @returns {Float32Array} 8 a leaf
  */
-export function neighbourLevels(grid, leaves) {
-    const set = new Set(leaves.map((l) => nodeKey(l.z, l.x, l.y)));
+export function neighbourLevels(grid, leaves, split = null, set = null) {
+    set ??= new Set(leaves.map((l) => nodeKey(l.z, l.x, l.y)));
     const out = new Float32Array(leaves.length * 8);
     // Levels coarser of the leaf holding cell (z, x, y), -1 when none holds it at this level or coarser
     const coarser = (z, x, y) => {
@@ -444,7 +528,9 @@ export function neighbourLevels(grid, leaves) {
             x = ((x % level.n) + level.n) % level.n;
         }
         for (let up = 0; z - up >= grid.root; up++) {
-            if (set.has(nodeKey(z - up, x >> up, y >> up))) return up;
+            const key = nodeKey(z - up, x >> up, y >> up);
+            if (set.has(key)) return up;
+            if (split?.has(key)) return -1;
         }
         return -1;
     };
@@ -921,13 +1007,24 @@ export function fetchOrder(grid, leaves, priority = null, plan = {}) {
     if (r.exists) for (let y = r.ty0; y <= r.ty1; y++) for (let x = r.tx0; x <= r.tx1; x++) add(grid.root, x, y);
     const order = leaves.map((_, i) => i);
     if (priority) order.sort((a, b) => priority[a] - priority[b]);
-    const tiles = leaves.map((leaf) => {
-        const list = fullyHeld(grid, leaf, held) ? [] : [dataTile(grid, leaf, cap)];
-        heldTilesOf(grid, leaf, held, (x, y) => list.push({ D: held.level, x, y }));
-        return list;
-    });
+    // A held pick's tiles listed per leaf; without one, each leaf's data tile found as the passes go (no list a leaf)
+    const tiles = held
+        ? leaves.map((leaf) => {
+              const list = fullyHeld(grid, leaf, held) ? [] : [dataTile(grid, leaf, cap)];
+              heldTilesOf(grid, leaf, held, (x, y) => list.push({ D: held.level, x, y }));
+              return list;
+          })
+        : null;
+    const last = Math.min(cap, grid.maxZoom);
     for (const up of [4, 2, 0]) {
         for (const i of order) {
+            if (!tiles) {
+                const leaf = leaves[i];
+                const D = Math.min(leaf.z, last);
+                const s = leaf.z - D + up;
+                if (D - up >= Math.min(grid.root, D)) add(D - up, leaf.x >> s, leaf.y >> s);
+                continue;
+            }
             for (const t of tiles[i]) {
                 // Never under the roots' level (held anyway), but a pick under it reads its own
                 if (t.D - up >= Math.min(grid.root, t.D)) add(t.D - up, t.x >> up, t.y >> up);
@@ -935,6 +1032,30 @@ export function fetchOrder(grid, leaves, priority = null, plan = {}) {
         }
     }
     return out;
+}
+
+/**
+ * The leaf holding a point (degrees), walked down from its root through the nodes split, as drawnLevelAt walks (no
+ * scan of every leaf: each update asks for the middle of the screen's)
+ * @param {Object} grid
+ * @param {Set<number>|null} split - The nodes split (nodeKey)
+ * @param {Set<number>} leaves - The leaves (nodeKey)
+ * @param {number} lon
+ * @param {number} lat
+ * @returns {{z: number, x: number, y: number}|null}
+ */
+export function leafUnder(grid, split, leaves, lon, lat) {
+    const top = grid.levels[grid.meshMax];
+    const a = top.ideal;
+    const X = Math.max(0, Math.min(top.n - 1, Math.floor((wrapLon(lon) - a[0]) / a[1] / TILE)));
+    const Y = Math.max(top.ty0, Math.min(top.ty1, Math.floor((lat - a[2]) / a[3] / TILE)));
+    for (let l = grid.root; l <= grid.meshMax; l++) {
+        const s = grid.meshMax - l;
+        const key = nodeKey(l, X >> s, Y >> s);
+        if (split?.has(key)) continue;
+        return leaves.has(key) ? { z: l, x: X >> s, y: Y >> s } : null;
+    }
+    return null;
 }
 
 /** @returns {{z: number, x: number, y: number}|null} The leaf holding a point (degrees) */
@@ -1404,8 +1525,12 @@ export class GlobeQuadtree {
             wanted: 0,
             missing: 0,
         };
-        /** Called after each commit (the layer's terrain readers, a redraw) */
+        /**
+         * Called after each commit that changed what it shows (a redraw, the layer's terrain readers): (quadtree,
+         * heights) — heights: tiles newly drawn or the terrain shown; false: its nodes alone (the camera moved)
+         */
         this.onCommit = null;
+        this._uploaded = 0; // tiles the last commit uploaded
         this._active = false;
         this._shown = false;
         this._ready = false; // the roots are in: drawn from then
@@ -1435,6 +1560,7 @@ export class GlobeQuadtree {
         // Each tile's lowest and highest height (levels to BOUNDS_LEVEL): the nodes' relief for the culling
         this._bounds = new Map();
         this._freshBounds = 0; // tiles of those levels arrived since the last selection
+        this._spp = SAMPLES_PER_PIXEL; // the samples a pixel the last selection took (update: the atlas's share)
         this._keys = new Map(); // each tile's cache key, by its number
         this._disposed = false;
     }
@@ -1580,9 +1706,25 @@ export class GlobeQuadtree {
         this.update();
     }
 
-    /** The globe's data viewport box: nodes outside it not drawn, fragments past it dropped */
+    /**
+     * The globe's data viewport box: nodes outside it not drawn, fragments past it dropped. Another box (+ / −, the
+     * world, a file) grows the globe otherwise, a jump of the camera it is drawn with: its nodes chosen afresh, no
+     * split kept by the hysteresis from before (Kaveh 2026-11-21, phase 4: the switch's plane box then the world kept
+     * 436 L7 nodes where a fresh choice draws 208)
+     */
     setBox(box) {
-        this._box = box ? { west: box.west, east: box.east, south: box.south, north: box.north } : null;
+        const next = box ? { west: box.west, east: box.east, south: box.south, north: box.north } : null;
+        const was = this._box;
+        const same =
+            was === next ||
+            (!!was &&
+                !!next &&
+                was.west === next.west &&
+                was.east === next.east &&
+                was.south === next.south &&
+                was.north === next.north);
+        if (!same) this._split = null;
+        this._box = next;
         const u = this.material?.uniforms;
         if (u) this._cutAt(u.qtBox, u.qtBoxOn, this._box);
         this.update();
@@ -1746,35 +1888,53 @@ export class GlobeQuadtree {
             lon: Math.atan2(middle.x, middle.z) / DEG,
             lat: Math.asin(Math.max(-1, Math.min(1, middle.y))) / DEG,
         };
-        // Samples a pixel: 8, fewer while the tiles wanted pass the atlas's share
+        // Samples a pixel: 8, fewer while the tiles wanted pass the atlas's share (Kaveh 2026-11-20, design "Limits") or
+        // the nodes MAX_NODES. From the last move's, so one selection a move while it still fits (Kaveh 2026-11-21,
+        // phase 4: two cost the tilted Alps 5 ms); tiles and nodes grow as the square of the samples a pixel, so a
+        // load over the room scales them down by as little as it must (no jump of every node at once), and one under
+        // it lets them up again where it predicts they fit
         const capacity = this.dem._tileAtlas?.capacity ?? Infinity;
+        const limit = ATLAS_SHARE * capacity;
         const reliefOf = (z, x, y) => this._reliefOf(relief, z, x, y);
         this._freshBounds = 0;
-        let spp = SAMPLES_PER_PIXEL;
+        let spp = Math.min(SAMPLES_PER_PIXEL, this._spp);
         let chosen;
         let order;
         let priority;
-        for (let tries = 0; tries < 8; tries++) {
-            chosen = selectNodes(grid, view, { box, relief, reliefOf, spp, split: this._split, meshMax });
+        // The load of a selection: its tiles over the atlas's room, its nodes over their limit; over 1: too much
+        const choose = (s) => {
+            chosen = selectNodes(grid, view, { box, relief, reliefOf, spp: s, split: this._split, meshMax });
             // From the middle of the screen out: by the angle from the ground there
             priority = chosen.leaves.map((leaf) => {
-                const s = nodeShape(grid, leaf.z, leaf.x, leaf.y);
-                return 1 - (s.cx * middle.x + s.cy * middle.y + s.cz * middle.z);
+                const shape = nodeShape(grid, leaf.z, leaf.x, leaf.y);
+                return 1 - (shape.cx * middle.x + shape.cy * middle.y + shape.cz * middle.z);
             });
             order = fetchOrder(grid, chosen.leaves, priority, { cap });
-            if (order.length <= ATLAS_SHARE * capacity || spp < 1) break;
-            spp *= 0.7;
+            return Math.max(order.length / limit, chosen.leaves.length / MAX_NODES);
+        };
+        let load = choose(spp);
+        for (let tries = 0; tries < 6 && load > 1 && spp >= 1; tries++) {
+            spp *= Math.min(0.97, Math.sqrt(BUDGET_AIM / load));
+            load = choose(spp);
         }
+        const up = Math.min(SAMPLES_PER_PIXEL, spp * Math.sqrt(BUDGET_AIM / Math.max(1e-6, load)));
+        if (load <= 1 && up > spp * 1.03) {
+            const kept = { chosen, order, priority, spp, load };
+            spp = up;
+            load = choose(spp);
+            if (load > 1) ({ chosen, order, priority, spp, load } = kept);
+        }
+        this._spp = spp;
         // The pick held round the middle of the screen, over the room the atlas has left (a narrower box while the
         // ancestors it brings overrun the estimate)
         let held = null;
         if (pick != null) {
-            const limit = ATLAS_SHARE * (Number.isFinite(capacity) ? capacity : DEFAULT_CAPACITY);
-            let room = limit - order.length;
+            const heldLimit = ATLAS_SHARE * (Number.isFinite(capacity) ? capacity : DEFAULT_CAPACITY);
+            let room = heldLimit - order.length;
             held = this._holdPick(chosen.leaves, middle, pick, room);
             for (let tries = 0; held && tries < 6; tries++) {
                 const withHeld = fetchOrder(grid, chosen.leaves, priority, { cap, held });
-                if (withHeld.length <= limit) {
+                if (withHeld.length <= heldLimit) {
                     order = withHeld;
                     break;
                 }
@@ -1798,7 +1958,7 @@ export class GlobeQuadtree {
         if (!same) {
             this.leaves = next;
             this._leafSet = new Set(next.map((l) => nodeKey(l.z, l.x, l.y)));
-            this._edges = neighbourLevels(grid, this.leaves);
+            this._edges = neighbourLevels(grid, this.leaves, chosen.split, this._leafSet);
             this._instancesDirty = true;
             this._pagesDirty = true;
         }
@@ -1855,7 +2015,7 @@ export class GlobeQuadtree {
         if (plan.held) hi = Math.max(hi, plan.held.level);
         const lon = Math.atan2(middle.x, middle.z) / DEG;
         const lat = Math.asin(Math.max(-1, Math.min(1, middle.y))) / DEG;
-        const leaf = leafAt(grid, this.leaves, lon, lat);
+        const leaf = leafUnder(grid, this._split, this._leafSet, lon, lat);
         const held = plan.held;
         Object.assign(this.stats, {
             nodes: this.leaves.length,
@@ -1981,6 +2141,7 @@ export class GlobeQuadtree {
         const pages = this._pagesDirty;
         const instances = this._instancesDirty;
         let more = false;
+        this._uploaded = 0;
         if (pages) {
             this._pagesDirty = false;
             more = this._writePages(atlas);
@@ -1997,8 +2158,11 @@ export class GlobeQuadtree {
         for (let i = 0; i < 6; i++) if (u['tileAtlas' + i]) u['tileAtlas' + i].value = texs[i] ?? texs[0] ?? null;
         this._showGroup();
         if (more) this._scheduleCommit();
-        // What it shows changed: its layer's readers and a redraw follow
-        if (pages || instances || this.group.visible !== shown) this.onCommit?.(this);
+        // What it shows changed: a redraw follows, and its layer's readers. New heights (tiles newly drawn, the terrain
+        // shown): every reader; its nodes alone (the camera moved): the drape at once, the layers placed on the ground
+        // once the camera rests (Kaveh 2026-11-21, phase 4: each move re-placed C6's outlines, 0.9 s)
+        const appeared = this.group.visible !== shown;
+        if (pages || instances || appeared) this.onCommit?.(this, this._uploaded > 0 || appeared);
     }
 
     /** The page table: each named tile's slot (uploaded from the cache if held there), else its nearest parent's */
@@ -2075,6 +2239,7 @@ export class GlobeQuadtree {
         // What levelAt reads: the nodes, levels and tiles drawn from now
         this._drawn = { split: this._split ?? new Set(), leaves: this._leafSet, cap, held, table };
         this.stats.missing = missing;
+        this._uploaded = uploads;
         return more;
     }
 

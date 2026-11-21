@@ -7,8 +7,11 @@
  * elevationAt answers NaN.
  *
  * Listeners hear 'holder' when the role moves (a pick, a DEM read or
- * removed) and 'tiles' when the holder drew new tiles (the ground under the
- * view is better known).
+ * removed), 'tiles' when the holder drew new tiles (the ground under the
+ * view is better known) and 'nodes' when it drew the ground it holds at
+ * other levels (the globe's Quadtree as the camera moves: the drape follows
+ * at once, the layers placed on the ground wait for its 'tiles', sent once
+ * the camera rests; Kaveh 2026-11-21, phase 4).
  */
 import { createLogger } from '../utils/Logger.js';
 
@@ -83,13 +86,17 @@ export class Terrain {
         this._notify('holder');
     }
 
-    /** A DEM layer drew new tiles. */
-    rendered(layer) {
-        if (layer === this._holder) this._notify('tiles');
+    /**
+     * A DEM layer drew new tiles ('tiles'), or the ground it holds at other levels ('nodes').
+     * @param {Object} layer
+     * @param {'tiles'|'nodes'} [what]
+     */
+    rendered(layer, what = 'tiles') {
+        if (layer === this._holder) this._notify(what === 'nodes' ? 'nodes' : 'tiles');
     }
 
     /**
-     * @param {(what: 'holder'|'tiles') => void} listener
+     * @param {(what: 'holder'|'tiles'|'nodes') => void} listener
      * @returns {Function} Unsubscribe
      */
     onChange(listener) {

@@ -90,10 +90,12 @@ test('on the globe the pointer over the selected DEM reads the point under it: i
     page,
 }) => {
     await page.evaluate(() => APP.setProjection('spherical'));
-    // The globe drawn: its patch committed (the plane's engine over its box), else the whole sphere's texture
+    // The globe drawn: its quadtree shown (the default from its phase 4, Kaveh 2026-11-21), its patch committed (the
+    // plane's engine over its box), else the whole sphere's texture
     await page.waitForFunction(
         () => {
             const dem = APP.terrainDem();
+            if (dem._quadtree) return dem.globeShown() && !!dem._globeQuadtree?.stats.middle;
             if (dem._patch) return !!dem._patchView && dem._renderedZoom === dem.zoom && dem.planeMesh.visible;
             return !!dem._globeDisplacementTexture && !dem._loadingGlobe;
         },
@@ -129,6 +131,18 @@ test('on the globe the pointer over the selected DEM reads the point under it: i
         const rect = APP.renderer.domElement.getBoundingClientRect();
         return { x: rect.left + ((p.x + 1) / 2) * rect.width, y: rect.top + ((1 - p.y) / 2) * rect.height };
     });
+    // The quadtree's tiles for this pose in: a level arriving between the hover and its check would move the surface
+    await page.waitForFunction(
+        () => {
+            const dem = APP.terrainDem();
+            const q = dem._quadtree ? dem._globeQuadtree : null;
+            if (!q) return true;
+            const c = q.coverage();
+            return c.inFlight === 0 && c.queued === 0 && !q._pagesDirty && !q._commitTimer;
+        },
+        null,
+        { timeout: 60000 }
+    );
     await expect
         .poll(
             async () => {

@@ -1,7 +1,7 @@
 /**
  * Test: the globe's Quadtree (Kaveh 2026-11-20, "Full quadtree"; design "Globe Quadtree", phase 1 "Draw"). Visualization
- * Controls › Projection › Acceleration Structure, under Projection: Visible Patch (the default until phase 4) or
- * Quadtree, one choice for every DEM, shown on the globe only; under Quadtree Planar Detail and Sphere Detail hide. In
+ * Controls › Projection › Acceleration Structure, under Projection: Quadtree (the default from phase 4, 2026-11-21) or
+ * Visible Patch, one choice for every DEM, shown on the globe only; under Quadtree Planar Detail and Sphere Detail hide. In
  * his window (2000 × 1031: a 3-D view of 859 rows), the switch's view draws L7 in the middle; his three pictures draw
  * L7, L8 and L9 data in the middle (each node at the level its distance needs, 8 GEBCO samples a pixel); every drawn
  * node has its own tile in the atlas once loaded; no gap between nodes (every pixel whose line of sight reaches the
@@ -12,6 +12,9 @@
  * picked in Data Resolution is held in the middle of the screen within three quarters of the atlas, no node reading
  * a finer one elsewhere; the status bar shows the levels drawn ("Auto L7 (L6–L7)") and the nodes; under Quadtree the
  * Data Resolution row shows, Planar and Sphere Detail do not.
+ *
+ * Phase 4, "Speed": while the camera moves its nodes reach the drape at once ('nodes'), the layers placed on the
+ * ground hear 'tiles' only once the camera rests (each re-places every point).
  */
 /* global G, bundledId */
 import { test, expect } from '../fixtures/prism-app.fixture.mjs';
@@ -239,7 +242,7 @@ test.describe('Globe Quadtree', () => {
         }
     });
 
-    test('Acceleration Structure: under Projection, Visible Patch by default, on the globe only; Quadtree hides Planar and Sphere Detail', async ({
+    test('Acceleration Structure: under Projection, Quadtree by default (phase 4), on the globe only; Quadtree hides Planar and Sphere Detail, the Visible Patch shows Planar Detail', async ({
         prismPage: page,
     }) => {
         const r = await page.evaluate(async () => {
@@ -256,21 +259,22 @@ test.describe('Globe Quadtree', () => {
             };
             APP.setProjection('spherical', { user: true });
             await G.sleep(1500);
+            const dem = G.dem();
             out.globe = {
                 row: G.shown('Acceleration Structure'),
-                planar: G.shown('Planar Detail'),
-                patch: G.dem()._patch,
-            };
-            G.pick('quadtree');
-            await G.sleep(300);
-            const dem = G.dem();
-            out.quadtree = {
                 quadtree: dem._quadtree,
                 patch: dem._patch,
                 plane: dem.planeMesh.visible,
                 sphere: dem.sphereMesh.visible,
                 planar: G.shown('Planar Detail'),
                 sphereRow: G.shown('Sphere Detail'),
+            };
+            G.pick('patch');
+            await G.sleep(300);
+            out.patch = {
+                quadtree: dem._quadtree,
+                patch: dem._patch,
+                planar: G.shown('Planar Detail'),
             };
             APP.setProjection('planar', { user: true });
             await G.sleep(1500);
@@ -285,11 +289,11 @@ test.describe('Globe Quadtree', () => {
             ['patch', 'Visible Patch'],
             ['quadtree', 'Quadtree'],
         ]);
-        expect(r.value).toBe('patch');
+        expect(r.value).toBe('quadtree');
         expect(r.afterProjection).toBe(true);
         expect(r.plane).toBe(false);
-        expect(r.globe).toEqual({ row: true, planar: true, patch: true });
-        expect(r.quadtree).toEqual({
+        expect(r.globe).toEqual({
+            row: true,
             quadtree: true,
             patch: false,
             plane: false,
@@ -297,6 +301,7 @@ test.describe('Globe Quadtree', () => {
             planar: false,
             sphereRow: false,
         });
+        expect(r.patch).toEqual({ quadtree: false, patch: true, planar: true });
         expect(r.backOnPlane).toEqual({ row: false, quadtree: false, plane: true });
         await expectNoErrors(page);
     });
@@ -617,6 +622,43 @@ test.describe('Globe Quadtree', () => {
         expect(r.back.settled).toBe(true);
         expect(r.back.stats.held).toBeNull();
         expect(r.backBar.res).toBe('Auto L7 (L6–L7)');
+        await expectNoErrors(page);
+    });
+
+    test("moving: its nodes reach the drape at once ('nodes'), the layers placed on the ground only once the camera rests ('tiles')", async ({
+        prismPage: page,
+    }) => {
+        const r = await page.evaluate(async () => {
+            APP.setProjection('spherical', { user: true });
+            await G.sleep(1500);
+            G.world();
+            G.pick('quadtree');
+            await G.settle();
+            const heard = [];
+            const t0 = performance.now();
+            const off = APP.layers.terrain.onChange((what) => heard.push({ what, at: performance.now() - t0 }));
+            const q = G.q();
+            let changed = 0;
+            // Turning and closing in, a pose every 40 ms for about a second: the nodes change at every one
+            for (let i = 1; i <= 25; i++) {
+                const before = q.leaves;
+                G.pose(i * 1.5, 0, 14026 - i * 150);
+                if (q.leaves !== before) changed++;
+                await G.sleep(40);
+            }
+            const stopped = performance.now() - t0;
+            await G.sleep(1500);
+            off();
+            return { heard, changed, stopped };
+        });
+        const moving = r.heard.filter((h) => h.at < r.stopped);
+        const rested = r.heard.filter((h) => h.at >= r.stopped && h.what === 'tiles');
+        expect(r.changed).toBeGreaterThan(10);
+        expect(moving.some((h) => h.what === 'nodes')).toBe(true);
+        expect(moving.filter((h) => h.what === 'tiles')).toEqual([]);
+        // Once the camera rests, after its commits rest (300 ms)
+        expect(rested.length).toBeGreaterThanOrEqual(1);
+        expect(rested[0].at - r.stopped).toBeGreaterThan(200);
         await expectNoErrors(page);
     });
 });
