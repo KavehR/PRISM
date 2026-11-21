@@ -9,6 +9,10 @@
  * level a band of tiles, a tile's slot else its nearest parent's); the loader asks for the roots first, each tile's
  * ancestors four and two levels up before it, no tile twice, six at a time, a tile no longer wanted not at all. The
  * shaders compile in WebGL 2.
+ *
+ * Phase 2, "Use": the level drawn at a point (levelAt: its leaf's, a pick held there, a tile not in yet its nearest
+ * parent's; none outside the box); a level picked in Data Resolution is the last level drawn, the mesh three past it,
+ * and is held round the middle of the screen in a box of its tiles, as wide as the atlas has room for.
  */
 import { test, expect } from '@playwright/test';
 import { APP_BASE } from '../helpers/app-base.mjs';
@@ -330,6 +334,177 @@ test('the loader: the roots, then each tile after its ancestors four and two lev
     expect(r.firstAsked).toEqual(r.firstWanted);
     // Only what was asked before the new selection (six at once, a few rounds) came from the old list
     expect(r.oldLeft).toBe(0);
+});
+
+test('levelAt: the level drawn at a point, its leaf found from its root; a tile not in yet, its nearest parent; nothing outside the box', async ({
+    page,
+}) => {
+    const r = await page.evaluate(async () => {
+        const { m, grid, at, sph, camera, gebco } = window.Q;
+        // (3): 1,350 km straight down over 19°E 33°N, the data viewport box 15°E to 23°E, 29°N to 37°N
+        const view = m.cameraView(camera(at(19, 33, 1350), sph(19, 33)), 859);
+        const box = { west: 15, east: 23, south: 29, north: 37 };
+        const chosen = m.selectNodes(grid, view, { box });
+        const leaves = new Set(chosen.leaves.map((l) => m.nodeKey(l.z, l.x, l.y)));
+        // The L9 tile under the middle not in the atlas yet: its L7 parent is
+        const middle = m.tileAt(grid, 9, 19, 33);
+        const slotFor = (z, x, y) => (z === 9 && x === middle.x && y === middle.y ? -1 : z <= 7 || z === 9 ? 1 : -1);
+        const table = m.pageTable(grid, chosen.leaves, slotFor);
+        const drawn = { split: chosen.split, leaves, cap: 9, held: null, table };
+        const all = { ...drawn, table: m.pageTable(grid, chosen.leaves, () => 1) };
+        // A point in the middle's L9 tile, one in its neighbour's, one outside the box
+        const a = m.levelAffine(gebco, 9);
+        const lonOf = (x) => a[0] + (x * 256 + 128) * a[1];
+        const latOf = (y) => a[2] + (y * 256 + 128) * a[3];
+        // The leaf found by the walk is the one leafAt finds by scanning
+        const scanned = m.leafAt(grid, chosen.leaves, 19.3, 33.2);
+        return {
+            middle: m.drawnLevelAt(grid, all, lonOf(middle.x), latOf(middle.y)),
+            parent: m.drawnLevelAt(grid, drawn, lonOf(middle.x), latOf(middle.y)),
+            neighbour: m.drawnLevelAt(grid, drawn, lonOf(middle.x + 1), latOf(middle.y)),
+            walked: m.drawnLevelAt(grid, all, 19.3, 33.2)?.z,
+            scanned: scanned?.z,
+            outside: m.drawnLevelAt(grid, all, 25, 33),
+            behind: m.drawnLevelAt(grid, all, -150, 0),
+        };
+    });
+    // The middle's mesh at L10 reads L9 (design: (3) "L9 (its mesh at L10)")
+    expect(r.middle).toEqual({ level: 9, data: 9, z: 10 });
+    expect(r.parent).toEqual({ level: 7, data: 9, z: 10 });
+    expect(r.neighbour.level).toBe(9);
+    expect(r.walked).toBe(r.scanned);
+    expect(r.outside).toBeNull();
+    expect(r.behind).toBeNull();
+});
+
+test('a picked level: the last level drawn, the mesh three past it; held round the middle in a box as wide as the room allows', async ({
+    page,
+}) => {
+    const r = await page.evaluate(async () => {
+        const { THREE, m, grid, at, sph, camera } = window.Q;
+        const out = {
+            levels: [null, 9, 4, 1].map((pick) => m.meshLevels(grid, pick)),
+        };
+        // (3) with level 4 picked: no node past L7, no tile past L4
+        const close = m.cameraView(camera(at(19, 33, 1350), sph(19, 33)), 859);
+        const four = m.selectNodes(grid, close, { meshMax: 7 });
+        const order = m.fetchOrder(grid, four.leaves, null, { cap: 4 });
+        out.four = {
+            mesh: Math.max(...four.leaves.map((l) => l.z)),
+            tiles: Math.max(...order.map((t) => t.z)),
+        };
+        // The switch's view with level 9 picked: its L6 and L7 nodes read it in a box round the middle's tile
+        const front = m.cameraView(camera(new THREE.Vector3(0, 0, Math.hypot(2, 1.5, 2)), new THREE.Vector3()), 859);
+        const { leaves } = m.selectNodes(grid, front);
+        const base = m.fetchOrder(grid, leaves, null, { cap: 9 });
+        const centre = m.tileAt(grid, 9, 0, 0);
+        const boxes = [100, 1000, 3000].map((room) => {
+            const held = m.heldBox(grid, leaves, 9, centre, room);
+            const order = m.fetchOrder(grid, leaves, null, { cap: 9, held });
+            return {
+                room,
+                cost: m.heldCost(grid, leaves, held),
+                side: held.w,
+                rows: held.h,
+                holdsMiddle:
+                    held.y0 <= centre.y &&
+                    centre.y < held.y0 + held.h &&
+                    (((centre.x - held.x0) % 512) + 512) % 512 < held.w,
+                added: order.length - base.length,
+                nineFirst: order.findIndex((t) => t.z === 9),
+            };
+        });
+        const held = m.heldBox(grid, leaves, 9, centre, 3000);
+        const plan = { cap: 9, held };
+        const leafOf = (lon, lat) => m.leafAt(grid, leaves, lon, lat);
+        // The middle reads the pick; towards the limb, past the box, its own level
+        out.data = {
+            middle: m.pointData(grid, leafOf(0, 0), 0, 0, plan),
+            limb: m.pointData(grid, leafOf(60, 0), 60, 0, plan),
+        };
+        // The page table names the box's tiles and one around (normals read a pixel past them)
+        const bands = m.pageBands(grid, leaves, plan).bands;
+        out.band = { box: [held.x0, held.y0, held.w, held.h], band: bands.get(9) };
+        // No room, or no node coarser than the pick: no box
+        out.none = {
+            room: m.heldBox(grid, leaves, 9, centre, 0),
+            fine: m.heldBox(grid, leaves, 6, m.tileAt(grid, 6, 0, 0), 3000),
+        };
+        out.boxes = boxes;
+        return out;
+    });
+    expect(r.levels).toEqual([
+        { cap: 9, meshMax: 12 },
+        { cap: 9, meshMax: 12 },
+        { cap: 4, meshMax: 7 },
+        { cap: 1, meshMax: 4 },
+    ]);
+    expect(r.four).toEqual({ mesh: 7, tiles: 4 });
+    for (const b of r.boxes) {
+        // Within the room it was given, the middle in it, square (away from the poles)
+        expect(b.cost, `room ${b.room}`).toBeLessThanOrEqual(b.room);
+        expect(b.holdsMiddle).toBe(true);
+        expect(b.side).toBe(b.rows);
+        // Its tiles and their ancestors: what the room estimated, give or take the ones its nodes held already
+        expect(b.added).toBeLessThanOrEqual(b.room * 1.1);
+        expect(b.nineFirst).toBeGreaterThan(32);
+    }
+    // A wider room, a wider box
+    expect(r.boxes[0].side).toBeLessThan(r.boxes[1].side);
+    expect(r.boxes[1].side).toBeLessThan(r.boxes[2].side);
+    expect(r.data).toEqual({ middle: 9, limb: 6 });
+    const [x0, y0, w, h] = r.band.box;
+    expect(r.band.band).toMatchObject({ x0: (x0 - 1 + 512) % 512, y0: y0 - 1, w: w + 2, h: h + 2 });
+    expect(r.none).toEqual({ room: null, fine: null });
+});
+
+test('the held pick in the quadtree: its tiles and ancestors within three quarters of the atlas, kept while the middle stays in it', async ({
+    page,
+}) => {
+    const r = await page.evaluate(async (gebco) => {
+        const THREE = await import('three');
+        const { DEMTileRenderer } = await import('../../src/rendering/renderers/DEMTileRenderer.js');
+        const { GlobeQuadtree, ATLAS_SHARE } = await import('../../src/rendering/renderers/GlobeQuadtree.js');
+        const { camera, sph } = window.Q;
+        const dem = new DEMTileRenderer(new THREE.Scene(), { globePatch: true });
+        dem.metadata = gebco;
+        dem.maxZoom = 9;
+        dem.alignmentOffset = { x: -1, y: -1 };
+        dem._createAtlasMaterial();
+        // An atlas of 2,000 slots, nothing in it (no tile asked for: the quadtree not shown)
+        dem._tileAtlas = { capacity: 2000, tileToLayer: new Map(), pin() {}, unpin() {} };
+        const q = new GlobeQuadtree(dem);
+        q.setActive(true);
+        const front = (lon) => camera(sph(lon, 0, Math.hypot(2, 1.5, 2)), new THREE.Vector3());
+        q.setView(front(0), 859);
+        const auto = { held: q.stats.held, middle: q.stats.middle, data: q.stats.data, wanted: q._wanted.length };
+        dem._userZoom = 9;
+        q.update(true);
+        const picked = {
+            held: q.stats.held,
+            middle: q.stats.middle,
+            data: q.stats.data,
+            wanted: q._wanted.length,
+            limit: ATLAS_SHARE * 2000,
+        };
+        // A nudge (the middle a tile over): the same box; far over: a new one round the new middle
+        q.setView(front(0.8), 859);
+        const nudged = q.stats.held;
+        q.setView(front(25), 859);
+        const moved = q.stats.held;
+        q.setActive(false);
+        return { auto, picked, nudged, moved };
+    }, GEBCO);
+    expect(r.auto.held).toBeNull();
+    expect(r.auto.middle).toEqual({ z: 7, data: 7 });
+    expect(r.auto.data).toEqual({ min: 6, max: 7 });
+    expect(r.picked.held.level).toBe(9);
+    expect(r.picked.middle).toEqual({ z: 7, data: 9 });
+    expect(r.picked.data).toEqual({ min: 6, max: 9 });
+    expect(r.picked.wanted).toBeLessThanOrEqual(r.picked.limit);
+    expect(r.picked.wanted).toBeGreaterThan(r.auto.wanted);
+    expect(r.nudged).toEqual(r.picked.held);
+    expect(r.moved).not.toEqual(r.picked.held);
 });
 
 test('the quadtree material compiles in WebGL 2 beside the atlas material it shares its shading with', async ({

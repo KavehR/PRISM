@@ -18,6 +18,14 @@
  * nodes' tiles from the middle of the screen out, each node's ancestors four and two levels up before it, six at a
  * time, a tile no longer wanted not asked for. Shading is the atlas material's own (terrainShading.js).
  *
+ * Phase 2, "Use" (Kaveh 2026-11-20): fragments past the globe's data viewport box and past the clipping box are dropped
+ * by the node's own longitude and latitude (west past east across 180°); the CPU readers (hover, the probe, layers
+ * placed on the ground) read the level drawn at each point (levelAt: its node's, as the page table shows it); a level
+ * picked in Data Resolution is the last level drawn (the mesh splits on up to three levels past it, reading it) and is
+ * held round the middle of the screen: a box of its tiles, as many as the atlas has room for, which the nodes coarser
+ * than it read inside the box. A point's data level depends on its own place and mesh level alone, so the two nodes
+ * sharing it read it alike: no crack where the box ends.
+ *
  * @license MIT
  */
 import * as THREE from 'three';
@@ -54,8 +62,21 @@ const HYSTERESIS = 0.15;
 export const INCIDENCE = 0;
 /** Nodes a draw: under Firefox's 30 million vertex ids a draw (2,048 × 6,144 indices) */
 export const BATCH = 2048;
-/** Of the atlas the wanted tiles may take before the samples a pixel go down */
-const ATLAS_SHARE = 0.75;
+/** Of the atlas the wanted tiles may take before the samples a pixel go down (and a held pick's box with them) */
+export const ATLAS_SHARE = 0.75;
+/** The atlas's slots when the renderer has none yet (DEMEngine's ATLAS_SLOTS): a held pick's box is never unbounded */
+const DEFAULT_CAPACITY = 6656;
+/** A held pick's box moves once the middle of the screen leaves its middle part (this share of its side from its centre) */
+const HELD_KEEP = 0.2;
+/** A held pick's box grows once one this much wider fits */
+const HELD_GROW = 1.25;
+/** A new held box fills this share of the room left: the rest lets it stay while the view moves a little */
+const HELD_FILL = 0.9;
+/**
+ * Each tile a held box adds brings its ancestors two and four levels up (fetchOrder), one of each for 16 and 256 of
+ * them; the box is checked against the loader's whole list after (update)
+ */
+const HELD_COST = 1 + 1 / 16 + 1 / 256;
 /** Tiles asked for at once (the renderer's in-flight budget) */
 const FETCH_SLOTS = 6;
 /** Arrived tiles shown at most this often while they stream */
@@ -79,6 +100,19 @@ export function nodeKey(z, x, y) {
 /** A longitude in [-180, 180) */
 function wrapLon(lon) {
     return ((((lon + 180) % 360) + 360) % 360) - 180;
+}
+
+/** @returns {boolean} Whether a column of a level of n columns lies among a box's columns (from x0 east, w of them) */
+function inColumns(x, x0, w, n) {
+    return (((x - x0) % n) + n) % n < w;
+}
+
+/** @returns {number} How many of the columns a0..a1 (within the level) lie among a box's columns (from x0 east, w) */
+function columnsIn(a0, a1, x0, w, n) {
+    const end = x0 + w - 1;
+    let k = Math.max(0, Math.min(a1, end) - Math.max(a0, x0) + 1);
+    if (end >= n) k += Math.max(0, Math.min(a1, end - n) - a0 + 1);
+    return k;
 }
 
 /**
@@ -335,9 +369,10 @@ function nodeVisible(shape, view, rMin, rMax, occluder) {
  * @param {Object} grid - pyramidGrid
  * @param {Object} view - cameraView
  * @param {{box?: Object|null, relief?: {rMin: number, rMax: number}, reliefOf?: Function, spp?: number,
- *   split?: Set<number>|null, hysteresis?: number, incidence?: number}} [options] - relief: the globe's lowest and
- *   highest radius (default the sea-level sphere); reliefOf(z, x, y): a node's own, when known (default the globe's);
- *   incidence: INCIDENCE
+ *   split?: Set<number>|null, hysteresis?: number, incidence?: number, meshMax?: number}} [options] - relief: the
+ *   globe's lowest and highest radius (default the sea-level sphere); reliefOf(z, x, y): a node's own, when known
+ *   (default the globe's); incidence: INCIDENCE; meshMax: the last mesh level (default the grid's; a picked Data
+ *   Resolution level: three past it, meshLevels)
  * @returns {{leaves: {z: number, x: number, y: number}[], split: Set<number>}}
  */
 export function selectNodes(grid, view, options = {}) {
@@ -345,6 +380,7 @@ export function selectNodes(grid, view, options = {}) {
     const incidence = options.incidence ?? INCIDENCE;
     const reliefOf = options.reliefOf ?? null;
     const was = options.split ?? null;
+    const meshMax = Math.min(options.meshMax ?? grid.meshMax, grid.meshMax);
     const leaves = [];
     const split = new Set();
     // The tangent from the camera to the globe's lowest terrain: its angle from the point under the camera
@@ -361,7 +397,7 @@ export function selectNodes(grid, view, options = {}) {
         const level = wantedLevel(view, view.persp ? nearestDistance(nb, view, incidence) : 0, spp);
         const next = grid.levels[z + 1];
         const margin = was?.has(key) ? -hysteresis : 0;
-        if (next?.exists && level > z + margin) {
+        if (z < meshMax && next?.exists && level > z + margin) {
             split.add(key);
             for (let dy = 0; dy < 2; dy++) {
                 for (let dx = 0; dx < 2; dx++) {
@@ -421,23 +457,189 @@ export function neighbourLevels(grid, leaves) {
     return out;
 }
 
-/** @returns {{D: number, x: number, y: number}} A leaf's data tile: its own, or past the pyramid's last level the tile under it */
-export function dataTile(grid, leaf) {
-    const D = Math.min(leaf.z, grid.maxZoom);
+/**
+ * A leaf's data tile: its own, or past the last level drawn (the pyramid's, or a picked Data Resolution level) the
+ * tile under it
+ * @param {Object} grid
+ * @param {{z: number, x: number, y: number}} leaf
+ * @param {number} [cap] - The last level drawn (default the pyramid's)
+ * @returns {{D: number, x: number, y: number}}
+ */
+export function dataTile(grid, leaf, cap = grid.maxZoom) {
+    const D = Math.min(leaf.z, cap, grid.maxZoom);
     const s = leaf.z - D;
     return { D, x: leaf.x >> s, y: leaf.y >> s };
 }
 
 /**
- * The tiles the page table names, by data level: each leaf's data tile and the eight around it (its points' normals
- * read a pixel past its edges), the roots' level whole; and per level its band, the box of columns and rows holding
- * them (columns round the world by the shortest way where the pyramid wraps).
+ * The mesh levels for a picked Data Resolution level (Kaveh 2026-11-20, design "A picked level"): the last level
+ * drawn is the pick (the pyramid's without one), the mesh splitting on up to three levels past it, reading it, as past
+ * the pyramid's last level
+ * @param {Object} grid
+ * @param {number|null} pick
+ * @returns {{cap: number, meshMax: number}}
+ */
+export function meshLevels(grid, pick) {
+    const cap = pick == null ? grid.maxZoom : Math.max(0, Math.min(grid.maxZoom, Math.round(pick)));
+    return { cap, meshMax: Math.max(grid.root, Math.min(grid.meshMax, cap + PAST_DATA)) };
+}
+
+/** @returns {{x: number, y: number}} The tile of a level holding a point (degrees), on the ideal grid the nodes follow */
+export function tileAt(grid, z, lon, lat) {
+    const level = grid.levels[z];
+    const a = level.ideal;
+    const x = Math.floor((wrapLon(lon) - a[0]) / a[1] / TILE);
+    const y = Math.floor((lat - a[2]) / a[3] / TILE);
+    return {
+        x: Math.max(0, Math.min(level.n - 1, x)),
+        y: Math.max(level.ty0, Math.min(level.ty1, y)),
+    };
+}
+
+/** @returns {boolean} Whether a held box holds a tile of its level */
+function holds(held, n, x, y) {
+    return y >= held.y0 && y < held.y0 + held.h && inColumns(x, held.x0, held.w, n);
+}
+
+/**
+ * The tiles of a held pick's level a leaf coarser than it reads: its own at that level (2^(level − z) a side) that the
+ * box holds; none for a leaf at the level or finer (it reads the pick anyway)
+ * @param {Object} grid
+ * @param {{z: number, x: number, y: number}} leaf
+ * @param {Object|null} held - {level, x0, y0, w, h}: tiles of `level`, columns from x0 east (round the world)
+ * @param {(x: number, y: number) => void} visit
+ */
+export function heldTilesOf(grid, leaf, held, visit) {
+    if (!held || leaf.z >= held.level) return;
+    const k = held.level - leaf.z;
+    const n = grid.levels[held.level].n;
+    const y0 = Math.max(leaf.y << k, held.y0);
+    const y1 = Math.min(((leaf.y + 1) << k) - 1, held.y0 + held.h - 1);
+    const x0 = leaf.x << k;
+    const x1 = ((leaf.x + 1) << k) - 1;
+    for (let y = y0; y <= y1; y++) for (let x = x0; x <= x1; x++) if (inColumns(x, held.x0, held.w, n)) visit(x, y);
+}
+
+/** @returns {number} How many tiles of a held box a leaf reads (heldTilesOf, counted) */
+function heldCountOf(grid, leaf, held) {
+    if (!held || leaf.z >= held.level) return 0;
+    const k = held.level - leaf.z;
+    const rows = Math.min(((leaf.y + 1) << k) - 1, held.y0 + held.h - 1) - Math.max(leaf.y << k, held.y0) + 1;
+    if (rows <= 0) return 0;
+    return rows * columnsIn(leaf.x << k, ((leaf.x + 1) << k) - 1, held.x0, held.w, grid.levels[held.level].n);
+}
+
+/**
+ * Whether every point of a leaf reads the held level (none reads the leaf's own tile): the box holds its tiles of that
+ * level and the column east and row south of them (its last points, on its east and south edges, lie there)
+ */
+function fullyHeld(grid, leaf, held) {
+    if (!held || leaf.z >= held.level) return false;
+    const k = held.level - leaf.z;
+    const level = grid.levels[held.level];
+    // Its rows and the one south of them; none past the level's last (its south edge is the pole's point there)
+    const ya = leaf.y << k;
+    const yb = Math.min((leaf.y + 1) << k, level.ty1);
+    if (ya < held.y0 || yb > held.y0 + held.h - 1) return false;
+    // Its columns and the one east of them, round the world
+    const xa = leaf.x << k;
+    const xb = (leaf.x + 1) << k;
+    let cols = columnsIn(xa, Math.min(xb, level.n - 1), held.x0, held.w, level.n);
+    if (xb >= level.n && inColumns(xb, held.x0, held.w, level.n)) cols++;
+    return cols === xb - xa + 1;
+}
+
+/**
+ * The box of a picked level held round the middle of the screen (Kaveh 2026-11-20, design "A picked level": "held
+ * around the middle of the screen, over as many nodes as the atlas holds, nearest first"): a square of its tiles
+ * round the middle's, as wide as `room` tiles allow (the tiles of it the nodes coarser than the pick read, with their
+ * ancestors two and four levels up), within the level's rows; null when no node is coarser than the pick (each reads
+ * it anyway) or no room is left.
  * @param {Object} grid
  * @param {{z: number, x: number, y: number}[]} leaves
+ * @param {number} level - The pick
+ * @param {{x: number, y: number}} centre - The middle's tile at that level (tileAt)
+ * @param {number} room - Tiles the box may add
+ * @returns {{level: number, x0: number, y0: number, w: number, h: number, cx: number, cy: number, r: number}|null}
+ */
+export function heldBox(grid, leaves, level, centre, room) {
+    const L = grid.levels[level];
+    const coarse = leaves.filter((leaf) => leaf.z < level);
+    if (!coarse.length || !(room >= HELD_COST)) return null;
+    const boxOf = (r) => {
+        const y0 = Math.max(L.ty0, centre.y - r);
+        const y1 = Math.min(L.ty1, centre.y + r);
+        const w = Math.min(L.n, 2 * r + 1);
+        const x0 = w >= L.n ? 0 : (((centre.x - r) % L.n) + L.n) % L.n;
+        return { level, x0, y0, w, h: y1 - y0 + 1, cx: centre.x, cy: centre.y, r };
+    };
+    const cost = (box) => {
+        let n = 0;
+        for (const leaf of coarse) n += heldCountOf(grid, leaf, box);
+        return n * HELD_COST;
+    };
+    // The widest that fits: from the middle's tile alone to the whole level
+    let lo = -1;
+    let hi = Math.max(L.n, L.ty1 - L.ty0 + 1);
+    while (hi - lo > 1) {
+        const mid = (lo + hi) >> 1;
+        if (cost(boxOf(mid)) <= room) lo = mid;
+        else hi = mid;
+    }
+    if (lo < 0) return null;
+    const box = boxOf(lo);
+    return cost(box) > 0 ? box : null;
+}
+
+/** @returns {number} The tiles a held box adds, with their ancestors (heldBox's estimate) */
+export function heldCost(grid, leaves, held) {
+    let n = 0;
+    for (const leaf of leaves) n += heldCountOf(grid, leaf, held);
+    return n * HELD_COST;
+}
+
+/** @returns {boolean} Whether two data plans draw alike: the same last level, the same held box */
+function samePlan(a, b) {
+    if (a.cap !== b.cap) return false;
+    const p = a.held;
+    const q = b.held;
+    if (!p || !q) return !p && !q;
+    return p.level === q.level && p.x0 === q.x0 && p.y0 === q.y0 && p.w === q.w && p.h === q.h;
+}
+
+/**
+ * The data level a point reads (degrees, in a leaf): the leaf's level, never past the last level drawn; a picked level
+ * inside its held box for a leaf coarser than it. The shader's qtDataLevel, at the point's own tile.
+ * @param {Object} grid
+ * @param {{z: number}} leaf
+ * @param {number} lon
+ * @param {number} lat
+ * @param {{cap?: number, held?: Object|null}} [plan]
+ * @returns {number}
+ */
+export function pointData(grid, leaf, lon, lat, plan = {}) {
+    const held = plan.held ?? null;
+    if (held && leaf.z < held.level) {
+        const t = tileAt(grid, held.level, lon, lat);
+        if (holds(held, grid.levels[held.level].n, t.x, t.y)) return held.level;
+    }
+    return Math.min(leaf.z, plan.cap ?? grid.maxZoom, grid.maxZoom);
+}
+
+/**
+ * The tiles the page table names, by data level: each leaf's data tile and the eight around it (its points' normals
+ * read a pixel past its edges), a held pick's tiles under it and the ones around them, the roots' level whole; and per
+ * level its band, the box of columns and rows holding them (columns round the world by the shortest way where the
+ * pyramid wraps).
+ * @param {Object} grid
+ * @param {{z: number, x: number, y: number}[]} leaves
+ * @param {{cap?: number, held?: Object|null}} [plan] - The last level drawn; a picked level's held box
  * @returns {{tiles: Map<number, Set<number>>, bands: Map<number, {x0: number, y0: number, w: number, h: number}>}}
  *   tiles: per level, y × 4096 + x
  */
-export function pageBands(grid, leaves) {
+export function pageBands(grid, leaves, plan = {}) {
+    const cap = plan.cap ?? grid.maxZoom;
+    const held = plan.held ?? null;
     const tiles = new Map();
     const add = (D, x, y) => {
         const level = grid.levels[D];
@@ -452,10 +654,17 @@ export function pageBands(grid, leaves) {
     };
     const r = grid.levels[grid.root];
     for (let y = r.ty0; y <= r.ty1; y++) for (let x = r.tx0; x <= r.tx1; x++) add(grid.root, x, y);
+    const around = (D, x, y) => {
+        for (let dy = -1; dy <= 1; dy++) for (let dx = -1; dx <= 1; dx++) add(D, x + dx, y + dy);
+    };
+    // A held pick's tiles, once each (their rings overlap)
+    const heldTiles = new Set();
     for (const leaf of leaves) {
-        const t = dataTile(grid, leaf);
-        for (let dy = -1; dy <= 1; dy++) for (let dx = -1; dx <= 1; dx++) add(t.D, t.x + dx, t.y + dy);
+        const t = dataTile(grid, leaf, cap);
+        around(t.D, t.x, t.y);
+        heldTilesOf(grid, leaf, held, (x, y) => heldTiles.add(y * 4096 + x));
     }
+    for (const k of heldTiles) around(held.level, k % 4096, Math.floor(k / 4096));
     const bands = new Map();
     for (const [D, set] of tiles) {
         const level = grid.levels[D];
@@ -496,11 +705,12 @@ export function pageBands(grid, leaves) {
  * @param {Object} grid
  * @param {{z: number, x: number, y: number}[]} leaves
  * @param {(z: number, x: number, y: number) => number} slotFor - A tile's atlas slot, -1 when it holds none
+ * @param {{cap?: number, held?: Object|null}} [plan] - As pageBands
  * @returns {{bands: Map, starts: Map, total: number, data: Float32Array, missing: number}} missing: named tiles shown
  *   by an ancestor
  */
-export function pageTable(grid, leaves, slotFor) {
-    const { tiles, bands } = pageBands(grid, leaves);
+export function pageTable(grid, leaves, slotFor, plan = {}) {
+    const { tiles, bands } = pageBands(grid, leaves, plan);
     const starts = new Map();
     let total = 0;
     for (const D of [...bands.keys()].sort((a, b) => a - b)) {
@@ -536,7 +746,8 @@ export function pageTable(grid, leaves, slotFor) {
                 continue;
             }
             missing++;
-            for (let up = 1; D - up >= grid.root; up++) {
+            // Down to level 0: a pick under the roots' level reads its own levels
+            for (let up = 1; D - up >= 0; up++) {
                 const parent = slot(D - up, x >> up, y >> up);
                 if (parent >= 0) {
                     data[at + 1] = parent;
@@ -560,7 +771,20 @@ export function pageTable(grid, leaves, slotFor) {
  * @returns {{slot: number, up: number}} slot -1: none
  */
 export function pageSlot(grid, table, D, tx, ty) {
-    for (let up = 0; D - up >= grid.root; up++) {
+    const up = pageUp(table, D, tx, ty);
+    return up < 0 ? { slot: -1, up: 0 } : { slot: _slot, up };
+}
+
+/** The slot pageUp found */
+let _slot = -1;
+
+/**
+ * The levels up from data tile (D, tx, ty) to the tile the page table draws it from (pageSlot without an object: the
+ * CPU readers ask about a million a second); its slot left in _slot
+ * @returns {number} -1: none
+ */
+function pageUp(table, D, tx, ty) {
+    for (let up = 0; D - up >= 0; up++) {
         const l = D - up;
         const b = table.bands.get(l);
         if (!b) continue;
@@ -569,21 +793,70 @@ export function pageSlot(grid, table, D, tx, ty) {
         const cy = (ty >> up) - b.y0;
         if (cx >= b.w || cy < 0 || cy >= b.h) continue;
         const at = (table.starts.get(l) + cy * b.w + cx) * 4;
-        if (table.data[at] >= 0) return { slot: table.data[at], up };
-        if (table.data[at + 1] >= 0) return { slot: table.data[at + 1], up: up + table.data[at + 2] };
+        if (table.data[at] >= 0) {
+            _slot = table.data[at];
+            return up;
+        }
+        if (table.data[at + 1] >= 0) {
+            _slot = table.data[at + 1];
+            return up + table.data[at + 2];
+        }
     }
-    return { slot: -1, up: 0 };
+    return -1;
+}
+
+/**
+ * The level drawn at a point (Kaveh 2026-11-20, design "Hover and the probe": its values "read at the level drawn at
+ * that point"): the leaf holding it, walked down from its root through the nodes split; its data level there
+ * (pointData); as the page table shows that tile (one not in yet: its nearest ancestor's level).
+ * @param {Object} grid
+ * @param {{split: Set<number>, leaves: Set<number>, cap: number, held: Object|null, table: Object}} drawn - What is
+ *   drawn: the nodes split and the leaves (nodeKey), the last level drawn, a held pick's box, the page table
+ * @param {number} lon - Degrees
+ * @param {number} lat
+ * @returns {{level: number, data: number, z: number}|null} The level drawn, the data level wanted, the leaf's mesh
+ *   level; null where no node is drawn (outside the box, off screen) or none of its tiles is held
+ */
+export function drawnLevelAt(grid, drawn, lon, lat) {
+    // The point's tile at the last mesh level: every coarser level's by halving (the nodes' grid doubles a level)
+    const top = grid.levels[grid.meshMax];
+    const a = top.ideal;
+    const X = Math.max(0, Math.min(top.n - 1, Math.floor((wrapLon(lon) - a[0]) / a[1] / TILE)));
+    const Y = Math.max(top.ty0, Math.min(top.ty1, Math.floor((lat - a[2]) / a[3] / TILE)));
+    let z = -1;
+    for (let l = grid.root; l <= grid.meshMax; l++) {
+        const s = grid.meshMax - l;
+        const key = nodeKey(l, X >> s, Y >> s);
+        if (drawn.split.has(key)) continue;
+        if (drawn.leaves.has(key)) z = l;
+        break;
+    }
+    if (z < 0) return null;
+    let D = Math.min(z, drawn.cap, grid.maxZoom);
+    const held = drawn.held;
+    if (held && z < held.level) {
+        const s = grid.meshMax - held.level;
+        if (holds(held, grid.levels[held.level].n, X >> s, Y >> s)) D = held.level;
+    }
+    const s = grid.meshMax - D;
+    const up = drawn.table ? pageUp(drawn.table, D, X >> s, Y >> s) : 0;
+    if (up < 0) return null;
+    return { level: D - up, data: D, z };
 }
 
 /**
  * The order the loader asks for the tiles in: the roots, then the leaves' ancestors four levels up, then two levels up,
- * then the leaves' own data tiles, each pass from the leaf nearest the middle of the screen out; every tile once.
+ * then the leaves' own data tiles, each pass from the leaf nearest the middle of the screen out; every tile once. A
+ * held pick's tiles count as their leaf's (its own then only when some of its points read it).
  * @param {Object} grid
  * @param {{z: number, x: number, y: number}[]} leaves
  * @param {number[]} [priority] - Per leaf, its distance from the middle of the screen (smaller first)
+ * @param {{cap?: number, held?: Object|null}} [plan] - As pageBands
  * @returns {{z: number, x: number, y: number}[]} Data tiles
  */
-export function fetchOrder(grid, leaves, priority = null) {
+export function fetchOrder(grid, leaves, priority = null, plan = {}) {
+    const cap = plan.cap ?? grid.maxZoom;
+    const held = plan.held ?? null;
     const out = [];
     const seen = new Set();
     const add = (z, x, y) => {
@@ -596,11 +869,17 @@ export function fetchOrder(grid, leaves, priority = null) {
     if (r.exists) for (let y = r.ty0; y <= r.ty1; y++) for (let x = r.tx0; x <= r.tx1; x++) add(grid.root, x, y);
     const order = leaves.map((_, i) => i);
     if (priority) order.sort((a, b) => priority[a] - priority[b]);
-    const tiles = leaves.map((leaf) => dataTile(grid, leaf));
+    const tiles = leaves.map((leaf) => {
+        const list = fullyHeld(grid, leaf, held) ? [] : [dataTile(grid, leaf, cap)];
+        heldTilesOf(grid, leaf, held, (x, y) => list.push({ D: held.level, x, y }));
+        return list;
+    });
     for (const up of [4, 2, 0]) {
         for (const i of order) {
-            const t = tiles[i];
-            if (t.D - up >= grid.root) add(t.D - up, t.x >> up, t.y >> up);
+            for (const t of tiles[i]) {
+                // Never under the roots' level (held anyway), but a pick under it reads its own
+                if (t.D - up >= Math.min(grid.root, t.D)) add(t.D - up, t.x >> up, t.y >> up);
+            }
         }
     }
     return out;
@@ -665,8 +944,12 @@ ${ATLAS_UNIFORMS_GLSL}
             uniform vec4 qtAffine[${LEVELS}];
             uniform vec2 qtRows[${LEVELS}];
             uniform vec4 qtPole;      // the north pole, the south pole (1: the pyramid reaches it), their heights
-            uniform int qtDataMax;    // the pyramid's last level
-            uniform int qtRoot;       // the roots' level
+            uniform int qtDataMax;    // the last level drawn: the pyramid's, or a picked Data Resolution level
+            // A picked level held round the middle of the screen (qtHeldOn 1): its level and its box of tiles (first
+            // column and row, columns and rows; columns round the world)
+            uniform float qtHeldOn;
+            uniform int qtHeldLevel;
+            uniform vec4 qtHeld;
 
             // Per node: its mesh level, column and row (its data level); how many levels coarser the node across its
             // west, east, north and south edges is; at its north-west, north-east, south-west and south-east corners
@@ -698,7 +981,7 @@ ${ATLAS_SAMPLE_GLSL}
                 int width = int(qtPagesWidth);
                 for (int up = 0; up < ${LEVELS}; up++) {
                     int l = D - up;
-                    if (l < qtRoot) break;
+                    if (l < 0) break;
                     vec4 band = qtBand[l];
                     int cx = ((tx >> up) - int(band.x)) & ((1 << l) - 1);
                     int cy = (ty >> up) - int(band.y);
@@ -732,15 +1015,37 @@ ${ATLAS_SAMPLE_GLSL}
                 float ao;
             };
 
+            // The data level a point of mesh level c at its mesh pixel P reads: its own, never past the last level
+            // drawn; inside the held box, for a level coarser than the pick, the pick. From the point's own place and
+            // level alone: every node sharing the point reads it alike
+            int qtDataLevel(int c, ivec2 P) {
+                int D = min(c, qtDataMax);
+                if (qtHeldOn > 0.5 && c < qtHeldLevel) {
+                    ivec2 t = (P << (qtHeldLevel - c)) >> 8;
+                    int cx = (t.x - int(qtHeld.x)) & ((1 << qtHeldLevel) - 1);
+                    int cy = t.y - int(qtHeld.y);
+                    if (cx < int(qtHeld.z) && cy >= 0 && cy < int(qtHeld.w)) D = qtHeldLevel;
+                }
+                return D;
+            }
+
+            // The data pixel of level D a point of mesh level c at mesh pixel P reads (columns unwrapped): past the
+            // data, the one under it; a finer level (a held pick), the one in the middle of its footprint
+            ivec2 qtPixel(int c, int D, ivec2 P) {
+                if (D <= c) return P >> (c - D);
+                int k = D - c;
+                return (P << k) + ivec2(1 << (k - 1));
+            }
+
             // A point of mesh level c at its mesh pixel P (columns round the world), as a node of that level draws it:
             // its data pixel's height, placed on the sphere as globePlace places the patch's (its normal from the
             // pixels around it, one-sided past a pole); a pole one point, its height at longitude 0
             QtPoint qtEval(int c, ivec2 P, float minZ, float maxZ) {
                 QtPoint pt;
-                int D = min(c, qtDataMax);
-                int s = c - D;
+                int D = qtDataLevel(c, P);
                 int world = 256 << D;
-                ivec2 q = ivec2((P.x >> s) & (world - 1), P.y >> s);
+                ivec2 q = qtPixel(c, D, P);
+                q.x = q.x & (world - 1);
                 vec2 rows = qtRows[c];
                 bool northPole = qtPole.x > 0.5 && P.y <= int(rows.x);
                 bool southPole = qtPole.y > 0.5 && P.y >= int(rows.y);
@@ -842,10 +1147,11 @@ ${ATLAS_SAMPLE_GLSL}
                     }
                 }
 
-                // The node's own longitude and latitude (its varyings: no jump at 180°)
-                int D = min(z, qtDataMax);
+                // The node's own longitude and latitude where its point reads (its varyings: no jump at 180°)
+                int D = qtDataLevel(z, P);
                 vec4 g = qtAffine[D];
-                vGeo = vec2(g.x + (float(P.x >> (z - D)) + 0.5) * g.y, g.z + (float(P.y >> (z - D)) + 0.5) * g.w);
+                ivec2 qg = qtPixel(z, D, P);
+                vGeo = vec2(g.x + (float(qg.x) + 0.5) * g.y, g.z + (float(qg.y) + 0.5) * g.w);
 
                 vRawElevation = pt.raw;
                 float clampedElevation = clamp(pt.raw, minZ, maxZ);
@@ -861,12 +1167,33 @@ ${ATLAS_SAMPLE_GLSL}
             }
 `;
 
-/** The quadtree's fragment shader: the atlas fragment's shading (terrainShading.js); no drape, picture or clip yet */
+/**
+ * The quadtree's fragment shader: the atlas fragment's shading (terrainShading.js), cut at the data viewport box and
+ * at the clipping box by the node's own longitude and latitude; no drape or picture yet (phase 3)
+ */
 const QUADTREE_FRAGMENT_GLSL = `${TERRAIN_FRAGMENT_HEAD_GLSL}
             in vec2 vGeo;
 
+            // The globe's data viewport box and the clipping box (the sliders): west, east, south, north in degrees,
+            // west past east across 180°, every longitude from -180 to 180; on: 1
+            uniform vec4 qtBox;
+            uniform float qtBoxOn;
+            uniform vec4 qtClip;
+            uniform float qtClipOn;
+
+            // Whether a point (its longitude unwrapped, its latitude) lies outside a box
+            bool qtOutside(vec4 box, vec2 g) {
+                if (g.y < box.z || g.y > box.w) return true;
+                if (box.x <= -180.0 && box.y >= 180.0) return false;
+                float lon = mod(g.x + 180.0, 360.0) - 180.0;
+                return box.x <= box.y ? (lon < box.x || lon > box.y) : (lon < box.x && lon > box.y);
+            }
+
             void main() {
-                // Draped tiles and the globe's picture come with phase 3, the clip box with phase 2
+                // Nothing past the data viewport box (Kaveh 2026-11-16, "Inside the box only") or the clipping box
+                if (qtBoxOn > 0.5 && qtOutside(qtBox, vGeo)) discard;
+                if (qtClipOn > 0.5 && qtOutside(qtClip, vGeo)) discard;
+                // Draped tiles and the globe's picture come with phase 3
                 vec2 drapeG = vec2(0.0);
                 vec2 drapeGdx = vec2(0.0);
                 vec2 drapeGdy = vec2(0.0);
@@ -911,7 +1238,22 @@ export class GlobeQuadtree {
         this.meshes = [];
         this.material = null;
         this.leaves = [];
-        this.stats = { nodes: 0, levels: {}, middle: null, spp: SAMPLES_PER_PIXEL, wanted: 0, missing: 0 };
+        /**
+         * What is drawn: nodes by mesh level; the middle of the screen's leaf (its mesh level z, its data level there);
+         * the data levels drawn (min, max); a picked level and its held box; samples a pixel; tiles wanted, shown by
+         * an ancestor
+         */
+        this.stats = {
+            nodes: 0,
+            levels: {},
+            middle: null,
+            data: null,
+            pick: null,
+            held: null,
+            spp: SAMPLES_PER_PIXEL,
+            wanted: 0,
+            missing: 0,
+        };
         /** Called after each commit (the layer's terrain readers, a redraw) */
         this.onCommit = null;
         this._active = false;
@@ -920,7 +1262,12 @@ export class GlobeQuadtree {
         this._camera = null;
         this._rows = 0;
         this._box = null;
+        this._clip = null; // the clipping box (the sliders), degrees
         this._split = null;
+        this._leafSet = new Set(); // the leaves' nodeKeys
+        // The data plan wanted (the last level drawn, a held pick's box) and what the last page table drew (levelAt)
+        this._plan = { cap: Infinity, held: null };
+        this._drawn = null;
         this._signature = '';
         this._edges = new Float32Array(0);
         this._wanted = [];
@@ -967,7 +1314,13 @@ export class GlobeQuadtree {
             qtRows: { value: Array.from({ length: LEVELS }, () => new THREE.Vector2()) },
             qtPole: { value: new THREE.Vector4() },
             qtDataMax: { value: this.grid.maxZoom },
-            qtRoot: { value: this.grid.root },
+            qtHeldOn: { value: 0 },
+            qtHeldLevel: { value: this.grid.maxZoom },
+            qtHeld: { value: new THREE.Vector4() },
+            qtBox: { value: new THREE.Vector4(-180, 180, -90, 90) },
+            qtBoxOn: { value: 0 },
+            qtClip: { value: new THREE.Vector4(-180, 180, -90, 90) },
+            qtClipOn: { value: 0 },
         });
         for (const level of this.grid.levels) {
             uniforms.qtRows.value[level.z].set(level.top, level.bottom);
@@ -987,7 +1340,17 @@ export class GlobeQuadtree {
         });
         this.material.name = 'dem-quadtree';
         this._base = nodeGrid();
+        // The boxes handed over before
+        this._cutAt(uniforms.qtBox, uniforms.qtBoxOn, this._box);
+        this._cutAt(uniforms.qtClip, uniforms.qtClipOn, this._clip);
         return true;
+    }
+
+    /** A box's uniforms: its degrees, on unless none or the whole globe */
+    _cutAt(value, on, box) {
+        const whole = !box || (box.west <= -180 && box.east >= 180 && box.south <= -90 && box.north >= 90);
+        on.value = whole ? 0 : 1;
+        if (box) value.value.set(box.west, box.east, box.south, box.north);
     }
 
     /** One batch's mesh: the shared grid, BATCH nodes' attributes */
@@ -1059,10 +1422,22 @@ export class GlobeQuadtree {
         this.update();
     }
 
-    /** The globe's data viewport box: nodes outside it not drawn */
+    /** The globe's data viewport box: nodes outside it not drawn, fragments past it dropped */
     setBox(box) {
         this._box = box ? { west: box.west, east: box.east, south: box.south, north: box.north } : null;
+        const u = this.material?.uniforms;
+        if (u) this._cutAt(u.qtBox, u.qtBoxOn, this._box);
         this.update();
+    }
+
+    /**
+     * The clipping box (Visualization Controls' sliders, degrees: west past east across 180°): fragments past it
+     * dropped, as the patch's (DemLayer._applyClip)
+     */
+    setClip(box) {
+        this._clip = box ? { west: box.west, east: box.east, south: box.south, north: box.north } : null;
+        const u = this.material?.uniforms;
+        if (u) this._cutAt(u.qtClip, u.qtClipOn, this._clip);
     }
 
     /** The relief's bounds changed (exaggeration, growth): chosen again */
@@ -1152,8 +1527,13 @@ export class GlobeQuadtree {
         if (!this._active || this._disposed || !this._build()) return;
         const camera = this._camera;
         if (!camera || !(this._rows > 0)) return;
+        const grid = this.grid;
         const relief = this._relief();
         const box = this._box;
+        // A level picked in Data Resolution (Kaveh 2026-11-20, design "A picked level"): the last level drawn, the
+        // mesh three past it, held round the middle of the screen
+        const pick = this._pick();
+        const { cap, meshMax } = meshLevels(grid, pick);
         const signature = [
             ...camera.matrixWorld.elements,
             ...camera.projectionMatrix.elements,
@@ -1161,6 +1541,7 @@ export class GlobeQuadtree {
             box ? [box.west, box.east, box.south, box.north].join(',') : '-',
             relief.rMin,
             relief.rMax,
+            pick ?? 'auto',
         ].join(' ');
         if (!force && signature === this._signature) return;
         this._signature = signature;
@@ -1174,16 +1555,40 @@ export class GlobeQuadtree {
         let spp = SAMPLES_PER_PIXEL;
         let chosen;
         let order;
+        let priority;
         for (let tries = 0; tries < 8; tries++) {
-            chosen = selectNodes(this.grid, view, { box, relief, reliefOf, spp, split: this._split });
+            chosen = selectNodes(grid, view, { box, relief, reliefOf, spp, split: this._split, meshMax });
             // From the middle of the screen out: by the angle from the ground there
-            const priority = chosen.leaves.map((leaf) => {
-                const s = nodeShape(this.grid, leaf.z, leaf.x, leaf.y);
+            priority = chosen.leaves.map((leaf) => {
+                const s = nodeShape(grid, leaf.z, leaf.x, leaf.y);
                 return 1 - (s.cx * middle.x + s.cy * middle.y + s.cz * middle.z);
             });
-            order = fetchOrder(this.grid, chosen.leaves, priority);
+            order = fetchOrder(grid, chosen.leaves, priority, { cap });
             if (order.length <= ATLAS_SHARE * capacity || spp < 1) break;
             spp *= 0.7;
+        }
+        // The pick held round the middle of the screen, over the room the atlas has left (a narrower box while the
+        // ancestors it brings overrun the estimate)
+        let held = null;
+        if (pick != null) {
+            const limit = ATLAS_SHARE * (Number.isFinite(capacity) ? capacity : DEFAULT_CAPACITY);
+            let room = limit - order.length;
+            held = this._holdPick(chosen.leaves, middle, pick, room);
+            for (let tries = 0; held && tries < 6; tries++) {
+                const withHeld = fetchOrder(grid, chosen.leaves, priority, { cap, held });
+                if (withHeld.length <= limit) {
+                    order = withHeld;
+                    break;
+                }
+                room *= 0.8;
+                held = heldBox(grid, chosen.leaves, pick, { x: held.cx, y: held.cy }, room);
+                if (tries === 5) held = null;
+            }
+        }
+        const plan = { cap, held };
+        if (!samePlan(plan, this._plan)) {
+            this._plan = plan;
+            this._pagesDirty = true;
         }
         this._split = chosen.split;
         // The same nodes (a small move): their neighbours, attributes and page table stand
@@ -1194,7 +1599,8 @@ export class GlobeQuadtree {
             next.every((l, i) => l.z === old[i].z && l.x === old[i].x && l.y === old[i].y);
         if (!same) {
             this.leaves = next;
-            this._edges = neighbourLevels(this.grid, this.leaves);
+            this._leafSet = new Set(next.map((l) => nodeKey(l.z, l.x, l.y)));
+            this._edges = neighbourLevels(grid, this.leaves);
             this._instancesDirty = true;
             this._pagesDirty = true;
         }
@@ -1205,18 +1611,87 @@ export class GlobeQuadtree {
         this._pump();
     }
 
-    /** What is drawn: nodes by level, the leaf at the middle of the screen, the tiles wanted */
+    /** @returns {number|null} The level picked in Data Resolution (its renderer's), null on Auto */
+    _pick() {
+        const z = this.dem._userZoom;
+        return Number.isFinite(z) ? Math.max(0, Math.min(this.grid.maxZoom, Math.round(z))) : null;
+    }
+
+    /**
+     * The held box for a pick (heldBox round the middle of the screen's tile, HELD_FILL of the room); the one held
+     * before kept while the middle stays in its middle part (HELD_KEEP), it still fits the whole room and no box much
+     * wider would (HELD_GROW): a held box moving with every nudge would ask for a new row of tiles each time
+     */
+    _holdPick(leaves, middle, pick, room) {
+        const grid = this.grid;
+        const lon = Math.atan2(middle.x, middle.z) / DEG;
+        const lat = Math.asin(Math.max(-1, Math.min(1, middle.y))) / DEG;
+        const centre = tileAt(grid, pick, lon, lat);
+        const fresh = heldBox(grid, leaves, pick, centre, room * HELD_FILL);
+        const was = this._plan.held;
+        if (!fresh || !was || was.level !== pick) return fresh;
+        const n = grid.levels[pick].n;
+        const dx = Math.abs(((((centre.x - was.cx) % n) + n + n / 2) % n) - n / 2);
+        const dy = Math.abs(centre.y - was.cy);
+        const keep = Math.max(1, HELD_KEEP * (2 * was.r + 1));
+        if (dx > keep || dy > keep || fresh.r > HELD_GROW * was.r + 1) return fresh;
+        return heldCost(grid, leaves, was) <= room ? was : fresh;
+    }
+
+    /**
+     * What is drawn: nodes by mesh level; the leaf at the middle of the screen (else under the camera) and the data
+     * level there; the data levels drawn; a pick and its held box; the tiles wanted
+     */
     _stats(middle, spp) {
+        const grid = this.grid;
+        const plan = this._plan;
         const levels = {};
-        for (const leaf of this.leaves) levels[leaf.z] = (levels[leaf.z] ?? 0) + 1;
-        let at = null;
-        if (middle.hit) {
-            const lon = Math.atan2(middle.x, middle.z) / DEG;
-            const lat = Math.asin(Math.max(-1, Math.min(1, middle.y))) / DEG;
-            const leaf = leafAt(this.grid, this.leaves, lon, lat);
-            if (leaf) at = { z: leaf.z, data: Math.min(leaf.z, this.grid.maxZoom) };
+        let lo = Infinity;
+        let hi = -Infinity;
+        for (const leaf of this.leaves) {
+            levels[leaf.z] = (levels[leaf.z] ?? 0) + 1;
+            const d = Math.min(leaf.z, plan.cap, grid.maxZoom);
+            if (d < lo) lo = d;
+            if (d > hi) hi = d;
         }
-        Object.assign(this.stats, { nodes: this.leaves.length, levels, middle: at, spp, wanted: this._wanted.length });
+        if (plan.held) hi = Math.max(hi, plan.held.level);
+        const lon = Math.atan2(middle.x, middle.z) / DEG;
+        const lat = Math.asin(Math.max(-1, Math.min(1, middle.y))) / DEG;
+        const leaf = leafAt(grid, this.leaves, lon, lat);
+        const held = plan.held;
+        Object.assign(this.stats, {
+            nodes: this.leaves.length,
+            levels,
+            middle: leaf ? { z: leaf.z, data: pointData(grid, leaf, lon, lat, plan) } : null,
+            data: this.leaves.length ? { min: lo, max: hi } : null,
+            pick: this._pick(),
+            held: held ? { level: held.level, x0: held.x0, y0: held.y0, w: held.w, h: held.h } : null,
+            spp,
+            wanted: this._wanted.length,
+        });
+    }
+
+    /**
+     * The level drawn at a point (drawnLevelAt) with its pixels' place (its data affine, its first and past-last data
+     * row, its columns round the world): the CPU readers read it as the shader places it (DemSample.demValueAt)
+     * @param {number} lon - Degrees
+     * @param {number} lat
+     * @param {Object} [out] - Receives {level, data, z, affine, top, bottom, width}
+     * @returns {Object|null} null: nothing drawn there (outside the box, off screen) or nothing drawn yet
+     */
+    levelAt(lon, lat, out = {}) {
+        if (!this._active || !this._ready || !this._drawn || !this.grid) return null;
+        const at = drawnLevelAt(this.grid, this._drawn, lon, lat);
+        if (!at) return null;
+        const g = this.grid.levels[at.level];
+        out.level = at.level;
+        out.data = at.data;
+        out.z = at.z;
+        out.affine = g.affine;
+        out.top = g.top;
+        out.bottom = g.bottom;
+        out.width = g.n * TILE;
+        return out;
     }
 
     /** @returns {string} A data tile's key in the cache and the atlas (kept: no string built twice) */
@@ -1353,7 +1828,8 @@ export class GlobeQuadtree {
             if (slot >= 0) slots.push(slot);
             return slot;
         };
-        const table = pageTable(this.grid, this.leaves, slotFor);
+        const plan = this._plan;
+        const table = pageTable(this.grid, this.leaves, slotFor, plan);
         const rows = Math.max(1, Math.ceil(table.total / PAGES_WIDTH));
         if (!this._pages || this._pages.image.height < rows) {
             this._pages?.dispose();
@@ -1387,6 +1863,17 @@ export class GlobeQuadtree {
                 u.qtBand.value[D].set(0, 0, 0, 0);
             }
         }
+        // The last level drawn and a held pick's box: the shader's data levels, with the page table naming their tiles
+        const cap = Math.min(plan.cap, this.grid.maxZoom);
+        const held = plan.held;
+        u.qtDataMax.value = cap;
+        u.qtHeldOn.value = held ? 1 : 0;
+        if (held) {
+            u.qtHeldLevel.value = held.level;
+            u.qtHeld.value.set(held.x0, held.y0, held.w, held.h);
+        }
+        // What levelAt reads: the nodes, levels and tiles drawn from now
+        this._drawn = { split: this._split ?? new Set(), leaves: this._leafSet, cap, held, table };
         this.stats.missing = missing;
         return more;
     }
@@ -1415,7 +1902,7 @@ export class GlobeQuadtree {
                 n[o] = leaf.z;
                 n[o + 1] = leaf.x;
                 n[o + 2] = leaf.y;
-                n[o + 3] = Math.min(leaf.z, this.grid.maxZoom);
+                n[o + 3] = Math.min(leaf.z, this._plan.cap, this.grid.maxZoom);
                 for (let k = 0; k < 4; k++) {
                     ed[o + k] = edges[e + k];
                     co[o + k] = edges[e + 4 + k];
@@ -1452,15 +1939,26 @@ export class GlobeQuadtree {
     }
 
     /**
-     * Whether every drawn node has its own data tile in the atlas (none showing a parent's), and how many do
+     * Whether every drawn node has its own data tiles in the atlas (none showing a parent's: its tile, a held pick's
+     * under it), and how many do
      * @returns {{nodes: number, withData: number, inFlight: number, queued: number}}
      */
     coverage() {
         const tileToLayer = this.dem._tileAtlas?.tileToLayer;
+        const failed = this.dem._failedTiles;
+        const { cap, held } = this._plan;
+        const has = (z, x, y) => {
+            const key = this._keyOf(z, x, y);
+            return !!tileToLayer?.has(key) || !!failed?.has(key);
+        };
         let withData = 0;
         for (const leaf of this.leaves) {
-            const t = dataTile(this.grid, leaf);
-            if (tileToLayer?.has(this._key({ z: t.D, x: t.x, y: t.y }))) withData++;
+            const t = dataTile(this.grid, leaf, cap);
+            let all = fullyHeld(this.grid, leaf, held) || has(t.D, t.x, t.y);
+            heldTilesOf(this.grid, leaf, held, (x, y) => {
+                if (all && !has(held.level, x, y)) all = false;
+            });
+            if (all) withData++;
         }
         let queued = 0;
         for (let i = this._cursor; i < this._wanted.length; i++) {

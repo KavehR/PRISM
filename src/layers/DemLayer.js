@@ -248,6 +248,8 @@ class DemLayer {
         r.onPatchChanged = () => this._placeGlobe();
         // The quadtree's tiles shown: the terrain's readers follow, the idle loop draws them
         r.onQuadtreeCommit = () => this._quadtreeRendered();
+        // Made on the first switch to it: cut at the clipping box from the start
+        r.onQuadtreeMade = (q) => q.setClip(this._clip);
         r.onRenderComplete = () => {
             host.terrain?.rendered(this);
             // Tiles land after the input that asked for them: the idle loop must draw them
@@ -855,7 +857,8 @@ class DemLayer {
     /**
      * The clip box as the shaders' UV bounds [u0, v0, 0, u1, v1, 1]: on the
      * plane, over the window the tiles were last drawn in (UV x east, y
-     * north); on the globe, longitude / latitude over the whole sphere.
+     * north); on the globe, longitude / latitude over the whole sphere; the
+     * globe's quadtree takes it in degrees (its nodes' own longitudes).
      */
     _applyClip() {
         const c = this._clip;
@@ -867,6 +870,7 @@ class DemLayer {
         }
         const globe = [(c.west + 180) / 360, (c.south + 90) / 180, 0, (c.east + 180) / 360, (c.north + 90) / 180, 1];
         if (r.sphereMaterial?.uniforms?.clippingValues) r.sphereMaterial.uniforms.clippingValues.value = globe;
+        r._globeQuadtree?.setClip(c);
     }
 
     /**

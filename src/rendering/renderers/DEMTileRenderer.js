@@ -1564,17 +1564,19 @@ export class DEMTileRenderer extends BaseRenderer {
      * Sample elevation at mosaic pixel coords directly from tile cache
      * (sampleEntry: tiles remembered by number until the cache changes).
      * O(1) lookup — no assembled buffer needed. Falls back to parent tiles.
-     * @param {number} mosaicX — mosaic pixel X at current zoom
-     * @param {number} mosaicY — mosaic pixel Y at current zoom
+     * @param {number} mosaicX — mosaic pixel X at the zoom read
+     * @param {number} mosaicY — mosaic pixel Y at the zoom read
      * @param {{level: number}|null} [out] — receives the zoom level of the tile read
+     * @param {number} [zoom] — the level read: the current zoom, or the level the globe's quadtree draws at a point
+     *     (DemSample.demValueAt)
      * @returns {number} elevation in metres, or NaN if unavailable
      */
-    sampleAtMosaic(mosaicX, mosaicY, out = null) {
+    sampleAtMosaic(mosaicX, mosaicY, out = null, zoom = this.zoom) {
         const ts = this.tileSize;
 
         // Canonicalize mosaic coordinates into data range (mirrors shader).
         if (this._wrapLatitude) {
-            const mosaicSize = ts * (1 << this.zoom);
+            const mosaicSize = ts * (1 << zoom);
             const scale = mosaicSize / this.metadata.width;
             // X wraps at mosaicSize (full longitude period)
             mosaicX = this._mod(mosaicX, mosaicSize);
@@ -1584,22 +1586,22 @@ export class DEMTileRenderer extends BaseRenderer {
             mosaicY = offY + this._mod(mosaicY - offY, dataH);
         }
 
-        // Current zoom tile
+        // The tile of the zoom read
         const tileX = Math.floor(mosaicX / ts);
         const tileY = Math.floor(mosaicY / ts);
-        const cached = sampleEntry(this, this.zoom, tileX, tileY);
+        const cached = sampleEntry(this, zoom, tileX, tileY);
         if (cached?.floatData) {
             const lx = Math.floor(mosaicX) - tileX * ts;
             const ly = Math.floor(mosaicY) - tileY * ts;
             if (lx >= 0 && lx < ts && ly >= 0 && ly < ts) {
-                if (out) out.level = this.zoom;
+                if (out) out.level = zoom;
                 return cached.floatData[ly * ts + lx];
             }
         }
 
         // Walk up parent zoom levels
-        for (let z = this.zoom - 1; z >= 0; z--) {
-            const scale = Math.pow(2, this.zoom - z);
+        for (let z = zoom - 1; z >= 0; z--) {
+            const scale = Math.pow(2, zoom - z);
             const pmx = mosaicX / scale;
             const pmy = mosaicY / scale;
             const ptx = Math.floor(pmx / ts);
@@ -3959,6 +3961,42 @@ ${TERRAIN_COLOUR_GLSL}
     }
 
     /**
+     * The level drawn at a point (Kaveh 2026-11-20, "Globe Quadtree": hover, the probe and the CPU readers "read the
+     * level drawn there"): on the globe's quadtree each point its node's (GlobeQuadtree.levelAt, with its pixels'
+     * place); elsewhere null, the readers reading the zoom as before
+     * @param {number} lon - Degrees
+     * @param {number} lat
+     * @param {Object} [out] - Receives {level, data, z, affine, top, bottom, width}
+     * @returns {Object|null}
+     */
+    levelAt(lon, lat, out = {}) {
+        if (!this._quadtree || this.projection !== 'spherical') return null;
+        return this._globeQuadtree?.levelAt(lon, lat, out) ?? null;
+    }
+
+    /** @returns {boolean} Whether its globe shows: its quadtree, its patch (the plane's mesh on the sphere) or the sphere */
+    globeShown() {
+        if (this._quadtree) return !!this._globeQuadtree?.group.visible;
+        return this._patch ? !!this.planeMesh?.visible : !!this.sphereMesh?.visible;
+    }
+
+    /**
+     * Degrees between a globe point and the neighbours its normal is read from (hover's disc, the probe): a pixel of
+     * the level drawn there (the quadtree's at that point, the patch's level), else of the whole sphere's texture
+     * @param {number} lon
+     * @param {number} lat
+     * @returns {number}
+     */
+    globeStepAt(lon, lat) {
+        if (this._quadtree) {
+            const level = this.levelAt(lon, lat)?.level ?? this._globeQuadtree?.stats.middle?.data ?? this.zoom;
+            return 360 / (this.tileSize * 2 ** level);
+        }
+        if (this._patch) return 360 / (this.tileSize * 2 ** (this._renderedZoom ?? this.zoom));
+        return 360 / (this.sphereMaterial?.uniforms?.displacementMapSize?.value?.x || 4096);
+    }
+
+    /**
      * The globe's Acceleration Structure (Kaveh 2026-11-20): 'patch' (Visible Patch) or 'quadtree'. On the globe it
      * takes over at once (its host places it: onPatchChanged).
      * @param {'patch'|'quadtree'} structure
@@ -3986,6 +4024,8 @@ ${TERRAIN_COLOUR_GLSL}
             this._globeQuadtree = new GlobeQuadtree(this);
             this._globeQuadtree.onCommit = () => this.onQuadtreeCommit?.(this);
             this.addToScene(this._globeQuadtree.group);
+            // The clipping box handed over before it was made (DemLayer._applyClip)
+            this.onQuadtreeMade?.(this._globeQuadtree);
         }
         if (this._quadtree) {
             this._renderVersion++;

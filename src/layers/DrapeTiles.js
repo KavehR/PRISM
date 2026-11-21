@@ -301,6 +301,12 @@ export class DrapeTiles {
             this.onLost?.();
             return;
         }
+        // The globe's quadtree reads none yet (its drape: phase 3 of "Globe Quadtree", Kaveh 2026-11-20): nothing
+        // planned, nothing fetched, the hidden whole sphere given none
+        if (dem.projection === 'spherical' && dem._quadtree) {
+            this._plan = null;
+            return;
+        }
         // The whole sphere reads its own; the globe's patch is the plane's engine (globePatch)
         if (dem.projection === 'spherical' && !dem._patch) {
             const atlas = this._ownAtlas();

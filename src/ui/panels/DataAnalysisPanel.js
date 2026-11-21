@@ -654,26 +654,23 @@ export class DataAnalysisPanel {
     }
 
     /**
-     * On the globe (its whole sphere or its patch, the plane's mesh on the sphere: no mesh of its own to raycast):
-     * the surface under the pointer as the position gizmo finds it, its value from the terrain's tiles.
+     * On the globe (its whole sphere, its patch (the plane's mesh on the sphere) or its quadtree: no mesh of its own to
+     * raycast): the surface under the pointer as the position gizmo finds it, its value from the terrain's tiles at
+     * the level drawn there.
      * @param {Object} dem - The terrain's renderer
      * @returns {{samples: Object[], unit: string, dataType: string}|null}
      */
     _sampleGlobeDEM(dem) {
         const APP = this.APP;
         const layer = APP.layers?.terrain.layer();
-        const shown = dem._patch ? dem.planeMesh?.visible : dem.sphereMesh?.visible;
-        if (!layer || !dem.sphereMesh || !dem.sphereMaterial || !shown) return null;
+        if (!layer || !dem.sphereMesh || !dem.sphereMaterial || !dem.globeShown()) return null;
         this._raycaster.setFromCamera(this._mouse, APP.camera);
-        const step = dem._patch
-            ? 360 / (dem.tileSize * 2 ** (dem._renderedZoom ?? dem.zoom))
-            : 360 / (dem.sphereMaterial.uniforms.displacementMapSize.value.x || 4096);
         const hit = globeSurfaceHit(
             this._raycaster.ray,
             dem.sphereMesh,
             globeRelief(dem),
             (lon, lat) => layer.elevationAt(lon, lat),
-            step
+            (lon, lat) => dem.globeStepAt(lon, lat)
         );
         if (!hit || Number.isNaN(hit.value)) return null;
         // Only inside the globe's data viewport box, where the terrain is drawn (Kaveh 2026-11-16)

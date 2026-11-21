@@ -48,7 +48,8 @@ export function globeRelief(dem) {
  * @param {THREE.Object3D} mesh - The DEM's sphere mesh: its frame
  * @param {{radius: number, minZ: number, maxZ: number, up: number, down: number}} relief - globeRelief
  * @param {(lon: number, lat: number) => number} valueAt - The value there, NaN where none
- * @param {number} step - Degrees between the point and the neighbours its normal is taken from
+ * @param {number|((lon: number, lat: number) => number)} step - Degrees between the point and the neighbours its
+ *   normal is taken from; or, given the point found, its own (the globe's quadtree: a pixel of the level drawn there)
  * @returns {{point: THREE.Vector3, normal: THREE.Vector3, lon: number, lat: number, value: number}|null} World
  *   space; null where the ray misses the globe or the point has no value
  */
@@ -75,6 +76,7 @@ export function globeSurfaceHit(ray, mesh, relief, valueAt, step) {
         sphere.radius = r;
     }
     // The relief a step east, west, north and south: the surface's slope there
+    if (typeof step === 'function') step = step(lon, lat);
     const around = (dLon, dLat) => {
         const la = Math.max(-90, Math.min(90, lat + dLat));
         const v = valueAt(lon + dLon, la);
@@ -470,10 +472,10 @@ export function createHover(app) {
             const demLayer = demLayerOf(app, dsId);
             const dem = demLayer?.renderer;
             if (!dem) return;
-            // On the globe its sphere (the globe's frame) whether the whole sphere or its patch draws it
+            // On the globe its sphere (the globe's frame) whether the whole sphere, its patch or its quadtree draws it
             const onGlobe = app.currentProjection === 'spherical';
             const demMesh = onGlobe ? dem.sphereMesh : dem.planeMesh;
-            const shown = onGlobe && dem._patch ? dem.planeMesh?.visible : demMesh?.visible;
+            const shown = onGlobe ? dem.globeShown() : demMesh?.visible;
             if (!demMesh || !shown) {
                 hideDemDisc();
                 return;
@@ -598,16 +600,14 @@ export function createHover(app) {
      * (the planar view's), none elsewhere.
      */
     function hoverGlobe(e, demLayer, dem, demMesh, dsId) {
-        // Its normal from a pixel around: the patch's mosaic pixel, else the whole sphere's texture's
-        const step = dem._patch
-            ? 360 / (dem.tileSize * 2 ** (dem._renderedZoom ?? dem.zoom))
-            : 360 / (dem.sphereMaterial.uniforms.displacementMapSize.value.x || 4096);
+        // Its value at the level drawn there, its normal from a pixel of it around (the quadtree's at the point, the
+        // patch's mosaic pixel, else the whole sphere's texture's)
         const hit = globeSurfaceHit(
             demRaycaster.ray,
             demMesh,
             globeRelief(dem),
             (lon, lat) => demLayer.elevationAt(lon, lat),
-            step
+            (lon, lat) => dem.globeStepAt(lon, lat)
         );
         // Only inside the globe's data viewport box, where the terrain is drawn (Kaveh 2026-11-16)
         if (!hit || !inGlobeBox(app.viewportManager?.globe?.box?.() ?? null, hit.lon, hit.lat)) {

@@ -2362,13 +2362,27 @@
             }
             const _sr = viewportManager.sourceRegion;
             const _dem = _activeDem();
-            const _gz = _dem?.zoom ?? '-';
+            // The globe's quadtree (Kaveh 2026-11-20): its levels node by node, the one in the middle of the screen
+            const _qt = _dem?.projection === 'spherical' && _dem._quadtree ? _dem._globeQuadtree : null;
+            const _qs = _qt?.stats;
+            const _gz = _qt ? (_qs.middle?.data ?? '-') : (_dem?.zoom ?? '-');
             const _tr = viewportManager.getTextureResolution();
             const _hasOvr = viewportManager.hasResolutionOverride();
             const _zoomBase = `${_sr.sizeX}×${_sr.sizeY} (DEM z${_gz})`;
             document.getElementById('zoom-value').textContent = _hasOvr
                 ? `${_zoomBase} tex:${_tr.x}×${_tr.y}×${_tr.z}`
                 : _zoomBase;
+            if (_qt) {
+                // The level drawn in the middle of the screen and the range drawn ("Auto L7 (L6–L7)"); a pick held
+                // there, the one picked when the middle draws another; its nodes
+                const _uz = _dem._userZoom;
+                const _range = _qs.data && _qs.data.min < _qs.data.max ? ` (L${_qs.data.min}–L${_qs.data.max})` : '';
+                const _capped = _uz != null && _gz !== _uz ? ` (picked ${_uz})` : '';
+                document.getElementById('datares-value').textContent =
+                    _uz != null ? `L${_gz}${_range}${_capped}` : `Auto L${_gz}${_range}`;
+                document.getElementById('tess-value').textContent = `${_qs.nodes} nodes`;
+                return;
+            }
             if (_dem) {
                 const _uz = _dem._userZoom;
                 // On the globe drawn as a whole sphere: its level (Data Resolution, at most its best whole-world one)

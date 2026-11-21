@@ -18,7 +18,17 @@
  * dem, no data, out of the loaded range, or all 4 bilinear corners NaN).
  * `out.level` receives the zoom level read (the coarsest of the corners
  * used; the tile cache falls back to coarser tiles while finer ones load).
+ *
+ * On the globe's quadtree (Kaveh 2026-11-20, "Globe Quadtree": the readers
+ * "read the level drawn there") a point is read at the level its node draws
+ * there (`dem.levelAt(lon, lat, out)`: the level, its data affine and rows),
+ * between that level's pixels where the quadtree's shader places them: pixel
+ * q's height at its centre, lon = x + (q + 0.5)·y, the pyramid's alignment
+ * shift in. On a mesh point it is the height drawn there.
  */
+
+/** The level drawn at the point read (reused: the CPU readers ask about a million a second) */
+const DRAWN = {};
 
 /**
  * @param {Object|null} dem - DEMTileRenderer-like object (see shape above)
@@ -35,6 +45,8 @@ export function demValueAt(dem, lon, lat, out = null) {
     if (!Number.isFinite(lon) || !Number.isFinite(lat)) return NaN;
 
     const useTileCache = dem.useAtlas && dem.sampleAtMosaic;
+    // The globe's quadtree: the level drawn at this point, read as it is drawn
+    if (useTileCache && dem.levelAt?.(lon, lat, DRAWN)) return drawnValueAt(dem, DRAWN, lon, lat, out);
     const origW = meta.width;
     const origH = meta.height;
     const tileSize = dem.tileSize;
@@ -86,13 +98,65 @@ export function demValueAt(dem, lon, lat, out = null) {
 
     const x0 = Math.floor(mosaicX);
     const y0 = Math.floor(mosaicY);
-    const fx = mosaicX - x0;
-    const fy = mosaicY - y0;
+    return blend(
+        sample(x0, y0, 0),
+        sample(x0 + 1, y0, 1),
+        sample(x0, y0 + 1, 2),
+        sample(x0 + 1, y0 + 1, 3),
+        mosaicX - x0,
+        mosaicY - y0,
+        levels,
+        out
+    );
+}
 
-    const v00 = sample(x0, y0, 0);
-    const v10 = sample(x0 + 1, y0, 1);
-    const v01 = sample(x0, y0 + 1, 2);
-    const v11 = sample(x0 + 1, y0 + 1, 3);
+/**
+ * The value at (lon, lat) as the globe's quadtree draws it (demValueAt): between the 4 pixels of the level drawn
+ * around the point, their centres placed by the level's data affine (GlobeQuadtree's levelAffine), columns round the
+ * world, rows within the data's.
+ * @param {Object} dem - sampleAtMosaic(mx, my, out, zoom)
+ * @param {{level: number, affine: number[], top: number, bottom: number, width: number}} drawn - dem.levelAt's
+ * @param {number} lon
+ * @param {number} lat
+ * @param {{level: number}|null} out
+ * @returns {number}
+ */
+function drawnValueAt(dem, drawn, lon, lat, out) {
+    const a = drawn.affine;
+    const zoom = drawn.level;
+    const world = drawn.width;
+    // The point in pixels of that level, from their centres
+    const mx = (lon - a[0]) / a[1] - 0.5;
+    const my = Math.min(drawn.bottom - 1, Math.max(drawn.top, (lat - a[2]) / a[3] - 0.5));
+    const x0 = Math.floor(mx);
+    const y0 = Math.floor(my);
+    const y1 = Math.min(drawn.bottom - 1, y0 + 1);
+    const column = (x) => ((x % world) + world) % world;
+    const levels = [zoom, zoom, zoom, zoom];
+    const read = { level: -1 };
+    const sample = (x, y, c) => {
+        read.level = -1;
+        const v = dem.sampleAtMosaic(column(x), y, read, zoom);
+        levels[c] = read.level;
+        return v;
+    };
+    return blend(
+        sample(x0, y0, 0),
+        sample(x0 + 1, y0, 1),
+        sample(x0, y1, 2),
+        sample(x0 + 1, y1, 3),
+        mx - x0,
+        my - y0,
+        levels,
+        out
+    );
+}
+
+/**
+ * Bilinear between four corners (x0 y0, x1 y0, x0 y1, x1 y1) at (fx, fy); some missing (NaN), the nearest valid one;
+ * none, NaN. `out.level`: the coarsest corner's level used, the nearest's.
+ */
+function blend(v00, v10, v01, v11, fx, fy, levels, out) {
     const ok00 = Number.isFinite(v00);
     const ok10 = Number.isFinite(v10);
     const ok01 = Number.isFinite(v01);
