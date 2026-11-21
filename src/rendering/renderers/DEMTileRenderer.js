@@ -3562,8 +3562,9 @@ ${TERRAIN_COLOUR_GLSL}
         this._globeOverlay = texture
             ? { texture, opacity, bounds: bounds ?? prev?.bounds ?? null, keepGround: keepGround ?? prev?.keepGround }
             : null;
-        // On the globe's patch the atlas material shows it, placed by longitude and latitude
-        if (this._patch) this._applyOverlays();
+        // On the globe's patch the atlas material shows it, placed by longitude and latitude; the quadtree's always
+        if (this._patch) this._globeOverlayOn(this._atlasMaterial);
+        this._globeOverlayOn(this._globeQuadtree?.material);
         const u = this.sphereMaterial?.uniforms;
         if (!u) return;
         u.overlayTexture.value = texture;
@@ -3578,12 +3579,23 @@ ${TERRAIN_COLOUR_GLSL}
      * @private
      */
     _applyOverlays() {
+        // The quadtree's material shows the globe's always (Kaveh 2026-11-21, "Globe Quadtree" phase 3)
+        this._globeOverlayOn(this._globeQuadtree?.material);
         if (!this._patch) {
             const o = this._planeOverlay;
             this.setOverlayTexture(o?.texture ?? null, o?.opacity ?? 1.0, o?.bounds ?? null, o?.keepGround);
             return;
         }
-        const u = this._atlasMaterial?.uniforms;
+        this._globeOverlayOn(this._atlasMaterial);
+    }
+
+    /**
+     * A material's picture: the globe's (its image over its box, north up, placed by longitude and latitude)
+     * @param {THREE.ShaderMaterial|null|undefined} material - The patch's atlas material, or the quadtree's
+     * @private
+     */
+    _globeOverlayOn(material) {
+        const u = material?.uniforms;
         if (!u?.overlayTexture) return;
         const o = this._globeOverlay;
         u.overlayTexture.value = o?.texture ?? null;
@@ -3612,20 +3624,26 @@ ${TERRAIN_COLOUR_GLSL}
 
     /**
      * Draped layers read tile by tile (src/layers/DrapeTiles.js, Kaveh 2026-11-14 "per-tile drape"), bottom to
-     * top, in the plane's atlas shader or the globe's; the other reads none (its maps are not these). Null:
-     * none on either (a draped picture, if any, paints them as before).
-     * @param {{globe?: boolean, atlas: THREE.Texture, map: THREE.Texture, affine: number[], keepsGround: boolean,
-     *   layers: {x0: number, y0: number, cols: number, rows: number, row: number, scale: number,
+     * top, in the plane's atlas shader, the whole globe's or the globe's quadtree's (Kaveh 2026-11-21, its own per
+     * point levels: GlobeQuadtree.setDrape); the others read none (their maps are not these). Null: none on any (a
+     * draped picture, if any, paints them as before).
+     * @param {{globe?: boolean, quadtree?: boolean, atlas: THREE.Texture, map: THREE.Texture, affine: number[],
+     *   keepsGround: boolean, layers: {x0: number, y0: number, cols: number, rows: number, row: number, scale: number,
      *   opacity: number}[]}|null} state - For the globe or the plane; the tiles' array texture, the layers' maps
      *   (one texture, a band of rows each), the overlay grid at the finest layer's level as an affine (cx, sx,
      *   cy, sy) of the plane's mosaic pixel or of the globe's longitude and latitude, and per layer its window,
-     *   its first map row, its scale from the finest level and its opacity
+     *   its first map row, its scale from the finest level and its opacity. For the quadtree: GlobeQuadtree.setDrape's
      */
     setDrapeTiles(state) {
         const globe = !!state?.globe;
-        const other = (globe ? this._atlasMaterial : this.sphereMaterial)?.uniforms;
-        if (other?.drapeCount) other.drapeCount.value = 0;
-        const u = (globe ? this.sphereMaterial : this._atlasMaterial)?.uniforms;
+        const quadtree = !!state?.quadtree;
+        const target = quadtree ? null : globe ? this.sphereMaterial : this._atlasMaterial;
+        for (const m of [this._atlasMaterial, this.sphereMaterial]) {
+            if (m !== target && m?.uniforms?.drapeCount) m.uniforms.drapeCount.value = 0;
+        }
+        this._globeQuadtree?.setDrape(quadtree ? state : null);
+        if (quadtree) return;
+        const u = target?.uniforms;
         if (!u?.drapeCount) return;
         const layers = state?.layers ?? [];
         const count = Math.min(layers.length, u.drapeBox.value.length);

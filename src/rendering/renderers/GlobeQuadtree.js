@@ -26,6 +26,12 @@
  * than it read inside the box. A point's data level depends on its own place and mesh level alone, so the two nodes
  * sharing it read it alike: no crack where the box ends.
  *
+ * Phase 3, "Drape" (Kaveh 2026-11-21): the draped layers (src/layers/DrapeTiles.js, its quadtree mode) are read at each
+ * point two levels coarser than the level it is drawn at (its node's mesh level; inside a held pick's box the pick:
+ * "Drawn level − 2"), within each layer's own levels, their tiles found from the point's own longitude and latitude (the
+ * place its height is drawn at: no drift), mipmapped from the node's longitude as it runs (no seam at 180°); a draped
+ * picture (not in tiles) is placed by the same longitude and latitude.
+ *
  * @license MIT
  */
 import * as THREE from 'three';
@@ -34,8 +40,8 @@ import { createLogger } from '../../utils/Logger.js';
 import {
     ATLAS_SAMPLE_GLSL,
     ATLAS_UNIFORMS_GLSL,
-    TERRAIN_COLOUR_GLSL,
     TERRAIN_FRAGMENT_HEAD_GLSL,
+    terrainColourGlsl,
 } from './terrainShading.js';
 
 const log = createLogger('GlobeQuadtree');
@@ -89,6 +95,9 @@ const PAGES_WIDTH = 256;
 const BOUNDS_LEVEL = 7;
 /** Uniform arrays' length: levels 0..12 */
 const LEVELS = MESH_MAX + 1;
+/** The drape's map (DrapeTiles' quadtree mode): its texels a row; a head texel per layer and level 0..12 before the bands */
+export const DRAPE_MAP_WIDTH = 256;
+export const DRAPE_LEVELS = LEVELS;
 
 const DEG = Math.PI / 180;
 
@@ -627,6 +636,49 @@ export function pointData(grid, leaf, lon, lat, plan = {}) {
 }
 
 /**
+ * Where the ground is drawn at each level, for the drape (Kaveh 2026-11-21, "Drawn level − 2"): per leaf its box at its
+ * mesh level, and inside a held pick's box the part a coarser leaf draws at the pick (the box of its held tiles). Each
+ * box is grown by the few pixels its points lie past it: at their data pixels' centres, shifted by the pyramid's
+ * alignment, and along an edge toward a coarser node on that node's points (degrees, west under east unwrapped).
+ * @param {Object} grid
+ * @param {{z: number, x: number, y: number}[]} leaves
+ * @param {{cap?: number, held?: Object|null}} [plan] - The last level drawn; a picked level's held box
+ * @returns {{level: number, w: number, e: number, s: number, n: number}[]}
+ */
+export function drawnParts(grid, leaves, plan = {}) {
+    const cap = plan.cap ?? grid.maxZoom;
+    const held = plan.held ?? null;
+    const pixel = (z) => {
+        const a = grid.levels[z].ideal;
+        return Math.max(Math.abs(a[1]), Math.abs(a[3]));
+    };
+    const parts = [];
+    for (const leaf of leaves) {
+        const nb = nodeBox(grid, leaf.z, leaf.x, leaf.y);
+        // Four of its own pixels (a coarser neighbour's half pixel along an edge), three of its data level's (the
+        // centre and the alignment past its last level or under a pick)
+        const m = Math.max(4 * pixel(leaf.z), 3 * pixel(Math.min(leaf.z, cap, grid.maxZoom)));
+        parts.push({ level: leaf.z, w: nb.w - m, e: nb.e + m, s: nb.s - m, n: nb.n + m });
+        if (!held || leaf.z >= held.level) continue;
+        let x0 = Infinity;
+        let x1 = -Infinity;
+        let y0 = Infinity;
+        let y1 = -Infinity;
+        heldTilesOf(grid, leaf, held, (x, y) => {
+            if (x < x0) x0 = x;
+            if (x > x1) x1 = x;
+            if (y < y0) y0 = y;
+            if (y > y1) y1 = y;
+        });
+        if (x1 < x0) continue;
+        const a = nodeBox(grid, held.level, x0, y0);
+        const b = nodeBox(grid, held.level, x1, y1);
+        parts.push({ level: held.level, w: a.w - m, e: b.e + m, s: b.s - m, n: a.n + m });
+    }
+    return parts;
+}
+
+/**
  * The tiles the page table names, by data level: each leaf's data tile and the eight around it (its points' normals
  * read a pixel past its edges), a held pick's tiles under it and the ones around them, the roots' level whole; and per
  * level its band, the box of columns and rows holding them (columns round the world by the shortest way where the
@@ -966,8 +1018,10 @@ ${ATLAS_UNIFORMS_GLSL}
             out vec3 vViewPosition;
             out float vAO;
             out float vSlopeFactor;
-            // The node's own longitude (unwrapped: past 180° at its east edge) and latitude
+            // Where the point is drawn: its longitude (the node's own, unwrapped: past 180° at its east edge) and latitude
             out vec2 vGeo;
+            // The node's mesh level (the drape's level, phase 3)
+            flat out float vQtLevel;
 
 ${ATLAS_SAMPLE_GLSL}
 
@@ -1013,6 +1067,8 @@ ${ATLAS_SAMPLE_GLSL}
                 float raw;
                 float grad;
                 float ao;
+                // Its longitude (unwrapped) and latitude, degrees
+                vec2 geo;
             };
 
             // The data level a point of mesh level c at its mesh pixel P reads: its own, never past the last level
@@ -1045,11 +1101,13 @@ ${ATLAS_SAMPLE_GLSL}
                 int D = qtDataLevel(c, P);
                 int world = 256 << D;
                 ivec2 q = qtPixel(c, D, P);
+                vec4 a = qtAffine[D];
+                // Its data pixel's centre, the columns as the node runs (no jump at 180°)
+                pt.geo = vec2(a.x + (float(q.x) + 0.5) * a.y, a.z + (float(q.y) + 0.5) * a.w);
                 q.x = q.x & (world - 1);
                 vec2 rows = qtRows[c];
                 bool northPole = qtPole.x > 0.5 && P.y <= int(rows.x);
                 bool southPole = qtPole.y > 0.5 && P.y >= int(rows.y);
-                vec4 a = qtAffine[D];
                 float h;
                 float l;
                 float r;
@@ -1142,16 +1200,17 @@ ${ATLAS_SAMPLE_GLSL}
                         pt.raw = mix(a.raw, b.raw, f);
                         pt.grad = mix(a.grad, b.grad, f);
                         pt.ao = mix(a.ao, b.ao, f);
+                        // Where it is drawn: on the coarser node's edge, its longitude and latitude between theirs (the
+                        // two nodes then read the drape alike along it)
+                        pt.geo = mix(a.geo, b.geo, f);
                     } else {
                         pt = a;
                     }
                 }
 
-                // The node's own longitude and latitude where its point reads (its varyings: no jump at 180°)
-                int D = qtDataLevel(z, P);
-                vec4 g = qtAffine[D];
-                ivec2 qg = qtPixel(z, D, P);
-                vGeo = vec2(g.x + (float(qg.x) + 0.5) * g.y, g.z + (float(qg.y) + 0.5) * g.w);
+                // Its longitude and latitude (varyings: the node's own longitudes, no jump at 180°)
+                vGeo = pt.geo;
+                vQtLevel = float(z);
 
                 vRawElevation = pt.raw;
                 float clampedElevation = clamp(pt.raw, minZ, maxZ);
@@ -1169,10 +1228,12 @@ ${ATLAS_SAMPLE_GLSL}
 
 /**
  * The quadtree's fragment shader: the atlas fragment's shading (terrainShading.js), cut at the data viewport box and
- * at the clipping box by the node's own longitude and latitude; no drape or picture yet (phase 3)
+ * at the clipping box by the point's own longitude and latitude; the draped tiles at each point's own level and the
+ * globe's picture placed by the same longitude and latitude (phase 3)
  */
 const QUADTREE_FRAGMENT_GLSL = `${TERRAIN_FRAGMENT_HEAD_GLSL}
             in vec2 vGeo;
+            flat in float vQtLevel;
 
             // The globe's data viewport box and the clipping box (the sliders): west, east, south, north in degrees,
             // west past east across 180°, every longitude from -180 to 180; on: 1
@@ -1180,6 +1241,21 @@ const QUADTREE_FRAGMENT_GLSL = `${TERRAIN_FRAGMENT_HEAD_GLSL}
             uniform float qtBoxOn;
             uniform vec4 qtClip;
             uniform float qtClipOn;
+
+            // A picked level held round the middle of the screen (the vertex shader's) and that level's grid as the
+            // nodes follow it (no alignment: a mesh pixel's longitude x + p y, latitude z + p w)
+            uniform float qtHeldOn;
+            uniform int qtHeldLevel;
+            uniform vec4 qtHeld;
+            uniform vec4 qtHeldIdeal;
+
+            // The draped layers (DrapeTiles.js, its quadtree mode): per layer its coarsest and finest level and its opacity
+            // (w unused); the levels every point's drape is lowered by to fit the atlas; drapeMap's texels a row. drapeMap: per layer a head texel for each level 0..${MESH_MAX} (its band's
+            // first column + first row × 4096, columns, rows, first texel; no columns: no band), then the bands,
+            // row-major, each texel its tile's slot (r), else its nearest parent's (g) and the levels up to it (b)
+            uniform vec4 qtDrapeLayer[4];
+            uniform float qtDrapeShift;
+            uniform float qtDrapeWidth;
 
             // Whether a point (its longitude unwrapped, its latitude) lies outside a box
             bool qtOutside(vec4 box, vec2 g) {
@@ -1189,19 +1265,93 @@ const QUADTREE_FRAGMENT_GLSL = `${TERRAIN_FRAGMENT_HEAD_GLSL}
                 return box.x <= box.y ? (lon < box.x || lon > box.y) : (lon < box.x && lon > box.y);
             }
 
+            // The level a point is drawn at (Kaveh 2026-11-21, "Drawn level − 2"): its node's mesh level; for a node
+            // coarser than a held pick, the pick inside its box (the vertex shader's qtDataLevel, from the point's own
+            // place: its tile of the pick's level)
+            int qtDrawnLevel(int z, vec2 g) {
+                if (qtHeldOn < 0.5 || z >= qtHeldLevel) return z;
+                ivec2 t = ivec2(floor((g - qtHeldIdeal.xz) / (256.0 * qtHeldIdeal.yw)));
+                int cx = (t.x - int(qtHeld.x)) & ((1 << qtHeldLevel) - 1);
+                int cy = t.y - int(qtHeld.y);
+                return cx < int(qtHeld.z) && cy >= 0 && cy < int(qtHeld.w) ? qtHeldLevel : z;
+            }
+
+            vec4 qtDrapeTexel(int at) {
+                int width = int(qtDrapeWidth);
+                return texelFetch(drapeMap, ivec2(at - (at / width) * width, at / width), 0);
+            }
+
+            // The draped layers over base, bottom to top: each layer at this point's drape level (two coarser than
+            // the level drawn here, a pick held there included; lowered by the shift; within its levels),
+            // its tile found from the point's longitude and latitude in its band of that level (a coarser band's
+            // where that one does not reach), else its nearest parent's quarter; mipmapped from the gradients of the
+            // node's own longitude (no seam at 180°), its colours premultiplied, at its opacity. cover: how much
+            // they covered
+            vec3 qtDrapeTiles(vec3 base, int drawn, vec2 g, vec2 gdx, vec2 gdy, out float cover) {
+                vec3 color = base;
+                cover = 0.0;
+                for (int i = 0; i < 4; i++) {
+                    if (i >= drapeCount) break;
+                    vec4 info = qtDrapeLayer[i];
+                    int lo = int(info.x);
+                    for (int l = clamp(drawn - 2 - int(qtDrapeShift), lo, min(int(info.y), ${MESH_MAX})); l >= lo; l--) {
+                        vec4 head = qtDrapeTexel(i * ${LEVELS} + l);
+                        if (head.y < 0.5) continue;
+                        // The overlay grid at level l: x from 180°W, y from 90°N, square cells
+                        float k = exp2(float(l)) / 360.0;
+                        vec2 p = vec2((g.x + 180.0) * k, (90.0 - g.y) * k);
+                        int n = 1 << l;
+                        ivec2 cell = ivec2(int(floor(p.x)), clamp(int(floor(p.y)), 0, (n >> 1) - 1));
+                        int corner = int(head.x);
+                        int cx = (cell.x - (corner & 4095)) & (n - 1);
+                        int cy = cell.y - (corner >> 12);
+                        if (cx >= int(head.y) || cy < 0 || cy >= int(head.z)) continue;
+                        vec4 entry = qtDrapeTexel(int(head.w) + cy * int(head.y) + cx);
+                        // None: nothing of this layer here (outside its box, a gap in its pyramid, nothing in yet)
+                        if (entry.r < 0.0 && entry.g < 0.0) break;
+                        float slot = entry.r;
+                        vec2 uv = clamp(p - vec2(cell), 0.0, 1.0);
+                        vec2 kk = vec2(k, -k);
+                        if (slot < 0.0) {
+                            // The parent's quarter this cell covers (power-of-two AND: columns past 180 deg too)
+                            int s = 1 << int(entry.b);
+                            uv = (uv + vec2(float(cell.x & (s - 1)), float(cell.y & (s - 1)))) / float(s);
+                            kk /= float(s);
+                            slot = entry.g;
+                        }
+                        vec4 c = textureGrad(drapeAtlas, vec3(uv, slot), gdx * kk, gdy * kk);
+                        color = color * (1.0 - c.a * info.z) + c.rgb * info.z;
+                        cover = max(cover, c.a * info.z);
+                        break;
+                    }
+                }
+                return color;
+            }
+
             void main() {
+                // The draped tiles' gradients: of the node's own longitude (no jump at 180°) and latitude, before any
+                // discard (their mipmap level stays defined)
+                vec2 geoDx = dFdx(vGeo);
+                vec2 geoDy = dFdy(vGeo);
                 // Nothing past the data viewport box (Kaveh 2026-11-16, "Inside the box only") or the clipping box
                 if (qtBoxOn > 0.5 && qtOutside(qtBox, vGeo)) discard;
                 if (qtClipOn > 0.5 && qtOutside(qtClip, vGeo)) discard;
-                // Draped tiles and the globe's picture come with phase 3
-                vec2 drapeG = vec2(0.0);
-                vec2 drapeGdx = vec2(0.0);
-                vec2 drapeGdy = vec2(0.0);
+                int drawnLevel = qtDrawnLevel(int(vQtLevel + 0.5), vGeo);
                 float fragElev = vElevation;
                 float fragRawElev = vRawElevation;
                 float fragElevGrad = vElevGrad;
+                // The globe's picture (a draped image, not tiles): its image over its box, placed by the point's
+                // longitude and latitude, as on the patch
                 vec4 overlayColor = vec4(0.0);
-${TERRAIN_COLOUR_GLSL}
+                if (overlayOpacity > 0.0) {
+                    float lon = mod(vGeo.x + 180.0, 360.0) - 180.0;
+                    if (lon < overlayBounds.x) lon += 360.0; // a box past 180°E
+                    vec2 olUv = (vec2(lon, vGeo.y) - overlayBounds.xy) / (overlayBounds.zw - overlayBounds.xy);
+                    if (olUv.x >= 0.0 && olUv.x <= 1.0 && olUv.y >= 0.0 && olUv.y <= 1.0) {
+                        overlayColor = texture(overlayTexture, olUv);
+                    }
+                }
+${terrainColourGlsl('qtDrapeTiles(color.rgb, drawnLevel, vGeo, geoDx, geoDy, drapeCover)')}
             }
 `;
 
@@ -1227,7 +1377,7 @@ function copyUniforms(from) {
 export class GlobeQuadtree {
     /**
      * @param {Object} dem - DEMTileRenderer: metadata, maxZoom, alignmentOffset, options.folder, tileCache,
-     *   _tileAtlas, _failedTiles, _fetchIntoCache, _tileUrl, _atlasMaterial, settings
+     *   _tileAtlas, _failedTiles, _fetchIntoCache, _tileUrl, _atlasMaterial, settings, _globeOverlayOn (its picture)
      */
     constructor(dem) {
         this.dem = dem;
@@ -1261,6 +1411,8 @@ export class GlobeQuadtree {
         this._ready = false; // the roots are in: drawn from then
         this._camera = null;
         this._rows = 0;
+        /** The ground in the middle of the screen (degrees), else under the camera: the loaders start there */
+        this.middle = null;
         this._box = null;
         this._clip = null; // the clipping box (the sliders), degrees
         this._split = null;
@@ -1317,6 +1469,11 @@ export class GlobeQuadtree {
             qtHeldOn: { value: 0 },
             qtHeldLevel: { value: this.grid.maxZoom },
             qtHeld: { value: new THREE.Vector4() },
+            qtHeldIdeal: { value: new THREE.Vector4() },
+            // The draped layers (setDrape): per layer its levels and opacity; the shift; the map's width
+            qtDrapeLayer: { value: Array.from({ length: 4 }, () => new THREE.Vector4(1, 1, 0, 0)) },
+            qtDrapeShift: { value: 0 },
+            qtDrapeWidth: { value: DRAPE_MAP_WIDTH },
             qtBox: { value: new THREE.Vector4(-180, 180, -90, 90) },
             qtBoxOn: { value: 0 },
             qtClip: { value: new THREE.Vector4(-180, 180, -90, 90) },
@@ -1340,9 +1497,10 @@ export class GlobeQuadtree {
         });
         this.material.name = 'dem-quadtree';
         this._base = nodeGrid();
-        // The boxes handed over before
+        // The boxes handed over before, the renderer's globe picture
         this._cutAt(uniforms.qtBox, uniforms.qtBoxOn, this._box);
         this._cutAt(uniforms.qtClip, uniforms.qtClipOn, this._clip);
+        dem._globeOverlayOn?.(this.material);
         return true;
     }
 
@@ -1438,6 +1596,42 @@ export class GlobeQuadtree {
         this._clip = box ? { west: box.west, east: box.east, south: box.south, north: box.north } : null;
         const u = this.material?.uniforms;
         if (u) this._cutAt(u.qtClip, u.qtClipOn, this._clip);
+    }
+
+    /**
+     * The draped layers read tile by tile (DrapeTiles' quadtree mode, DEMTileRenderer.setDrapeTiles), bottom to top;
+     * null: none
+     * @param {{atlas: THREE.Texture, map: THREE.Texture, width: number, shift: number, keepsGround: boolean,
+     *   layers: {min: number, max: number, opacity: number}[]}|null} state - The tiles' array
+     *   texture; the map (a head texel per layer and level, then the bands) and its texels a row; the levels every
+     *   point is lowered by; per layer its coarsest and finest level and its opacity
+     */
+    setDrape(state) {
+        const u = this.material?.uniforms;
+        if (!u) return;
+        const layers = state?.layers ?? [];
+        const count = Math.min(layers.length, u.qtDrapeLayer.value.length);
+        u.drapeCount.value = count;
+        if (!count) return;
+        u.drapeAtlas.value = state.atlas;
+        u.drapeMap.value = state.map;
+        u.qtDrapeWidth.value = state.width;
+        u.qtDrapeShift.value = state.shift;
+        for (let i = 0; i < count; i++) {
+            const l = layers[i];
+            u.qtDrapeLayer.value[i].set(l.min, l.max, l.opacity, 0);
+        }
+        u.drapeKeepsGround.value = state.keepsGround ? 1.0 : 0.0;
+    }
+
+    /**
+     * What the drape reads by (DrapeTiles' quadtree mode): the grid, the leaves drawn, the last level drawn and a held
+     * pick's box, the ground in the middle of the screen; null before anything is drawn
+     * @returns {{grid: Object, leaves: Object[], plan: {cap: number, held: Object|null}, middle: Object|null}|null}
+     */
+    drapeNodes() {
+        if (!this._active || !this._ready || !this._drawn || !this.grid) return null;
+        return { grid: this.grid, leaves: this.leaves, plan: this._plan, middle: this.middle };
     }
 
     /** The relief's bounds changed (exaggeration, growth): chosen again */
@@ -1546,8 +1740,12 @@ export class GlobeQuadtree {
         if (!force && signature === this._signature) return;
         this._signature = signature;
         const view = cameraView(camera, this._rows);
-        // The ground at the middle of the screen (else under the camera): the loader starts there
+        // The ground at the middle of the screen (else under the camera): the loader starts there, the drape's too
         const middle = middleOf(view);
+        this.middle = {
+            lon: Math.atan2(middle.x, middle.z) / DEG,
+            lat: Math.asin(Math.max(-1, Math.min(1, middle.y))) / DEG,
+        };
         // Samples a pixel: 8, fewer while the tiles wanted pass the atlas's share
         const capacity = this.dem._tileAtlas?.capacity ?? Infinity;
         const reliefOf = (z, x, y) => this._reliefOf(relief, z, x, y);
@@ -1871,6 +2069,8 @@ export class GlobeQuadtree {
         if (held) {
             u.qtHeldLevel.value = held.level;
             u.qtHeld.value.set(held.x0, held.y0, held.w, held.h);
+            // Its grid as the nodes follow it: the fragments find their tile of it from their longitude and latitude
+            u.qtHeldIdeal.value.set(...this.grid.levels[held.level].ideal);
         }
         // What levelAt reads: the nodes, levels and tiles drawn from now
         this._drawn = { split: this._split ?? new Set(), leaves: this._leafSet, cap, held, table };

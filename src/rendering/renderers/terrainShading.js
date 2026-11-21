@@ -234,9 +234,9 @@ export function drapeUniforms() {
 
 /**
  * The atlas fragment shader's declarations, everything before its main(): its uniforms, inputs and output, the
- * per-fragment atlas lookup, the draped tiles and the plane's light. A main() follows, declaring what
- * TERRAIN_COLOUR_GLSL reads (fragElev, fragRawElev, fragElevGrad, overlayColor, drapeG, drapeGdx, drapeGdy) and
- * ending with it.
+ * per-fragment atlas lookup, the draped tiles and the plane's light. A main() follows, declaring what the colour
+ * statements read (fragElev, fragRawElev, fragElevGrad, overlayColor, and what its drape call reads: drapeG, drapeGdx,
+ * drapeGdy for TERRAIN_COLOUR_GLSL) and ending with them (terrainColourGlsl).
  */
 export const TERRAIN_FRAGMENT_HEAD_GLSL = `
             precision highp float;
@@ -414,11 +414,15 @@ ${PLANE_LIGHT_GLSL}
 
 /**
  * The atlas fragment's colour and lighting, statements of its main() from the base colour to the output: the ramp
- * (or the debug land / water colours) at fragElev, the draped tiles over it (drapeTiles at drapeG) or the picture
- * (overlayColor), the light (Lighting Mode: From Camera, the plane's Sun, the globe's uSunDirection; Lambert, Phong,
- * Blinn-Phong, anisotropic), ambient occlusion (vAO), contours (fragRawElev, fragElevGrad) and opacity.
+ * (or the debug land / water colours) at fragElev, the draped tiles over it or the picture (overlayColor), the light
+ * (Lighting Mode: From Camera, the plane's Sun, the globe's uSunDirection; Lambert, Phong, Blinn-Phong, anisotropic),
+ * ambient occlusion (vAO), contours (fragRawElev, fragElevGrad) and opacity.
+ * @param {string} drape - The draped tiles' colour over color.rgb, setting drapeCover: the plane's drapeTiles at
+ *   drapeG; the globe's Quadtree its own per-point levels (GlobeQuadtree.js)
+ * @returns {string}
  */
-export const TERRAIN_COLOUR_GLSL = `                // Base DEM color: gradient ramp or debug land/water
+export function terrainColourGlsl(drape) {
+    return `                // Base DEM color: gradient ramp or debug land/water
                 vec4 color;
                 if (debugLandWater > 0.5) {
                     if (fragRawElev > 0.0) {
@@ -440,7 +444,7 @@ export const TERRAIN_COLOUR_GLSL = `                // Base DEM color: gradient 
                     // Draped tiles: black under an opaque bottom layer (as its picture's ground), the
                     // gradient under a transparent one
                     if (drapeKeepsGround < 0.5) color.rgb = vec3(0.0);
-                    color.rgb = drapeTiles(color.rgb, drapeG, drapeGdx, drapeGdy, drapeCover);
+                    color.rgb = ${drape};
                     if (drapeCover > 0.01) color.a = 1.0;
                 } else {
                     // When overlay is active, suppress gradient to black so the
@@ -530,3 +534,7 @@ export const TERRAIN_COLOUR_GLSL = `                // Base DEM color: gradient 
                 }
 
                 fragColor = vec4(color.rgb, color.a * opacity);`;
+}
+
+/** The plane's and the globe's Visible Patch's colour and lighting: the draped tiles at the mosaic's grid coordinate */
+export const TERRAIN_COLOUR_GLSL = terrainColourGlsl('drapeTiles(color.rgb, drapeG, drapeGdx, drapeGdy, drapeCover)');

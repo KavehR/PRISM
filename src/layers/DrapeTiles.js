@@ -20,10 +20,21 @@
  * carry over between the plane and the globe. A globe drawn as the plane's
  * engine over its box (the terrain's patch, globePatch) reads them as the plane.
  *
+ * On the globe's Quadtree (Kaveh 2026-11-21, "Globe Quadtree" phase 3, "Drawn
+ * level − 2") each point reads each layer two levels coarser than the level it
+ * is drawn at (its node's mesh level; inside a held pick's box the pick),
+ * within its levels (a Data Resolution pick acts through the level drawn, not
+ * the layers' copy of it: Kaveh 2026-11-21, "Through the level drawn"): the nodes' tiles
+ * per layer and level, a band of the map each (as the terrain's page table),
+ * lowered together by one shift until they fit the atlas, asked for from the
+ * middle of the screen out (a coarse level whole first when there are many),
+ * found in the quadtree's shader from the point's own longitude and latitude.
+ *
  * @license MIT
  */
 import * as THREE from 'three';
 import { drapeAtlasFor } from '../rendering/DrapeAtlas.js';
+import { DRAPE_LEVELS, DRAPE_MAP_WIDTH, drawnParts } from '../rendering/renderers/GlobeQuadtree.js';
 
 /** Layers the terrain's shader blends. */
 export const DRAPE_MAX_LAYERS = 4;
@@ -138,33 +149,202 @@ export function fillDrapeMap(data, width, row0, win, level, slotOf, has, used) {
     for (let r = 0; r < win.rows; r++) {
         const y = win.y0 + r;
         for (let c = 0; c < win.cols; c++) {
-            const x = (((win.x0 + c) % n) + n) % n;
-            let slot = -1;
-            let parent = -1;
-            let up = 0;
-            if (has(level, x, y)) {
-                slot = slotOf(level, x, y);
-                for (let p = level - 1; slot < 0 && p >= MIN_LEVEL; p--) {
-                    const d = level - p;
-                    const s = slotOf(p, x >> d, y >> d);
-                    if (s >= 0) {
-                        parent = s;
-                        up = d;
-                        break;
-                    }
-                }
-            }
-            const o = ((row0 + r) * width + c) * 4;
-            data[o] = slot;
-            data[o + 1] = parent;
-            data[o + 2] = up;
-            data[o + 3] = 0;
-            if (used) {
-                if (slot >= 0) used.add(slot);
-                if (parent >= 0) used.add(parent);
+            drapeCell(data, ((row0 + r) * width + c) * 4, level, (((win.x0 + c) % n) + n) % n, y, slotOf, has, used);
+        }
+    }
+}
+
+/**
+ * One cell of a map at `o` in `data`: its tile's slot; else its nearest parent held (never above MIN_LEVEL) and the
+ * levels up to it; else none (-1, -1); none where the layer has no tile
+ */
+function drapeCell(data, o, level, x, y, slotOf, has, used) {
+    let slot = -1;
+    let parent = -1;
+    let up = 0;
+    if (has(level, x, y)) {
+        slot = slotOf(level, x, y);
+        for (let p = level - 1; slot < 0 && p >= MIN_LEVEL; p--) {
+            const d = level - p;
+            const s = slotOf(p, x >> d, y >> d);
+            if (s >= 0) {
+                parent = s;
+                up = d;
+                break;
             }
         }
     }
+    data[o] = slot;
+    data[o + 1] = parent;
+    data[o + 2] = up;
+    data[o + 3] = 0;
+    if (used) {
+        if (slot >= 0) used.add(slot);
+        if (parent >= 0) used.add(parent);
+    }
+}
+
+/**
+ * A layer's drape level at a point of the globe's Quadtree (Kaveh 2026-11-21, "Drawn level − 2"): two coarser than
+ * the level the point is drawn at, lowered by the shift, within its levels. A Data Resolution pick acts through the
+ * level drawn (held round the middle, the mesh three past it elsewhere), never the layers' copy of it ("Through the
+ * level drawn"). The quadtree's shader (qtDrapeTiles) finds the same.
+ * @param {number} drawn - The level the point is drawn at (its node's mesh level, a held pick inside its box)
+ * @param {{min: number, max: number}} layer
+ * @param {number} [shift] - Levels every point is lowered by (the fit)
+ * @returns {number}
+ */
+export function quadtreeDrapeLevel(drawn, layer, shift = 0) {
+    return clamp(drawn - 2 - shift, layer.min, layer.max);
+}
+
+/**
+ * The tiles each layer is read at over the ground the quadtree draws (drawnParts: per part its drawn level and its box
+ * in degrees), at a shift: per layer, per level, the tiles it has there (y × 2^level + x, columns within the world)
+ * @param {{level: number, w: number, e: number, s: number, n: number}[]} parts
+ * @param {{min: number, max: number, has: (level: number, x: number, y: number) => boolean}[]} layers
+ * @param {number} [shift]
+ * @returns {Map<number, Set<number>>[]} Per layer
+ */
+export function quadtreeDrapeTiles(parts, layers, shift = 0) {
+    return layers.map((layer) => {
+        const byLevel = new Map();
+        const none = new Set(); // cells it has no tile at, asked once
+        for (const part of parts) {
+            const level = quadtreeDrapeLevel(part.level, layer, shift);
+            const win = gridWindow(
+                level,
+                ...boxAt(level, { west: part.w, east: part.e, south: part.s, north: part.n })
+            );
+            if (!win) continue;
+            const n = 2 ** level;
+            let keys = byLevel.get(level);
+            for (let r = 0; r < win.rows; r++) {
+                const y = win.y0 + r;
+                for (let c = 0; c < Math.min(win.cols, n); c++) {
+                    const x = (((win.x0 + c) % n) + n) % n;
+                    const key = y * n + x;
+                    if (keys?.has(key)) continue;
+                    const id = level * 2 ** 24 + key;
+                    if (none.has(id)) continue;
+                    if (!layer.has(level, x, y)) {
+                        none.add(id);
+                        continue;
+                    }
+                    if (!keys) byLevel.set(level, (keys = new Set()));
+                    keys.add(key);
+                }
+            }
+        }
+        return byLevel;
+    });
+}
+
+/**
+ * The shift that fits every layer's quadtree tiles in the atlas, lowered together as drapeLevels: every point's level
+ * lowered by one level at a time until their count fits the room or none can go lower; the layers' own finest levels
+ * hold until the lowered level passes under them, so the finest go first
+ * @param {Object[]} parts - drawnParts
+ * @param {Object[]} layers - As quadtreeDrapeTiles
+ * @param {number} room - Tiles the atlas may hold for them
+ * @returns {{shift: number, tiles: Map<number, Set<number>>[], total: number}}
+ */
+export function quadtreeDrapeFit(parts, layers, room) {
+    for (let shift = 0; ; shift++) {
+        const tiles = quadtreeDrapeTiles(parts, layers, shift);
+        let total = 0;
+        let top = MIN_LEVEL;
+        for (const byLevel of tiles) {
+            for (const [level, keys] of byLevel) {
+                total += keys.size;
+                if (keys.size && level > top) top = level;
+            }
+        }
+        if (total <= room || top <= MIN_LEVEL) return { shift, tiles, total };
+    }
+}
+
+/**
+ * A level's band of a layer's tiles (y × 2^level + x): its first column and row, its columns and rows; columns round
+ * the world by the shortest way (past the widest gap between them)
+ * @param {number} level
+ * @param {Iterable<number>} keys
+ * @returns {{x0: number, y0: number, w: number, h: number}}
+ */
+export function drapeBand(level, keys) {
+    const n = 2 ** level;
+    let y0 = Infinity;
+    let y1 = -Infinity;
+    const columns = new Set();
+    for (const k of keys) {
+        const y = Math.floor(k / n);
+        if (y < y0) y0 = y;
+        if (y > y1) y1 = y;
+        columns.add(k % n);
+    }
+    const cols = [...columns].sort((a, b) => a - b);
+    let gap = cols[0] + n - cols[cols.length - 1];
+    let x0 = cols[0];
+    for (let i = 1; i < cols.length; i++) {
+        if (cols[i] - cols[i - 1] > gap) {
+            gap = cols[i] - cols[i - 1];
+            x0 = cols[i];
+        }
+    }
+    return { x0, y0, w: n - gap + 1, h: y1 - y0 + 1 };
+}
+
+/**
+ * The quadtree's map laid out: a head texel per layer and level (DRAPE_MAX_LAYERS × DRAPE_LEVELS), then each layer's
+ * bands one after the other
+ * @param {Map<number, {w: number, h: number}>[]} bands - Per layer, by level
+ * @returns {{starts: Map<number, number>[], total: number}} Each band's first texel; the texels in all
+ */
+export function quadtreeDrapeLayout(bands) {
+    let total = DRAPE_MAX_LAYERS * DRAPE_LEVELS;
+    const starts = bands.map((byLevel) => {
+        const s = new Map();
+        for (const [level, b] of byLevel) {
+            s.set(level, total);
+            total += b.w * b.h;
+        }
+        return s;
+    });
+    return { starts, total };
+}
+
+/**
+ * The quadtree's map (GlobeQuadtree's qtDrapeTiles reads it): per layer i and level l the head texel i ×
+ * DRAPE_LEVELS + l (its band's first column + first row × 4096, columns, rows, first texel; none: zeros), then each
+ * band's texels row-major, a cell each (its tile's slot, else its nearest parent's and the levels up, none where the
+ * layer has no tile)
+ * @param {Float32Array} data
+ * @param {Map<number, {x0: number, y0: number, w: number, h: number}>[]} bands - Per layer, by level
+ * @param {Map<number, number>[]} starts - quadtreeDrapeLayout's
+ * @param {(i: number, level: number, x: number, y: number) => number} slotOf - Layer i's tile slot, -1 when not held
+ * @param {(i: number, level: number, x: number, y: number) => boolean} has - Whether layer i has that tile
+ * @param {Set<number>} [used] - Receives the slots the map shows
+ */
+export function fillQuadtreeDrapeMap(data, bands, starts, slotOf, has, used) {
+    data.fill(0, 0, DRAPE_MAX_LAYERS * DRAPE_LEVELS * 4);
+    bands.forEach((byLevel, i) => {
+        const slotOfI = (level, x, y) => slotOf(i, level, x, y);
+        const hasI = (level, x, y) => has(i, level, x, y);
+        for (const [level, b] of byLevel) {
+            const start = starts[i].get(level);
+            const head = (i * DRAPE_LEVELS + level) * 4;
+            data[head] = b.x0 + b.y0 * 4096;
+            data[head + 1] = b.w;
+            data[head + 2] = b.h;
+            data[head + 3] = start;
+            const n = 2 ** level;
+            for (let r = 0; r < b.h; r++) {
+                for (let c = 0; c < b.w; c++) {
+                    drapeCell(data, (start + r * b.w + c) * 4, level, (b.x0 + c) % n, b.y0 + r, slotOfI, hasI, used);
+                }
+            }
+        }
+    });
 }
 
 /** An overlay grid tile as the layers' renderers take it: level, column, row and its box (degrees). */
@@ -184,6 +364,22 @@ function boxAt(level, box, margin = 0) {
         (box.east + 180) * k + margin,
         (90 - box.south) * k + margin,
     ];
+}
+
+/** Tiles nearest a point first (degrees; columns round the world); as they are without one */
+function nearestFirst(tiles, centre) {
+    if (!centre) return tiles;
+    const d = (t) => {
+        let dx = (t.bbox.west + t.bbox.east) / 2 - centre.lon;
+        if (dx > 180) dx -= 360;
+        else if (dx < -180) dx += 360;
+        const dy = (t.bbox.south + t.bbox.north) / 2 - centre.lat;
+        return dx * dx + dy * dy;
+    };
+    return tiles
+        .map((t) => [d(t), t])
+        .sort((a, b) => a[0] - b[0])
+        .map((e) => e[1]);
 }
 
 /** A layer's box on the globe: within the world, as its globe picture's (WMSOverlayRenderer.refreshGlobe). */
@@ -215,14 +411,19 @@ export class DrapeTiles {
         this.onLost = onLost;
         this.layers = [];
         this.atlas = null;
-        this._plan = null; // the last commit's: globe or frame, level of reference, per layer its level and window
+        // The last commit's: its mode ('plane', 'globe', 'quadtree'); globe or frame, level of reference, per layer its
+        // level and window; on the quadtree the nodes it was made for, the shift, per layer its tiles and bands by level
+        this._plan = null;
         this._mapData = null;
         this._mapTex = null;
+        this._qtData = null; // the quadtree's map: head texels, then bands
+        this._qtTex = null;
         this._uploads = []; // tiles to upload: {layer, key, image}
         this._queued = new Set(); // their keys
         this._uploadTimer = null;
         this._remapTimer = null;
         this._commitQueued = false;
+        this._forced = false; // a commit asked other than by the terrain's notice
         this._disposed = false;
     }
 
@@ -236,9 +437,15 @@ export class DrapeTiles {
         this.commit();
     }
 
-    /** The terrain committed, or a layer changed: planned again at the end of this task (one plan for several asks). */
-    commit() {
-        if (this._commitQueued || this._disposed) return;
+    /**
+     * The terrain committed, or a layer changed: planned again at the end of this task (one plan for several asks).
+     * @param {boolean} [fromTerrain] - The terrain's notice of new tiles: the quadtree's plan kept while its nodes are
+     *   (it commits on every height tile it shows); anything else plans again (a layer's level, its index read, a retry)
+     */
+    commit(fromTerrain = false) {
+        if (this._disposed) return;
+        if (!fromTerrain) this._forced = true;
+        if (this._commitQueued) return;
         this._commitQueued = true;
         queueMicrotask(() => {
             this._commitQueued = false;
@@ -294,21 +501,35 @@ export class DrapeTiles {
         return count;
     }
 
+    /**
+     * How its terrain draws what it reads now: 'quadtree' (the globe's Quadtree, per point levels), 'globe' (the whole
+     * sphere), else 'plane' (the plane, or the globe's patch: the plane's engine, globePatch)
+     */
+    _mode() {
+        const dem = this.dem;
+        if (dem.projection !== 'spherical') return 'plane';
+        if (dem._quadtree) return 'quadtree';
+        return dem._patch ? 'plane' : 'globe';
+    }
+
     _commitNow() {
         if (this._disposed || !this.layers.length) return;
+        const forced = this._forced;
+        this._forced = false;
         const dem = this.dem;
         if (!this._reads(dem)) {
             this.onLost?.();
             return;
         }
-        // The globe's quadtree reads none yet (its drape: phase 3 of "Globe Quadtree", Kaveh 2026-11-20): nothing
-        // planned, nothing fetched, the hidden whole sphere given none
-        if (dem.projection === 'spherical' && dem._quadtree) {
-            this._plan = null;
+        const mode = this._mode();
+        // The globe's quadtree: each point at its own level (Kaveh 2026-11-21, "Drawn level − 2")
+        if (mode === 'quadtree') {
+            const atlas = this._ownAtlas();
+            if (atlas) this._commitQuadtree(atlas, forced);
             return;
         }
         // The whole sphere reads its own; the globe's patch is the plane's engine (globePatch)
-        if (dem.projection === 'spherical' && !dem._patch) {
+        if (mode === 'globe') {
             const atlas = this._ownAtlas();
             if (atlas) this._commitGlobe(atlas);
             return;
@@ -344,6 +565,7 @@ export class DrapeTiles {
             atlas.capacity - HEADROOM
         );
         this._plan = {
+            mode: 'plane',
             frame,
             reference: Math.max(...levels),
             layers: this.layers.map((layer, i) => ({ layer, level: levels[i], win: planeAt(levels[i]) })),
@@ -385,6 +607,7 @@ export class DrapeTiles {
             atlas.capacity - HEADROOM
         );
         this._plan = {
+            mode: 'globe',
             globe: true,
             reference: Math.max(...levels),
             layers: this.layers.map((layer, i) => ({ layer, level: levels[i], win: windowAt(layer, levels[i]) })),
@@ -401,6 +624,115 @@ export class DrapeTiles {
             )
         );
         this._remapNow();
+    }
+
+    /**
+     * The globe's Quadtree (Kaveh 2026-11-21, "Drawn level − 2"): over the ground its nodes draw, each layer's tiles at
+     * each point's drape level (quadtreeDrapeLevel), lowered together until they fit the atlas; asked for from the
+     * middle of the screen out. Kept while the quadtree draws the same nodes (it commits on every height tile).
+     * @param {Object} atlas
+     * @param {boolean} forced - Planned again even for the same nodes
+     */
+    _commitQuadtree(atlas, forced) {
+        const nodes = this.dem._globeQuadtree?.drapeNodes?.();
+        // Nothing drawn yet: its first commit plans
+        if (!nodes) {
+            this._plan = null;
+            return;
+        }
+        const specs = this.layers.map((layer) => this._spec(layer));
+        const was = this._plan;
+        const same =
+            was?.mode === 'quadtree' &&
+            was.leaves === nodes.leaves &&
+            was.nodePlan === nodes.plan &&
+            was.layers.length === specs.length &&
+            was.layers.every((p, i) => p.layer === this.layers[i] && p.spec.max === specs[i].max);
+        if (same && !forced) return;
+        const parts = drawnParts(nodes.grid, nodes.leaves, nodes.plan);
+        const { shift, tiles } = quadtreeDrapeFit(parts, specs, atlas.capacity - HEADROOM);
+        this._plan = {
+            mode: 'quadtree',
+            leaves: nodes.leaves,
+            nodePlan: nodes.plan,
+            shift,
+            layers: this.layers.map((layer, i) => ({
+                layer,
+                spec: specs[i],
+                tiles: tiles[i],
+                bands: new Map([...tiles[i]].map(([level, keys]) => [level, drapeBand(level, keys)])),
+            })),
+        };
+        this.layers.forEach((layer, i) =>
+            this._requestQuadtree(layer, tiles[i], nodes.middle, globeBox(layer.renderer.bbox))
+        );
+        this._remapNow();
+    }
+
+    /**
+     * A layer as the quadtree's drape reads it: its levels (to the map's last), the tiles it has; not its copy of the
+     * Data Resolution pick (Kaveh 2026-11-21, "Through the level drawn": the pick acts through the level drawn)
+     */
+    _spec(layer) {
+        const r = layer.renderer;
+        const top = Number.isFinite(r.maxZoom) ? r.maxZoom : DRAPE_LEVELS - 1;
+        return {
+            min: MIN_LEVEL,
+            max: Math.max(MIN_LEVEL, Math.min(top, DRAPE_LEVELS - 1)),
+            has: (level, x, y) => this._has(layer, level, x, y),
+        };
+    }
+
+    /**
+     * Ask a layer for its quadtree tiles (by level): held ones nothing, ones its renderer keeps uploaded, the rest
+     * fetched from the middle of the screen out; more than COARSE_FIRST_TILES to fetch, a coarse level's whole first
+     * (the finest under the coarsest asked whose tiles over all those asked are at most COARSE_FIRST_TILES)
+     * @param {Object} layer
+     * @param {Map<number, Set<number>>} byLevel - Its tiles by level (y × 2^level + x)
+     * @param {{lon: number, lat: number}|null} middle
+     * @param {Object|null} bounds - Where it looks (degrees: retries, priorities)
+     */
+    _requestQuadtree(layer, byLevel, middle, bounds) {
+        const atlas = this.atlas;
+        const r = layer.renderer;
+        const missing = (level, keys) => {
+            const n = 2 ** level;
+            const out = [];
+            for (const k of keys) {
+                const x = k % n;
+                const y = Math.floor(k / n);
+                const key = this._key(layer, level, x, y);
+                if (atlas.has(key) || this._queued.has(key)) continue;
+                const image = r.cachedTile(level, x, y);
+                if (image) this._queue(layer, key, image);
+                else out.push(gridTile(level, x, y));
+            }
+            return out;
+        };
+        let order = [];
+        for (const [level, keys] of byLevel) order.push(...missing(level, keys));
+        order = nearestFirst(order, middle);
+        if (order.length > COARSE_FIRST_TILES && byLevel.size) {
+            const coarsest = Math.min(...byLevel.keys());
+            for (let lv = coarsest - 1; lv >= MIN_LEVEL; lv--) {
+                const above = new Set();
+                const m = 2 ** lv;
+                for (const [level, keys] of byLevel) {
+                    const n = 2 ** level;
+                    const d = level - lv;
+                    for (const k of keys) {
+                        const x = (k % n) >> d;
+                        const y = Math.floor(k / n) >> d;
+                        if (this._has(layer, lv, x, y)) above.add(y * m + x);
+                    }
+                }
+                if (above.size <= COARSE_FIRST_TILES) {
+                    order = [...nearestFirst(missing(lv, above), middle), ...order];
+                    break;
+                }
+            }
+        }
+        r.requestTiles(order, bounds);
     }
 
     /** Its atlas, made the first time; none: the terrain back to its pictures (onLost). */
@@ -450,26 +782,12 @@ export class DrapeTiles {
             }
             return out;
         };
-        const nearFirst = (tiles) => {
-            if (!centre) return tiles;
-            const d = (t) => {
-                let dx = (t.bbox.west + t.bbox.east) / 2 - centre.lon;
-                if (dx > 180) dx -= 360;
-                else if (dx < -180) dx += 360;
-                const dy = (t.bbox.south + t.bbox.north) / 2 - centre.lat;
-                return dx * dx + dy * dy;
-            };
-            return tiles
-                .map((t) => [d(t), t])
-                .sort((a, b) => a[0] - b[0])
-                .map((e) => e[1]);
-        };
-        let order = nearFirst(missing(level));
+        let order = nearestFirst(missing(level), centre);
         if (order.length > COARSE_FIRST_TILES) {
             // The finest coarser level of at most COARSE_FIRST_TILES in the window, whole first
             for (let lv = level - 1; lv >= MIN_LEVEL; lv--) {
                 if (countAt(lv) <= COARSE_FIRST_TILES) {
-                    order = [...nearFirst(missing(lv)), ...order];
+                    order = [...nearestFirst(missing(lv), centre), ...order];
                     break;
                 }
             }
@@ -513,8 +831,13 @@ export class DrapeTiles {
     _remapNow() {
         const plan = this._plan;
         if (this._disposed || !plan || !this.atlas || !this.layers.length) return;
-        // A plan for the other projection: the commit for this one follows (the globe's patch reads as the plane)
-        if (!!plan.globe !== (this.dem.projection === 'spherical' && !this.dem._patch)) return;
+        // A plan for the other projection or structure: the commit for this one follows (the globe's patch reads as
+        // the plane)
+        if (plan.mode !== this._mode()) return;
+        if (plan.mode === 'quadtree') {
+            this._remapQuadtree(plan);
+            return;
+        }
         const atlas = this.atlas;
         const parts = plan.layers.filter((p) => p.win && this.layers.includes(p.layer));
         const width = Math.max(1, ...parts.map((p) => p.win.cols));
@@ -572,9 +895,68 @@ export class DrapeTiles {
         this.layers[0].renderer.onDrawn?.();
     }
 
-    /** The levels it drapes now, per layer (Data Info, tests). */
+    /**
+     * The quadtree's map from the atlas as it holds the tiles now (fillQuadtreeDrapeMap), handed to its terrain with
+     * the shift and each layer's levels and opacity
+     * @param {Object} plan
+     */
+    _remapQuadtree(plan) {
+        const atlas = this.atlas;
+        const parts = plan.layers.filter((p) => this.layers.includes(p.layer));
+        const bands = parts.map((p) => p.bands);
+        const { starts, total } = quadtreeDrapeLayout(bands);
+        const rows = Math.max(1, Math.ceil(total / DRAPE_MAP_WIDTH));
+        if (!this._qtTex || this._qtTex.image.height < rows) {
+            this._qtTex?.dispose();
+            const height = Math.ceil((rows * 1.5) / 16) * 16;
+            this._qtData = new Float32Array(DRAPE_MAP_WIDTH * height * 4);
+            this._qtTex = new THREE.DataTexture(
+                this._qtData,
+                DRAPE_MAP_WIDTH,
+                height,
+                THREE.RGBAFormat,
+                THREE.FloatType
+            );
+            this._qtTex.minFilter = THREE.NearestFilter;
+            this._qtTex.magFilter = THREE.NearestFilter;
+            this._qtTex.generateMipmaps = false;
+            this._qtTex.flipY = false;
+        }
+        const used = new Set();
+        fillQuadtreeDrapeMap(
+            this._qtData,
+            bands,
+            starts,
+            (i, lv, x, y) => atlas.slot(this._key(parts[i].layer, lv, x, y)),
+            (i, lv, x, y) => this._has(parts[i].layer, lv, x, y),
+            used
+        );
+        atlas.pin(this, used);
+        this._qtTex.needsUpdate = true;
+        this.dem.setDrapeTiles({
+            quadtree: true,
+            atlas: atlas.texture,
+            map: this._qtTex,
+            width: DRAPE_MAP_WIDTH,
+            shift: plan.shift,
+            layers: parts.map((p) => ({
+                min: p.spec.min,
+                max: p.spec.max,
+                opacity: p.layer._drapeOpacity(),
+            })),
+            keepsGround: !!this.layers[0].renderer.transparent,
+        });
+        this.layers[0].renderer.onDrawn?.();
+    }
+
+    /**
+     * The levels it drapes now, per layer (Data Info, tests): on the quadtree each layer's finest (its points read
+     * several, quadtreeDrapeLevel)
+     */
     get levels() {
-        return this._plan?.layers.map((p) => p.level) ?? [];
+        const plan = this._plan;
+        if (plan?.mode === 'quadtree') return plan.layers.map((p) => Math.max(MIN_LEVEL, ...p.tiles.keys()));
+        return plan?.layers.map((p) => p.level) ?? [];
     }
 
     /** Nothing draped any more: the terrain's shader back to its single picture, the atlas's slots free. */
@@ -596,5 +978,8 @@ export class DrapeTiles {
         this._mapTex?.dispose();
         this._mapTex = null;
         this._mapData = null;
+        this._qtTex?.dispose();
+        this._qtTex = null;
+        this._qtData = null;
     }
 }

@@ -71,8 +71,8 @@ function inTiles(layer) {
 
 /**
  * Whether a terrain renderer reads draped tiles in a projection: its plane while drawn from its GPU tile atlas,
- * its globe always (the whole sphere's shader, or its patch: the plane's atlas shader; its quadtree too, no picture
- * made for it, though it draws them only from phase 3 of "Globe Quadtree"); an atlas of colours made.
+ * its globe always (the whole sphere's shader, its patch: the plane's atlas shader, or its quadtree: each point at
+ * its own level, Kaveh 2026-11-21); an atlas of colours made.
  * @param {Object} dem
  * @param {string} [mode] - 'planar' | 'spherical' (default: the one it shows)
  */
@@ -486,9 +486,10 @@ class WmsLayer {
             repaint(this._dem);
             return;
         }
-        // Read tile by tile: the drape plans again for the ground just committed (once for all its layers)
+        // Read tile by tile: the drape plans again for the ground just committed (once for all its layers; on the
+        // globe's quadtree only when its nodes changed)
         if (perTile) {
-            tiledOn.get(this._dem)?.commit();
+            tiledOn.get(this._dem)?.commit(true);
             return;
         }
         if (this.renderer.projection === 'spherical') {
