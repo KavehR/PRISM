@@ -9,7 +9,7 @@
  */
 /* global G, bundledId */
 import { test, expect } from '../fixtures/prism-app.fixture.mjs';
-import { useGlobeStructure } from '../helpers/app-helpers.mjs';
+import { useGlobeStructure, usePlaneStructure } from '../helpers/app-helpers.mjs';
 
 test.setTimeout(240000);
 
@@ -83,8 +83,10 @@ test.describe('Globe terrain patch', () => {
         await page.waitForFunction(() => !!APP.terrainDem?.()?._tileAtlas, null, { timeout: 60000 });
         // The boot's end (its last step sets the camera's pose, which the patch now follows: Kaveh 2026-11-18)
         await page.waitForFunction(() => typeof APP.handleExampleLoad === 'function', null, { timeout: 120000 });
-        // The Visible Patch's own tests: the Quadtree is the globe's default from its phase 4 (Kaveh 2026-11-21)
+        // The Visible Patch's own tests: the Quadtree is the globe's default from its phase 4 (Kaveh 2026-11-21), and the
+        // plane's from 2026-11-22 (back on the plane, the plane's window as before)
         await useGlobeStructure(page, 'patch');
+        await usePlaneStructure(page, 'patch');
     });
 
     test.afterEach(async ({ prismPage: page }) => {

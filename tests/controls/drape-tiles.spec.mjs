@@ -12,7 +12,7 @@
 import { test, expect } from '@playwright/test';
 import { APP_BASE } from '../helpers/app-base.mjs';
 import { installBundledIds } from '../helpers/bundled.mjs';
-import { useGlobeStructure } from '../helpers/app-helpers.mjs';
+import { useGlobeStructure, usePlaneWindow } from '../helpers/app-helpers.mjs';
 
 test.setTimeout(240000);
 
@@ -21,6 +21,8 @@ const POLL = { timeout: 90000 };
 test.beforeEach(async ({ page }) => {
     await installBundledIds(page);
     await page.goto(`${APP_BASE}/prism-app.html?autoload=minimal`, { waitUntil: 'domcontentloaded' });
+    // The plane's one-level window under test (its per-tile drape; the plane's default is the Quadtree from 2026-11-22)
+    await usePlaneWindow(page);
     await page.waitForFunction(() => typeof APP !== 'undefined' && !!APP.layers?.get(bundledId('gebco')), null, POLL);
     await page.evaluate(() => {
         /** The draped layers, bottom to top as made */

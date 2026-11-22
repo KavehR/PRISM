@@ -8,6 +8,7 @@ import { test, expect } from '@playwright/test';
 import { APP_BASE } from '../helpers/app-base.mjs';
 import { installBundledIds } from '../helpers/bundled.mjs';
 import { DEM_DATASETS, DEM_HOST, routeDems } from '../helpers/dem-fixtures.mjs';
+import { usePlaneWindow } from '../helpers/app-helpers.mjs';
 
 test.setTimeout(180000);
 
@@ -21,6 +22,8 @@ test('three DEMs share one engine and stay independent', async ({ page }) => {
     await routeDems(page);
     await installBundledIds(page);
     await page.goto(`${APP_BASE}/prism-app.html?autoload=minimal`, { waitUntil: 'domcontentloaded' });
+    // The plane's one-level window under test: each DEM's own plane mesh (the plane's default is the Quadtree from 2026-11-22)
+    await usePlaneWindow(page);
     await page.waitForFunction(() => typeof APP !== 'undefined' && !!APP.bundles && !!APP.terrainDem?.(), null, {
         timeout: 60000,
     });

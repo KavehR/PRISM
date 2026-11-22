@@ -6,7 +6,8 @@
  * camera, rigid, its near and far planes and its orthographic frustum divided by the growth k. To the layers it is a
  * camera that turns and closes in, as the arrows and + moved the camera before. What stays in the user's frame (the
  * grid, a reference; the orbit target's marker) hangs under app.userRoot, W⁻¹ there. On the plane the camera drawn
- * with is the user's own.
+ * with is the user's own, handed to the layers that choose by it when it moves (the terrain's quadtree laid flat:
+ * setPlaneView, Kaveh 2026-11-20, phase 5).
  *
  * app.userCamera: the camera the user moves (the orbit's, CameraMotion's, the one files keep); app.camera: the camera
  * the scene is drawn and picked with (the user's on the plane, its twin on the globe).
@@ -43,6 +44,9 @@ export function createGlobeCamera(app) {
     let boxGiven = null;
     // What the camera saw of the globe as last given (none since the globe was left)
     let seenGiven = null;
+    // The plane's camera as last given (its matrices and the canvas's rows; none since the plane was left)
+    const planeGiven = new Float64Array(33);
+    let planeKnown = false;
     // The orbits bound (bind): the page's first is made after this camera (prism-app.html: linkViewport, then
     // createScene), so sync binds whichever the app has
     const bound = new WeakSet();
@@ -87,8 +91,10 @@ export function createGlobeCamera(app) {
             boxGiven = null;
             seenGiven = null;
             use(user);
+            givePlane(user);
             return;
         }
+        planeKnown = false;
         globe.matrix(W);
         inverse.copy(W).invert();
         const k = globe.growth();
@@ -175,6 +181,26 @@ export function createGlobeCamera(app) {
             app.layers?.setGlobeBox?.(box);
             app.requestRender?.(2);
         }
+    }
+
+    /**
+     * The plane's camera to the layers that choose by it (the terrain's quadtree laid flat on the plane: Kaveh
+     * 2026-11-20, phase 5), when it moved or the canvas changed: its matrices and the canvas's pixel rows
+     * @param {THREE.Camera} camera
+     */
+    function givePlane(camera) {
+        if (!app.layers?.setPlaneView) return;
+        const rows = app.renderer?.domElement?.height || 0;
+        const w = camera.matrixWorld.elements;
+        const p = camera.projectionMatrix.elements;
+        let same = planeKnown && planeGiven[32] === rows;
+        for (let i = 0; same && i < 16; i++) same = planeGiven[i] === w[i] && planeGiven[16 + i] === p[i];
+        if (same) return;
+        planeGiven.set(w, 0);
+        planeGiven.set(p, 16);
+        planeGiven[32] = rows;
+        planeKnown = true;
+        app.layers.setPlaneView({ camera, rows });
     }
 
     /**

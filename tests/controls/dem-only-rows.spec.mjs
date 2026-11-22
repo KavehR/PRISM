@@ -38,11 +38,12 @@ test('DEM-only rows follow the active dataset type', async ({ prismPage: page })
     });
     expect(r.dem).toEqual({
         'Data Resolution': true,
-        'Planar Detail': true,
+        // The plane drawn by its Quadtree (the default from 2026-11-22): no plane mesh's detail
+        'Planar Detail': false,
         'Sphere Detail': false,
         'GPU Atlas': true,
-        // On the globe only (Kaveh 2026-11-20)
-        'Acceleration Structure': false,
+        // On both projections, each its own choice (Kaveh 2026-11-20, phase 5: "Quadtree on the plane too")
+        'Acceleration Structure': true,
     });
     expect(r.tracking).toEqual({
         'Data Resolution': false,

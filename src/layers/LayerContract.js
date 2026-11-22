@@ -72,6 +72,13 @@ export const LAYER_METHODS = Object.freeze([
  * camera's distance (Kaveh 2026-11-18, "Globe Detail by Distance": A,
  * "Visible patch"); its quadtree chooses each node's level by its distance
  * from that camera (Kaveh 2026-11-20, "Globe Quadtree").
+ *
+ * planeView: registration `planeView: true`. setPlaneView({camera, rows})
+ * with the camera the plane is drawn with (its matrices current) and the
+ * canvas's pixel rows whenever it moves on the plane (again on each return to
+ * it; a layer made later gets the last one): the terrain's quadtree laid flat
+ * on the plane chooses each node's level by its distance from it (Kaveh
+ * 2026-11-20, phase 5, "Quadtree on the plane too").
  */
 export const LAYER_CAPABILITIES = Object.freeze({
     timeline: { declaredBy: 'supportsTimeline', methods: ['setProgress'] },
@@ -85,6 +92,7 @@ export const LAYER_CAPABILITIES = Object.freeze({
     growth: { declaredBy: 'grows', methods: ['setGrowth'] },
     globeBox: { declaredBy: 'globeBox', methods: ['setGlobeBox'] },
     globeView: { declaredBy: 'globeView', methods: ['setGlobeView'] },
+    planeView: { declaredBy: 'planeView', methods: ['setPlaneView'] },
 });
 
 /**

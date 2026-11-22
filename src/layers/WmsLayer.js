@@ -72,13 +72,13 @@ function inTiles(layer) {
 /**
  * Whether a terrain renderer reads draped tiles in a projection: its plane while drawn from its GPU tile atlas,
  * its globe always (the whole sphere's shader, its patch: the plane's atlas shader, or its quadtree: each point at
- * its own level, Kaveh 2026-11-21); an atlas of colours made.
+ * its own level, Kaveh 2026-11-21), its quadtree laid flat on the plane (phase 5); an atlas of colours made.
  * @param {Object} dem
  * @param {string} [mode] - 'planar' | 'spherical' (default: the one it shows)
  */
 function readsTiles(dem, mode = dem?.projection) {
     if (typeof dem?.setDrapeTiles !== 'function') return false;
-    const quadtree = mode === 'spherical' && !!dem.drawsQuadtree?.(mode);
+    const quadtree = !!dem.drawsQuadtree?.(mode);
     const sphere = mode === 'spherical' && !quadtree && !dem.drawsPatch?.(mode);
     const reads =
         quadtree ||

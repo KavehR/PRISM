@@ -26,6 +26,8 @@ typeRegistry.register({
     globeBox: true,
     // There, only what the camera sees: its level and mesh follow the camera's distance (Kaveh 2026-11-18)
     globeView: true,
+    // On the plane its quadtree's nodes by their distance from the plane's camera (Kaveh 2026-11-20, phase 5)
+    planeView: true,
     controls: demControls,
     bridge: createDEMBridge,
     createLayer: createDemLayer,
@@ -36,7 +38,8 @@ typeRegistry.register({
         tileMetadata: pick(ds.tileMetadata, ['alignment', 'gradientStops']),
     }),
     restore: ({ id, name, type, source }) => ({ id, name, dataSpec: type, ...source }),
-    // The globe's Acceleration Structure (Kaveh 2026-11-20): Visible Patch or Quadtree, on the globe
+    // The Acceleration Structure (Kaveh 2026-11-20): Visible Patch or Quadtree, each projection its own (the plane's
+    // from phase 5)
     globalControls: ['Data Resolution', 'Planar Detail', 'Sphere Detail', 'GPU Atlas', 'Acceleration Structure'],
     // Each DEM layer carries its own ramp
     loadGradient(app, ds) {
@@ -93,6 +96,30 @@ function demRawData(APP, ds) {
         { key: 'lon', label: 'Lon (°)' },
         { key: 'depth', label: valueLabel },
     ];
+
+    // The quadtree (the globe's, or laid flat on the plane: Kaveh 2026-11-20): no plane mosaic; each point read at the
+    // level drawn there (its layer's elevationAt), as hover and the probe read it
+    if (dem._quadtree) {
+        const GRID = 256;
+        const rows = [];
+        let id = 0;
+        for (let y = 0; y < GRID; y++) {
+            const lat = bounds.north - (y / (GRID - 1)) * latRange;
+            for (let x = 0; x < GRID; x++) {
+                const lon = bounds.west + (x / (GRID - 1)) * lonRange;
+                const val = layer.elevationAt(lon, lat);
+                if (!Number.isFinite(val)) continue;
+                rows.push({
+                    id: id++,
+                    _key: y * GRID + x, // its grid cell
+                    lat: +lat.toFixed(4),
+                    lon: +lon.toFixed(4),
+                    depth: +val.toFixed(1),
+                });
+            }
+        }
+        return { columns, rows, threshold: null };
+    }
 
     // CPU-assembled path (currentAssembledData)
     const cpuData = dem.currentAssembledData;

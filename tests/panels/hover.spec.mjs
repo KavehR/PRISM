@@ -217,7 +217,9 @@ test("the orbit starts as Auto-Center with the hover's pivot; an Orbit Mode chan
             return {
                 focus: orbit.focusMode,
                 groundPlane: orbit.pivotOnGroundPlane,
-                dem: targets.includes(APP.terrainDem().planeMesh),
+                // The DEM's plane mesh while the plane's window draws it; none under the plane's Quadtree (the
+                // default from 2026-11-22: its nodes have no mesh to pick, the floor stands for its sea level)
+                dem: targets.includes(APP.terrainDem().planeMesh) === !APP.terrainDem()._quadtree,
                 floor: !APP._gridFloor || targets.includes(APP._gridFloor),
                 // No volume in this boot: no voxel to pivot on, the orbit target kept
                 pivot: orbit.findPivot(APP.camera, new THREE.Vector2(0, 0)),

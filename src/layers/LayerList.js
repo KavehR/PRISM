@@ -29,6 +29,7 @@ export class LayerList {
         this._growth = 1; // how many times the globe is grown (setGrowth)
         this._globeBox = null; // the globe's data viewport box (setGlobeBox)
         this._globeView = null; // what the camera sees of the globe (setGlobeView)
+        this._planeView = null; // the plane's camera (setPlaneView)
     }
 
     /**
@@ -53,6 +54,7 @@ export class LayerList {
         if (declares(type, 'growth', dataset)) layer.setGrowth(this._growth);
         if (declares(type, 'globeView', dataset)) layer.setGlobeView(this._globeView);
         if (declares(type, 'globeBox', dataset)) layer.setGlobeBox(this._globeBox);
+        if (declares(type, 'planeView', dataset)) layer.setPlaneView(this._planeView);
         this._show(dataset.id, dataset.visualization?.visible !== false, mode);
         this.terrain.update();
         return layer;
@@ -97,6 +99,16 @@ export class LayerList {
     setGlobeView(box) {
         this._globeView = box;
         for (const [, layer] of this.declaring('globeView')) layer.setGlobeView(box);
+    }
+
+    /**
+     * The plane's camera, to every layer that chooses by it (Kaveh 2026-11-20, phase 5: the terrain's quadtree laid
+     * flat on the plane, its nodes by their distance), when it moved.
+     * @param {{camera: Object, rows: number}|null} view - The camera the plane is drawn with; the canvas's pixel rows
+     */
+    setPlaneView(view) {
+        this._planeView = view;
+        for (const [, layer] of this.declaring('planeView')) layer.setPlaneView(view);
     }
 
     /** Switch every layer to `mode`, hiding those whose type does not register it. */

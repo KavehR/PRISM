@@ -27,7 +27,7 @@ import { fieldLayers } from '../../layers/FieldLayer.js';
 import { vectorFieldGrids } from '../../layers/VectorFieldLayer.js';
 import { ControlFactory } from '../components/ControlFactory.js';
 import { controlExclusions } from '../../app/ControlFolders.js';
-import { globeRelief, globeSurfaceHit } from '../../app/Hover.js';
+import { globeRelief, globeSurfaceHit, planeRelief, planeSurfaceHit } from '../../app/Hover.js';
 import { inGlobeBox } from '../../layers/grownGlobe.js';
 
 // R4: types that support the Sting Ray-Probe declare `probe` in their registration.
@@ -618,6 +618,8 @@ export class DataAnalysisPanel {
 
         const isSph = APP.currentProjection === 'spherical';
         if (isSph) return this._sampleGlobeDEM(dem);
+        // The plane's quadtree (Kaveh 2026-11-20, phase 5): no mesh of its own to raycast
+        if (dem.quadtreePlace?.()) return this._samplePlaneQuadtreeDEM(dem);
         const demMesh = dem.planeMesh;
         if (!demMesh?.visible) return null;
 
@@ -677,6 +679,38 @@ export class DataAnalysisPanel {
         if (!inGlobeBox(APP.viewportManager?.globe?.box?.() ?? null, hit.lon, hit.lat)) return null;
         return {
             samples: [{ depth: 0, value: hit.value, norm: 0, u: (hit.lon + 180) / 360, v: (hit.lat + 90) / 180, w: 0 }],
+            unit: 'm',
+            dataType: 'DEM',
+        };
+    }
+
+    /**
+     * On the plane's quadtree (Kaveh 2026-11-20, phase 5): the ground under the pointer as hover finds it (the ray's
+     * sea-level hit, then the level drawn there), only inside the data viewport.
+     * @param {Object} dem - The terrain's renderer
+     * @returns {{samples: Object[], unit: string, dataType: string}|null}
+     */
+    _samplePlaneQuadtreeDEM(dem) {
+        const APP = this.APP;
+        const layer = APP.layers?.terrain.layer();
+        const place = dem.quadtreePlace();
+        const relief = planeRelief(dem);
+        if (!layer || !place || !relief || !dem.quadtreeShown()) return null;
+        this._raycaster.setFromCamera(this._mouse, APP.camera);
+        const hit = planeSurfaceHit(
+            this._raycaster.ray,
+            place,
+            relief,
+            (lon, lat) => layer.elevationAt(lon, lat),
+            (lon, lat) => dem.globeStepAt(lon, lat)
+        );
+        const box = dem._globeQuadtree?.box;
+        if (!hit || Number.isNaN(hit.value) || !box) return null;
+        if (hit.lon < box.west || hit.lon > box.east || hit.lat < box.south || hit.lat > box.north) return null;
+        const u = (hit.lon - box.west) / (box.east - box.west);
+        const v = (hit.lat - box.south) / (box.north - box.south);
+        return {
+            samples: [{ depth: 0, value: hit.value, norm: 0, u, v, w: 0, lon: hit.lon, lat: hit.lat }],
             unit: 'm',
             dataType: 'DEM',
         };

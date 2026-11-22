@@ -321,6 +321,21 @@ function applySphereRelief(dem) {
 }
 
 /**
+ * A material's picture placed by longitude and latitude (the globe's patch, the quadtree): its image, opacity, whether
+ * the terrain keeps its colours under it, its box (degrees); none: no picture
+ * @param {THREE.ShaderMaterial|null|undefined} material
+ * @param {{texture: THREE.Texture, opacity: number, bounds: Object|null, keepGround?: boolean}|null} o
+ */
+function pictureOn(material, o) {
+    const u = material?.uniforms;
+    if (!u?.overlayTexture) return;
+    u.overlayTexture.value = o?.texture ?? null;
+    u.overlayOpacity.value = o ? o.opacity : 0.0;
+    u.overlayKeepsGround.value = o?.keepGround ? 1.0 : 0.0;
+    if (o?.bounds) u.overlayBounds.value.set(o.bounds.west, o.bounds.south, o.bounds.east, o.bounds.north);
+}
+
+/**
  * DEMTileRenderer - Streaming tiled DEM visualization
  */
 export class DEMTileRenderer extends BaseRenderer {
@@ -375,8 +390,13 @@ export class DEMTileRenderer extends BaseRenderer {
         // The globe's Acceleration Structure (Kaveh 2026-11-20): 'patch' (Visible Patch, above) or 'quadtree' (GEBCO's
         // own tiles by distance, GlobeQuadtree.js), wherever the GPU atlas draws; _quadtree: the globe drawn so now
         this._globeStructure = options.globeStructure === 'quadtree' ? 'quadtree' : 'patch';
+        // The plane's (Kaveh 2026-11-20, phase 5, "Quadtree on the plane too"): 'patch' (its one-level window, the
+        // plane's engine) or 'quadtree' (the same nodes laid flat); _quadtree: the projection shown drawn so now
+        this._planeStructure = options.planeStructure === 'quadtree' ? 'quadtree' : 'patch';
         this._quadtree = false;
         this._globeQuadtree = null;
+        // The plane's mesh waits for its next tiles after the quadtree drew (_setQuadtree)
+        this._planeStale = false;
         // The patch has shown a level since it was set: its next levels without the ladder's middle steps
         // (_renderTilesAtlas; Kaveh 2026-11-19, "Cut the cost now")
         this._patchShown = false;
@@ -866,13 +886,10 @@ export class DEMTileRenderer extends BaseRenderer {
         }
 
         log.info(`GPU Tile Atlas ${this.useAtlas ? 'enabled' : 'disabled'}`);
-        // On the globe the patch (or the quadtree) comes and goes with the atlas (the whole sphere without it); its host
-        // re-places it
-        if (
-            this.projection === 'spherical' &&
-            (this._patch !== this.drawsPatch() || this._quadtree !== this.drawsQuadtree())
-        ) {
-            this.setProjection('spherical');
+        // On the globe the patch (or the quadtree) comes and goes with the atlas (the whole sphere without it), on the
+        // plane its quadtree (the plane's engine without it); its host re-places it
+        if (this._patch !== this.drawsPatch() || this._quadtree !== this.drawsQuadtree()) {
+            this.setProjection(this.projection);
             this.onPatchChanged?.(this._patch);
         }
         this.renderTiles();
@@ -1275,7 +1292,8 @@ export class DEMTileRenderer extends BaseRenderer {
         // whether to schedule further work (e.g., post-fill timers).
         this._isSettled = true;
 
-        // Notify host that tiles have been rendered (mesh position reset, etc.)
+        // Notify host that tiles have been rendered (mesh position reset, etc.); its mesh may show again
+        this._planeStale = false;
         if (this.onTilesRendered) this.onTilesRendered(this);
         if (this.onRenderComplete) this.onRenderComplete(this);
 
@@ -1554,6 +1572,8 @@ export class DEMTileRenderer extends BaseRenderer {
         this._isSettled = true;
         this.needsUpdate = true;
 
+        // Its mesh may show again (hidden after the quadtree drew: _setQuadtree)
+        this._planeStale = false;
         if (this.onTilesRendered) this.onTilesRendered(this);
         if (this.onRenderComplete) this.onRenderComplete(this);
 
@@ -1752,7 +1772,7 @@ export class DEMTileRenderer extends BaseRenderer {
             if (savedTransform) {
                 this.planeMesh.position.copy(savedTransform.position);
                 this.planeMesh.rotation.copy(savedTransform.rotation);
-                this.planeMesh.visible = this._datasetVisible && this.planeEngine;
+                this.planeMesh.visible = this._datasetVisible && this.planeEngine && !this._planeStale;
                 const ratio = oldSize / safeSize;
                 this.planeMesh.scale.set(savedTransform.scale.x * ratio, savedTransform.scale.y * ratio, 1.0);
             } else {
@@ -1761,7 +1781,7 @@ export class DEMTileRenderer extends BaseRenderer {
                     const scaleFactor = this.coordinateScale * (DEFAULT_PLANE_SIZE / safeSize);
                     this.planeMesh.scale.set(scaleFactor, scaleFactor, 1.0);
                 }
-                this.planeMesh.visible = this._datasetVisible && this.planeEngine;
+                this.planeMesh.visible = this._datasetVisible && this.planeEngine && !this._planeStale;
             }
 
             this.planeMesh.frustumCulled = false;
@@ -3453,7 +3473,14 @@ ${TERRAIN_COLOUR_GLSL}
                 this._cpuMaterial.uniforms.rescaleYSurface.value = rySurf;
                 this._cpuMaterial.uniforms.rescaleYDepth.value = ryDepth;
             }
+            // The quadtree laid flat on the plane: the same vertical rule (the Depth-Glue invariant)
+            const qu = this._globeQuadtree?.material?.uniforms;
+            if (qu?.rescaleYSurface) {
+                qu.rescaleYSurface.value = rySurf;
+                qu.rescaleYDepth.value = ryDepth;
+            }
         }
+        // (the quadtree's culling reads the relief's bounds: applySphereRelief tells it)
         applySphereRelief(this);
     }
 
@@ -3504,6 +3531,8 @@ ${TERRAIN_COLOUR_GLSL}
         this._planeOverlay = texture
             ? { texture, opacity, bounds: bounds ?? prev?.bounds ?? null, keepGround: keepGround ?? prev?.keepGround }
             : null;
+        // The quadtree laid flat on the plane shows it by longitude and latitude (phase 5)
+        if (this._globeQuadtree?.frame === 'plane') this._quadtreeOverlayOn();
         if (this._patch) return;
         // The image's geographic centre, from which commits place it on the
         // ground shown (applyMeshGeo): its box's, as composited (the view's
@@ -3562,9 +3591,9 @@ ${TERRAIN_COLOUR_GLSL}
         this._globeOverlay = texture
             ? { texture, opacity, bounds: bounds ?? prev?.bounds ?? null, keepGround: keepGround ?? prev?.keepGround }
             : null;
-        // On the globe's patch the atlas material shows it, placed by longitude and latitude; the quadtree's always
+        // On the globe's patch the atlas material shows it, placed by longitude and latitude; the quadtree's on the globe
         if (this._patch) this._globeOverlayOn(this._atlasMaterial);
-        this._globeOverlayOn(this._globeQuadtree?.material);
+        this._quadtreeOverlayOn();
         const u = this.sphereMaterial?.uniforms;
         if (!u) return;
         u.overlayTexture.value = texture;
@@ -3579,8 +3608,8 @@ ${TERRAIN_COLOUR_GLSL}
      * @private
      */
     _applyOverlays() {
-        // The quadtree's material shows the globe's always (Kaveh 2026-11-21, "Globe Quadtree" phase 3)
-        this._globeOverlayOn(this._globeQuadtree?.material);
+        // The quadtree's material shows its frame's (Kaveh 2026-11-21, "Globe Quadtree" phase 3; the plane's, phase 5)
+        this._quadtreeOverlayOn();
         if (!this._patch) {
             const o = this._planeOverlay;
             this.setOverlayTexture(o?.texture ?? null, o?.opacity ?? 1.0, o?.bounds ?? null, o?.keepGround);
@@ -3595,13 +3624,17 @@ ${TERRAIN_COLOUR_GLSL}
      * @private
      */
     _globeOverlayOn(material) {
-        const u = material?.uniforms;
-        if (!u?.overlayTexture) return;
-        const o = this._globeOverlay;
-        u.overlayTexture.value = o?.texture ?? null;
-        u.overlayOpacity.value = o ? o.opacity : 0.0;
-        u.overlayKeepsGround.value = o?.keepGround ? 1.0 : 0.0;
-        if (o?.bounds) u.overlayBounds.value.set(o.bounds.west, o.bounds.south, o.bounds.east, o.bounds.north);
+        pictureOn(material, this._globeOverlay);
+    }
+
+    /**
+     * The quadtree's picture: its frame's, placed by longitude and latitude (the globe's image on the globe; laid flat
+     * on the plane, the plane's composite over its box: Kaveh 2026-11-20, phase 5)
+     * @param {THREE.ShaderMaterial|null|undefined} [material] - The quadtree's (default its renderer's)
+     * @private
+     */
+    _quadtreeOverlayOn(material = this._globeQuadtree?.material) {
+        pictureOn(material, this._globeQuadtree?.frame === 'plane' ? this._planeOverlay : this._globeOverlay);
     }
 
     /** The draped overlay's opacity, on the plane and the globe, its images kept. */
@@ -3837,7 +3870,7 @@ ${TERRAIN_COLOUR_GLSL}
     setVisible(visible) {
         this._datasetVisible = visible;
         if (this.planeMesh) {
-            this.planeMesh.visible = visible && this.planeEngine;
+            this.planeMesh.visible = visible && this.planeEngine && !this._planeStale;
         }
         this._showSphere();
         // The quadtree: drawn and fed while shown
@@ -3885,7 +3918,8 @@ ${TERRAIN_COLOUR_GLSL}
      * @returns {boolean}
      */
     get planeEngine() {
-        return this.projection === 'planar' || this._patch;
+        // Not under the plane's quadtree (Kaveh 2026-11-20, phase 5): its nodes draw the plane
+        return (this.projection === 'planar' && !this._quadtree) || this._patch;
     }
 
     /**
@@ -3962,15 +3996,16 @@ ${TERRAIN_COLOUR_GLSL}
     }
 
     /**
-     * Whether the globe would be drawn as the quadtree in a projection (Kaveh 2026-11-20, Acceleration Structure
-     * "Quadtree"): asked for, on the atlas path (its shader reads the atlas) with the atlas there, 256-pixel tiles.
+     * Whether a projection would be drawn as the quadtree (Kaveh 2026-11-20, Acceleration Structure "Quadtree"; the
+     * plane too from phase 5): its structure asked for, on the atlas path (its shader reads the atlas) with the atlas
+     * there, 256-pixel tiles.
      * @param {string} [mode] - 'planar' | 'spherical' (default: the one shown)
      * @returns {boolean}
      */
     drawsQuadtree(mode = this.projection) {
+        const structure = mode === 'spherical' ? this._globeStructure : mode === 'planar' ? this._planeStructure : null;
         return (
-            mode === 'spherical' &&
-            this._globeStructure === 'quadtree' &&
+            structure === 'quadtree' &&
             this.tileSize === 256 &&
             !!(this._atlasWanted ?? this.useAtlas) &&
             !!this._tileAtlas &&
@@ -3980,16 +4015,33 @@ ${TERRAIN_COLOUR_GLSL}
 
     /**
      * The level drawn at a point (Kaveh 2026-11-20, "Globe Quadtree": hover, the probe and the CPU readers "read the
-     * level drawn there"): on the globe's quadtree each point its node's (GlobeQuadtree.levelAt, with its pixels'
-     * place); elsewhere null, the readers reading the zoom as before
+     * level drawn there"): under the quadtree (the globe's, or the plane's from phase 5) each point its node's
+     * (GlobeQuadtree.levelAt, with its pixels' place); elsewhere null, the readers reading the zoom as before
      * @param {number} lon - Degrees
      * @param {number} lat
      * @param {Object} [out] - Receives {level, data, z, affine, top, bottom, width}
      * @returns {Object|null}
      */
     levelAt(lon, lat, out = {}) {
-        if (!this._quadtree || this.projection !== 'spherical') return null;
+        if (!this._quadtree) return null;
         return this._globeQuadtree?.levelAt(lon, lat, out) ?? null;
+    }
+
+    /**
+     * Whether its quadtree shows its terrain now (drawn, its roots in), either projection
+     * @returns {boolean}
+     */
+    quadtreeShown() {
+        return this._quadtree && !!this._globeQuadtree?.group.visible;
+    }
+
+    /**
+     * The plane's frame its quadtree draws in (Kaveh 2026-11-20, phase 5): the data viewport's centre, world units per
+     * degree, sea level's Y (GlobeQuadtree.planePlace); null when the quadtree does not draw the plane
+     * @returns {{lon: number, lat: number, s: number, y0: number}|null}
+     */
+    quadtreePlace() {
+        return this._quadtree && this.projection === 'planar' ? (this._globeQuadtree?.place ?? null) : null;
     }
 
     /** @returns {boolean} Whether its globe shows: its quadtree, its patch (the plane's mesh on the sphere) or the sphere */
@@ -4031,13 +4083,37 @@ ${TERRAIN_COLOUR_GLSL}
     }
 
     /**
+     * The plane's Acceleration Structure (Kaveh 2026-11-20, phase 5): 'patch' (its one-level window, the plane's
+     * engine) or 'quadtree' (the same nodes laid flat). On the plane it takes over at once (its host places it:
+     * onPatchChanged).
+     * @param {'patch'|'quadtree'} structure
+     */
+    setPlaneStructure(structure) {
+        const next = structure === 'quadtree' ? 'quadtree' : 'patch';
+        if (next === this._planeStructure) return;
+        this._planeStructure = next;
+        if (this.projection === 'planar' && this._quadtree !== this.drawsQuadtree()) {
+            this.setProjection('planar');
+            this.onPatchChanged?.(this._patch);
+        }
+    }
+
+    /**
      * The quadtree on or off (GlobeQuadtree.js): made the first time, its group under this renderer's; on, the plane's
      * engine stops (its renders superseded, its tiles unpinned: the atlas is the quadtree's); off, its tiles unpinned.
+     * It draws in the projection shown: on the sphere, or laid flat on the plane (phase 5).
      * @param {boolean} on
      * @private
      */
     _setQuadtree(on) {
+        const was = this._quadtree;
         this._quadtree = !!on;
+        // The plane's engine back (the plane, the globe's patch): its mesh hidden until its next tiles land, its tile
+        // map naming atlas slots the quadtree may have filled since
+        if (was && !this._quadtree && this.planeMesh) {
+            this._planeStale = true;
+            this.planeMesh.visible = false;
+        }
         if (this._quadtree && !this._globeQuadtree) {
             this._globeQuadtree = new GlobeQuadtree(this);
             this._globeQuadtree.onCommit = (q, heights) => this.onQuadtreeCommit?.(this, heights);
@@ -4045,6 +4121,8 @@ ${TERRAIN_COLOUR_GLSL}
             // The clipping box handed over before it was made (DemLayer._applyClip)
             this.onQuadtreeMade?.(this._globeQuadtree);
         }
+        // Its frame: the projection shown (a switch of projection under it starts it afresh there)
+        if (this._quadtree) this._globeQuadtree.setFrame(this.projection === 'planar' ? 'plane' : 'globe');
         if (this._quadtree) {
             this._renderVersion++;
             this._fetchAbort?.abort();
@@ -4202,7 +4280,7 @@ ${TERRAIN_COLOUR_GLSL}
         this._setQuadtree(this.drawsQuadtree(mode));
 
         if (this.planeMesh) {
-            this.planeMesh.visible = this._datasetVisible && this.planeEngine;
+            this.planeMesh.visible = this._datasetVisible && this.planeEngine && !this._planeStale;
         }
         this._showSphere();
 
@@ -4412,8 +4490,8 @@ ${TERRAIN_COLOUR_GLSL}
             this.planeMesh = saved.planeMesh;
             this.planeGeometry = saved.planeGeometry;
             this._planeGeometries = saved._planeGeometries;
-            // Respect current projection — planar mesh must stay hidden in spherical mode
-            this.planeMesh.visible = this._datasetVisible && this.projection === 'planar';
+            // Respect current projection — planar mesh must stay hidden in spherical mode (and under the plane's quadtree)
+            this.planeMesh.visible = this._datasetVisible && this.projection === 'planar' && !this._quadtree;
             this.addToScene(this.planeMesh);
             log.info('Restored planar mesh after globe loading');
         }
@@ -5278,7 +5356,8 @@ ${TERRAIN_COLOUR_GLSL}
             }, 300);
         }
 
-        // Notify host that tiles have been rendered (so mesh position can be reset)
+        // Notify host that tiles have been rendered (so mesh position can be reset); its mesh may show again
+        this._planeStale = false;
         if (this.onTilesRendered) {
             this.onTilesRendered(this);
         }

@@ -575,8 +575,9 @@ const TYPE_GLOBAL_ROWS = ['Data Resolution', 'Planar Detail', 'Sphere Detail', '
  * Planar Detail shows where the plane's mesh draws: on the plane, and on the
  * globe when its terrain's patch is that mesh (Kaveh 2026-11-15, "A: patch
  * over the box"); Sphere Detail on the globe drawn as a whole sphere; neither
- * under the globe's Quadtree (its nodes' grids are fixed: Kaveh 2026-11-20);
- * the Acceleration Structure on the globe (the plane's quadtree comes later).
+ * under the Quadtree, the globe's or the plane's (its nodes' grids are fixed:
+ * Kaveh 2026-11-20); the Acceleration Structure on both projections (each its
+ * own choice: phase 5, "Quadtree on the plane too").
  * @param {Object} app - APP global object
  * @param {Object|null} dataset - Active dataset (none: rows hidden)
  * @param {string[]} [names] - Rows to update (default: all)
@@ -588,12 +589,13 @@ export function syncTypeGlobalRows(app, dataset, names = TYPE_GLOBAL_ROWS) {
     const planar = (app.currentProjection || 'planar') === 'planar';
     const renderer = app.layers?.get?.(dataset?.id)?.renderer;
     const patch = !planar && !!renderer?._patch;
-    const quadtree = !planar && !!renderer?._quadtree;
+    // The quadtree draws the projection shown: the globe's, or laid flat on the plane (Kaveh 2026-11-20, phase 5)
+    const quadtree = !!renderer?._quadtree;
     for (const name of names) {
         let vis = declared.includes(name);
-        if (name === 'Planar Detail') vis = vis && (planar || patch);
+        // The plane's engine's mesh: on the plane unless its quadtree draws it, on the globe's patch
+        if (name === 'Planar Detail') vis = vis && ((planar && !quadtree) || patch);
         if (name === 'Sphere Detail') vis = vis && !planar && !patch && !quadtree;
-        if (name === 'Acceleration Structure') vis = vis && !planar;
         const row = cp.controls.get(name)?.element?.closest('.prism-control-row');
         if (row) row.style.display = vis ? '' : 'none';
     }

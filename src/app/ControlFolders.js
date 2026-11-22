@@ -9,7 +9,7 @@
  */
 import * as THREE from 'three';
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
-import { GLOBE_STRUCTURES, activeDemLayer, demLayerOf, globeStructure, setGlobeStructure } from '../layers/DemLayer.js';
+import { GLOBE_STRUCTURES, activeDemLayer, demLayerOf, setStructure, structureOf } from '../layers/DemLayer.js';
 import { DataSpec } from '../project/Dataset.js';
 import { ProjectEvents } from '../project/ProjectManager.js';
 import { DEMTileRenderer } from '../rendering/renderers/DEMTileRenderer.js';
@@ -327,6 +327,9 @@ export function createControlFolders(app, page) {
 
         const label = PROJECTION_LABELS[mode];
         if (panel.controls.has('Projection')) panel.setValue('Projection', label);
+        // The Acceleration Structure shows the new projection's own (Kaveh 2026-11-20, phase 5)
+        if (panel.controls.has('Acceleration Structure'))
+            panel.setValue('Acceleration Structure', structureOf(app, mode));
         const status = document.getElementById('mode-value');
         if (status) status.textContent = label;
         syncDetailRows();
@@ -406,13 +409,19 @@ function addProjectionFolder(app, panel) {
     folder.addDropdown('Projection', ['Planar', 'Spherical'], 'Planar', (value) =>
         app.setProjection(value.toLowerCase(), { user: true })
     );
-    // How the globe's terrain is drawn (Kaveh 2026-11-20): the Visible Patch (one level over what the camera sees) or
-    // the Quadtree (GEBCO's own tiles, each at the level its distance needs); one choice for every DEM, on the globe
-    // until the plane has its quadtree, not saved
-    folder.addDropdown('Acceleration Structure', [...GLOBE_STRUCTURES], globeStructure(app), (value) => {
-        setGlobeStructure(app, value);
-        syncTypeGlobalRows(app, app.projectManager?.getActiveDataset?.(), ['Planar Detail', 'Sphere Detail']);
-    });
+    // How the terrain is drawn (Kaveh 2026-11-20): the Visible Patch (one level over what the camera sees; on the plane
+    // its one-level window) or the Quadtree (GEBCO's own tiles, each at the level its distance needs); on both
+    // projections from phase 5, each its own choice (the row shows and sets the projection shown's), one choice for
+    // every DEM, not saved
+    folder.addDropdown(
+        'Acceleration Structure',
+        [...GLOBE_STRUCTURES],
+        structureOf(app, app.currentProjection ?? 'planar'),
+        (value) => {
+            setStructure(app, value, app.currentProjection === 'spherical' ? 'spherical' : 'planar');
+            syncTypeGlobalRows(app, app.projectManager?.getActiveDataset?.(), ['Planar Detail', 'Sphere Detail']);
+        }
+    );
 
     // Data Resolution (the tile pyramid's level): the selected DEM's own
     // levels; levels 0-9 otherwise (WMS overlays)
@@ -513,9 +522,11 @@ function addProjectionFolder(app, panel) {
         demLayer?.resync();
     });
 
-    // GPU Atlas (CPU displacement texture vs GPU tile atlas shader)
+    // GPU Atlas (CPU displacement texture vs GPU tile atlas shader); without it no quadtree (nor the globe's patch):
+    // the detail rows follow what then draws
     folder.addToggle('GPU Atlas', true, (enabled) => {
         activeDemLayer(app)?.renderer?.setUseAtlas(enabled);
+        syncTypeGlobalRows(app, app.projectManager?.getActiveDataset?.(), ['Planar Detail', 'Sphere Detail']);
     });
 
     // The per-DEM rows show the selected DEM's own settings

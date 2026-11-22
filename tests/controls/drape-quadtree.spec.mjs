@@ -5,7 +5,8 @@
  * L5 in the middle, every tile wanted uploaded, no picture made; a level 9 held in Data Resolution drapes L7 inside its
  * box; back to the Visible Patch the patch reads them. Placed where the Visible Patch places them and where the globe's
  * picture lies (the best shift between the images is none, the relief flattened so both draw the same sphere); along
- * 180° no column differs from the patch's (no seam).
+ * 180° no column differs from the patch's (no seam). On the plane's Quadtree (phase 5) the same per point, placed where
+ * the plane's window places them.
  */
 /* global Q, bundledId */
 import { test, expect } from '@playwright/test';
@@ -89,9 +90,14 @@ const HELPERS = () => {
                 if (dem._quadtree && q) {
                     const c = q.coverage();
                     busy ||= c.inFlight > 0 || c.queued > 0 || q._pagesDirty || !!q._commitTimer || Q.missing() > 0;
-                } else if (dem._patch) {
+                } else if (dem._patch || dem.projection === 'planar') {
+                    // The globe's patch, or the plane's window (phase 5's plane tests): its tiles shown where it was sent
                     const delta = dem.getOffsetDelta();
-                    busy ||= dem._renderedZoom !== dem.zoom || Math.abs(delta.dx) >= 1 || Math.abs(delta.dy) >= 1;
+                    busy ||=
+                        dem._renderedZoom !== dem.zoom ||
+                        Math.abs(delta.dx) >= 1 ||
+                        Math.abs(delta.dy) >= 1 ||
+                        !dem.planeMesh.visible;
                 }
                 calm = busy ? 0 : calm + 1;
             }
@@ -319,4 +325,105 @@ test("placed on the Quadtree where the Visible Patch places it and where the glo
     expect(r.back).toBe(1);
     // No column along 180° differs from the patch's (a seam would: a line of the tile's coarsest copy)
     for (const c of r.columns) expect(c).toBeLessThan(3);
+});
+
+/** The plane's data viewport over a box and the camera at `position` looking at `target`, `up` its up */
+async function planeView(page, box, position, target, up) {
+    await page.evaluate(
+        async ({ box, position, target, up }) => {
+            const vm = APP.viewportManager;
+            vm.setViewportFromGeo(...box);
+            vm.recreateTexture?.();
+            vm.onViewportChanged?.();
+            await Q.sleep(500);
+            const c = APP.controls;
+            c.target.set(...target);
+            c.object.position.set(...position);
+            c.object.up.set(...up);
+            c.object.lookAt(c.target);
+            c.syncFromCamera?.();
+            c.update();
+            APP.syncCamera();
+        },
+        { box, position, target, up }
+    );
+}
+
+test("on the plane's Quadtree (Kaveh 2026-11-20, phase 5): C6's three layers read per point, two levels under the level drawn, every tile in, no picture; back to the plane's window it reads them", async ({
+    page,
+}) => {
+    await page.evaluate(async () => {
+        await APP.bundles.step('nasaBlueMarble');
+        await APP.bundles.step('tsunami');
+        projectManager.setActiveDataset(bundledId('gebco'));
+        await Q.sleep(300);
+    });
+    // Japan's Pacific coast (the tsunami Depth colours there), from straight above
+    await planeView(page, [130, 150, 30, 45], [0, 1.6, 0], [0, 0, 0], [0, 0, -1]);
+    const r = await page.evaluate(async () => {
+        Q.choose('Acceleration Structure', 'quadtree');
+        const out = { settled: await Q.settle(), quadtree: Q.state(), missing: Q.missing() };
+        const dem = Q.dem();
+        const q = dem._globeQuadtree;
+        out.frame = q.frame;
+        out.meshLevels = Object.keys(q.stats.levels).map(Number);
+        out.pictures = Q.draped().filter((layer) => layer.renderer._compositeTexture).length;
+        out.maxZoom = Q.draped().map((layer) => layer.renderer.maxZoom);
+        Q.choose('Acceleration Structure', 'patch');
+        out.windowSettled = await Q.settle();
+        const tiles = Q.blueMarble().drapeTiles;
+        out.window = {
+            mode: tiles?._plan?.mode,
+            plane: dem._atlasMaterial.uniforms.drapeCount.value,
+            quadtree: q.material.uniforms.drapeCount.value,
+        };
+        return out;
+    });
+    expect(r.settled).toBe(true);
+    expect(r.missing).toBe(0);
+    expect(r.frame).toBe('plane');
+    expect(r.quadtree).toMatchObject({ mode: 'quadtree', shift: 0, count: 3, plane: 0, sphere: 0, overlay: 0 });
+    expect(r.quadtree.perTile).toEqual([true, true, true]);
+    expect(r.pictures).toBe(0);
+    // Each layer two levels under the mesh levels drawn (within its own: Blue Marble at most 8)
+    const want = (max) => [...new Set(r.meshLevels.map((z) => String(Math.min(z - 2, max))))].sort();
+    r.quadtree.levels.forEach((levels, i) => expect(levels.sort(), `layer ${i}`).toEqual(want(r.maxZoom[i])));
+    expect(r.windowSettled).toBe(true);
+    expect(r.window).toEqual({ mode: 'plane', plane: 3, quadtree: 0 });
+});
+
+test("placed on the plane's Quadtree where the plane's window places it (best shift none)", async ({ page }) => {
+    await page.evaluate(async () => {
+        await APP.bundles.step('nasaBlueMarble');
+        projectManager.setActiveDataset(bundledId('gebco'));
+        await Q.sleep(300);
+        // One level everywhere for both images: Blue Marble's finest set to 4
+        const layer = Q.blueMarble();
+        layer.renderer.maxZoom = 4;
+        layer.renderer.onTilesWanted?.();
+        // The relief flat: both draw the same ground at sea level
+        APP.setElevationExaggeration(0);
+    });
+    // The Mediterranean from straight above
+    await planeView(page, [0, 40, 25, 45], [0, 1.75, 0], [0, 0, 0], [0, 0, -1]);
+    const r = await page.evaluate(async () => {
+        // The plane's window first (the plane's default is the Quadtree from 2026-11-22)
+        Q.choose('Acceleration Structure', 'patch');
+        const out = { windowSettled: await Q.settle() };
+        const window = Q.grey();
+        Q.choose('Acceleration Structure', 'quadtree');
+        out.quadtreeSettled = await Q.settle();
+        out.levels = Q.state().levels;
+        const quadtree = Q.grey();
+        const shifts = Q.shifts(quadtree, window, quadtree.w >> 1, quadtree.h >> 1);
+        out.best = shifts[0];
+        out.next = shifts[1];
+        APP.setElevationExaggeration(40);
+        return out;
+    });
+    expect(r.windowSettled).toBe(true);
+    expect(r.quadtreeSettled).toBe(true);
+    expect(r.levels).toEqual([['4']]);
+    expect({ dx: r.best.dx, dy: r.best.dy }).toEqual({ dx: 0, dy: 0 });
+    expect(r.next.mean).toBeGreaterThan(r.best.mean * 1.5);
 });

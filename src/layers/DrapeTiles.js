@@ -29,6 +29,8 @@
  * lowered together by one shift until they fit the atlas, asked for from the
  * middle of the screen out (a coarse level whole first when there are many),
  * found in the quadtree's shader from the point's own longitude and latitude.
+ * The same on the plane's Quadtree (Kaveh 2026-11-20, phase 5: its nodes laid
+ * flat, their points found alike).
  *
  * @license MIT
  */
@@ -511,13 +513,14 @@ export class DrapeTiles {
     }
 
     /**
-     * How its terrain draws what it reads now: 'quadtree' (the globe's Quadtree, per point levels), 'globe' (the whole
-     * sphere), else 'plane' (the plane, or the globe's patch: the plane's engine, globePatch)
+     * How its terrain draws what it reads now: 'quadtree' (its Quadtree, globe or plane, per point levels), 'globe' (the
+     * whole sphere), else 'plane' (the plane's engine: the plane, or the globe's patch, globePatch)
      */
     _mode() {
         const dem = this.dem;
-        if (dem.projection !== 'spherical') return 'plane';
+        // The quadtree on either projection (laid flat on the plane from phase 5): each point at its own level
         if (dem._quadtree) return 'quadtree';
+        if (dem.projection !== 'spherical') return 'plane';
         return dem._patch ? 'plane' : 'globe';
     }
 

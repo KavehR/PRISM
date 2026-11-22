@@ -13,24 +13,63 @@ export async function startupOver(page) {
 }
 
 /**
- * The globe's Acceleration Structure for this page's DEMs (Visualization
- * Controls › Projection): the tests of the Visible Patch choose it, the
- * Quadtree being the default from its phase 4 (Kaveh 2026-11-21). Where the
- * row is not built (no DEM selected yet), through the engine's setter.
+ * A projection's Acceleration Structure for this page's DEMs (Visualization
+ * Controls › Projection: the row acts on the projection shown, each its own
+ * choice, Kaveh 2026-11-20 phase 5): on that projection, as the user picks it
+ * in the row; on the other one (or where the row is not built), through the
+ * setters the row calls.
+ * @param {import('@playwright/test').Page} page
+ * @param {'patch'|'quadtree'} structure
+ * @param {'planar'|'spherical'} mode
+ */
+export async function useStructure(page, structure, mode) {
+    await page.evaluate(
+        async ({ s, m }) => {
+            const select = APP.controlPanel?.controls?.get('Acceleration Structure')?.element;
+            if (select && (APP.currentProjection ?? 'planar') === m) {
+                select.value = s;
+                select.dispatchEvent(new Event('change'));
+                return;
+            }
+            // (the row shows that projection's choice once it is shown: app.setProjection)
+            const { setStructure } = await import('./src/layers/DemLayer.js');
+            setStructure(APP, s, m);
+        },
+        { s: structure, m: mode }
+    );
+}
+
+/**
+ * The globe's Acceleration Structure: the tests of the Visible Patch choose it, the Quadtree being the globe's
+ * default from its phase 4 (Kaveh 2026-11-21); asked on the plane too (the row there sets the plane's own).
  * @param {import('@playwright/test').Page} page
  * @param {'patch'|'quadtree'} structure
  */
 export async function useGlobeStructure(page, structure) {
-    await page.evaluate(async (s) => {
-        const select = APP.controlPanel?.controls?.get('Acceleration Structure')?.element;
-        if (select) {
-            select.value = s;
-            select.dispatchEvent(new Event('change'));
-            return;
-        }
-        const { setGlobeStructure } = await import('./src/layers/DemLayer.js');
-        setGlobeStructure(APP, s);
-    }, structure);
+    await useStructure(page, structure, 'spherical');
+}
+
+/**
+ * The plane's Acceleration Structure (Kaveh 2026-11-20, phase 5, "Quadtree on the plane too"): the Quadtree laid flat
+ * (the plane's default from 2026-11-22) or its one-level window ('patch').
+ * @param {import('@playwright/test').Page} page
+ * @param {'patch'|'quadtree'} structure
+ */
+export async function usePlaneStructure(page, structure) {
+    await useStructure(page, structure, 'planar');
+}
+
+/**
+ * The plane's one-level window from the start, for the tests of that engine (the plane's Quadtree being the default
+ * from 2026-11-22): set on the shared DEM engine as soon as the page has its layers, so a page the test boots makes its
+ * DEMs with it (the engine is made on first use); on a page booted already, switched at once.
+ * @param {import('@playwright/test').Page} page
+ */
+export async function usePlaneWindow(page) {
+    await page.waitForFunction(() => typeof APP !== 'undefined' && !!APP.layers && !!APP.renderer, null, {
+        timeout: 60000,
+    });
+    await usePlaneStructure(page, 'patch');
 }
 
 /**

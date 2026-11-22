@@ -9,6 +9,7 @@
 import { test, expect } from '@playwright/test';
 import { APP_BASE } from '../helpers/app-base.mjs';
 import { installBundledIds } from '../helpers/bundled.mjs';
+import { usePlaneWindow } from '../helpers/app-helpers.mjs';
 
 test.setTimeout(180000);
 
@@ -19,6 +20,8 @@ test("zooming across the plane's sizes: the terrain drawn at the view's scale at
 }) => {
     await installBundledIds(page);
     await page.goto(`${APP_BASE}/prism-app.html?autoload=minimal`, { waitUntil: 'domcontentloaded' });
+    // The plane's one-level window under test (the plane's default is the Quadtree from 2026-11-22)
+    await usePlaneWindow(page);
     await page.waitForFunction(() => APP.layers?.get(bundledId('gebco'))?.renderer?._renderedZoom != null, null, POLL);
     const r = await page.evaluate(async () => {
         const sleep = (ms) => new Promise((done) => setTimeout(done, ms));

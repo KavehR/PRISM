@@ -2362,8 +2362,9 @@
             }
             const _sr = viewportManager.sourceRegion;
             const _dem = _activeDem();
-            // The globe's quadtree (Kaveh 2026-11-20): its levels node by node, the one in the middle of the screen
-            const _qt = _dem?.projection === 'spherical' && _dem._quadtree ? _dem._globeQuadtree : null;
+            // The quadtree (Kaveh 2026-11-20; the plane's too, phase 5): its levels node by node, the one in the middle of
+            // the screen
+            const _qt = _dem?._quadtree ? _dem._globeQuadtree : null;
             const _qs = _qt?.stats;
             const _gz = _qt ? (_qs.middle?.data ?? '-') : (_dem?.zoom ?? '-');
             const _tr = viewportManager.getTextureResolution();

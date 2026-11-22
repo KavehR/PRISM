@@ -92,6 +92,87 @@ export function globeSurfaceHit(ray, mesh, relief, valueAt, step) {
 }
 
 /**
+ * The relief a DEM's quadtree laid flat on the plane is drawn with (Kaveh 2026-11-20, phase 5): sea level's world Y,
+ * the values' clamp (the colour range), the plane's vertical rule above and below sea level (metres ×
+ * WORLD_Y_PER_METER × exaggeration).
+ * @param {Object} dem - DEMTileRenderer, its quadtree drawing the plane
+ * @returns {{y0: number, minZ: number, maxZ: number, up: number, down: number}|null}
+ */
+export function planeRelief(dem) {
+    const u = dem._globeQuadtree?.material?.uniforms;
+    const place = dem.quadtreePlace?.();
+    if (!u || !place) return null;
+    const own = u.normMin.value !== 0 || u.normMax.value !== 0;
+    const spread = u.stdDev_mult.value * u.stdDev.value;
+    return {
+        y0: place.y0,
+        minZ: own ? u.normMin.value : u.mean.value - spread,
+        maxZ: own ? u.normMax.value : u.mean.value + spread,
+        up: u.rescaleYSurface.value,
+        down: u.rescaleYDepth.value,
+    };
+}
+
+/**
+ * The plane's ground under a ray, under its quadtree (Kaveh 2026-11-20, phase 5: "hover by the ray's sea-level hit,
+ * then levelAt"): where the ray meets sea level, its longitude and latitude in the data viewport's frame, its value at
+ * the level drawn there; then, as the globe's, the ground raised by that value, a few steps (the plane's relief is a
+ * few hundredths of its view); the normal from the relief a step around it.
+ * @param {THREE.Ray} ray - World space
+ * @param {{lon: number, lat: number, s: number}} place - The plane's frame (DEMTileRenderer.quadtreePlace)
+ * @param {{y0: number, minZ: number, maxZ: number, up: number, down: number}} relief - planeRelief
+ * @param {(lon: number, lat: number) => number} valueAt - The value there, NaN where none
+ * @param {number|((lon: number, lat: number) => number)} step - Degrees between the point and the neighbours its
+ *   normal is taken from, or given the point found its own (a pixel of the level drawn there)
+ * @returns {{point: THREE.Vector3, normal: THREE.Vector3, lon: number, lat: number, value: number}|null} World
+ *   space; null where the ray misses the ground or the point has no value
+ */
+export function planeSurfaceHit(ray, place, relief, valueAt, step) {
+    const heightAt = (value) => {
+        const e = Math.min(relief.maxZ, Math.max(relief.minZ, value));
+        return relief.y0 + e * (e >= 0 ? relief.up : relief.down);
+    };
+    const o = ray.origin;
+    const d = ray.direction;
+    if (Math.abs(d.y) < 1e-12) return null;
+    let y = relief.y0;
+    let x = 0;
+    let z = 0;
+    let lon = 0;
+    let lat = 0;
+    let value = NaN;
+    for (let i = 0; i < 6; i++) {
+        const t = (y - o.y) / d.y;
+        if (!(t > 0)) return null;
+        x = o.x + t * d.x;
+        z = o.z + t * d.z;
+        lon = place.lon + x / place.s;
+        lat = place.lat - z / place.s;
+        value = valueAt(lon, lat);
+        if (!Number.isFinite(value)) return null;
+        const next = heightAt(value);
+        if (Math.abs(next - y) < 1e-9) break;
+        y = next;
+    }
+    // The relief a step east, west, north and south (Z grows south): the ground's slope there
+    if (typeof step === 'function') step = step(lon, lat);
+    const around = (dLon, dLat) => {
+        const v = valueAt(lon + dLon, lat + dLat);
+        return heightAt(Number.isFinite(v) ? v : value);
+    };
+    const run = 2 * step * place.s;
+    const dYdX = (around(step, 0) - around(-step, 0)) / run;
+    const dYdZ = -(around(0, step) - around(0, -step)) / run;
+    const normal = new THREE.Vector3(-dYdX, 1, -dYdZ).normalize();
+    return { point: new THREE.Vector3(x, heightAt(value), z), normal, lon, lat, value };
+}
+
+/** @returns {boolean} Whether a point lies in the plane's data viewport ({lonMin…latMax}) */
+function inView(view, lon, lat) {
+    return !!view && lon >= view.lonMin && lon <= view.lonMax && lat >= view.latMin && lat <= view.latMax;
+}
+
+/**
  * Create the hover: app.tooltipDispatcher, the voxel and DEM hover on the
  * 3-D view.
  * @param {Object} app - camera, controls, renderer, scene, layers,
@@ -110,7 +191,11 @@ export function createHover(app) {
     // Returns visible data meshes; grid floor is always-on fallback.
     const getRaycastTargets = () => {
         const t = [];
-        for (const layer of demLayers(app)) if (layer.renderer.planeMesh) t.push(layer.renderer.planeMesh);
+        // (not the plane's mesh under the plane's quadtree: hidden, its last place; the ground plane falls back)
+        for (const layer of demLayers(app)) {
+            const r = layer.renderer;
+            if (r.planeMesh && !r.quadtreePlace?.()) t.push(r.planeMesh);
+        }
         for (const layer of volumeLayers(app)) if (layer.slot.meshPlanar.visible) t.push(layer.slot.meshPlanar);
         if (app._gridFloor) t.push(app._gridFloor);
         return t;
@@ -472,10 +557,12 @@ export function createHover(app) {
             const demLayer = demLayerOf(app, dsId);
             const dem = demLayer?.renderer;
             if (!dem) return;
-            // On the globe its sphere (the globe's frame) whether the whole sphere, its patch or its quadtree draws it
+            // On the globe its sphere (the globe's frame) whether the whole sphere, its patch or its quadtree draws it;
+            // on the plane its mesh, or its quadtree laid flat (Kaveh 2026-11-20, phase 5)
             const onGlobe = app.currentProjection === 'spherical';
+            const flat = !onGlobe && !!dem.quadtreePlace?.();
             const demMesh = onGlobe ? dem.sphereMesh : dem.planeMesh;
-            const shown = onGlobe ? dem.globeShown() : demMesh?.visible;
+            const shown = onGlobe ? dem.globeShown() : flat ? dem.quadtreeShown() : demMesh?.visible;
             if (!demMesh || !shown) {
                 hideDemDisc();
                 return;
@@ -489,6 +576,11 @@ export function createHover(app) {
             // On the globe: its displaced sphere under the pointer
             if (app.currentProjection === 'spherical') {
                 hoverGlobe(e, demLayer, dem, demMesh, dsId);
+                return;
+            }
+            // The plane's quadtree: the ray's sea-level hit, then the level drawn there
+            if (flat) {
+                hoverPlaneQuadtree(e, demLayer, dem, dsId);
                 return;
             }
 
@@ -620,6 +712,46 @@ export function createHover(app) {
         if (view) {
             const u = (hit.lon - view.lonMin) / (view.lonMax - view.lonMin);
             const t = (view.latMax - hit.lat) / (view.latMax - view.latMin);
+            if (u >= 0 && u <= 1 && t >= 0 && t <= 1) {
+                key =
+                    Math.min(RAW_GRID - 1, Math.floor(t * RAW_GRID)) * RAW_GRID +
+                    Math.min(RAW_GRID - 1, Math.floor(u * RAW_GRID));
+            }
+        }
+        app.layers.host.hovered({ datasetId: dsId, key });
+        placeDemDisc(hit.point, hit.normal);
+    }
+
+    /**
+     * On the plane's quadtree (Kaveh 2026-11-20, phase 5): the ground under the pointer from the ray's sea-level hit,
+     * its value at the level drawn there, the disc along its relief; nothing outside the data viewport (Kaveh's
+     * permanent rule); its Raw Data row where the point lies in the table's grid.
+     */
+    function hoverPlaneQuadtree(e, demLayer, dem, dsId) {
+        const place = dem.quadtreePlace();
+        const relief = planeRelief(dem);
+        const hit =
+            place &&
+            relief &&
+            planeSurfaceHit(
+                demRaycaster.ray,
+                place,
+                relief,
+                (lon, lat) => demLayer.elevationAt(lon, lat),
+                (lon, lat) => dem.globeStepAt(lon, lat)
+            );
+        const box = dem._globeQuadtree?.box;
+        const view = box && { lonMin: box.west, lonMax: box.east, latMin: box.south, latMax: box.north };
+        if (!hit || !inView(view, hit.lon, hit.lat)) {
+            hideDemDisc();
+            return;
+        }
+        showDemReading(e, demLayer, hit.lat, hit.lon, hit.value);
+        const grid = viewBounds();
+        let key = null;
+        if (grid) {
+            const u = (hit.lon - grid.lonMin) / (grid.lonMax - grid.lonMin);
+            const t = (grid.latMax - hit.lat) / (grid.latMax - grid.latMin);
             if (u >= 0 && u <= 1 && t >= 0 && t <= 1) {
                 key =
                     Math.min(RAW_GRID - 1, Math.floor(t * RAW_GRID)) * RAW_GRID +

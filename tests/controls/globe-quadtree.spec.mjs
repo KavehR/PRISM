@@ -1,7 +1,8 @@
 /**
  * Test: the globe's Quadtree (Kaveh 2026-11-20, "Full quadtree"; design "Globe Quadtree", phase 1 "Draw"). Visualization
  * Controls › Projection › Acceleration Structure, under Projection: Quadtree (the default from phase 4, 2026-11-21) or
- * Visible Patch, one choice for every DEM, shown on the globe only; under Quadtree Planar Detail and Sphere Detail hide. In
+ * Visible Patch, one choice for every DEM, shown on both projections from phase 5 (each its own: the plane's in
+ * tests/controls/plane-quadtree.spec.mjs); under Quadtree Planar Detail and Sphere Detail hide. In
  * his window (2000 × 1031: a 3-D view of 859 rows), the switch's view draws L7 in the middle; his three pictures draw
  * L7, L8 and L9 data in the middle (each node at the level its distance needs, 8 GEBCO samples a pixel); every drawn
  * node has its own tile in the atlas once loaded; no gap between nodes (every pixel whose line of sight reaches the
@@ -242,7 +243,7 @@ test.describe('Globe Quadtree', () => {
         }
     });
 
-    test('Acceleration Structure: under Projection, Quadtree by default (phase 4), on the globe only; Quadtree hides Planar and Sphere Detail, the Visible Patch shows Planar Detail', async ({
+    test("Acceleration Structure: under Projection, on both projections each its own (phase 5): Quadtree by default on both (the globe's from phase 4, the plane's from 2026-11-22); Quadtree hides Planar and Sphere Detail, the Visible Patch shows Planar Detail", async ({
         prismPage: page,
     }) => {
         const r = await page.evaluate(async () => {
@@ -262,6 +263,7 @@ test.describe('Globe Quadtree', () => {
             const dem = G.dem();
             out.globe = {
                 row: G.shown('Acceleration Structure'),
+                value: select.value,
                 quadtree: dem._quadtree,
                 patch: dem._patch,
                 plane: dem.planeMesh.visible,
@@ -278,8 +280,12 @@ test.describe('Globe Quadtree', () => {
             };
             APP.setProjection('planar', { user: true });
             await G.sleep(1500);
+            // The plane's own choice shown there (its Quadtree), drawn again
+            const t0 = performance.now();
+            while (performance.now() - t0 < 20000 && !dem._globeQuadtree.group.visible) await G.sleep(100);
             out.backOnPlane = {
                 row: G.shown('Acceleration Structure'),
+                value: select.value,
                 quadtree: dem._quadtree,
                 plane: dem.planeMesh.visible,
             };
@@ -289,11 +295,13 @@ test.describe('Globe Quadtree', () => {
             ['patch', 'Visible Patch'],
             ['quadtree', 'Quadtree'],
         ]);
+        // On the plane the plane's own choice: the Quadtree too (Kaveh 2026-11-22)
         expect(r.value).toBe('quadtree');
         expect(r.afterProjection).toBe(true);
-        expect(r.plane).toBe(false);
+        expect(r.plane).toBe(true);
         expect(r.globe).toEqual({
             row: true,
+            value: 'quadtree',
             quadtree: true,
             patch: false,
             plane: false,
@@ -302,7 +310,7 @@ test.describe('Globe Quadtree', () => {
             sphereRow: false,
         });
         expect(r.patch).toEqual({ quadtree: false, patch: true, planar: true });
-        expect(r.backOnPlane).toEqual({ row: false, quadtree: false, plane: true });
+        expect(r.backOnPlane).toEqual({ row: true, value: 'quadtree', quadtree: true, plane: false });
         await expectNoErrors(page);
     });
 

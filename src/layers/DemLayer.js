@@ -13,6 +13,10 @@
  * camera's distance, its mesh's points placed on the sphere by its atlas
  * shader; without the GPU
  * atlas one whole-world texture, the pyramid's data on its own latitudes.
+ * Under the Acceleration Structure "Quadtree" (the globe's default, the
+ * plane's by its row: each projection its own) the pyramid's own tiles, each
+ * at the level its distance from the camera needs (GlobeQuadtree.js), on the
+ * sphere or laid flat on the plane (Kaveh 2026-11-20, phase 5).
  * DEMs draw before every other layer (the scene clears depth after them),
  * so the Outliner order leaves them where they are. A DEM of metres may hold
  * the reference-terrain role (host.terrain, Terrain.js).
@@ -20,6 +24,7 @@
 import * as THREE from 'three';
 import { DEMTileRenderer } from '../rendering/renderers/DEMTileRenderer.js';
 import { DEMEngine } from '../rendering/renderers/DEMEngine.js';
+import { planePlace } from '../rendering/renderers/GlobeQuadtree.js';
 import {
     DATA_EXTENTS,
     STACK_OFFSET_M,
@@ -102,6 +107,12 @@ export const GLOBE_STRUCTURES = Object.freeze([
  * [1/3]; 2026-11-21); the Visible Patch before
  */
 export const DEFAULT_GLOBE_STRUCTURE = 'quadtree';
+/**
+ * The plane's (Kaveh 2026-11-20, phase 5, "Quadtree on the plane too": the row acts on both projections, each its
+ * own): the Quadtree too (Kaveh 2026-11-22, the plane's default after his Firefox look); its one-level window (the
+ * Visible Patch) by the row
+ */
+export const DEFAULT_PLANE_STRUCTURE = 'quadtree';
 // A centre shift under about one viewport grid cell is zoom rounding, not a pan (H04 grid)
 const CELL_LON = (DATA_EXTENTS.lonMax - DATA_EXTENTS.lonMin) / WORLD_SIZE.x;
 const CELL_LAT = (DATA_EXTENTS.latMax - DATA_EXTENTS.latMin) / WORLD_SIZE.y;
@@ -188,6 +199,16 @@ export function globeStructure(app) {
     return app?.demEngine?.globeStructure ?? DEFAULT_GLOBE_STRUCTURE;
 }
 
+/** @returns {'patch'|'quadtree'} The plane's Acceleration Structure now (every DEM's) */
+export function planeStructure(app) {
+    return app?.demEngine?.planeStructure ?? DEFAULT_PLANE_STRUCTURE;
+}
+
+/** @returns {'patch'|'quadtree'} A projection's Acceleration Structure now ('planar' | 'spherical') */
+export function structureOf(app, mode) {
+    return mode === 'spherical' ? globeStructure(app) : planeStructure(app);
+}
+
 /**
  * The globe's Acceleration Structure for every DEM (Kaveh 2026-11-20): kept by the shared engine for the DEMs made
  * later, each DEM switched now (on the globe the new one takes over at once).
@@ -198,8 +219,32 @@ export function setGlobeStructure(app, structure) {
     const next = structure === 'quadtree' ? 'quadtree' : 'patch';
     const engine = app?.layers?.host?.dems ?? app?.demEngine;
     if (engine) engine.globeStructure = next;
-    for (const layer of demLayers(app)) layer.setStructure(next);
+    for (const layer of demLayers(app)) layer.setStructure(next, 'spherical');
     app?.requestRender?.(2);
+}
+
+/**
+ * The plane's Acceleration Structure for every DEM (Kaveh 2026-11-20, phase 5): as the globe's, its own choice.
+ * @param {Object} app
+ * @param {'patch'|'quadtree'} structure
+ */
+export function setPlaneStructure(app, structure) {
+    const next = structure === 'quadtree' ? 'quadtree' : 'patch';
+    const engine = app?.layers?.host?.dems ?? app?.demEngine;
+    if (engine) engine.planeStructure = next;
+    for (const layer of demLayers(app)) layer.setStructure(next, 'planar');
+    app?.requestRender?.(2);
+}
+
+/**
+ * A projection's Acceleration Structure for every DEM: the Projection folder's row acts on the projection shown
+ * @param {Object} app
+ * @param {'patch'|'quadtree'} structure
+ * @param {'planar'|'spherical'} mode
+ */
+export function setStructure(app, structure, mode) {
+    if (mode === 'spherical') setGlobeStructure(app, structure);
+    else setPlaneStructure(app, structure);
 }
 
 function engineOf(host) {
@@ -233,6 +278,8 @@ class DemLayer {
         this._seenMiddle = null; // the ground in the middle of the screen then, {lon, lat}
         this._seenCamera = null; // the camera the globe is drawn with then (the quadtree's selection)
         this._seenRows = 0; // the canvas's pixel rows then
+        this._planeCamera = null; // the plane's camera (setPlaneView: the plane's quadtree's selection)
+        this._planeRows = 0;
         this._patchBox = null; // the box the globe's patch draws (_repatch)
         this._patchZoom = null; // its level (null: the plane's rule over the data viewport box)
         this._patchHeld = false; // a picked level held over its window, the coarse globe around it
@@ -269,8 +316,10 @@ class DemLayer {
             // On the globe the plane's engine over the data viewport's box, its points on the sphere
             // (Kaveh 2026-11-15, "A: patch over the box"; setGlobeBox)
             globePatch: true,
-            // Or GEBCO's own tiles by distance (Kaveh 2026-11-20, the Acceleration Structure): every DEM's choice
+            // Or GEBCO's own tiles by distance (Kaveh 2026-11-20, the Acceleration Structure): every DEM's choice, the
+            // globe's and the plane's (phase 5)
             globeStructure: this.engine.globeStructure ?? DEFAULT_GLOBE_STRUCTURE,
+            planeStructure: this.engine.planeStructure ?? DEFAULT_PLANE_STRUCTURE,
         });
         r.init();
         r.onTilesRendered = () => this._tilesRendered();
@@ -391,10 +440,17 @@ class DemLayer {
         return this._loaded ? demValueAt(this.renderer, lon, lat, out) : NaN;
     }
 
-    /** @returns {{west, east, south, north}|null} The plane under the view, in degrees */
+    /**
+     * @returns {{west, east, south, north}|null} The plane under the view, in degrees; under the plane's quadtree the
+     *   data viewport it draws (no plane under the view: a draped picture is made over it)
+     */
     planeBounds() {
         const view = this._view;
         if (!this._loaded || !view) return null;
+        const r = this.renderer;
+        if (r._quadtree && r.projection === 'planar') {
+            return { west: view.lonMin, east: view.lonMax, south: view.latMin, north: view.latMax };
+        }
         const { lon, lat } = demCoverage(this.renderer);
         const centerLon = (view.lonMin + view.lonMax) / 2;
         const centerLat = (view.latMin + view.latMax) / 2;
@@ -466,7 +522,24 @@ class DemLayer {
     /** One view per change ({lonMin…latMax, scaleX, scaleZ}); the tiles follow it. */
     setViewport(view) {
         this._view = view;
+        // Under the plane's quadtree the data moving under the camera is a move as the camera's own (its ground's
+        // readers wait for the rest)
+        if (this.renderer._quadtree && this._mode === 'planar') this._movedAt = performance.now();
         if (this._loaded) this._sync(false);
+    }
+
+    /**
+     * The plane's camera (Kaveh 2026-11-20, phase 5, "Quadtree on the plane too"), handed by GlobeCamera.sync when it
+     * moves: the plane's quadtree chooses its nodes by their distance from it.
+     * @param {{camera: THREE.Camera, rows: number}|null} view - The camera the plane is drawn with; the canvas's rows
+     */
+    setPlaneView(view) {
+        this._planeCamera = view?.camera ?? null;
+        this._planeRows = view?.rows ?? 0;
+        const r = this.renderer;
+        if (!r._quadtree || this._mode !== 'planar' || !this._planeCamera) return;
+        this._movedAt = performance.now();
+        r._globeQuadtree?.setView(this._planeCamera, this._planeRows);
     }
 
     /**
@@ -477,8 +550,8 @@ class DemLayer {
      */
     setGlobeBox(box) {
         this._globeBox = box ? { west: box.west, east: box.east, south: box.south, north: box.north } : null;
-        // The quadtree draws no node outside it
-        if (this.renderer._quadtree) this.renderer._globeQuadtree?.setBox(this._globeBox);
+        // The globe's quadtree draws no node outside it (the plane's takes the plane's view)
+        if (this.renderer._quadtree && this._mode === 'spherical') this.renderer._globeQuadtree?.setBox(this._globeBox);
         this._repatch();
     }
 
@@ -502,19 +575,22 @@ class DemLayer {
         this._seenCamera = box?.camera ?? null;
         this._seenRows = box?.rows ?? 0;
         this._movedAt = performance.now();
-        if (this.renderer._quadtree && this._seenCamera) {
+        // (a view kept from the globe reaches a layer made on the plane: not the plane's camera)
+        if (this.renderer._quadtree && this._mode === 'spherical' && this._seenCamera) {
             this.renderer._globeQuadtree?.setView(this._seenCamera, this._seenRows);
         }
         this._repatch();
     }
 
     /**
-     * The globe's Acceleration Structure (Kaveh 2026-11-20): 'patch' (Visible Patch) or 'quadtree'. On the globe the
-     * new one is placed at once from what the camera sees now.
+     * A projection's Acceleration Structure (Kaveh 2026-11-20; the plane's from phase 5): 'patch' (the Visible Patch,
+     * the plane's one-level window) or 'quadtree'. In the projection shown the new one is placed at once.
      * @param {'patch'|'quadtree'} structure
+     * @param {'planar'|'spherical'} [mode] - Whose (default the globe's)
      */
-    setStructure(structure) {
-        this.renderer.setGlobeStructure(structure);
+    setStructure(structure, mode = 'spherical') {
+        if (mode === 'planar') this.renderer.setPlaneStructure(structure);
+        else this.renderer.setGlobeStructure(structure);
     }
 
     /**
@@ -539,6 +615,8 @@ class DemLayer {
             if (this._globeBox) this._repatch(true);
             return;
         }
+        // The plane: its quadtree from the view and the camera held (_sync), else the plane's engine as before (its
+        // mesh shown with its first tiles: DEMTileRenderer._setQuadtree)
         this._sync(true);
     }
 
@@ -718,6 +796,11 @@ class DemLayer {
         const globe = r.projection === 'spherical';
         // The whole sphere draws itself; the globe's patch is the plane's engine over the globe's box
         if (globe && !r._patch) return;
+        // The plane's quadtree (Kaveh 2026-11-20, phase 5): its nodes laid flat from the view, no plane mesh
+        if (!globe && r._quadtree) {
+            this._placePlaneQuadtree();
+            return;
+        }
         const view = globe ? this._globeView() : this._view;
         if (!r.planeMesh || !r.metadata || !view) return;
         // The box the patch draws, before its render: its tiles alone are fetched (DEMTileRenderer._patchTileBox); its
@@ -806,6 +889,23 @@ class DemLayer {
     }
 
     /**
+     * The plane's quadtree placed from the view (Kaveh 2026-11-20, phase 5, "Quadtree on the plane too"): the data
+     * viewport's centre and scale, sea level at the DEM's stack offset (the plane mesh's Y), nothing outside the data
+     * viewport, never coarser than the plane's Auto floor (AUTO_MIN_LEVEL); chosen from the plane's camera
+     */
+    _placePlaneQuadtree() {
+        const r = this.renderer;
+        const q = r._globeQuadtree;
+        const view = this._view;
+        if (!q || !view) return;
+        const box = { west: view.lonMin, east: view.lonMax, south: view.latMin, north: view.latMax };
+        q.setPlane(planePlace(view, metersToWorldY(STACK_OFFSET_M.dem)), box, {
+            floor: Math.min(AUTO_MIN_LEVEL, r.maxZoom),
+        });
+        if (this._planeCamera) q.setView(this._planeCamera, this._planeRows);
+    }
+
+    /**
      * Render the tiles now, or when the throttle allows: a view reached
      * inside it (a jump right after a draw) still gets its tiles.
      */
@@ -835,8 +935,8 @@ class DemLayer {
     /** Re-place and re-render under the current view (after a zoom or detail change). */
     resync() {
         if (!this._loaded) return;
-        // The globe's quadtree: its nodes chosen again
-        if (this.renderer._quadtree && this.renderer.projection === 'spherical') {
+        // The quadtree, globe or plane: its nodes chosen again
+        if (this.renderer._quadtree) {
             this.renderer._globeQuadtree?.update(true);
             return;
         }

@@ -8,10 +8,13 @@
  * at the start view and after a jump that commits other tiles.
  */
 import { test, expect } from '../fixtures/prism-app.fixture.mjs';
+import { usePlaneStructure } from '../helpers/app-helpers.mjs';
 
 test('the atlas reads the mesh heights baked at each commit: the image looking them up gives, at the start and after a jump', async ({
     prismPage: page,
 }) => {
+    // The plane's one-level window and its bake under test (the plane's default is the Quadtree from 2026-11-22)
+    await usePlaneStructure(page, 'patch');
     await page.waitForFunction(() => (APP.layers?.terrain?.layer()?.renderer?._bake?.size ?? 0) > 0, null, {
         timeout: 60000,
     });

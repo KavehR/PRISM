@@ -39,6 +39,15 @@
  * fits and up again where they fit; a commit of its nodes alone (the camera moving) tells its layer so (onCommit's
  * `heights` false): the drape follows, the layers placed on the ground wait for the camera to rest.
  *
+ * Phase 5, "The plane" (Kaveh 2026-11-20, "Quadtree on the plane too"): the same nodes laid flat in the plane's frame
+ * (setFrame('plane')): a point's longitude and latitude to the data viewport's square, then the mesh's scale (east +X,
+ * north −Z, world units per degree alike both ways), its height on the shared vertical rule (metres ×
+ * WORLD_Y_PER_METER × exaggeration: the Depth-Glue invariant), each data level's pixels counted from the view's
+ * centre in whole numbers (a thousandth of a screen pixel with the camera at its closest); chosen from the plane's
+ * camera by the distance to each node's nearest point on the flat ground (no horizon, the frustum against its relief's
+ * box), never coarser than the plane's Auto floor, nothing outside the data viewport; no one-point pole there (a row
+ * like any other). A pan keeps the last splits, a zoom or a jump chooses afresh.
+ *
  * @license MIT
  */
 import * as THREE from 'three';
@@ -343,7 +352,139 @@ export function middleOf(view) {
 /** @returns {number} The level whose samples a pixel at distance d covers `spp` of (perspective; d ignored otherwise) */
 export function wantedLevel(view, d, spp = SAMPLES_PER_PIXEL) {
     const p = view.persp ? d * view.pixel : view.pixel;
-    return Math.log2((2 * Math.PI * spp) / (TILE * p));
+    return Math.log2(((view.circle ?? 2 * Math.PI) * spp) / (TILE * p));
+}
+
+/**
+ * The plane's frame (Kaveh 2026-11-20, "Quadtree on the plane too"): the data viewport's centre, world units per
+ * degree (the same east and north: the view keeps its aspect in a square of the grid's size), sea level's world Y.
+ * @param {{lonMin: number, lonMax: number, latMin: number, latMax: number, scaleX: number}} view - The data viewport
+ *   (the layers' view: ViewportManager.getSubRectDims)
+ * @param {number} y0 - Sea level's world Y (the DEM's stack offset, STACK_OFFSET_M)
+ * @returns {{lon: number, lat: number, s: number, y0: number}}
+ */
+export function planePlace(view, y0 = 0) {
+    return {
+        lon: (view.lonMin + view.lonMax) / 2,
+        lat: (view.latMin + view.latMax) / 2,
+        s: view.scaleX / (view.lonMax - view.lonMin),
+        y0,
+    };
+}
+
+/**
+ * Where the data viewport's centre falls among each data level's pixels, as whole pixels and fractions (the plane's
+ * shader places a pixel by its whole-number offset from it: small numbers in single precision): per level
+ * [x, y, fx, fy], the centre at pixel corner (x + fx, y + fy) of that level's data affine
+ * @param {Object} grid - pyramidGrid
+ * @param {{lon: number, lat: number}} place - planePlace
+ * @returns {number[][]} Per data level 0..maxZoom
+ */
+export function planeOrigins(grid, place) {
+    const out = [];
+    for (let D = 0; D <= grid.maxZoom; D++) {
+        const a = grid.levels[D].affine;
+        const u = (place.lon - a[0]) / a[1];
+        const v = (place.lat - a[2]) / a[3];
+        const x = Math.floor(u);
+        const y = Math.floor(v);
+        out.push([x, y, u - x, v - y]);
+    }
+    return out;
+}
+
+/**
+ * A data pixel's centre in the plane's frame, as the shader places it (its twin): east and north of the data
+ * viewport's centre in world units (the mesh's local x and y; world X = x, world Z = −y)
+ * @param {Object} grid
+ * @param {{s: number}} place - planePlace
+ * @param {number[][]} origins - planeOrigins
+ * @param {number} D - Data level
+ * @param {number} qx - Its column (unwrapped)
+ * @param {number} qy - Its row
+ * @returns {{x: number, y: number}}
+ */
+export function planePixel(grid, place, origins, D, qx, qy) {
+    const a = grid.levels[D].affine;
+    const o = origins[D];
+    return { x: (qx - o[0] + 0.5 - o[2]) * a[1] * place.s, y: (qy - o[1] + 0.5 - o[3]) * a[3] * place.s };
+}
+
+/**
+ * The camera as the plane's selection reads it (cameraView's, in the world's frame) with the plane's frame: a node's
+ * samples measured against its world units (the world's 360° are 360 s of them)
+ * @param {THREE.Camera} camera
+ * @param {number} rows
+ * @param {{lon: number, lat: number, s: number, y0: number}} place - planePlace
+ * @returns {Object}
+ */
+export function planeView(camera, rows, place) {
+    const view = cameraView(camera, rows);
+    view.plane = place;
+    view.circle = 360 * place.s;
+    return view;
+}
+
+/**
+ * The ground in the middle of the screen on the plane: the view's ray at sea level, else (looking up) the point under
+ * the camera; within the box when given. As the globe's middleOf: a direction on the unit sphere (the loader's order
+ * by the angle from it)
+ * @param {Object} view - planeView
+ * @param {{west: number, east: number, south: number, north: number}|null} [box]
+ * @returns {{x: number, y: number, z: number, hit: boolean, lon: number, lat: number}}
+ */
+export function planeMiddleOf(view, box = null) {
+    const p = view.plane;
+    const o = view.position;
+    const dir = view.camera.getWorldDirection(new THREE.Vector3());
+    let x = o.x;
+    let z = o.z;
+    let hit = false;
+    if (Math.abs(dir.y) > 1e-9) {
+        const t = (p.y0 - o.y) / dir.y;
+        if (t > 0) {
+            x += t * dir.x;
+            z += t * dir.z;
+            hit = true;
+        }
+    }
+    let lon = p.lon + x / p.s;
+    let lat = p.lat - z / p.s;
+    if (box) {
+        lon = Math.max(box.west, Math.min(box.east, lon));
+        lat = Math.max(box.south, Math.min(box.north, lat));
+    }
+    lat = Math.max(-90, Math.min(90, lat));
+    const c = Math.cos(lat * DEG);
+    return { x: c * Math.sin(lon * DEG), y: Math.sin(lat * DEG), z: c * Math.cos(lon * DEG), hit, lon, lat };
+}
+
+/**
+ * A node on the plane (its box in world X and Z, Z growing south; its relief from yMin to yMax): -1 when that box lies
+ * outside the camera's frustum, else the distance from the camera to its nearest point on the flat ground (sea level).
+ * No object made: a pan chooses the nodes every frame
+ */
+function planeReach(shape, view, yMin, yMax) {
+    const p = view.plane;
+    const nb = shape.nb;
+    const x0 = (nb.w - p.lon) * p.s;
+    const x1 = (nb.e - p.lon) * p.s;
+    const z0 = (p.lat - nb.n) * p.s;
+    const z1 = (p.lat - nb.s) * p.s;
+    const planes = view.frustum;
+    for (let i = 0; i < planes.length; i++) {
+        const n = planes[i].normal;
+        // The box's corner farthest along the plane's normal: none inside, the box is outside
+        const x = n.x >= 0 ? x1 : x0;
+        const y = n.y >= 0 ? yMax : yMin;
+        const z = n.z >= 0 ? z1 : z0;
+        if (n.x * x + n.y * y + n.z * z + planes[i].constant < 0) return -1;
+    }
+    const c = view.position;
+    const dx = c.x < x0 ? x0 - c.x : c.x > x1 ? c.x - x1 : 0;
+    const dz = c.z < z0 ? z0 - c.z : c.z > z1 ? c.z - z1 : 0;
+    const dy = c.y - p.y0;
+    return Math.sqrt(dx * dx + dy * dy + dz * dz);
 }
 
 /**
@@ -442,11 +583,14 @@ function nodeVisible(shape, view, rMin, rMax, occluder) {
  * nodes off screen, behind the horizon or outside the box skipped.
  * @param {Object} grid - pyramidGrid
  * @param {Object} view - cameraView
+ * On the plane (a planeView) the distance is to the node's nearest point on the flat ground, its relief's box tested
+ * against the frustum (no horizon), and its relief is in world Y.
  * @param {{box?: Object|null, relief?: {rMin: number, rMax: number}, reliefOf?: Function, spp?: number,
- *   split?: Set<number>|null, hysteresis?: number, incidence?: number, meshMax?: number}} [options] - relief: the
- *   globe's lowest and highest radius (default the sea-level sphere); reliefOf(z, x, y): a node's own, when known
- *   (default the globe's); incidence: INCIDENCE; meshMax: the last mesh level (default the grid's; a picked Data
- *   Resolution level: three past it, meshLevels)
+ *   split?: Set<number>|null, hysteresis?: number, incidence?: number, meshMax?: number, floor?: number}} [options] -
+ *   relief: the globe's lowest and highest radius (default the sea-level sphere; on the plane its lowest and highest
+ *   world Y); reliefOf(z, x, y): a node's own, when known (default the globe's); incidence: INCIDENCE (the globe's);
+ *   meshMax: the last mesh level (default the grid's; a picked Data Resolution level: three past it, meshLevels);
+ *   floor: a node coarser than this level splits whatever its distance (the plane's Auto floor)
  * @returns {{leaves: {z: number, x: number, y: number}[], split: Set<number>}}
  */
 export function selectNodes(grid, view, options = {}) {
@@ -455,17 +599,21 @@ export function selectNodes(grid, view, options = {}) {
     const reliefOf = options.reliefOf ?? null;
     const was = options.split ?? null;
     const meshMax = Math.min(options.meshMax ?? grid.meshMax, grid.meshMax);
+    const floor = options.floor ?? 0;
+    const plane = !!view.plane;
     const leaves = [];
     const split = new Set();
     // The tangent from the camera to the globe's lowest terrain: its angle from the point under the camera
     const occluder = relief.rMin;
-    if (view.persp) view.horizon = view.distance > occluder ? Math.acos(occluder / view.distance) : Infinity;
+    if (plane) view.horizon = Infinity;
+    else if (view.persp) view.horizon = view.distance > occluder ? Math.acos(occluder / view.distance) : Infinity;
     else view.horizon = Math.PI / 2;
     view.cosHorizon = Math.cos(view.horizon);
     view.sinHorizon = Math.sin(view.horizon);
     // A node splits while the level its nearest point wants (wantedLevel: log2(k / d), perspective) passes its own
-    // (by the hysteresis less when it was split): while d < k / 2^z, no logarithm a node; orthographic, one level for all
-    const k = (2 * Math.PI * spp) / (TILE * view.pixel);
+    // (by the hysteresis less when it was split): while d < k / 2^z, no logarithm a node; orthographic, one level for all.
+    // A level's sample spans 1 / (TILE 2^z) of the world's circle: 2π globe radii, 360 s world units on the plane
+    const k = ((view.circle ?? 2 * Math.PI) * spp) / (TILE * view.pixel);
     const reach = new Float64Array(grid.levels.length);
     const reachWas = new Float64Array(grid.levels.length);
     for (let z = 0; z < reach.length; z++) {
@@ -477,15 +625,18 @@ export function selectNodes(grid, view, options = {}) {
         const shape = nodeShape(grid, z, x, y);
         if (box && !meetsBox(shape.nb, box)) return;
         const own = reliefOf?.(z, x, y) ?? relief;
-        if (!nodeVisible(shape, view, own.rMin, own.rMax, occluder)) return;
+        // On the plane its frustum test and its distance in one pass (-1: not in view)
+        const d = plane ? planeReach(shape, view, own.rMin, own.rMax) : 0;
+        if (plane ? d < 0 : !nodeVisible(shape, view, own.rMin, own.rMax, occluder)) return;
         const key = nodeKey(z, x, y);
         const next = grid.levels[z + 1];
         let splits = z < meshMax && !!next?.exists;
-        if (splits) {
+        if (splits && z >= floor) {
             const wasSplit = !!was?.has(key);
-            splits = view.persp
-                ? nearestDistance(shape, view, incidence) < (wasSplit ? reachWas[z] : reach[z])
-                : flat > z - (wasSplit ? hysteresis : 0);
+            const reachZ = wasSplit ? reachWas[z] : reach[z];
+            splits = !view.persp
+                ? flat > z - (wasSplit ? hysteresis : 0)
+                : (plane ? d : nearestDistance(shape, view, incidence)) < reachZ;
         }
         if (splits) {
             split.add(key);
@@ -1123,6 +1274,15 @@ ${ATLAS_UNIFORMS_GLSL}
             uniform float qtHeldOn;
             uniform int qtHeldLevel;
             uniform vec4 qtHeld;
+            // On the plane (qtPlane 1, phase 5): per data level where the data viewport's centre falls among its
+            // pixels (whole column and row, their fractions); world units per degree; the plane's vertical rule
+            // (rescaleYSurface / rescaleYDepth: metres × WORLD_Y_PER_METER × exaggeration); the mesh's model matrix
+            // lays its east, north, up in the world (east +X, north −Z, up +Y, sea level at its Y)
+            uniform float qtPlane;
+            uniform vec4 qtPlaneAt[${LEVELS}];
+            uniform float qtPlaneScale;
+            uniform float rescaleYSurface;
+            uniform float rescaleYDepth;
 
             // Per node: its mesh level, column and row (its data level); how many levels coarser the node across its
             // west, east, north and south edges is; at its north-west, north-east, south-west and south-east corners
@@ -1148,6 +1308,11 @@ ${ATLAS_SAMPLE_GLSL}
 
             float globeLift(float e) {
                 return e * (e >= 0.0 ? globeRescaleSurface : globeRescaleDepth);
+            }
+
+            // The plane's lift of a height (its shared vertical rule)
+            float planeLift(float e) {
+                return e * (e >= 0.0 ? rescaleYSurface : rescaleYDepth);
             }
 
             // The atlas slot of data tile (D, tx, ty), else of its nearest ancestor the page table names, and the
@@ -1216,7 +1381,8 @@ ${ATLAS_SAMPLE_GLSL}
 
             // A point of mesh level c at its mesh pixel P (columns round the world), as a node of that level draws it:
             // its data pixel's height, placed on the sphere as globePlace places the patch's (its normal from the
-            // pixels around it, one-sided past a pole); a pole one point, its height at longitude 0
+            // pixels around it, one-sided past a pole); a pole one point, its height at longitude 0. On the plane:
+            // east and north of the data viewport's centre in the mesh's own axes, its height on the plane's rule
             QtPoint qtEval(int c, ivec2 P, float minZ, float maxZ) {
                 QtPoint pt;
                 int D = qtDataLevel(c, P);
@@ -1225,10 +1391,13 @@ ${ATLAS_SAMPLE_GLSL}
                 vec4 a = qtAffine[D];
                 // Its data pixel's centre, the columns as the node runs (no jump at 180°)
                 pt.geo = vec2(a.x + (float(q.x) + 0.5) * a.y, a.z + (float(q.y) + 0.5) * a.w);
+                // Its column as the node runs (the plane's place), then within the world (its heights)
+                int column = q.x;
                 q.x = q.x & (world - 1);
                 vec2 rows = qtRows[c];
-                bool northPole = qtPole.x > 0.5 && P.y <= int(rows.x);
-                bool southPole = qtPole.y > 0.5 && P.y >= int(rows.y);
+                bool sphere = qtPlane < 0.5;
+                bool northPole = sphere && qtPole.x > 0.5 && P.y <= int(rows.x);
+                bool southPole = sphere && qtPole.y > 0.5 && P.y >= int(rows.y);
                 float h;
                 float l;
                 float r;
@@ -1248,28 +1417,51 @@ ${ATLAS_SAMPLE_GLSL}
                     d = qtHeight(D, ivec2(q.x, q.y + 1));
                 }
                 float hc = clamp(h, minZ, maxZ);
-                float radius = globeRadius + globeLift(hc);
-                if (northPole || southPole) {
-                    pt.normal = vec3(0.0, northPole ? 1.0 : -1.0, 0.0);
-                    pt.position = pt.normal * radius;
-                } else {
-                    float latDeg = a.z + (float(q.y) + 0.5) * a.w;
-                    float lon = radians(a.x + (float(q.x) + 0.5) * a.y);
-                    float lat = radians(clamp(latDeg, -90.0, 90.0));
-                    vec3 up = vec3(cos(lat) * sin(lon), sin(lat), cos(lat) * cos(lon));
-                    vec3 east = vec3(cos(lon), 0.0, -sin(lon));
-                    vec3 north = cross(up, east);
-                    float stepNorth = radians(abs(a.w)) * radius;
-                    float stepEast = max(radians(abs(a.y)) * radius * cos(lat), 0.02 * stepNorth);
+                if (!sphere) {
+                    // On the plane: its pixel's whole-number offset from the data viewport's centre's (small numbers,
+                    // precise), in world units; its height on the plane's rule; its normal from the pixels around it
+                    // in the plane's east, north, up (one-sided past 90°)
+                    vec4 at = qtPlaneAt[D];
+                    float latDeg = pt.geo.y;
+                    float stepEast = abs(a.y) * qtPlaneScale;
+                    float stepNorth = abs(a.w) * qtPlaneScale;
                     float north1 = latDeg + abs(a.w);
                     float south1 = latDeg - abs(a.w);
                     float hu = north1 > 90.0 ? hc : clamp(u, minZ, maxZ);
                     float hd = south1 < -90.0 ? hc : clamp(d, minZ, maxZ);
                     float spanNorth = (north1 > 90.0 || south1 < -90.0) ? 1.0 : 2.0;
-                    float slopeEast = (globeLift(clamp(r, minZ, maxZ)) - globeLift(clamp(l, minZ, maxZ))) / (2.0 * stepEast);
-                    float slopeNorth = (globeLift(hu) - globeLift(hd)) / (spanNorth * stepNorth);
-                    pt.normal = normalize(up - slopeEast * east - slopeNorth * north);
-                    pt.position = up * radius;
+                    float slopeEast = (planeLift(clamp(r, minZ, maxZ)) - planeLift(clamp(l, minZ, maxZ))) / (2.0 * stepEast);
+                    float slopeNorth = (planeLift(hu) - planeLift(hd)) / (spanNorth * stepNorth);
+                    pt.normal = normalize(vec3(-slopeEast, -slopeNorth, 1.0));
+                    pt.position = vec3(
+                        (float(column - int(at.x)) + 0.5 - at.z) * a.y * qtPlaneScale,
+                        (float(q.y - int(at.y)) + 0.5 - at.w) * a.w * qtPlaneScale,
+                        planeLift(hc)
+                    );
+                } else {
+                    float radius = globeRadius + globeLift(hc);
+                    if (northPole || southPole) {
+                        pt.normal = vec3(0.0, northPole ? 1.0 : -1.0, 0.0);
+                        pt.position = pt.normal * radius;
+                    } else {
+                        float latDeg = a.z + (float(q.y) + 0.5) * a.w;
+                        float lon = radians(a.x + (float(q.x) + 0.5) * a.y);
+                        float lat = radians(clamp(latDeg, -90.0, 90.0));
+                        vec3 up = vec3(cos(lat) * sin(lon), sin(lat), cos(lat) * cos(lon));
+                        vec3 east = vec3(cos(lon), 0.0, -sin(lon));
+                        vec3 north = cross(up, east);
+                        float stepNorth = radians(abs(a.w)) * radius;
+                        float stepEast = max(radians(abs(a.y)) * radius * cos(lat), 0.02 * stepNorth);
+                        float north1 = latDeg + abs(a.w);
+                        float south1 = latDeg - abs(a.w);
+                        float hu = north1 > 90.0 ? hc : clamp(u, minZ, maxZ);
+                        float hd = south1 < -90.0 ? hc : clamp(d, minZ, maxZ);
+                        float spanNorth = (north1 > 90.0 || south1 < -90.0) ? 1.0 : 2.0;
+                        float slopeEast = (globeLift(clamp(r, minZ, maxZ)) - globeLift(clamp(l, minZ, maxZ))) / (2.0 * stepEast);
+                        float slopeNorth = (globeLift(hu) - globeLift(hd)) / (spanNorth * stepNorth);
+                        pt.normal = normalize(up - slopeEast * east - slopeNorth * north);
+                        pt.position = up * radius;
+                    }
                 }
                 pt.raw = h;
                 pt.grad = abs(r - l) + abs(d - u);
@@ -1338,12 +1530,22 @@ ${ATLAS_SAMPLE_GLSL}
                 vElevation = (clampedElevation - minZ) / (maxZ - minZ);
                 vElevGrad = pt.grad;
                 vAO = pt.ao;
-                vWorldPosition = pt.position;
-                vec4 viewPos = viewMatrix * vec4(pt.position, 1.0);
-                vViewPosition = viewPos.xyz;
-                vNormal = mat3(viewMatrix) * pt.normal;
-                vSlopeFactor = max(dot(pt.normal, normalize(pt.position)), 0.0);
-                gl_Position = projectionMatrix * viewPos;
+                if (qtPlane > 0.5) {
+                    // On the plane: its east, north and up through the mesh's model matrix (the plane's axes, sea level)
+                    vWorldPosition = (modelMatrix * vec4(pt.position, 1.0)).xyz;
+                    vec4 planeView = modelViewMatrix * vec4(pt.position, 1.0);
+                    vViewPosition = planeView.xyz;
+                    vNormal = normalMatrix * pt.normal;
+                    vSlopeFactor = max(pt.normal.z, 0.0);
+                    gl_Position = projectionMatrix * planeView;
+                } else {
+                    vWorldPosition = pt.position;
+                    vec4 viewPos = viewMatrix * vec4(pt.position, 1.0);
+                    vViewPosition = viewPos.xyz;
+                    vNormal = mat3(viewMatrix) * pt.normal;
+                    vSlopeFactor = max(dot(pt.normal, normalize(pt.position)), 0.0);
+                    gl_Position = projectionMatrix * viewPos;
+                }
             }
 `;
 
@@ -1563,6 +1765,122 @@ export class GlobeQuadtree {
         this._spp = SAMPLES_PER_PIXEL; // the samples a pixel the last selection took (update: the atlas's share)
         this._keys = new Map(); // each tile's cache key, by its number
         this._disposed = false;
+        /**
+         * Where it draws (Kaveh 2026-11-20, phase 5): 'globe' (on the sphere, the globe's frame) or 'plane' (laid flat
+         * in the plane's: setPlane)
+         */
+        this.frame = 'globe';
+        this._place = null; // the plane's frame (planePlace): the data viewport's centre, its scale, sea level's Y
+        this._floor = 0; // on the plane: no node coarser than this (its Auto floor)
+    }
+
+    /** @returns {{lon: number, lat: number, s: number, y0: number}|null} The plane's frame drawn in (null on the globe) */
+    get place() {
+        return this.frame === 'plane' ? this._place : null;
+    }
+
+    /**
+     * @returns {{west: number, east: number, south: number, north: number}|null} The box it draws inside: the globe's
+     *   data viewport box, or the plane's data viewport (degrees)
+     */
+    get box() {
+        return this._box;
+    }
+
+    /**
+     * Drawn on the globe or laid flat on the plane (its renderer's projection): another frame starts afresh (no node,
+     * camera, box or split of the other's), the mesh's axes and the light's frame set for it
+     * @param {'globe'|'plane'} frame
+     */
+    setFrame(frame) {
+        frame = frame === 'plane' ? 'plane' : 'globe';
+        if (frame === this.frame) return;
+        this.frame = frame;
+        this._camera = null;
+        this._box = null;
+        this._place = null;
+        this._split = null;
+        this._signature = '';
+        this._spp = SAMPLES_PER_PIXEL;
+        this.middle = null;
+        this.leaves = [];
+        this._leafSet = new Set();
+        this._edges = new Float32Array(0);
+        this._instancesDirty = true;
+        this._pagesDirty = true;
+        this._drawn = null;
+        this._wanted = [];
+        this._cursor = 0;
+        this._placeGroup();
+        const u = this.material?.uniforms;
+        if (u) {
+            this._frameUniforms(u);
+            this._cutAt(u.qtBox, u.qtBoxOn, null);
+        }
+        if (this._active) this._writeInstances();
+    }
+
+    /** The uniforms that tell the frame: the plane's placement or the sphere's; the light's frame (uGlobe) */
+    _frameUniforms(u) {
+        const plane = this.frame === 'plane';
+        u.qtPlane.value = plane ? 1 : 0;
+        u.uGlobe.value = plane ? 0 : 1;
+        // Its picture: the plane's on the plane, the globe's on the globe
+        this.dem._quadtreeOverlayOn?.(this.material);
+    }
+
+    /** The mesh's axes: on the plane its east, north, up laid as the plane's (east +X, north −Z, up +Y at sea level) */
+    _placeGroup() {
+        const g = this.group;
+        if (this.frame === 'plane') {
+            g.rotation.set(-Math.PI / 2, 0, 0);
+            g.position.set(0, this._place?.y0 ?? 0, 0);
+        } else {
+            g.rotation.set(0, 0, 0);
+            g.position.set(0, 0, 0);
+        }
+        g.updateMatrixWorld(true);
+    }
+
+    /**
+     * The plane's frame and data viewport (Kaveh 2026-11-20, phase 5): its nodes placed from the view's centre and
+     * scale, none outside its box. A pan keeps the last splits (its hysteresis); a zoom (another scale) or a jump (the
+     * centre past the box's own size) chooses them afresh, as another box does on the globe
+     * @param {{lon: number, lat: number, s: number, y0: number}} place - planePlace
+     * @param {{west: number, east: number, south: number, north: number}} box - The data viewport, degrees
+     * @param {{floor?: number}} [options] - floor: no node coarser than this level (the plane's Auto floor)
+     */
+    setPlane(place, box, { floor = 0 } = {}) {
+        if (this.frame !== 'plane' || !place || !(place.s > 0)) return;
+        const was = this._place;
+        const next = { lon: place.lon, lat: place.lat, s: place.s, y0: place.y0 ?? 0 };
+        const width = box ? box.east - box.west : 360;
+        const height = box ? box.north - box.south : 180;
+        const jumped =
+            !was ||
+            Math.abs(next.s / was.s - 1) > 0.01 ||
+            Math.abs(next.lon - was.lon) > width ||
+            Math.abs(next.lat - was.lat) > height;
+        if (jumped) this._split = null;
+        this._place = next;
+        this._floor = floor;
+        this._box = box ? { west: box.west, east: box.east, south: box.south, north: box.north } : null;
+        if (this.group.position.y !== next.y0) this._placeGroup();
+        const u = this.material?.uniforms;
+        if (u) {
+            this._cutAt(u.qtBox, u.qtBoxOn, this._box);
+            this._planeUniforms(u);
+        }
+        this.update();
+    }
+
+    /** Where the data viewport's centre falls among each data level's pixels, and its scale (the plane's placement) */
+    _planeUniforms(u) {
+        const place = this._place;
+        if (!place || !this.grid) return;
+        const origins = planeOrigins(this.grid, place);
+        origins.forEach((o, D) => u.qtPlaneAt.value[D].set(...o));
+        u.qtPlaneScale.value = place.s;
     }
 
     /** Built once the pyramid is read: the grid, the mesh and its material */
@@ -1576,8 +1894,16 @@ export class GlobeQuadtree {
         });
         const uniforms = copyUniforms(dem._atlasMaterial?.uniforms);
         Object.assign(uniforms, {
-            // On the globe always; no picture, draped tiles, clip or bake of the plane's
+            // The light's frame: the globe's, or the plane's on the plane (_frameUniforms); no picture, draped tiles,
+            // clip or bake of the plane's engine
             uGlobe: { value: 1.0 },
+            // Laid flat on the plane (phase 5): per data level the view's centre among its pixels, the scale, the plane's
+            // vertical rule (its renderer's, kept by setElevationExaggeration)
+            qtPlane: { value: 0 },
+            qtPlaneAt: { value: Array.from({ length: LEVELS }, () => new THREE.Vector4()) },
+            qtPlaneScale: { value: 1 },
+            rescaleYSurface: { value: uniforms.rescaleYSurface?.value ?? dem.settings?.rescaleY ?? 1 },
+            rescaleYDepth: { value: uniforms.rescaleYDepth?.value ?? dem.settings?.rescaleY ?? 1 },
             overlayTexture: { value: null },
             overlayOpacity: { value: 0.0 },
             drapeCount: { value: 0 },
@@ -1605,6 +1931,20 @@ export class GlobeQuadtree {
             qtClip: { value: new THREE.Vector4(-180, 180, -90, 90) },
             qtClipOn: { value: 0 },
         });
+        // The values' normalisation and opacity from its renderer's settings, as _updateMaterialUniforms sets them: the
+        // atlas material holds them only once the plane's engine has committed, and a quadtree made at the start (the
+        // plane's default from 2026-11-22) would copy its defaults (normMin = normMax = 0: the ramp over mean ± 3σ,
+        // heights clamped there)
+        const st = dem.settings ?? {};
+        const set = (name, value) => {
+            if (uniforms[name]) uniforms[name].value = value;
+        };
+        set('mean', st.mean || 0);
+        set('stdDev', st.stdDev || 1);
+        if (st.stdDevMult != null) set('stdDev_mult', st.stdDevMult);
+        set('normMin', st.normMin || 0);
+        set('normMax', st.normMax || 0);
+        if (st.opacity != null) set('opacity', st.opacity);
         for (const level of this.grid.levels) {
             uniforms.qtRows.value[level.z].set(level.top, level.bottom);
             if (level.z <= this.grid.maxZoom) uniforms.qtAffine.value[level.z].set(...level.affine);
@@ -1623,10 +1963,12 @@ export class GlobeQuadtree {
         });
         this.material.name = 'dem-quadtree';
         this._base = nodeGrid();
-        // The boxes handed over before, the renderer's globe picture
+        // The boxes handed over before; its frame (the plane's placement, the light's frame, its picture)
         this._cutAt(uniforms.qtBox, uniforms.qtBoxOn, this._box);
         this._cutAt(uniforms.qtClip, uniforms.qtClipOn, this._clip);
-        dem._globeOverlayOn?.(this.material);
+        this._frameUniforms(uniforms);
+        this._planeUniforms(uniforms);
+        this._placeGroup();
         return true;
     }
 
@@ -1713,6 +2055,8 @@ export class GlobeQuadtree {
      * 436 L7 nodes where a fresh choice draws 208)
      */
     setBox(box) {
+        // The plane's box comes with its frame (setPlane)
+        if (this.frame !== 'globe') return;
         const next = box ? { west: box.west, east: box.east, south: box.south, north: box.north } : null;
         const was = this._box;
         const same =
@@ -1784,17 +2128,19 @@ export class GlobeQuadtree {
 
     /**
      * The globe's relief as drawn: its lowest and highest radius (heights clamped to the ramp's range, lifted as the
-     * shader lifts them over the sea level), and the radius of a height
+     * shader lifts them over the sea level), and the radius of a height. On the plane the same in world Y: sea level's
+     * Y and its vertical rule
      */
     _relief() {
         const u = this.material?.uniforms;
-        if (!u) return { rMin: 1, rMax: 1, radius: () => 1 };
+        const plane = this.frame === 'plane';
+        if (!u) return { rMin: plane ? 0 : 1, rMax: plane ? 0 : 1, radius: () => (plane ? 0 : 1) };
         const ranged = u.normMin.value !== 0 || u.normMax.value !== 0;
         const minZ = ranged ? u.normMin.value : u.mean.value - u.stdDev_mult.value * u.stdDev.value;
         const maxZ = ranged ? u.normMax.value : u.mean.value + u.stdDev_mult.value * u.stdDev.value;
-        const up = u.globeRescaleSurface.value;
-        const down = u.globeRescaleDepth.value;
-        const sea = u.globeRadius.value;
+        const up = plane ? u.rescaleYSurface.value : u.globeRescaleSurface.value;
+        const down = plane ? u.rescaleYDepth.value : u.globeRescaleDepth.value;
+        const sea = plane ? (this._place?.y0 ?? 0) : u.globeRadius.value;
         const radius = (e) => {
             const c = Math.max(minZ, Math.min(maxZ, e));
             return sea + c * (c >= 0 ? up : down);
@@ -1863,6 +2209,9 @@ export class GlobeQuadtree {
         if (!this._active || this._disposed || !this._build()) return;
         const camera = this._camera;
         if (!camera || !(this._rows > 0)) return;
+        // On the plane: nothing before its frame (the data viewport's centre and scale)
+        const place = this.place;
+        if (this.frame === 'plane' && !place) return;
         const grid = this.grid;
         const relief = this._relief();
         const box = this._box;
@@ -1870,20 +2219,23 @@ export class GlobeQuadtree {
         // mesh three past it, held round the middle of the screen
         const pick = this._pick();
         const { cap, meshMax } = meshLevels(grid, pick);
+        // The plane's Auto floor, never past the last level drawn
+        const floor = place ? Math.min(this._floor, cap) : 0;
         const signature = [
             ...camera.matrixWorld.elements,
             ...camera.projectionMatrix.elements,
             this._rows,
             box ? [box.west, box.east, box.south, box.north].join(',') : '-',
+            place ? [place.lon, place.lat, place.s, place.y0, floor].join(',') : '-',
             relief.rMin,
             relief.rMax,
             pick ?? 'auto',
         ].join(' ');
         if (!force && signature === this._signature) return;
         this._signature = signature;
-        const view = cameraView(camera, this._rows);
+        const view = place ? planeView(camera, this._rows, place) : cameraView(camera, this._rows);
         // The ground at the middle of the screen (else under the camera): the loader starts there, the drape's too
-        const middle = middleOf(view);
+        const middle = place ? planeMiddleOf(view, box) : middleOf(view);
         this.middle = {
             lon: Math.atan2(middle.x, middle.z) / DEG,
             lat: Math.asin(Math.max(-1, Math.min(1, middle.y))) / DEG,
@@ -1903,7 +2255,7 @@ export class GlobeQuadtree {
         let priority;
         // The load of a selection: its tiles over the atlas's room, its nodes over their limit; over 1: too much
         const choose = (s) => {
-            chosen = selectNodes(grid, view, { box, relief, reliefOf, spp: s, split: this._split, meshMax });
+            chosen = selectNodes(grid, view, { box, relief, reliefOf, spp: s, split: this._split, meshMax, floor });
             // From the middle of the screen out: by the angle from the ground there
             priority = chosen.leaves.map((leaf) => {
                 const shape = nodeShape(grid, leaf.z, leaf.x, leaf.y);

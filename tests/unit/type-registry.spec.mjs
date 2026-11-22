@@ -403,6 +403,8 @@ test('global rows and gradient editor follow the registrations', async ({ page }
             layers: new Map([
                 ['gebco', { gradient: 'GEBCO' }],
                 ['dem-3', { gradient: 'DEM 3' }],
+                // A DEM drawn by its quadtree (Kaveh 2026-11-20, phase 5: laid flat on the plane too)
+                ['dem-qt', { gradient: 'DEM QT', renderer: { _quadtree: true } }],
                 ['quakes', { gradient: 'SEISMIC' }],
             ]),
             loadGradientForDEM: (g) => gradients.push(g),
@@ -437,17 +439,21 @@ test('global rows and gradient editor follow the registrations', async ({ page }
                 new Dataset({ id: 'quakes', dataSpec: 'vector-features', dataMetadata: { colorQuantified: true } })
             ),
             coast: state(new Dataset({ dataSpec: 'coastlines' })),
+            planeQuadtree: state(new Dataset({ id: 'dem-qt', dataSpec: 'dem' })),
         };
         app.currentProjection = 'spherical';
         out.demSphere = state(new Dataset({ id: 'gebco', dataSpec: 'dem' }));
         out.otherDem = state(new Dataset({ id: 'dem-3', dataSpec: 'dem' }));
         return out;
     });
+    // The Acceleration Structure on both projections, each its own choice (Kaveh 2026-11-20, phase 5)
     expect(r.dem).toEqual({
-        rows: ['Data Resolution', 'Planar Detail', 'GPU Atlas'],
+        rows: ['Data Resolution', 'Planar Detail', 'GPU Atlas', 'Acceleration Structure'],
         gradients: ['GEBCO'],
         editor: 'flex',
     });
+    // Under the plane's Quadtree no Planar Detail (its nodes' grids are fixed)
+    expect(r.planeQuadtree.rows).toEqual(['Data Resolution', 'GPU Atlas', 'Acceleration Structure']);
     expect(r.wms).toEqual({ rows: ['Data Resolution'], gradients: [], editor: 'none' });
     expect(r.volume).toEqual({ rows: [], gradients: ['volume:v1'], editor: 'flex' });
     expect(r.quakes).toEqual({ rows: [], gradients: ['SEISMIC'], editor: 'flex' });
