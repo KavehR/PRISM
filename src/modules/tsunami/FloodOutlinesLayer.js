@@ -11,6 +11,14 @@
  * (the Outliner's order), never hidden by it: the heights read and the
  * terrain drawn differ by more than a lift would cover.
  *
+ * Placed in slices of the main thread's idle time (Kaveh 2026-11-22, "Fix the
+ * C6 freeze after camera stops"): a terrain read a point and a position a
+ * segment, C6's 645,000 points stopped the page 0.4-0.9 s after each camera
+ * stop. A new set of tiles shows once all its lines are placed (the old ones
+ * until then); new terrain tiles move the lines shown once all are read again;
+ * the exaggeration and the globe's growth move them from the heights already
+ * read.
+ *
  * @license MIT
  */
 import * as THREE from 'three';
@@ -34,6 +42,10 @@ const GLOBE_LIFT = 0.0003; // over the coarser globe relief
 const HALO_OPACITY = 0.6; // the dark edge, × the opacity
 const CACHE = 400; // tiles kept
 export const DEFAULT_WIDTH = 2; // px
+/** A placement slice takes at most this much of the main thread (ms) */
+export const SLICE_MS = 6;
+const CHUNK = 2048; // points or segments between two looks at the clock
+const IDLE_WAIT_MS = 100; // a slice runs within this even when the page has no idle time
 
 /** @returns {FloodOutlinesLayer} */
 export function createFloodOutlinesLayer(dataset, host) {
@@ -67,7 +79,13 @@ class FloodOutlinesLayer {
         // On the globe only inside its data viewport box; lifts and heights over its growth
         this._globeClip = new GlobeBoxClip();
         this._growth = 1;
-        this._regrow = throttled(() => this._place());
+        this._regrow = throttled(() => this._request('move'));
+        // The placement under way, the set of tiles waiting for its lines, what the lines shown need again
+        this._job = null;
+        this._pendingBuild = null;
+        this._building = null; // the id of the set being placed
+        this._needRead = false; // new terrain tiles: the heights again
+        this._needMove = false; // the exaggeration or growth: the positions again
         this._materials = {
             planarHalo: this._material(false, true),
             planarLine: this._material(true, true),
@@ -214,7 +232,7 @@ class FloodOutlinesLayer {
 
     _buildWhenReady() {
         const want = this._want;
-        if (!want || want.id === this._built) return;
+        if (!want || want.id === this._built || want.id === this._building) return;
         if (want.keys.some((key) => this._tiles.get(key) instanceof Promise)) return;
         this._build(want);
     }
@@ -249,16 +267,28 @@ class FloodOutlinesLayer {
             }
             p += t.lonLat.length / 2;
         }
+        // Placed in slices, then shown in place of the lines shown now (_showBuild)
+        this._pendingBuild = { want, lonLat, first, colours, points, segments, planar: want.mode === 'planar' };
+        this._building = want.id;
+        this._stopJob();
+        this._kick();
+    }
+
+    /** The set placed: its meshes in place of the old ones */
+    _showBuild(job) {
+        const { want, lonLat, first, colours, segments, planar } = job.build;
         this._clear();
+        this._building = null;
         this._built = want.id;
         this._lonLat = lonLat;
         this._first = first;
-        this._ground = new FinestGround();
-        this._heights = new Float32Array(points);
+        this._ground = job.ground;
+        this._heights = job.heights;
+        this._builtPlanar = planar;
+        this._follow.placed();
         if (segments === 0) return;
-        const planar = want.mode === 'planar';
         const geometry = new LineSegmentsGeometry();
-        geometry.setPositions(this._positions(planar));
+        geometry.setPositions(job.pos);
         geometry.setColors(colours);
         const group = planar ? this.planar : this.sphere;
         const m = this._materials;
@@ -271,7 +301,6 @@ class FloodOutlinesLayer {
         this._meshes = [halo, line];
         this._applyOrder();
         this._geometry = geometry;
-        this._builtPlanar = planar;
         this.tick();
         this.host.requestRender?.(2);
     }
@@ -305,54 +334,146 @@ class FloodOutlinesLayer {
         if (this._mode === 'spherical') this._update();
     }
 
+    /** New terrain tiles: the lines shown on the ground again (their heights read again). */
+    _place() {
+        this._request('read');
+    }
+
     /**
-     * Segment ends placed on the ground: on the plane in lon/lat units (X lon, Z −lat; the group maps
-     * them), Y the height; on the globe at the height's radius.
+     * What the lines shown need again: 'read' their heights and positions (the terrain changed), 'move' their
+     * positions from the heights read (the exaggeration, the globe's growth)
+     * @param {'read'|'move'} what
      */
-    _positions(planar) {
-        const ll = this._lonLat,
-            first = this._first,
-            heights = this._heights;
-        const terrain = this.host.terrain;
-        for (let k = 0; k < heights.length; k++) {
-            heights[k] = placementMetres('surface', this._ground.at(terrain, k, ll[k * 2], ll[k * 2 + 1]));
+    _request(what) {
+        // A set of tiles about to be placed reads the terrain as it is now
+        const buildReads = !!this._pendingBuild || (this._job?.build && this._job.k === 0);
+        if (what === 'read') this._needRead ||= !buildReads;
+        else this._needMove = true;
+        this._kick();
+    }
+
+    /**
+     * The next placement, when none is under way: a set of tiles waiting for its lines first (read and placed,
+     * then shown), else the lines shown read again or moved
+     */
+    _kick() {
+        if (this._job || this._disposed) return;
+        let job;
+        const b = this._pendingBuild;
+        if (b) {
+            this._pendingBuild = null;
+            this._needRead = this._needMove = false;
+            job = {
+                build: b,
+                read: true,
+                ground: new FinestGround(),
+                heights: new Float32Array(b.points),
+                lonLat: b.lonLat,
+                first: b.first,
+                planar: b.planar,
+                pos: new Float32Array(b.segments * 6),
+            };
+        } else if (this._geometry && (this._needRead || this._needMove)) {
+            job = {
+                build: null,
+                read: this._needRead,
+                ground: this._ground,
+                heights: this._heights,
+                lonLat: this._lonLat,
+                first: this._first,
+                planar: this._builtPlanar,
+                // Written in place: the graphics card keeps the old copy until the pass is done (needsUpdate)
+                pos: this._geometry.attributes.instanceStart.data.array,
+            };
+            this._needRead = this._needMove = false;
+        } else {
+            return;
         }
-        const pos = new Float32Array(first.length * 6);
+        job.k = 0; // the next point to read
+        job.s = 0; // the next segment to write
+        this._job = job;
+        this._later(job);
+    }
+
+    /** No placement under way any more (a newer set replaces it, or the layer goes): its slices stop */
+    _stopJob() {
+        this._job = null;
+    }
+
+    /** The job's next slice in the main thread's idle time (at the latest IDLE_WAIT_MS later) */
+    _later(job) {
+        const run = (deadline) => this._slice(job, deadline);
+        if (typeof requestIdleCallback === 'function') requestIdleCallback(run, { timeout: IDLE_WAIT_MS });
+        else setTimeout(run, 0);
+    }
+
+    /**
+     * One slice, at most SLICE_MS (less when the page has less idle time): heights read, then the segments' ends
+     * written; the whole pass done, a new set shown, or the lines shown moved
+     */
+    _slice(job, deadline) {
+        if (job !== this._job || this._disposed) return;
+        const idle = deadline && !deadline.didTimeout ? deadline.timeRemaining() : SLICE_MS;
+        const until = performance.now() + Math.max(1, Math.min(SLICE_MS, idle));
+        const heights = job.heights;
+        if (job.read) {
+            const terrain = this.host.terrain;
+            const ll = job.lonLat;
+            const n = heights.length;
+            while (job.k < n && performance.now() < until) {
+                const stop = Math.min(n, job.k + CHUNK);
+                for (let k = job.k; k < stop; k++) {
+                    heights[k] = placementMetres('surface', job.ground.at(terrain, k, ll[k * 2], ll[k * 2 + 1]));
+                }
+                job.k = stop;
+            }
+            if (job.k < n) return this._later(job);
+        }
+        const m = job.first.length;
+        while (job.s < m && performance.now() < until) {
+            const stop = Math.min(m, job.s + CHUNK);
+            this._write(job, job.s, stop);
+            job.s = stop;
+        }
+        if (job.s < m) return this._later(job);
+        this._job = null;
+        if (job.build) {
+            this._showBuild(job);
+        } else if (this._geometry?.attributes.instanceStart.data.array === job.pos) {
+            this._geometry.attributes.instanceStart.data.needsUpdate = true;
+            if (job.read) this._follow.placed();
+            this.host.requestRender?.(2);
+        }
+        this._kick();
+    }
+
+    /**
+     * Segments s0 to s1 placed on the ground from their ends' heights: on the plane in lon/lat units (X lon,
+     * Z −lat; the group maps them), Y the height; on the globe at the height's radius, as the globe has grown
+     */
+    _write(job, s0, s1) {
+        const ll = job.lonLat,
+            first = job.first,
+            heights = job.heights,
+            pos = job.pos;
+        const exag = this._exag,
+            growth = this._growth,
+            planar = job.planar;
         const at = (k, o) => {
             const lon = ll[k * 2],
                 lat = ll[k * 2 + 1];
             if (planar) {
                 pos[o] = lon;
-                pos[o + 1] = placedY(heights[k], this._exag) + PLANAR_LIFT;
+                pos[o + 1] = placedY(heights[k], exag) + PLANAR_LIFT;
                 pos[o + 2] = -lat;
             } else {
-                lonLatToSphere(
-                    lon,
-                    lat,
-                    grownRadius(placedR(heights[k], this._exag) + GLOBE_LIFT, this._growth),
-                    pos,
-                    o
-                );
+                lonLatToSphere(lon, lat, grownRadius(placedR(heights[k], exag) + GLOBE_LIFT, growth), pos, o);
             }
         };
-        for (let s = 0; s < first.length; s++) {
+        for (let s = s0; s < s1; s++) {
             at(first[s], s * 6);
             at(first[s] + 1, s * 6 + 3);
         }
-        return pos;
-    }
-
-    /** The lines on the ground again (the terrain or the exaggeration changed). */
-    _place() {
-        const g = this._geometry;
-        if (!g) return;
-        const start = g.attributes.instanceStart;
-        start.data.array.set(this._positions(this._builtPlanar));
-        start.data.needsUpdate = true;
-        g.computeBoundingBox();
-        g.computeBoundingSphere();
-        this._follow.placed();
-        this.host.requestRender?.(2);
     }
 
     _clear() {
@@ -417,7 +538,7 @@ class FloodOutlinesLayer {
     // On the ground: the surface exaggeration lifts them with the land
     setExaggeration(surface, depth) {
         this._exag = { surface, depth };
-        this._place();
+        this._request('move');
     }
 
     setOpacity(opacity) {
@@ -453,6 +574,8 @@ class FloodOutlinesLayer {
 
     dispose() {
         this._disposed = true;
+        this._stopJob();
+        this._pendingBuild = null;
         this._regrow.cancel();
         this._abort.abort();
         this._follow.dispose();
