@@ -1,0 +1,14 @@
+# Browsers re-check every page on every visit (Kaveh 2026-11-22, "Page
+# caching"): an unchanged page answers 304 Not Modified. Without it a page
+# kept from before an update ran beside the new code under src/, re-checked
+# there already (src/.htaccess), until a hard refresh. Its folders' own
+# files: src/, plugins/, programs/ and data/ each say theirs. Ignored where
+# mod_headers is off.
+#
+# prism.ciesm.org: this file replaces the server's own app/.htaccess, whose
+# DirectoryIndex line lives in the site's configuration instead (deploy notes).
+<IfModule mod_headers.c>
+    <FilesMatch "\.html$">
+        Header set Cache-Control "no-cache"
+    </FilesMatch>
+</IfModule>

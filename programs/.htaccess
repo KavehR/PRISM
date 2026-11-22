@@ -1,0 +1,8 @@
+# As src/.htaccess: browsers re-check the programs' code, styles and pages on
+# every visit (the flight's page and styles, the published spin-offs); an
+# unchanged file answers 304 Not Modified. Ignored where mod_headers is off.
+<IfModule mod_headers.c>
+    <FilesMatch "\.(js|mjs|css|glsl|html)$">
+        Header set Cache-Control "no-cache"
+    </FilesMatch>
+</IfModule>
