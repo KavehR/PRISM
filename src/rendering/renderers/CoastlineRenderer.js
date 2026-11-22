@@ -11,7 +11,7 @@
  * @maintainer AI-optimized - Key concepts:
  *   - Planar: 2D lines on XZ plane, clipped to viewport region
  *   - Spherical: 3D lines on sphere surface, custom shader for opacity
- *   - Caching: Planar cached by viewport, Spherical cached once
+ *   - Caching: Planar cached by viewport and scale, made only while shown on the plane; Spherical cached once
  *   - GeoJSON: Expects MultiLineString format from coastlines.json
  *
  * @example
@@ -296,8 +296,17 @@ export class CoastlineRenderer extends BaseRenderer {
     createPlanarCoastlines() {
         if (!this.coastlinesData) return;
 
-        // Check if viewport changed
-        const currentViewport = { ...this.viewport };
+        // Made only while they can show (shown, on the plane): hidden or on the globe, the next view's are made once
+        // they show (_updateVisibility). Before, every view change rebuilt them, twice (the viewport, then the
+        // scale), hidden too: about 45 % of a pan's CPU (Kaveh 2026-11-22, "Fix the issues you found")
+        if (!this.groupPlanar || !this._planarShown()) {
+            this._planarPending = true;
+            return;
+        }
+        this._planarPending = false;
+
+        // Check if the viewport or the scale changed
+        const currentViewport = { ...this.viewport, scaleX: this.meshScale.x, scaleZ: this.meshScale.z };
         if (this._viewportsEqual(this.cachedPlanarViewport, currentViewport) && this.groupPlanar.children.length > 0) {
             return; // Use cached
         }
@@ -535,12 +544,27 @@ export class CoastlineRenderer extends BaseRenderer {
      * @param {number} z - Z scale
      */
     setMeshScale(x, z) {
+        // The same scale (a pan): nothing to make again
+        if (this.meshScale.x === x && this.meshScale.z === z) return;
         this.meshScale = { x, z };
-        // Invalidate cache to force regeneration
-        this.cachedPlanarViewport = null;
         if (this.coastlinesData) {
             this.createPlanarCoastlines();
         }
+    }
+
+    /**
+     * The planar view and its scale at once: one rebuild for a view change that changes both (a zoom)
+     * @param {number} lonMin
+     * @param {number} lonMax
+     * @param {number} latMin
+     * @param {number} latMax
+     * @param {number} x - X scale
+     * @param {number} z - Z scale
+     */
+    setView(lonMin, lonMax, latMin, latMax, x, z) {
+        this.viewport = { lonMin, lonMax, latMin, latMax };
+        this.meshScale = { x, z };
+        if (this.coastlinesData) this.createPlanarCoastlines();
     }
 
     /**
@@ -638,6 +662,16 @@ export class CoastlineRenderer extends BaseRenderer {
         if (this.groupSpherical) {
             this.groupSpherical.visible = this.visible && this.projection === ProjectionMode.SPHERICAL;
         }
+        // Shown on the plane again: its lines for the view now (none made while they could not show)
+        if (this._planarPending && this._planarShown()) this.createPlanarCoastlines();
+    }
+
+    /**
+     * @returns {boolean} Whether its planar lines can show: shown, on the plane
+     * @private
+     */
+    _planarShown() {
+        return this.visible !== false && this.projection === ProjectionMode.PLANAR;
     }
 
     /**
@@ -662,7 +696,14 @@ export class CoastlineRenderer extends BaseRenderer {
      */
     _viewportsEqual(a, b) {
         if (!a || !b) return false;
-        return a.lonMin === b.lonMin && a.lonMax === b.lonMax && a.latMin === b.latMin && a.latMax === b.latMax;
+        return (
+            a.lonMin === b.lonMin &&
+            a.lonMax === b.lonMax &&
+            a.latMin === b.latMin &&
+            a.latMax === b.latMax &&
+            a.scaleX === b.scaleX &&
+            a.scaleZ === b.scaleZ
+        );
     }
 
     /**

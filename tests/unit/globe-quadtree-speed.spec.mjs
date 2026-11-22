@@ -7,7 +7,8 @@
  * 4K screen reaches) lowers the samples a pixel by as little as fits and lets them up where they fit again, one
  * selection a move while it holds. The quadtree's nodes alone (the camera moving) reach the drape ('nodes'), not the
  * layers placed on the ground: they hear 'tiles' once the commits rest, with the camera still new heights at least
- * every second (src/layers/DemLayer.js).
+ * every second (src/layers/DemLayer.js). At rest the nodes are chosen afresh (REST_MS: the hysteresis damps flicker
+ * while the camera moves, and kept the splits of the closer poses a flight passed through).
  */
 import { test, expect } from '@playwright/test';
 import { APP_BASE } from '../helpers/app-base.mjs';
@@ -242,6 +243,49 @@ test("the atlas's share and the nodes' limit: the samples a pixel lowered by as 
     expect(r.k4.nodes).toBeGreaterThan(0.85 * r.max);
     expect(r.k4.spp).toBeLessThan(r.full);
     expect(r.k4.middle.data).toBe(9);
+});
+
+test('at rest the nodes are chosen afresh: the closer poses a flight passes through leave no split behind (the switch to the globe left 656 L7 nodes where its pose draws 208)', async ({
+    page,
+}) => {
+    const r = await page.evaluate(async (gebco) => {
+        const { THREE, camera } = window.Q;
+        const { DEMTileRenderer } = await import('../../src/rendering/renderers/DEMTileRenderer.js');
+        const { GlobeQuadtree, REST_MS } = await import('../../src/rendering/renderers/GlobeQuadtree.js');
+        const dem = new DEMTileRenderer(new THREE.Scene(), { globePatch: true });
+        dem.metadata = gebco;
+        dem.maxZoom = 9;
+        dem.alignmentOffset = { x: -1, y: -1 };
+        dem._createAtlasMaterial();
+        dem._tileAtlas = { capacity: 6656, tileToLayer: new Map(), pin() {}, unpin() {} };
+        const q = new GlobeQuadtree(dem);
+        q.setActive(true);
+        const centre = new THREE.Vector3();
+        const l7 = () => q.stats.levels[7] ?? 0;
+        // The Front pose (on the Z axis, as far as the start camera), chosen afresh
+        const end = new THREE.Vector3(0, 0, Math.hypot(2, 1.5, 2));
+        q.setView(camera(end, centre), 859);
+        const fresh = l7();
+        // The switch's flight: from the plane's start pose along the straight line to the Front pose (closer than
+        // either end on the way), a pose a frame
+        const start = new THREE.Vector3(2, 1.5, 2);
+        for (let i = 1; i <= 24; i++) {
+            const t = i / 24;
+            const ease = t < 0.5 ? 2 * t * t : 1 - Math.pow(-2 * t + 2, 2) / 2;
+            q.setView(camera(start.clone().lerp(end, ease), centre), 859);
+        }
+        const kept = l7();
+        // Resting
+        await new Promise((done) => setTimeout(done, REST_MS + 200));
+        const rested = l7();
+        q.setActive(false);
+        return { fresh, kept, rested, rest: REST_MS };
+    }, GEBCO);
+    expect(r.rest).toBe(300);
+    // The flight's end pose kept the splits of the closer ones (the hysteresis)
+    expect(r.kept).toBeGreaterThan(r.fresh + 50);
+    // At rest: the pose's own nodes
+    expect(r.rested).toBe(r.fresh);
 });
 
 test("the quadtree's nodes alone reach the drape, not the layers placed on the ground: they hear 'tiles' once its commits rest, with the camera still new heights at least every second", async ({

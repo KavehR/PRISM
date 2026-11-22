@@ -126,6 +126,11 @@ class CoastlineLayer {
         this._view = view;
         const r = this.renderer;
         if (!r) return;
+        // The overview's lines made once for a view and its scale (the HD tiles take them apart)
+        if (r.setView) {
+            r.setView(view.lonMin, view.lonMax, view.latMin, view.latMax, view.scaleX, view.scaleZ);
+            return;
+        }
         r.setViewport(view.lonMin, view.lonMax, view.latMin, view.latMax);
         r.setMeshScale(view.scaleX, view.scaleZ);
     }

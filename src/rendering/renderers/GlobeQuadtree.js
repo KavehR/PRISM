@@ -46,7 +46,8 @@
  * centre in whole numbers (a thousandth of a screen pixel with the camera at its closest); chosen from the plane's
  * camera by the distance to each node's nearest point on the flat ground (no horizon, the frustum against its relief's
  * box), never coarser than the plane's Auto floor, nothing outside the data viewport; no one-point pole there (a row
- * like any other). A pan keeps the last splits, a zoom or a jump chooses afresh.
+ * like any other). A pan keeps the last splits, a zoom or a jump chooses afresh. On either frame, once the view has
+ * rested REST_MS the nodes are chosen afresh: the hysteresis damps flicker while it moves, never at rest.
  *
  * @license MIT
  */
@@ -111,6 +112,12 @@ const HELD_COST = 1 + 1 / 16 + 1 / 256;
 const FETCH_SLOTS = 6;
 /** Arrived tiles shown at most this often while they stream */
 const COMMIT_MS = 150;
+/**
+ * Once the camera (or the plane's view) has rested this long, the nodes are chosen afresh: the hysteresis only damps
+ * flicker while it moves, and kept the splits of the closer poses a move passed through (Kaveh 2026-11-22: the
+ * switch's flight to the Front pose left 656 L7 nodes where its pose draws 208)
+ */
+export const REST_MS = 300;
 /** Tiles uploaded to the atlas a commit, at most (each a 256 KB copy) */
 const UPLOADS_PER_COMMIT = 128;
 /** Page table texels a row */
@@ -1763,6 +1770,8 @@ export class GlobeQuadtree {
         this._bounds = new Map();
         this._freshBounds = 0; // tiles of those levels arrived since the last selection
         this._spp = SAMPLES_PER_PIXEL; // the samples a pixel the last selection took (update: the atlas's share)
+        this._restTimer = null; // the choice afresh once the view rests (REST_MS)
+        this._keptSplits = false; // the last selection started from the one before's splits (the hysteresis)
         this._keys = new Map(); // each tile's cache key, by its number
         this._disposed = false;
         /**
@@ -1800,6 +1809,8 @@ export class GlobeQuadtree {
         this._box = null;
         this._place = null;
         this._split = null;
+        clearTimeout(this._restTimer);
+        this._restTimer = null;
         this._signature = '';
         this._spp = SAMPLES_PER_PIXEL;
         this.middle = null;
@@ -2012,6 +2023,8 @@ export class GlobeQuadtree {
         if (!on) {
             clearTimeout(this._commitTimer);
             this._commitTimer = null;
+            clearTimeout(this._restTimer);
+            this._restTimer = null;
             this.dem._tileAtlas?.unpin(this);
             this._showGroup();
             return;
@@ -2232,7 +2245,10 @@ export class GlobeQuadtree {
             pick ?? 'auto',
         ].join(' ');
         if (!force && signature === this._signature) return;
+        // The view moved: once it rests, the nodes chosen afresh (no split kept by the hysteresis)
+        if (signature !== this._signature) this._restLater();
         this._signature = signature;
+        this._keptSplits = !!this._split;
         const view = place ? planeView(camera, this._rows, place) : cameraView(camera, this._rows);
         // The ground at the middle of the screen (else under the camera): the loader starts there, the drape's too
         const middle = place ? planeMiddleOf(view, box) : middleOf(view);
@@ -2319,6 +2335,25 @@ export class GlobeQuadtree {
         this._stats(middle, spp);
         this._commit();
         this._pump();
+    }
+
+    /** The nodes chosen afresh once the view has rested REST_MS (each move starts the wait again) */
+    _restLater() {
+        clearTimeout(this._restTimer);
+        this._restTimer = setTimeout(() => {
+            this._restTimer = null;
+            this._rest();
+        }, REST_MS);
+    }
+
+    /**
+     * The view at rest: its nodes as the rule chooses them for it, whatever the path to it (no split the hysteresis
+     * kept from the poses before; nodes only merge, their ancestors held already)
+     */
+    _rest() {
+        if (!this._active || this._disposed || !this._keptSplits) return;
+        this._split = null;
+        this.update(true);
     }
 
     /** @returns {number|null} The level picked in Data Resolution (its renderer's), null on Auto */
@@ -2688,6 +2723,7 @@ export class GlobeQuadtree {
     dispose() {
         this._disposed = true;
         clearTimeout(this._commitTimer);
+        clearTimeout(this._restTimer);
         this.dem._tileAtlas?.unpin(this);
         for (const mesh of this.meshes) mesh.geometry.dispose();
         this.group.parent?.remove(this.group);
