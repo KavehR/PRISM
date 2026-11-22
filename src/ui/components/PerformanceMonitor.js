@@ -780,7 +780,36 @@ export class PerformanceMonitor {
             this.gpuRenderer = gl.getParameter(gl.RENDERER) || 'Unknown';
         }
 
-        // Initialize GPU timer query extension for accurate GPU timing
+        // A context loss takes the timer's extension and queries with it: dropped then, asked for again once it is
+        // restored (Kaveh 2026-11-22, "Fix the four new issues": kept, they drew a warning every frame for good)
+        const canvas = gl.canvas;
+        if (canvas?.addEventListener && canvas !== this._canvas) {
+            this._unlistenContext?.();
+            const lost = () => this._dropGpuTimer();
+            const restored = () => {
+                if (this.gl) this._initGpuTimer(this.gl);
+            };
+            canvas.addEventListener('webglcontextlost', lost);
+            canvas.addEventListener('webglcontextrestored', restored);
+            this._canvas = canvas;
+            this._unlistenContext = () => {
+                canvas.removeEventListener('webglcontextlost', lost);
+                canvas.removeEventListener('webglcontextrestored', restored);
+                this._canvas = null;
+            };
+        }
+        this._initGpuTimer(gl);
+
+        log.info('GPU detected:', { vendor: this.gpuVendor, renderer: this.gpuRenderer });
+    }
+
+    /**
+     * The GPU timer: its extension and a pool of queries (several, for results that come frames later)
+     * @param {WebGLRenderingContext|WebGL2RenderingContext} gl
+     * @private
+     */
+    _initGpuTimer(gl) {
+        this._dropGpuTimer();
         // Try WebGL2 extension first, then WebGL1
         this.gpuTimerExt =
             gl.getExtension('EXT_disjoint_timer_query_webgl2') || gl.getExtension('EXT_disjoint_timer_query');
@@ -801,8 +830,22 @@ export class PerformanceMonitor {
             // Not a fault: Firefox, for one, doesn't offer them
             log.info('GPU timer queries not supported - GPU usage will be estimated from render time');
         }
+    }
 
-        log.info('GPU detected:', { vendor: this.gpuVendor, renderer: this.gpuRenderer });
+    /**
+     * No GPU timer: its extension and queries forgotten, none ended nor deleted (after a context loss they belong to
+     * no context), the GPU figures cleared until a new one measures
+     * @private
+     */
+    _dropGpuTimer() {
+        this.gpuTimerSupported = false;
+        this.gpuTimerExt = null;
+        this.gpuQueries = [];
+        this.gpuQueryPool = [];
+        this.pendingQueries = [];
+        this.currentGpuQuery = null;
+        this._currentFramePQ = null;
+        this._invalidateEstimate();
     }
 
     /**
@@ -870,6 +913,7 @@ export class PerformanceMonitor {
         // Cancel pending timers
         clearTimeout(this._mountTimer);
         clearTimeout(this._resizeTimer);
+        this._unlistenContext?.();
 
         // Release GPU query objects
         if (this.gl && this.gpuTimerSupported) {

@@ -17,6 +17,7 @@ import { Bundles } from './Bundles.js';
 import { createHost } from './Host.js';
 import { readManifest } from './Manifest.js';
 import { completeProfile, NEUTRAL_PROFILE, spinoffTitle } from './profile.js';
+import { createShaderWarmup } from './ShaderWarmup.js';
 
 const log = createLogger('PRISM');
 
@@ -279,6 +280,10 @@ function renderLoop(app, frame) {
         budget = Math.max(budget, frames ?? 2);
     };
 
+    // The materials not drawn yet (the globe's on the plane, hidden layers'), compiled while the page rests
+    const warmup = createShaderWarmup(app);
+    app.shaderWarmup = warmup;
+
     function animate() {
         if (!app.running) return;
         requestAnimationFrame(animate);
@@ -310,6 +315,8 @@ function renderLoop(app, frame) {
         }
         frame.after?.(now);
         app.perfMonitor?.end();
+        // Not while the page animates (a flight, the timeline): its frames first
+        if (!frame.busy?.() && !app.timelineAnimator?.isPlaying) warmup.tick(now, now - lastActivity);
     }
 
     app.startRenderLoop = () => {

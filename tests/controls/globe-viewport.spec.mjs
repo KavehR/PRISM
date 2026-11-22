@@ -45,6 +45,17 @@ const HELPERS = () => {
         g,
         vm,
         sleep,
+        /**
+         * `n` frames of the page's loop (one each animation frame): what a frame applies (the scene light, the camera
+         * drawn with) read after them, however far apart a busy machine draws them (a fixed 300 ms saw none once;
+         * Kaveh 2026-11-22, "Fix the four new issues")
+         */
+        frames(n = 3) {
+            return new Promise((done) => {
+                const step = () => (--n <= 0 ? done() : requestAnimationFrame(step));
+                requestAnimationFrame(step);
+            });
+        },
         async turn(keys, turns, speed) {
             vm.moveSpeed = speed;
             await hold(keys, turns);
@@ -333,18 +344,18 @@ test.describe('Globe data viewport', () => {
                 return APP.sunLight.position.distanceTo(expected);
             };
             const out = { mode: dem.settings.lightingMode, shaders: shaders() };
-            await G.sleep(200);
+            await G.frames();
             out.globe = offCamera();
             // The camera turned (the mouse's job): the light with it
             APP.userCamera.position.set(3, 1, 0);
             APP.userCamera.lookAt(0, 0, 0);
             APP.controls.update();
-            await G.sleep(300);
+            await G.frames();
             out.turned = offCamera();
             out.turnedLight = APP.sunLight.position.toArray();
             // Sun: the data viewport centre's sky (the globe's Sun), the shaders on their own frame
             dem.setLightingMode('sun');
-            await G.sleep(300);
+            await G.frames();
             out.sun = {
                 shaders: shaders(),
                 off: APP.sunLight.position.distanceTo(G.g.sun(az, el)),
@@ -352,7 +363,7 @@ test.describe('Globe data viewport', () => {
             dem.setLightingMode('camera');
             // On the plane From Camera too
             APP.setProjection('planar');
-            await G.sleep(300);
+            await G.frames();
             out.plane = { same: APP.camera === APP.userCamera, off: offCamera(), shaders: shaders() };
             return out;
         });
@@ -376,7 +387,12 @@ test.describe('Globe data viewport', () => {
                 const select = APP.controlPanel.controls.get('Projection').element;
                 select.value = label;
                 select.dispatchEvent(new Event('change', { bubbles: true }));
-                await G.sleep(900);
+                // Its camera flight (400 ms) ends when the orbit is given back: waited for, not a fixed time (a busy
+                // machine drew no frame for 1.2 s once, the 900 ms wait read the camera on its way; Kaveh 2026-11-22,
+                // "Fix the four new issues")
+                const start = performance.now();
+                while (!APP.controls.enabled && performance.now() - start < 15000) await G.sleep(20);
+                await G.sleep(200);
             };
             APP.setProjection('planar');
             // A pose on the plane

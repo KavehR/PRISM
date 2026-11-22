@@ -435,6 +435,7 @@ export class DrapeTiles {
         // The quadtree's last plan made when, and the plan for its last nodes waiting (QUADTREE_REPLAN_MS)
         this._replannedAt = -Infinity;
         this._replanTimer = null;
+        this._generation = -1; // its atlas's (DrapeAtlas.generation): another, the tiles it held are gone
         this._disposed = false;
     }
 
@@ -762,6 +763,13 @@ export class DrapeTiles {
     _ownAtlas() {
         const atlas = (this.atlas ??= this._atlasFor(this.dem));
         if (!atlas) this.onLost?.();
+        // Its atlas made again, empty (a WebGL context loss: DrapeAtlas.restore): planned and asked for again
+        else if (atlas.generation !== this._generation) {
+            this._generation = atlas.generation;
+            this._plan = null;
+            this._uploads.length = 0;
+            this._queued.clear();
+        }
         return atlas;
     }
 

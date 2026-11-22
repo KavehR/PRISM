@@ -110,6 +110,14 @@ export class TileAtlas {
         this._pins = new Map();
         this._pinCount = new Uint16Array(this.capacity);
 
+        // A WebGL context loss takes the GPU copy with it: restored, the atlas is made again, empty (restore)
+        this.generation = 0; // counts those losses
+        /** Called once the atlas is made again after a loss, its tiles gone: its owner's renderers draw again */
+        this.onRestored = null;
+        this._canvas = renderer.domElement ?? null;
+        this._onContextRestored = () => this.restore();
+        this._canvas?.addEventListener?.('webglcontextrestored', this._onContextRestored);
+
         log.info(`TileAtlas: ${this.capacity} slots = ${this.textureCount} tex × ` +
                  `${perTex} layers × ${this.slotsPerLayer} (hw max ${hwMax}/tex), ` +
                  `${this.layerSize}×${this.layerSize} R32F, packSide ${packSide}, ` +
@@ -415,6 +423,22 @@ export class TileAtlas {
     }
 
     /**
+     * The WebGL context came back after a loss (Kaveh 2026-11-22, "Fix the four new issues"): Three's records of the
+     * textures are new and the tiles on the GPU are gone, while the atlas still named them (the terrain drew flat,
+     * for good). Its storage made again, no tile in it, then its owner told (onRestored): its renderers upload again
+     * from the tile cache and fetch what only the GPU held. Three's own restore handler runs first (registered with
+     * the renderer).
+     */
+    restore() {
+        this._glReady = false;
+        this.clear();
+        this.generation++;
+        this.initGL();
+        log.info(`TileAtlas: made again after a WebGL context loss (${this.capacity} slots, empty)`);
+        this.onRestored?.();
+    }
+
+    /**
      * Reset bookkeeping without destroying the GPU texture.
      * Tiles must be re-uploaded but the texture array stays allocated.
      */
@@ -430,6 +454,8 @@ export class TileAtlas {
     }
 
     dispose() {
+        this._canvas?.removeEventListener?.('webglcontextrestored', this._onContextRestored);
+        this.onRestored = null;
         for (const t of this.textures) t.dispose();
         this.tileToLayer.clear();
         this.layerToTile.fill(null);

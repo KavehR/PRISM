@@ -77,6 +77,10 @@ export class DEMEngine {
         try {
             this.atlas = new TileAtlas(renderer, this.tileSize, ATLAS_LAYERS, Math.max(requiredSlots, ATLAS_SLOTS));
             this.atlas.initGL();
+            // Made again, empty, after a WebGL context loss: every renderer draws again
+            this.atlas.onRestored = () => {
+                for (const user of this._users) user.gpuRestored?.();
+            };
         } catch (err) {
             log.warn('GPU tile atlas init failed:', err.message);
             this.atlas = null;

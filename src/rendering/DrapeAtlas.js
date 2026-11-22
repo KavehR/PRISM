@@ -84,6 +84,12 @@ export class DrapeAtlas {
         this._mips = null;
         this._base = null;
         this._disposed = false;
+        // A WebGL context loss takes the tiles with it: restored, the atlas is made again, empty (restore); its users
+        // (DrapeTiles) plan and ask for their tiles again when they see the count change
+        this.generation = 0;
+        this._canvas = renderer.domElement ?? null;
+        this._onContextRestored = () => this.restore();
+        this._canvas?.addEventListener?.('webglcontextrestored', this._onContextRestored);
 
         log.info(
             `DrapeAtlas: ${this.capacity} tiles of ${DRAPE_TILE_PX} px with mipmaps, ` +
@@ -187,6 +193,26 @@ export class DrapeAtlas {
     }
 
     /**
+     * The WebGL context came back after a loss (Kaveh 2026-11-22, "Fix the four new issues"): the tiles on the GPU
+     * are gone. Its storage made again (Three's records of it are new; its own restore handler ran first), no tile
+     * in it; its users see `generation` change and plan again (DrapeTiles._ownAtlas).
+     */
+    restore() {
+        if (this._disposed) return;
+        this._keyToSlot.clear();
+        this._slotToKey.fill(null);
+        this._age.fill(0);
+        this._clock = 0;
+        this._free.length = 0;
+        for (let i = this.capacity - 1; i >= 0; i--) this._free.push(i);
+        this._pins.clear();
+        this._pinCount.fill(0);
+        this.generation++;
+        this.renderer.initTexture(this.texture);
+        log.info(`DrapeAtlas: made again after a WebGL context loss (${this.capacity} tiles, empty)`);
+    }
+
+    /**
      * The least recently used slot no map shows, freed for a new tile.
      * @returns {number} The slot, or -1 when every one is pinned
      * @private
@@ -265,6 +291,7 @@ export class DrapeAtlas {
 
     dispose() {
         this._disposed = true;
+        this._canvas?.removeEventListener?.('webglcontextrestored', this._onContextRestored);
         this.texture.dispose();
         this._keyToSlot.clear();
         this._slotToKey.fill(null);

@@ -2337,6 +2337,20 @@ export class GlobeQuadtree {
         this._pump();
     }
 
+    /**
+     * Its atlas made again, empty, after a WebGL context loss (DEMTileRenderer.gpuRestored): the page table written
+     * again, its tiles uploaded from the cache (a commit's share at a time) and fetched where only the GPU held them
+     */
+    restored() {
+        if (this._disposed) return;
+        this._pagesDirty = true;
+        this._instancesDirty = true;
+        this._signature = '';
+        if (!this._active) return;
+        this.update(true);
+        this._scheduleCommit();
+    }
+
     /** The nodes chosen afresh once the view has rested REST_MS (each move starts the wait again) */
     _restLater() {
         clearTimeout(this._restTimer);

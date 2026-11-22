@@ -793,6 +793,8 @@ export class DEMTileRenderer extends BaseRenderer {
             } else {
                 this._tileAtlas = new TileAtlas(renderer, this.tileSize, 2048, perSide * perSide);
                 this._tileAtlas.initGL();
+                // Made again, empty, after a WebGL context loss (the shared one: DEMEngine)
+                this._tileAtlas.onRestored = () => this.gpuRestored();
             }
 
             // Create atlas material and swap it in
@@ -5005,6 +5007,25 @@ ${TERRAIN_COLOUR_GLSL}
         }
         // Default fallback
         return { r: 128, g: 128, b: 128 };
+    }
+
+    /**
+     * The WebGL context came back after a loss, its atlas made again empty (TileAtlas.restore; Kaveh 2026-11-22,
+     * "Fix the four new issues"): before, the terrain drew flat for good. The cached tiles whose heights only the GPU
+     * held (dropped from the CPU once drawn) are let go, so they are fetched again; the rest upload from the cache as
+     * the plane's engine renders again and the quadtree writes its page table again.
+     */
+    gpuRestored() {
+        if (this._disposed) return;
+        const cache = this.tileCache;
+        if (cache?.cache) {
+            const gone = [];
+            for (const [key, tile] of cache.cache) if (!tile?.floatData) gone.push(key);
+            for (const key of gone) cache.delete(key);
+        }
+        this._atlasFilled = 0;
+        this._globeQuadtree?.restored();
+        if (this.planeEngine) this.renderTiles();
     }
 
     /**
