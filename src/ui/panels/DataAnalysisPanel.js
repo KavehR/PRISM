@@ -618,41 +618,9 @@ export class DataAnalysisPanel {
 
         const isSph = APP.currentProjection === 'spherical';
         if (isSph) return this._sampleGlobeDEM(dem);
-        // The plane's quadtree (Kaveh 2026-11-20, phase 5): no mesh of its own to raycast
-        if (dem.quadtreePlace?.()) return this._samplePlaneQuadtreeDEM(dem);
-        const demMesh = dem.planeMesh;
-        if (!demMesh?.visible) return null;
-
-        this._raycaster.setFromCamera(this._mouse, APP.camera);
-        const hits = this._raycaster.intersectObject(demMesh, false);
-        if (hits.length === 0) return null;
-
-        const uv = hits[0].uv;
-        if (!uv) return null;
-
-        let elevation;
-        if (dem.useAtlas && dem.sampleAtMosaic && dem.planeMaterial?.uniforms?.mosaicOrigin) {
-            // Atlas path: UV → mosaic coords → tile cache lookup
-            const u = dem.planeMaterial.uniforms;
-            const mx = u.mosaicOrigin.value.x + uv.x * u.planeSize.value;
-            const my = u.mosaicOrigin.value.y + (1.0 - uv.y) * u.planeSize.value;
-            elevation = dem.sampleAtMosaic(mx, my);
-        } else {
-            // CPU path: assembled buffer
-            const data = dem.currentAssembledData;
-            const size = dem.currentAssembledSize;
-            if (!data || !size) return null;
-            const col = Math.max(0, Math.min(size - 1, Math.floor(uv.x * size)));
-            const row = Math.max(0, Math.min(size - 1, Math.floor((1 - uv.y) * size)));
-            elevation = data[row * size + col];
-        }
-        if (isNaN(elevation)) return null;
-
-        return {
-            samples: [{ depth: 0, value: elevation, norm: 0, u: uv.x, v: uv.y, w: 0 }],
-            unit: 'm',
-            dataType: 'DEM',
-        };
+        // The plane, its quadtree (Kaveh 2026-11-20, phase 5) or its one-level window (its tiled mesh was raycast
+        // without its parts: no answer; Kaveh 2026-11-22, "Fix the hover and probe clipping issue"): the ray's sea-level hit
+        return this._samplePlaneDEM(dem);
     }
 
     /**
@@ -675,8 +643,10 @@ export class DataAnalysisPanel {
             (lon, lat) => dem.globeStepAt(lon, lat)
         );
         if (!hit || Number.isNaN(hit.value)) return null;
-        // Only inside the globe's data viewport box, where the terrain is drawn (Kaveh 2026-11-16)
+        // Only inside the globe's data viewport box, where the terrain is drawn (Kaveh 2026-11-16), and what its
+        // clipping keeps
         if (!inGlobeBox(APP.viewportManager?.globe?.box?.() ?? null, hit.lon, hit.lat)) return null;
+        if (!layer.clipKeeps(hit.lon, hit.lat)) return null;
         return {
             samples: [{ depth: 0, value: hit.value, norm: 0, u: (hit.lon + 180) / 360, v: (hit.lat + 90) / 180, w: 0 }],
             unit: 'm',
@@ -685,17 +655,20 @@ export class DataAnalysisPanel {
     }
 
     /**
-     * On the plane's quadtree (Kaveh 2026-11-20, phase 5): the ground under the pointer as hover finds it (the ray's
-     * sea-level hit, then the level drawn there), only inside the data viewport.
+     * On the plane, its quadtree (Kaveh 2026-11-20, phase 5) or its one-level window: the ground under the pointer as
+     * hover finds it (the ray's sea-level hit, then the level drawn there), only inside the data viewport and where
+     * the clipping keeps the terrain.
      * @param {Object} dem - The terrain's renderer
      * @returns {{samples: Object[], unit: string, dataType: string}|null}
      */
-    _samplePlaneQuadtreeDEM(dem) {
+    _samplePlaneDEM(dem) {
         const APP = this.APP;
         const layer = APP.layers?.terrain.layer();
-        const place = dem.quadtreePlace();
-        const relief = planeRelief(dem);
-        if (!layer || !place || !relief || !dem.quadtreeShown()) return null;
+        const quadtree = !!dem.quadtreePlace?.();
+        const place = quadtree ? dem.quadtreePlace() : layer?.planeFrame?.();
+        const relief = place && planeRelief(dem, place);
+        const shown = quadtree ? dem.quadtreeShown() : !!dem.planeMesh?.visible;
+        if (!layer || !place || !relief || !shown) return null;
         this._raycaster.setFromCamera(this._mouse, APP.camera);
         const hit = planeSurfaceHit(
             this._raycaster.ray,
@@ -704,9 +677,13 @@ export class DataAnalysisPanel {
             (lon, lat) => layer.elevationAt(lon, lat),
             (lon, lat) => dem.globeStepAt(lon, lat)
         );
-        const box = dem._globeQuadtree?.box;
+        const view = quadtree ? null : APP.viewportManager?.getSubRectDims?.();
+        const box = quadtree
+            ? dem._globeQuadtree?.box
+            : view && { west: view.lonMin, east: view.lonMax, south: view.latMin, north: view.latMax };
         if (!hit || Number.isNaN(hit.value) || !box) return null;
         if (hit.lon < box.west || hit.lon > box.east || hit.lat < box.south || hit.lat > box.north) return null;
+        if (!layer.clipKeeps(hit.lon, hit.lat)) return null;
         const u = (hit.lon - box.west) / (box.east - box.west);
         const v = (hit.lat - box.south) / (box.north - box.south);
         return {
@@ -1451,6 +1428,27 @@ export class DataAnalysisPanel {
             .samplesBetween(entry, exit)
             .map((smp) => ({ ...smp, value: normToPhysical(smp.norm, vr) }));
         return samples.length ? { samples, unit: vr.unit, dataType: sting.dataType || 'Volume' } : null;
+    }
+
+    /**
+     * The clipping changed (ClippingManager): the stings through a volume sampled again, what the clipping keeps
+     * only (Kaveh 2026-11-22, "Fix the hover and probe clipping issue"); at most once a frame while a slider moves. A sting the clipping cuts
+     * whole shows nothing.
+     */
+    clippingChanged() {
+        if (this._clipResample || !this._stings?.length) return;
+        this._clipResample = requestAnimationFrame(() => {
+            this._clipResample = null;
+            let changed = false;
+            for (const sting of this._stings) {
+                if (!this.APP.layers?.get(sting.datasetId)?.samplesBetween) continue;
+                const result = this._sampleVolumeAtRay(sting.entry, sting.exit, sting);
+                sting.samples = result?.samples ?? [];
+                if (result) sting.unit = result.unit;
+                changed = true;
+            }
+            if (changed) this._drawGraph();
+        });
     }
 
     /* ================================================================

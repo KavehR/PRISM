@@ -37,6 +37,7 @@ import { demPyramid } from '../utils/demPyramid.js';
 import { demValueAt } from '../utils/DemSample.js';
 import { createLogger } from '../utils/Logger.js';
 import { datasetOpacity } from './common.js';
+import { inGlobeBox } from './grownGlobe.js';
 import { boxAround, boxMiddle, boxSpan, cutBox, growBox, holdsBox, lonWidth, sameBox } from '../app/GlobeVisible.js';
 
 const log = createLogger('DemLayer');
@@ -999,6 +1000,25 @@ class DemLayer {
 
     // DEMs draw first, before the depth clear; their place in the Outliner order is fixed.
     setRenderOrder() {}
+
+    /**
+     * @param {number} lon - Degrees
+     * @param {number} lat - Degrees
+     * @returns {boolean} Whether its geographic clipping keeps a point, as its shaders do (west past east across
+     *   180°): hover and the probe answer only there (Kaveh 2026-11-22, "Fix the hover and probe clipping issue")
+     */
+    clipKeeps(lon, lat) {
+        return inGlobeBox(this._clip, lon, lat);
+    }
+
+    /**
+     * @returns {{lon: number, lat: number, s: number, y0: number}|null} The plane's frame its ground lies in, whichever
+     *   structure draws it (the quadtree laid flat, the one-level window: the same place, at the same sea level):
+     *   hover and the probe find the point under the pointer from it
+     */
+    planeFrame() {
+        return this._view ? planePlace(this._view, metersToWorldY(STACK_OFFSET_M.dem)) : null;
+    }
 
     /** Geographic clipping box (degrees); the DEM shaders cut in their own UV space. */
     setClipping(box) {

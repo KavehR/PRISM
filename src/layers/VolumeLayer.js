@@ -709,8 +709,10 @@ class VolumeLayer {
         const D = tex.image.depth;
         const n = Math.max(D, 32);
         const samples = [];
+        // What the clipping keeps only (the shaders draw nothing else)
         const at = (t, u, v, w) => {
             if (u < 0 || u > 1 || v < 0 || v > 1 || w < 0 || w > 1) return;
+            if (!this.clipKeeps(u, v, w, spherical)) return;
             const ix = Math.min(Math.floor(u * W), W - 1);
             const iy = Math.min(Math.floor(v * H), H - 1);
             const iz = Math.min(Math.floor(w * D), D - 1);
@@ -744,9 +746,45 @@ class VolumeLayer {
     }
 
     /**
+     * Whether its clipping keeps a point of its texture, as its shaders test it (isClipped: the slot's six clip
+     * values, the volume's rotation about its centre, west past east across 180° on the globe): the voxel hover,
+     * the orbit's pivot and the probe read only what is drawn (Kaveh 2026-11-22, "Fix the hover and probe clipping issue")
+     * @param {number} u - Texture x (east)
+     * @param {number} v - Texture y (from the north)
+     * @param {number} w - Texture z (depth)
+     * @param {boolean} [globe] - On the globe (its shell's coordinates)
+     * @returns {boolean}
+     */
+    clipKeeps(u, v, w, globe = false) {
+        const cv = this.slot?.clipValues;
+        if (!cv) return true;
+        let x = u - 0.5,
+            y = v - 0.5,
+            z = w - 0.5;
+        const rot = this.engine?.clipping?.rotation;
+        if (rot && (rot[0] || rot[1] || rot[2])) {
+            // rotateZ, rotateY, rotateX of the shaders, in that order
+            let s = Math.sin(Math.PI * rot[2]),
+                c = Math.cos(Math.PI * rot[2]);
+            [x, z] = [c * x - s * z, s * x + c * z];
+            s = Math.sin(Math.PI * rot[1]);
+            c = Math.cos(Math.PI * rot[1]);
+            [x, y] = [c * x + s * y, -s * x + c * y];
+            s = Math.sin(Math.PI * rot[0]);
+            c = Math.cos(Math.PI * rot[0]);
+            [y, z] = [c * y + s * z, -s * y + c * z];
+        }
+        x += 0.5;
+        y += 0.5;
+        z += 0.5;
+        const lonOut = globe && cv[0] > cv[3] ? x > cv[3] && x < cv[0] : x < cv[0] || x > cv[3];
+        return !(lonOut || y < cv[1] || z < cv[2] || y > cv[4] || z > cv[5]);
+    }
+
+    /**
      * Pick (orbit pivot, voxel hover): the first clearly visible voxel the
      * ray meets in the shown planar volume — inside the threshold range and
-     * a quarter into it, as the iso surface draws it.
+     * a quarter into it, as the iso surface draws it, where the clipping keeps it.
      * @param {THREE.Raycaster} raycaster
      * @returns {{distance: number, ix: number, iy: number, iz: number, W: number, H: number, D: number,
      *   u: number, v: number, w: number, norm: number, uvw: {x, y, z}, point: THREE.Vector3}|null}
@@ -777,6 +815,7 @@ class VolumeLayer {
             const v = a.y + 0.5 + (b.y - a.y) * t;
             const w = a.z + 0.5 + (b.z - a.z) * t;
             if (u < 0 || u > 1 || v < 0 || v > 1 || w < 0 || w > 1) continue;
+            if (!this.clipKeeps(u, v, w)) continue;
             const ix = Math.min(Math.floor(u * W), W - 1);
             const iy = Math.min(Math.floor(v * H), H - 1);
             const iz = Math.min(Math.floor(w * D), D - 1);
@@ -827,6 +866,7 @@ class VolumeLayer {
             const v = (lat1 - Math.asin(Math.max(-1, Math.min(1, p.y / r)))) / (lat1 - lat0);
             const w = (outerR - r) / (outerR - innerR);
             if (s < 0 || s > 1 || v < 0 || v > 1 || w < 0 || w > 1) continue;
+            if (!this.clipKeeps(s, v, w, true)) continue;
             const ix = Math.min(Math.floor(s * W), W - 1);
             const iy = Math.min(Math.floor(v * H), H - 1);
             const iz = Math.min(Math.floor(w * D), D - 1);

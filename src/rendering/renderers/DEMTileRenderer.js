@@ -4064,7 +4064,10 @@ ${TERRAIN_COLOUR_GLSL}
             const level = this.levelAt(lon, lat)?.level ?? this._globeQuadtree?.stats.middle?.data ?? this.zoom;
             return 360 / (this.tileSize * 2 ** level);
         }
-        if (this._patch) return 360 / (this.tileSize * 2 ** (this._renderedZoom ?? this.zoom));
+        // The globe's patch, the plane's one-level window: a pixel of the level committed
+        if (this._patch || (this.projection === 'planar' && this.planeEngine)) {
+            return 360 / (this.tileSize * 2 ** (this._renderedZoom ?? this.zoom));
+        }
         return 360 / (this.sphereMaterial?.uniforms?.displacementMapSize?.value?.x || 4096);
     }
 

@@ -92,15 +92,16 @@ export function globeSurfaceHit(ray, mesh, relief, valueAt, step) {
 }
 
 /**
- * The relief a DEM's quadtree laid flat on the plane is drawn with (Kaveh 2026-11-20, phase 5): sea level's world Y,
- * the values' clamp (the colour range), the plane's vertical rule above and below sea level (metres ×
- * WORLD_Y_PER_METER × exaggeration).
- * @param {Object} dem - DEMTileRenderer, its quadtree drawing the plane
+ * The relief a DEM's ground on the plane is drawn with, its quadtree laid flat (Kaveh 2026-11-20, phase 5) or its
+ * one-level window (the same uniforms): sea level's world Y, the values' clamp (the colour range), the plane's vertical
+ * rule above and below sea level (metres × WORLD_Y_PER_METER × exaggeration).
+ * @param {Object} dem - DEMTileRenderer drawing the plane
+ * @param {{y0: number}|null} [place] - The plane's frame (default: its quadtree's; the window's: DemLayer.planeFrame)
  * @returns {{y0: number, minZ: number, maxZ: number, up: number, down: number}|null}
  */
-export function planeRelief(dem) {
-    const u = dem._globeQuadtree?.material?.uniforms;
-    const place = dem.quadtreePlace?.();
+export function planeRelief(dem, place = dem.quadtreePlace?.()) {
+    // The quadtree's material, else the one-level window's (the same uniforms: the quadtree copies them)
+    const u = (dem._quadtree ? dem._globeQuadtree?.material : dem.planeMaterial)?.uniforms;
     if (!u || !place) return null;
     const own = u.normMin.value !== 0 || u.normMax.value !== 0;
     const spread = u.stdDev_mult.value * u.stdDev.value;
@@ -544,7 +545,6 @@ export function createHover(app) {
         'border-radius:3px;line-height:1.3;white-space:nowrap;';
     document.body.appendChild(demCursorLabel);
 
-    const demHitPt = new THREE.Vector3();
     {
         const canvas = document.getElementById('canvas-container');
         canvas.addEventListener('mousemove', (e) => {
@@ -578,74 +578,8 @@ export function createHover(app) {
                 hoverGlobe(e, demLayer, dem, demMesh, dsId);
                 return;
             }
-            // The plane's quadtree: the ray's sea-level hit, then the level drawn there
-            if (flat) {
-                hoverPlaneQuadtree(e, demLayer, dem, dsId);
-                return;
-            }
-
-            // O(1) ray–plane intersection at Y=0 instead of raycasting 4M triangles
-            const ray = demRaycaster.ray;
-            if (Math.abs(ray.direction.y) < 1e-8) {
-                hideDemDisc();
-                return;
-            }
-            const t = -ray.origin.y / ray.direction.y;
-            if (t < 0) {
-                hideDemDisc();
-                return;
-            }
-            demHitPt.copy(ray.direction).multiplyScalar(t).add(ray.origin);
-            const worldX = demHitPt.x,
-                worldZ = demHitPt.z;
-
-            // World coords → UV via mesh transform
-            const mu = dem.planeMaterial.uniforms;
-            const ps = mu.planeSize.value;
-            const sc = demMesh.scale?.x || dem.coordinateScale;
-            const u = (worldX / sc + ps / 2) / ps;
-            const v = (-worldZ / sc + ps / 2) / ps;
-            if (u < 0 || u > 1 || v < 0 || v > 1) {
-                hideDemDisc();
-                return;
-            }
-
-            // Sample elevation
-            const ox = mu.mosaicOrigin.value.x;
-            const oy = mu.mosaicOrigin.value.y;
-            const elev = dem.sampleAtMosaic(ox + u * ps, oy + (1 - v) * ps);
-            if (elev == null || isNaN(elev)) {
-                hideDemDisc();
-                return;
-            }
-
-            // Geo coords from viewport source region
-            const view = viewBounds();
-            let lon = 0,
-                lat = 0;
-            if (view) {
-                lon = view.lonMin + u * (view.lonMax - view.lonMin);
-                lat = view.latMax - (1 - v) * (view.latMax - view.latMin);
-            }
-            showDemReading(e, demLayer, lat, lon, elev);
-
-            // Its Raw Data row: the cell of the 256×256 grid (DEM rawData, GPU atlas path)
-            const demCol = Math.max(0, Math.min(RAW_GRID - 1, Math.floor(u * RAW_GRID)));
-            const demRow = Math.max(0, Math.min(RAW_GRID - 1, Math.floor((1 - v) * RAW_GRID)));
-            app.layers.host.hovered({ datasetId: dsId, key: demRow * RAW_GRID + demCol });
-
-            // Disc gizmo at displaced surface point
-            const ry = dem.settings.rescaleY;
-            demHitPt.set(worldX, elev * ry, worldZ);
-
-            // Surface normal from elevation gradient (3-point central difference)
-            const eps = 0.002;
-            const eR = dem.sampleAtMosaic(ox + (u + eps) * ps, oy + (1 - v) * ps) || elev;
-            const eU = dem.sampleAtMosaic(ox + u * ps, oy + (1 - (v + eps)) * ps) || elev;
-            const hStep = eps * ps * sc; // world-space horizontal step
-            const dYdx = ((eR - elev) * ry) / hStep;
-            const dYdz = ((eU - elev) * ry) / hStep;
-            placeDemDisc(demHitPt, new THREE.Vector3(-dYdx, 1, -dYdz).normalize());
+            // On the plane, its quadtree or its one-level window: the ray's sea-level hit, then the level drawn there
+            hoverPlane(e, demLayer, dem, dsId);
         });
     }
 
@@ -701,8 +635,13 @@ export function createHover(app) {
             (lon, lat) => demLayer.elevationAt(lon, lat),
             (lon, lat) => dem.globeStepAt(lon, lat)
         );
-        // Only inside the globe's data viewport box, where the terrain is drawn (Kaveh 2026-11-16)
-        if (!hit || !inGlobeBox(app.viewportManager?.globe?.box?.() ?? null, hit.lon, hit.lat)) {
+        // Only inside the globe's data viewport box, where the terrain is drawn (Kaveh 2026-11-16), and what its
+        // clipping keeps (Kaveh 2026-11-22, "Fix the hover and probe clipping issue")
+        if (
+            !hit ||
+            !inGlobeBox(app.viewportManager?.globe?.box?.() ?? null, hit.lon, hit.lat) ||
+            !demLayer.clipKeeps(hit.lon, hit.lat)
+        ) {
             hideDemDisc();
             return;
         }
@@ -723,13 +662,15 @@ export function createHover(app) {
     }
 
     /**
-     * On the plane's quadtree (Kaveh 2026-11-20, phase 5): the ground under the pointer from the ray's sea-level hit,
-     * its value at the level drawn there, the disc along its relief; nothing outside the data viewport (Kaveh's
-     * permanent rule); its Raw Data row where the point lies in the table's grid.
+     * On the plane (Kaveh 2026-11-20, phase 5; its one-level window too: Kaveh 2026-11-22, "Fix the hover and probe clipping issue": the old window path read the mesh as
+     * 2,048 units wide, it is rescaled, and away from the middle read and named the wrong point): the ground under
+     * the pointer from the ray's sea-level hit, its value at the level drawn there, the disc along its relief; nothing
+     * outside the data viewport (Kaveh's permanent rule) nor where the clipping cuts the terrain away; its Raw Data row
+     * where the point lies in the table's grid.
      */
-    function hoverPlaneQuadtree(e, demLayer, dem, dsId) {
-        const place = dem.quadtreePlace();
-        const relief = planeRelief(dem);
+    function hoverPlane(e, demLayer, dem, dsId) {
+        const place = dem.quadtreePlace() ?? demLayer.planeFrame?.();
+        const relief = place && planeRelief(dem, place);
         const hit =
             place &&
             relief &&
@@ -740,9 +681,12 @@ export function createHover(app) {
                 (lon, lat) => demLayer.elevationAt(lon, lat),
                 (lon, lat) => dem.globeStepAt(lon, lat)
             );
-        const box = dem._globeQuadtree?.box;
-        const view = box && { lonMin: box.west, lonMax: box.east, latMin: box.south, latMax: box.north };
-        if (!hit || !inView(view, hit.lon, hit.lat)) {
+        const box = dem._quadtree ? dem._globeQuadtree?.box : null;
+        const view = box
+            ? { lonMin: box.west, lonMax: box.east, latMin: box.south, latMax: box.north }
+            : app.viewportManager?.getSubRectDims?.();
+        // Nothing outside the data viewport, nor where the clipping cuts the terrain away
+        if (!hit || !inView(view, hit.lon, hit.lat) || !demLayer.clipKeeps(hit.lon, hit.lat)) {
             hideDemDisc();
             return;
         }

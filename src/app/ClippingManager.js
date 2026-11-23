@@ -304,6 +304,8 @@ export class ClippingManager {
         for (const [datasetId, layer] of this.APP.layers?.declaring('clipping') || []) {
             layer.setClipping(this._bucketForDataset(pm?.getDataset?.(datasetId) || null));
         }
+        // The probe's stings through a volume read what is kept only
+        this.APP.dataAnalysisPanel?.clippingChanged?.();
     }
 
     // ====================================================================
@@ -480,6 +482,7 @@ export class ClippingManager {
             }
             layer.setClipping(bucket);
         }
+        this.APP.dataAnalysisPanel?.clippingChanged?.();
     }
 
     /** Get the dataset name for display in dialogs */
