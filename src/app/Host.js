@@ -43,7 +43,7 @@ export function createHost(app) {
         camera: () => app.camera,
         canvas: () => app.renderer?.domElement,
         // More frames while a layer animates on its own (particle flow)
-        requestRender: (frames) => app.requestRender?.(frames),
+        requestRender: (frames, ms) => app.requestRender?.(frames, ms),
         // A layer's values changed (new tiles, another window): their readers follow
         dataChanged: (datasetId) => {
             app.rawDataPanel?.dataChanged?.(datasetId);

@@ -327,7 +327,7 @@ class DemLayer {
         // The GPU Atlas row or the Acceleration Structure turned the globe's patch or quadtree on or off: placed again
         r.onPatchChanged = () => this._placeGlobe();
         // The quadtree's tiles or nodes shown: the terrain's readers follow, the idle loop draws them
-        r.onQuadtreeCommit = (_, heights) => this._quadtreeRendered(heights);
+        r.onQuadtreeCommit = (dem, heights) => this._quadtreeRendered(heights, dem._globeQuadtree?.fadeLeft?.() ?? 0);
         // Made on the first switch to it: cut at the clipping box from the start
         r.onQuadtreeMade = (q) => q.setClip(this._clip);
         r.onRenderComplete = () => {
@@ -628,10 +628,12 @@ class DemLayer {
      * rest, and with the camera still new heights at least every QUADTREE_TILES_MS ('tiles': Kaveh 2026-11-21, phase
      * 4, "cut if it costs frames")
      * @param {boolean} [heights] - Tiles newly drawn or the terrain shown; false: its nodes alone (the camera moved)
+     * @param {number} [fading] - How long its tiles still ease in (ms; Kaveh 2026-11-23, "a cheap fade"): frames
+     *   drawn that long
      */
-    _quadtreeRendered(heights = true) {
+    _quadtreeRendered(heights = true, fading = 0) {
         this.root.visible = true;
-        this.host.requestRender?.(2);
+        this.host.requestRender?.(2, fading);
         this.host.terrain?.rendered(this, 'nodes');
         const now = performance.now();
         if (heights) this._heightsSince ??= now;

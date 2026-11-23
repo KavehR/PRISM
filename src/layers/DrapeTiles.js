@@ -36,6 +36,7 @@
  */
 import * as THREE from 'three';
 import { drapeAtlasFor } from '../rendering/DrapeAtlas.js';
+import { FADE_NONE, TileFades, packBefore } from '../rendering/tileFade.js';
 import { DRAPE_LEVELS, DRAPE_MAP_WIDTH, drawnParts } from '../rendering/renderers/GlobeQuadtree.js';
 
 /** Layers the terrain's shader blends. */
@@ -164,9 +165,12 @@ export function fillDrapeMap(data, width, row0, win, level, slotOf, has, used) {
 
 /**
  * One cell of a map at `o` in `data`: its tile's slot; else its nearest parent held (never above MIN_LEVEL) and the
- * levels up to it; else none (-1, -1); none where the layer has no tile
+ * levels up to it; else none (-1, -1); none where the layer has no tile. The quadtree's map (`fade` given, null for
+ * none) also its fade (Kaveh 2026-11-23, "a cheap fade": tileFade.js): its start, and while it fades the tile it read
+ * before (an own read's in g and b, a borrowed read's packed in r)
+ * @param {Function|null} [fade] - (level, x, y, read: {slot, up}) => ({start, slot, up}|null)
  */
-function drapeCell(data, o, level, x, y, slotOf, has, used) {
+function drapeCell(data, o, level, x, y, slotOf, has, used, fade = undefined) {
     let slot = -1;
     let parent = -1;
     let up = 0;
@@ -185,11 +189,23 @@ function drapeCell(data, o, level, x, y, slotOf, has, used) {
     data[o] = slot;
     data[o + 1] = parent;
     data[o + 2] = up;
-    data[o + 3] = 0;
+    data[o + 3] = fade === undefined ? 0 : FADE_NONE;
     if (used) {
         if (slot >= 0) used.add(slot);
         if (parent >= 0) used.add(parent);
     }
+    if (!fade || (slot < 0 && parent < 0)) return;
+    const f = fade(level, x, y, slot >= 0 ? { slot, up: 0 } : { slot: parent, up });
+    if (!f) return;
+    data[o + 3] = f.start;
+    if (f.slot < 0) return;
+    if (slot >= 0) {
+        data[o + 1] = f.slot;
+        data[o + 2] = f.up;
+    } else {
+        data[o] = packBefore(f.slot, f.up);
+    }
+    used?.add(f.slot);
 }
 
 /**
@@ -325,19 +341,21 @@ export function quadtreeDrapeLayout(bands) {
  * The quadtree's map (GlobeQuadtree's qtDrapeTiles reads it): per layer i and level l the head texel i ×
  * DRAPE_LEVELS + l (its band's first column + first row × 4096, columns, rows, first texel; none: zeros), then each
  * band's texels row-major, a cell each (its tile's slot, else its nearest parent's and the levels up, none where the
- * layer has no tile)
+ * layer has no tile; its fade: drapeCell)
  * @param {Float32Array} data
  * @param {Map<number, {x0: number, y0: number, w: number, h: number}>[]} bands - Per layer, by level
  * @param {Map<number, number>[]} starts - quadtreeDrapeLayout's
  * @param {(i: number, level: number, x: number, y: number) => number} slotOf - Layer i's tile slot, -1 when not held
  * @param {(i: number, level: number, x: number, y: number) => boolean} has - Whether layer i has that tile
  * @param {Set<number>} [used] - Receives the slots the map shows
+ * @param {Function} [fades] - (i, level, x, y, read) => fade, as drapeCell's with the layer first; none: no fades
  */
-export function fillQuadtreeDrapeMap(data, bands, starts, slotOf, has, used) {
+export function fillQuadtreeDrapeMap(data, bands, starts, slotOf, has, used, fades = null) {
     data.fill(0, 0, DRAPE_MAX_LAYERS * DRAPE_LEVELS * 4);
     bands.forEach((byLevel, i) => {
         const slotOfI = (level, x, y) => slotOf(i, level, x, y);
         const hasI = (level, x, y) => has(i, level, x, y);
+        const fadeI = fades ? (level, x, y, read) => fades(i, level, x, y, read) : null;
         for (const [level, b] of byLevel) {
             const start = starts[i].get(level);
             const head = (i * DRAPE_LEVELS + level) * 4;
@@ -348,7 +366,8 @@ export function fillQuadtreeDrapeMap(data, bands, starts, slotOf, has, used) {
             const n = 2 ** level;
             for (let r = 0; r < b.h; r++) {
                 for (let c = 0; c < b.w; c++) {
-                    drapeCell(data, (start + r * b.w + c) * 4, level, (b.x0 + c) % n, b.y0 + r, slotOfI, hasI, used);
+                    const o = (start + r * b.w + c) * 4;
+                    drapeCell(data, o, level, (b.x0 + c) % n, b.y0 + r, slotOfI, hasI, used, fadeI);
                 }
             }
         }
@@ -428,6 +447,9 @@ export class DrapeTiles {
         this._qtTex = null;
         this._uploads = []; // tiles to upload: {layer, key, image}
         this._queued = new Set(); // their keys
+        // The quadtree's map's fades (Kaveh 2026-11-23, "a cheap fade": tileFade.js) and the layers its last map drew
+        this._fades = new TileFades();
+        this._fadeLayers = new Set();
         this._uploadTimer = null;
         this._remapTimer = null;
         this._commitQueued = false;
@@ -766,6 +788,9 @@ export class DrapeTiles {
         // Its atlas made again, empty (a WebGL context loss: DrapeAtlas.restore): planned and asked for again
         else if (atlas.generation !== this._generation) {
             this._generation = atlas.generation;
+            // What it uploads from now is new to the GPU (its cells ease in again)
+            this._fades.clear();
+            this._fadeLayers.clear();
             this._plan = null;
             this._uploads.length = 0;
             this._queued.clear();
@@ -954,14 +979,32 @@ export class DrapeTiles {
             this._qtTex.flipY = false;
         }
         const used = new Set();
+        // Each cell's fade (Kaveh 2026-11-23, "a cheap fade": tileFade.js): its read against what the last map drew
+        // there (its own cell, else the nearest above it; its key its layer's tile), a layer new to the map from
+        // nothing
+        const fades = this._fades;
+        const before = this._fadeLayers;
+        this._fadeLayers = new Set(parts.map((p) => p.layer));
+        fades.begin();
+        const keyOf = (layer, lv, x, y) => this._key(layer, lv, x, y);
+        const fade = (i, lv, x, y, read) => {
+            const layer = parts[i].layer;
+            const ancestors = function* () {
+                for (let d = 1; lv - d >= MIN_LEVEL; d++) yield keyOf(layer, lv - d, x >> d, y >> d);
+            };
+            const f = fades.read(keyOf(layer, lv, x, y), lv - read.up, read.slot, ancestors, !before.has(layer));
+            return f ? { start: f.start, slot: f.slot, up: f.slot >= 0 ? lv - f.level : 0 } : null;
+        };
         fillQuadtreeDrapeMap(
             this._qtData,
             bands,
             starts,
             (i, lv, x, y) => atlas.slot(this._key(parts[i].layer, lv, x, y)),
             (i, lv, x, y) => this._has(parts[i].layer, lv, x, y),
-            used
+            used,
+            fade
         );
+        fades.end();
         atlas.pin(this, used);
         this._qtTex.needsUpdate = true;
         this.dem.setDrapeTiles({
@@ -977,7 +1020,8 @@ export class DrapeTiles {
             })),
             keepsGround: !!this.layers[0].renderer.transparent,
         });
-        this.layers[0].renderer.onDrawn?.();
+        // Drawn: frames for as long as its cells still ease in
+        this.layers[0].renderer.onDrawn?.(fades.left());
     }
 
     /**

@@ -60,6 +60,7 @@
 import * as THREE from 'three';
 import { calculateValidTileBounds } from '../../utils/CoordinateTransforms.js';
 import { createLogger } from '../../utils/Logger.js';
+import { FADE_NONE, TILE_FADE_GLSL, TileFades, packBefore } from '../tileFade.js';
 import {
     ATLAS_SAMPLE_GLSL,
     ATLAS_UNIFORMS_GLSL,
@@ -1002,16 +1003,20 @@ export function pageBands(grid, leaves, plan = {}) {
 
 /**
  * The page table for a set of leaves: per data level its band (pageBands), laid out one after the other, row-major
- * (`starts`: each band's first texel); each named tile's texel (r, g, b, 0): its atlas slot (r), else its nearest
- * ancestor's (g) and the levels up to it (b); -1 where none; the band's other texels -1 (the shader walks up a level).
+ * (`starts`: each band's first texel); each named tile's texel (r, g, b, a): its atlas slot (r), else its nearest
+ * ancestor's (g) and the levels up to it (b); -1 where none; the band's other texels -1 (the shader walks up a level);
+ * a its fade's start, with the tile it read before while it fades (Kaveh 2026-11-23, "a cheap fade": tileFade.js).
  * @param {Object} grid
  * @param {{z: number, x: number, y: number}[]} leaves
  * @param {(z: number, x: number, y: number) => number} slotFor - A tile's atlas slot, -1 when it holds none
  * @param {{cap?: number, held?: Object|null}} [plan] - As pageBands
+ * @param {(D: number, x: number, y: number, read: {slot: number, up: number}) => ({start: number, slot: number, up:
+ *   number}|null)} [fades] - A named tile's fade from the tile it reads (its own, up 0, or its ancestor's): since when,
+ *   from which tile and how many levels up from the entry's (slot -1: none); none: no fades
  * @returns {{bands: Map, starts: Map, total: number, data: Float32Array, missing: number}} missing: named tiles shown
  *   by an ancestor
  */
-export function pageTable(grid, leaves, slotFor, plan = {}) {
+export function pageTable(grid, leaves, slotFor, plan = {}, fades = null) {
     const { tiles, bands } = pageBands(grid, leaves, plan);
     const starts = new Map();
     let total = 0;
@@ -1041,21 +1046,38 @@ export function pageTable(grid, leaves, slotFor, plan = {}) {
             const x = k % 4096;
             const at = (start + (y - b.y0) * b.w + ((((x - b.x0) % n) + n) % n)) * 4;
             data[at + 2] = 0;
-            data[at + 3] = 0;
+            data[at + 3] = FADE_NONE;
+            // The nearest tile the atlas holds `from` levels up and more (down to level 0: a pick under the roots'
+            // level reads its own levels)
+            const ancestor = (from) => {
+                for (let up = from; D - up >= 0; up++) {
+                    const s = slot(D - up, x >> up, y >> up);
+                    if (s >= 0) return { slot: s, up };
+                }
+                return null;
+            };
             const own = slot(D, x, y);
+            let read = null;
             if (own >= 0) {
                 data[at] = own;
-                continue;
-            }
-            missing++;
-            // Down to level 0: a pick under the roots' level reads its own levels
-            for (let up = 1; D - up >= 0; up++) {
-                const parent = slot(D - up, x >> up, y >> up);
-                if (parent >= 0) {
-                    data[at + 1] = parent;
-                    data[at + 2] = up;
-                    break;
+                read = { slot: own, up: 0 };
+            } else {
+                missing++;
+                read = ancestor(1);
+                if (read) {
+                    data[at + 1] = read.slot;
+                    data[at + 2] = read.up;
                 }
+            }
+            const fade = read && fades ? fades(D, x, y, read) : null;
+            if (!fade) continue;
+            data[at + 3] = fade.start;
+            if (fade.slot < 0) continue;
+            if (own >= 0) {
+                data[at + 1] = fade.slot;
+                data[at + 2] = fade.up;
+            } else {
+                data[at] = packBefore(fade.slot, fade.up);
             }
         }
     }
@@ -1318,6 +1340,7 @@ ${ATLAS_UNIFORMS_GLSL}
             flat out float vQtLevel;
 
 ${ATLAS_SAMPLE_GLSL}
+${TILE_FADE_GLSL}
 
             float globeLift(float e) {
                 return e * (e >= 0.0 ? globeRescaleSurface : globeRescaleDepth);
@@ -1329,8 +1352,11 @@ ${ATLAS_SAMPLE_GLSL}
             }
 
             // The atlas slot of data tile (D, tx, ty), else of its nearest ancestor the page table names, and the
-            // levels up to it; slot -1: none
-            ivec2 qtSlot(int D, int tx, int ty) {
+            // levels up to it; slot -1: none. Its entry's fade (tileFade.js): its start, and the tile it read before
+            // with its levels up from D (x -1: none)
+            ivec2 qtSlot(int D, int tx, int ty, out float fadeStart, out ivec2 before) {
+                fadeStart = ${FADE_NONE.toFixed(1)};
+                before = ivec2(-1, 0);
                 int width = int(qtPagesWidth);
                 for (int up = 0; up < ${LEVELS}; up++) {
                     int l = D - up;
@@ -1341,23 +1367,40 @@ ${ATLAS_SAMPLE_GLSL}
                     if (cx < int(band.z) && cy >= 0 && cy < int(band.w)) {
                         int at = int(qtBandStart[l]) + cy * int(band.z) + cx;
                         vec4 entry = texelFetch(qtPages, ivec2(at - (at / width) * width, at / width), 0);
+                        if (entry.r < 0.0 && entry.g < 0.0) continue;
+                        fadeStart = entry.a;
+                        before = tileFadeBefore(entry);
+                        before.y += up;
                         if (entry.r >= 0.0) return ivec2(int(entry.r), up);
-                        if (entry.g >= 0.0) return ivec2(int(entry.g), up + int(entry.b));
+                        return ivec2(int(entry.g), up + int(entry.b));
                     }
                 }
                 return ivec2(-1, 0);
             }
 
-            // The height at data pixel q of level D (its texel exactly; a parent's read between its texels)
+            // Data pixel q of level D read from a tile up levels above it (its texel exactly at 0; between its texels
+            // above)
+            float qtSampleUp(int slot, int up, int tx, int ty, ivec2 q) {
+                int k = 1 << up;
+                vec2 local = vec2(q & 255) + 0.5;
+                vec2 uv = (vec2(ivec2(tx, ty) & (k - 1)) * 256.0 + local) / (256.0 * float(k));
+                return sampleAtlasSlot(slot, uv);
+            }
+
+            // The height at data pixel q of level D (its texel exactly; a parent's read between its texels); a tile
+            // just come eased in from the one it replaced (Kaveh 2026-11-23, "a cheap fade"), the mean where none
             float qtHeight(int D, ivec2 q) {
                 int tx = q.x >> 8;
                 int ty = q.y >> 8;
-                ivec2 slot = qtSlot(D, tx, ty);
+                float fadeStart;
+                ivec2 before;
+                ivec2 slot = qtSlot(D, tx, ty, fadeStart, before);
                 if (slot.x < 0) return mean;
-                int k = 1 << slot.y;
-                vec2 local = vec2(q & 255) + 0.5;
-                vec2 uv = (vec2(ivec2(tx, ty) & (k - 1)) * 256.0 + local) / (256.0 * float(k));
-                return sampleAtlasSlot(slot.x, uv);
+                float h = qtSampleUp(slot.x, slot.y, tx, ty, q);
+                float t = tileFadeAt(fadeStart);
+                if (t >= 1.0) return h;
+                float was = before.x < 0 ? mean : qtSampleUp(before.x, before.y, tx, ty, q);
+                return mix(was, h, t);
             }
 
             struct QtPoint {
@@ -1592,6 +1635,7 @@ const QUADTREE_FRAGMENT_GLSL = `${TERRAIN_FRAGMENT_HEAD_GLSL}
             uniform vec4 qtDrapeLayer[4];
             uniform float qtDrapeShift;
             uniform float qtDrapeWidth;
+${TILE_FADE_GLSL}
 
             // Whether a point (its longitude unwrapped, its latitude) lies outside a box
             bool qtOutside(vec4 box, vec2 g) {
@@ -1615,6 +1659,16 @@ const QUADTREE_FRAGMENT_GLSL = `${TERRAIN_FRAGMENT_HEAD_GLSL}
             vec4 qtDrapeTexel(int at) {
                 int width = int(qtDrapeWidth);
                 return texelFetch(drapeMap, ivec2(at - (at / width) * width, at / width), 0);
+            }
+
+            // A layer's colour over a cell of level l (inCell: the point in it) from its tile up levels above: the
+            // quarter the cell covers (power-of-two AND: columns past 180 deg too), mipmapped from the gradients of the
+            // node's own longitude
+            vec4 qtDrapeRead(float slot, int up, ivec2 cell, vec2 inCell, float k, vec2 gdx, vec2 gdy) {
+                int s = 1 << up;
+                vec2 uv = (inCell + vec2(float(cell.x & (s - 1)), float(cell.y & (s - 1)))) / float(s);
+                vec2 kk = vec2(k, -k) / float(s);
+                return textureGrad(drapeAtlas, vec3(uv, slot), gdx * kk, gdy * kk);
             }
 
             // The draped layers over base, bottom to top: each layer at this point's drape level (two coarser than
@@ -1645,17 +1699,21 @@ const QUADTREE_FRAGMENT_GLSL = `${TERRAIN_FRAGMENT_HEAD_GLSL}
                         vec4 entry = qtDrapeTexel(int(head.w) + cy * int(head.y) + cx);
                         // None: nothing of this layer here (outside its box, a gap in its pyramid, nothing in yet)
                         if (entry.r < 0.0 && entry.g < 0.0) break;
-                        float slot = entry.r;
-                        vec2 uv = clamp(p - vec2(cell), 0.0, 1.0);
-                        vec2 kk = vec2(k, -k);
-                        if (slot < 0.0) {
-                            // The parent's quarter this cell covers (power-of-two AND: columns past 180 deg too)
-                            int s = 1 << int(entry.b);
-                            uv = (uv + vec2(float(cell.x & (s - 1)), float(cell.y & (s - 1)))) / float(s);
-                            kk /= float(s);
-                            slot = entry.g;
+                        vec2 inCell = clamp(p - vec2(cell), 0.0, 1.0);
+                        // Its own tile, else its nearest parent's quarter
+                        vec4 c = entry.r >= 0.0
+                            ? qtDrapeRead(entry.r, 0, cell, inCell, k, gdx, gdy)
+                            : qtDrapeRead(entry.g, int(entry.b), cell, inCell, k, gdx, gdy);
+                        // Just come: eased in from the tile it replaced, else from nothing (Kaveh 2026-11-23, "a cheap
+                        // fade"; premultiplied colours blend as they are)
+                        float t = tileFadeAt(entry.a);
+                        if (t < 1.0) {
+                            ivec2 before = tileFadeBefore(entry);
+                            vec4 was = before.x < 0
+                                ? vec4(0.0)
+                                : qtDrapeRead(float(before.x), before.y, cell, inCell, k, gdx, gdy);
+                            c = mix(was, c, t);
                         }
-                        vec4 c = textureGrad(drapeAtlas, vec3(uv, slot), gdx * kk, gdy * kk);
                         color = color * (1.0 - c.a * info.z) + c.rgb * info.z;
                         cover = max(cover, c.a * info.z);
                         break;
@@ -1747,6 +1805,8 @@ export class GlobeQuadtree {
          */
         this.onCommit = null;
         this._uploaded = 0; // tiles the last commit uploaded
+        // Its page table's fades across commits (Kaveh 2026-11-23, "a cheap fade": tileFade.js)
+        this._fades = new TileFades();
         this._active = false;
         this._shown = false;
         this._ready = false; // the roots are in: drawn from then
@@ -1930,6 +1990,8 @@ export class GlobeQuadtree {
             circularClipEnabled: { value: 0 },
             qtPages: { value: null },
             qtPagesWidth: { value: PAGES_WIDTH },
+            // The tiles' fades (tileFade.js): now, seconds of performance.now(), each frame before it draws
+            qtNow: { value: performance.now() / 1000 },
             qtBand: { value: Array.from({ length: LEVELS }, () => new THREE.Vector4(0, 0, 0, 0)) },
             qtBandStart: { value: new Float32Array(LEVELS) },
             qtAffine: { value: Array.from({ length: LEVELS }, () => new THREE.Vector4(0, 1, 0, -1)) },
@@ -2014,6 +2076,10 @@ export class GlobeQuadtree {
         mesh.frustumCulled = false;
         mesh.renderOrder = 1;
         mesh.raycast = () => {};
+        // The tiles' fades read the time it draws at (their material's, shared by every batch)
+        mesh.onBeforeRender = (renderer, scene, camera, geo, material) => {
+            material.uniforms.qtNow.value = performance.now() / 1000;
+        };
         this.group.add(mesh);
         this.meshes[i] = mesh;
         return mesh;
@@ -2353,12 +2419,22 @@ export class GlobeQuadtree {
      */
     restored() {
         if (this._disposed) return;
+        // What it uploads from now is new to the GPU (its tiles ease in again)
+        this._fades.clear();
         this._pagesDirty = true;
         this._instancesDirty = true;
         this._signature = '';
         if (!this._active) return;
         this.update(true);
         this._scheduleCommit();
+    }
+
+    /**
+     * How long its tiles still ease in (Kaveh 2026-11-23, "a cheap fade"): its layer keeps the frames coming that long
+     * @returns {number} ms (0: none)
+     */
+    fadeLeft() {
+        return this._fades.left();
     }
 
     /**
@@ -2635,7 +2711,24 @@ export class GlobeQuadtree {
             return slot;
         };
         const plan = this._plan;
-        const table = pageTable(this.grid, this.leaves, slotFor, plan);
+        // Each named tile's fade (Kaveh 2026-11-23, "a cheap fade": tileFade.js): its read against what the last commit
+        // drew there (its own entry, else the nearest above it; the first commit's from nothing, the mean), the tile
+        // before it held against other uploads while it fades
+        const fades = this._fades;
+        fades.begin();
+        const first = fades.first;
+        const fade = (D, x, y, read) => {
+            // The entries above it, nearest first: what was drawn there before it was named
+            const ancestors = function* () {
+                for (let up = 1; D - up >= 0; up++) yield nodeKey(D - up, x >> up, y >> up);
+            };
+            const f = fades.read(nodeKey(D, x, y), D - read.up, read.slot, ancestors, first);
+            if (!f) return null;
+            if (f.slot >= 0) slots.push(f.slot);
+            return { start: f.start, slot: f.slot, up: f.slot >= 0 ? D - f.level : 0 };
+        };
+        const table = pageTable(this.grid, this.leaves, slotFor, plan, fade);
+        fades.end();
         const rows = Math.max(1, Math.ceil(table.total / PAGES_WIDTH));
         if (!this._pages || this._pages.image.height < rows) {
             this._pages?.dispose();

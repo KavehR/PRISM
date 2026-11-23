@@ -186,13 +186,14 @@ test('the bands round the world the shortest way; the fit lowers every point tog
         [0, 2, 1, 52],
         [7 + 2 * 4096, 3, 1, 54],
     ]);
-    // Its tile; none held, no parent under level 1; its tile; its level-2 parent a level up; no tile there
+    // Its tile; none held, no parent under level 1; its tile; its level-2 parent a level up; no tile there. Each
+    // cell's fade's start last: none (Kaveh 2026-11-23, "a cheap fade": tileFade.js FADE_NONE)
     expect(r.cells).toEqual([
-        [5, -1, 0, 0],
-        [-1, -1, 0, 0],
-        [9, -1, 0, 0],
-        [-1, 11, 1, 0],
-        [-1, -1, 0, 0],
+        [5, -1, 0, -1e9],
+        [-1, -1, 0, -1e9],
+        [9, -1, 0, -1e9],
+        [-1, 11, 1, -1e9],
+        [-1, -1, 0, -1e9],
     ]);
     expect(r.used).toEqual([5, 9, 11]);
 });

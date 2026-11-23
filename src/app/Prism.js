@@ -261,12 +261,13 @@ export function select(app, key) {
 /**
  * The render loop: renders while the user is active (mouse, keys, touch,
  * resize), while the page animates or the timeline plays, and for the
- * frames app.requestRender(n) asks (async completions after input stops);
- * idle, it skips rendering and the GPU rests.
+ * frames app.requestRender(n, ms) asks (async completions after input stops;
+ * ms: that long, tiles easing in); idle, it skips rendering and the GPU rests.
  */
 function renderLoop(app, frame) {
     let lastActivity = performance.now();
     let budget = 0; // frames requested
+    let until = 0; // rendering asked for until then (performance.now())
 
     const active = () => {
         lastActivity = performance.now();
@@ -276,9 +277,13 @@ function renderLoop(app, frame) {
     }
     window.addEventListener('resize', active, { passive: true });
 
-    /** Request N rendered frames for async events (data load, worker). */
-    app.requestRender = (frames) => {
+    /**
+     * Request N rendered frames for async events (data load, worker), and every frame for `ms` (tiles easing in:
+     * Kaveh 2026-11-23, "a cheap fade")
+     */
+    app.requestRender = (frames, ms = 0) => {
         budget = Math.max(budget, frames ?? 2);
+        if (ms > 0) until = Math.max(until, performance.now() + ms);
     };
 
     // The materials not drawn yet (the globe's on the plane, hidden layers'), compiled while the page rests
@@ -302,7 +307,11 @@ function renderLoop(app, frame) {
         // The camera drawn with, from the user's camera and the globe's turn and growth (GlobeCamera.js)
         app.syncCamera?.();
         const render =
-            now - lastActivity < IDLE_TIMEOUT || budget > 0 || !!frame.busy?.() || app.timelineAnimator?.isPlaying;
+            now - lastActivity < IDLE_TIMEOUT ||
+            budget > 0 ||
+            now < until ||
+            !!frame.busy?.() ||
+            app.timelineAnimator?.isPlaying;
         if (render) {
             if (budget > 0) budget--;
             // Per-frame layer work (screen-space arrows, particle and smoke flow)

@@ -319,7 +319,8 @@ class WmsLayer {
             transparent: !!wm.transparent,
         });
         // Images arrive after the input that asked for them: the idle loop must draw them
-        this.renderer.onDrawn = () => host.requestRender?.(2);
+        // Drawn: a redraw, frames for as long as its tiles still ease in (DrapeTiles, ms)
+        this.renderer.onDrawn = (fading = 0) => host.requestRender?.(2, fading);
         if (this.renderer.picture) this.renderer.onDrawn();
         // Read tile by tile on its terrain (DrapeTiles): its arrivals and asks go to the terrain's tiles
         this.renderer.onTileArrived = (tile, image) => tiledOn.get(this._dem)?.arrived(this, tile, image);
