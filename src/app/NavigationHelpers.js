@@ -116,14 +116,16 @@ export class NavigationHelpers {
 
     navigateToGeoBounds(west, east, south, north) {
         const APP = this.APP;
-        // On the globe its data viewport goes there (Kaveh 2026-11-14, "Moves the viewport"): the centre on the
-        // layer, the box its area with the margin below; the clipping follows, the label and the Sun with the centre
+        // On the globe (Kaveh 2026-11-14, "Moves the viewport"; 2026-11-23, "Frame it, globe stays whole"): the globe
+        // turns to face the layer, its centre there (the label and the Sun with it), and the camera flies in to frame
+        // its area with the margin below; nothing cut, the clipping as it is
         const globe = APP.viewportManager.globe;
         if (APP.currentProjection === 'spherical' && globe) {
             globe.goTo({ west, east, south, north });
-            APP.clippingManager?.setGlobeClippingToViewport(globe.box());
-            // The globe turned and grown under the camera at once
+            // The globe turned under the camera at once, the camera then flying in
             APP.syncCamera?.();
+            const pose = APP.globeCamera?.framePose();
+            if (pose) APP.animateCameraTo?.({ ...pose, duration: 400 });
             APP.requestRender?.(2);
             return;
         }

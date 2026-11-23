@@ -164,7 +164,7 @@ test.describe('Globe layers on the grown globe', () => {
         expect(r.plane).toEqual({ tracks: 1, tracksCut: 0, coastCut: 0 });
     });
 
-    test("earthquakes where the volume shows their depth, at the world view and dug in, drawn there at once (each frame on the GPU, Kaveh 2026-11-16: no lag behind the volume while + is held); picked only inside the box; the example's area kept on the switch ('What the plane shows')", async ({
+    test("earthquakes where the volume shows their depth, at the world view and dug in, drawn there at once (each frame on the GPU, Kaveh 2026-11-16: no lag behind the volume while + is held); picked only inside the box; the example's area faced on the switch, the globe whole ('Frame it, globe stays whole')", async ({
         prismPage: page,
     }) => {
         const r = await page.evaluate(async () => {
@@ -173,11 +173,13 @@ test.describe('Globe layers on the grown globe', () => {
             const volume = G.named('UU-P07 - Mantle Temperature Anomalies');
             const quakes = G.ofType('vector-features');
             await G.until(() => quakes.layer.renderer?.layers?.size > 0);
-            // The example shows a 16° area on the plane (its clipping box the whole world): the globe opens on it
+            // The example shows a 16° area on the plane (its clipping box the whole world): the globe faces it, whole
             APP.setProjection('spherical');
             const opened = {
                 k: G.k(),
                 box: APP.viewportManager.globe.box(),
+                framed: { ...APP.viewportManager.globe.framed },
+                centre: APP.viewportManager.globe.centre(),
                 clip: ['west', 'east', 'south', 'north'].map((s) => APP.clipping[s]),
             };
             const fr = quakes.layer.renderer;
@@ -218,9 +220,15 @@ test.describe('Globe layers on the grown globe', () => {
             };
             return { opened, world: await check(0, 0, 360, 180), dug: await check(142, 38, 6) };
         });
-        // The example's 16° area (6.5°E to 22.5°E, 29.5°N to 45.5°N), dug in, the clipping set to it
-        expect(r.opened.k).toBeCloseTo(2 / ((16 * Math.PI) / 180), 6);
-        r.opened.clip.forEach((v, i) => expect(v).toBeCloseTo([6.5, 22.5, 29.5, 45.5][i], 6));
+        // The example's 16° area (6.5°E to 22.5°E, 29.5°N to 45.5°N) faced and framed, the globe whole, nothing cut
+        // (Kaveh 2026-11-23, "Frame it, globe stays whole")
+        expect(r.opened.k).toBe(1);
+        expect(r.opened.box).toEqual({ west: -180, east: 180, south: -90, north: 90 });
+        expect(r.opened.framed.width).toBeCloseTo(16, 6);
+        expect(r.opened.framed.height).toBeCloseTo(16, 6);
+        expect(r.opened.centre.lon).toBeCloseTo(14.5, 6);
+        expect(r.opened.centre.lat).toBeCloseTo(37.5, 6);
+        expect(r.opened.clip).toEqual([-180, 180, -90, 90]);
         expect(r.world.k).toBe(1);
         expect(r.world.drawn).toBeLessThan(1e-6);
         expect(r.world.worst).toBeLessThan(1e-6);
@@ -242,6 +250,11 @@ test.describe('Globe layers on the grown globe', () => {
             const outlines = G.ofType('flood-outlines');
             await G.until(() => !!faults.layer.renderer?.layers?.size && !!waves.layer.fans && !!outlines.layer.meta);
             // The Front pose (the Projection dropdown's switch): the box faces the camera
+            // The plane's whole world: the user's switch takes the Front pose (a narrower plane view is framed nearer:
+            // Kaveh 2026-11-23, "Frame it, globe stays whole")
+            APP.viewportManager.setViewportFromGeo(-180, 180, -90, 90);
+            APP.viewportManager.recreateTexture();
+            APP.clippingManager.setPlanarClippingToViewport();
             APP.setProjection('spherical', { user: true });
             await G.sleep(1000);
             G.box(141.5, 38.3, 8);

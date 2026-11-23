@@ -98,6 +98,11 @@ test.describe('Globe terrain patch', () => {
     }) => {
         const r = await page.evaluate(async () => {
             // The switch's pose (Front): what the camera sees of the world is the half facing it, 143° across
+            // The plane's whole world: the user's switch takes the Front pose (a narrower plane view is framed nearer:
+            // Kaveh 2026-11-23, "Frame it, globe stays whole")
+            APP.viewportManager.setViewportFromGeo(-180, 180, -90, 90);
+            APP.viewportManager.recreateTexture();
+            APP.clippingManager.setPlanarClippingToViewport();
             APP.setProjection('spherical', { user: true });
             for (let i = 0; i < 50 && !APP.controls.enabled; i++) await G.sleep(100);
             G.box(0, 0, 360, 180);
@@ -184,6 +189,11 @@ test.describe('Globe terrain patch', () => {
         prismPage: page,
     }) => {
         const r = await page.evaluate(async () => {
+            // The plane's whole world: the user's switch takes the Front pose (a narrower plane view is framed nearer:
+            // Kaveh 2026-11-23, "Frame it, globe stays whole")
+            APP.viewportManager.setViewportFromGeo(-180, 180, -90, 90);
+            APP.viewportManager.recreateTexture();
+            APP.clippingManager.setPlanarClippingToViewport();
             APP.setProjection('spherical', { user: true });
             for (let i = 0; i < 50 && !APP.controls.enabled; i++) await G.sleep(100);
             // The whole world's data viewport (the page may start on a narrower view)
@@ -309,6 +319,11 @@ test.describe('Globe terrain patch', () => {
     }) => {
         const r = await page.evaluate(async () => {
             const THREE = await import('three');
+            // The plane's whole world: the user's switch takes the Front pose (a narrower plane view is framed nearer:
+            // Kaveh 2026-11-23, "Frame it, globe stays whole")
+            APP.viewportManager.setViewportFromGeo(-180, 180, -90, 90);
+            APP.viewportManager.recreateTexture();
+            APP.clippingManager.setPlanarClippingToViewport();
             APP.setProjection('spherical', { user: true });
             G.box(10, 46, 20);
             await G.drawn();

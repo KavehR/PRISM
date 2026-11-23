@@ -3,21 +3,21 @@
  * arrows turn the globe under the camera as Blender's turntable (Kaveh 2026-11-15, "Like the mouse", "Globe turns,
  * camera stays"), over a pole ("Goes over the top"), the whole globe centred on the grid, the data viewport's centre
  * facing the front (Kaveh 2026-11-16, "like a Front one"); its label, the status bar and the Sun follow ("Everything lit
- * follows it"); + and − narrow and widen its box, the clipping, and the globe grows behind its centre under the camera
- * ("Box stays in front"), its relief kept at the plane's scale ("Globe grows, camera stays", "Like the plane"); the
- * user's switch takes the camera to the Front pose and back to its plane pose; the Lighting Mode
- * (Kaveh 2026-11-16): From Camera by default, the Sun on choice; the grid stays where it was; back on the plane the
- * view takes its box, shifted to fit across 180°, and an untouched return to the globe brings its centre and box back;
- * Go to layer moves it ("Moves the viewport"); a project file keeps it ("Save it"); Reset Clipping on the globe gives
- * back its box; mouse drags there are the Orbit Mode's, Auto-Center from the start, about the vertical through the
- * centre.
+ * follows it"); + and − move the camera as the wheel does, towards the ground in the middle of the screen (Kaveh
+ * 2026-11-23, "Zoom like the wheel"), never the box; the user's switch frames the plane's view (the Front pose for the
+ * world) and goes back to its plane pose, Go to layer frames the layer, the globe whole ("Frame it, globe stays
+ * whole"); the Lighting Mode (Kaveh 2026-11-16): From Camera by default, the Sun on choice; the grid stays where it
+ * was; back on the plane the view takes what the globe shows in the middle of the screen (a box a saved state
+ * narrowed: that box, shifted to fit across 180°), and an untouched return to the globe brings its centre back; a
+ * project file keeps it ("Save it"); Reset Clipping on the globe gives back the whole globe; mouse drags there are the
+ * Orbit Mode's, Auto-Center from the start, about the vertical through the centre.
  */
 /* global G, bundledId */
 import { test, expect } from '../fixtures/prism-app.fixture.mjs';
 
 /** In the page (window.G): hold the arrows for `turns` turns of the centre (`speed` cells of the plane's grid a
- * frame), + or − for `steps` frames; the camera the user moves; the centre in the user's frame; the box, its sliders,
- * the globe's clip; the terrain globe's sea level and relief */
+ * frame), + or − until the camera stops; a camera flight landed; the camera the user moves; the centre in the user's
+ * frame; the box, its sliders, the globe's clip; the terrain globe's sea level and relief */
 const HELPERS = () => {
     const vm = APP.viewportManager;
     const g = vm.globe;
@@ -62,14 +62,29 @@ const HELPERS = () => {
             vm.moveSpeed = 0.5;
         },
         /**
-         * Hold + or − for `steps` frames that change the box, or until the whole globe: switched on for it (off on the
-         * globe since Kaveh 2026-11-18, "just unfold the sphere towards the planar projection's plane shape"; their
-         * rule stays tested)
+         * Hold + or − until the camera stops (Kaveh 2026-11-23, "Zoom like the wheel": it closes in on the ground in
+         * the middle of the screen, or backs off, to its stop): ten frames of the page's loop without a move, at most
+         * 40 s
          */
-        async zoom(key, steps) {
-            g.zoomKeys = true;
-            await hold([key], steps, () => key === '-' && g.width >= 360 && g.height >= 180);
-            g.zoomKeys = false;
+        async zoom(key) {
+            vm.keys[key] = true;
+            let last = null;
+            let still = 0;
+            const t = performance.now();
+            while (still < 10 && performance.now() - t < 40000) {
+                await window.G.frames(1);
+                const p = APP.userCamera.position.toArray().join();
+                still = p === last ? still + 1 : 0;
+                last = p;
+            }
+            vm.keys[key] = false;
+            await window.G.frames(3);
+        },
+        /** Until a camera flight has landed (the orbit given back), at most 15 s */
+        async landed() {
+            const t = performance.now();
+            while (!APP.controls.enabled && performance.now() - t < 15000) await sleep(20);
+            await window.G.frames(3);
         },
         /** The camera the user moves: its position, orbit target and up */
         pose() {
@@ -192,137 +207,139 @@ test.describe('Globe data viewport', () => {
         close(r.demSun45, r.sun45, 5);
     });
 
-    test('+ and − narrow and widen the box around the centre: the clipping follows, the globe grows under the camera, its relief and sea level divided by the growth; − back to the whole globe', async ({
+    test("+ and − move the camera as the wheel does (Kaveh 2026-11-23, 'Zoom like the wheel'): towards the ground in the middle of the screen, the orbit's target there, 1 km from it at the nearest; − back to the whole globe as the Projection switch shows it; the box, the clipping and the globe's size untouched; the arrows slower close to the ground", async ({
         prismPage: page,
     }) => {
         const r = await page.evaluate(async () => {
-            const pose = G.pose();
-            const relief = G.relief();
-            await G.zoom('+', 70);
-            const narrow = {
-                size: [G.g.width, G.g.height],
-                box: G.g.box(),
-                clip: G.box(),
-                sliders: G.sliders(),
-                globe: G.globeClip(),
-                k: G.g.growth(),
-                relief: G.relief(),
-                pose: G.pose(),
-                centre: G.centre(),
-                near: [APP.camera.near, APP.userCamera.near],
-                corners: [...document.querySelectorAll('.corner-label')].map((e) => e.textContent),
-            };
-            await G.zoom('-', 200);
-            return {
-                pose,
-                relief,
-                narrow,
-                size: [G.g.width, G.g.height],
+            const { groundAtMiddle } = await import('./src/app/GlobeVisible.js');
+            const { FRONT_DISTANCE } = await import('./src/app/GlobeCamera.js');
+            const state = () => ({
+                middle: groundAtMiddle(APP.camera),
                 clip: G.box(),
                 globe: G.globeClip(),
+                size: [G.g.width, G.g.height],
                 k: G.g.growth(),
-                back: G.relief(),
-                after: G.pose(),
+                scale: APP.globeCamera.turnScale(),
+                moved: G.g.moved,
+            });
+            const start = state();
+            await G.zoom('+');
+            const near = {
+                ...state(),
+                gap: APP.userCamera.position.distanceTo(APP.controls.target),
+                target: APP.controls.target.clone().normalize().toArray(),
+                camera: APP.userCamera.position.clone().normalize().toArray(),
+                nearPlane: APP.camera.near,
             };
+            await G.zoom('-');
+            const far = { ...state(), distance: APP.userCamera.position.length() };
+            return { start, near, far, front: FRONT_DISTANCE };
         });
-        const b = r.narrow.box;
-        // Square under 180° wide, as the plane's view
-        const [width, height] = r.narrow.size;
-        expect(height).toBe(width);
-        close([b.west, b.east, b.south, b.north], [-width / 2, width / 2, -height / 2, height / 2]);
-        close(r.narrow.clip, [b.west, b.east, b.south, b.north]);
-        close(r.narrow.sliders, [b.west, b.east, b.south, b.north], 2);
-        close(r.narrow.globe, [
-            (b.west + 180) / 360,
-            (b.south + 90) / 180,
-            0,
-            (b.east + 180) / 360,
-            (b.north + 90) / 180,
-            1,
-        ]);
-        // Grown k times, k = 2 / the box's width in radians: the camera where it was, its twin's near plane / k
-        const k = r.narrow.k;
-        expect(Math.abs(k - 2 / ((width * Math.PI) / 180))).toBeLessThan(1e-9);
-        expect(k).toBeGreaterThan(2);
-        expect(r.narrow.pose).toEqual(r.pose);
-        expect(Math.abs(r.narrow.near[0] - r.narrow.near[1] / k)).toBeLessThan(1e-12);
-        // The centre stays in front (Kaveh 2026-11-16, "Box stays in front")
-        close(r.narrow.centre, [0, 0, 1]);
-        // The relief and the sea level's lift at the plane's scale (Kaveh 2026-11-15, "Like the plane")
-        expect(Math.abs(r.narrow.relief.up - r.relief.up / k)).toBeLessThan(1e-15);
-        expect(Math.abs(r.narrow.relief.down - r.relief.down / k)).toBeLessThan(1e-15);
-        expect(Math.abs(r.narrow.relief.radius - (1 + (r.relief.radius - 1) / k))).toBeLessThan(1e-12);
-        // The south-west corner, facing the camera (the north ones lie past the grown globe's horizon from here)
-        expect(r.narrow.corners[2]).toBe(`${Math.abs(b.south).toFixed(2)}°S, ${Math.abs(b.west).toFixed(2)}°W`);
-        expect(r.size).toEqual([360, 180]);
-        expect(r.k).toBe(1);
-        expect(r.clip).toEqual([-180, 180, -90, 90]);
-        expect(r.globe).toEqual([0, 0, 0, 1, 1, 1]);
-        expect(r.back).toEqual(r.relief);
-        expect(r.after).toEqual(r.pose);
+        // The ground in the middle of the screen stays there all the way in
+        close([r.near.middle.lon, r.near.middle.lat], [r.start.middle.lon, r.start.middle.lat], 3);
+        // 1 km from it at the nearest, the orbit's target on it straight ahead, the near plane nearer still
+        expect(Math.abs(r.near.gap - 1 / 6371)).toBeLessThan(1e-7);
+        close(r.near.camera, r.near.target, 4);
+        expect(r.near.nearPlane).toBeLessThan(r.near.gap / 10);
+        // The arrows' pace: at most the Front pose's, under a thousandth of it 1 km up
+        expect(r.start.scale).toBeLessThanOrEqual(1);
+        expect(r.near.scale).toBeLessThan(1e-3);
+        // Back out: the whole globe as the Projection switch shows it
+        expect(Math.abs(r.far.distance - r.front)).toBeLessThan(1e-6);
+        // Never the box, the clipping or the globe's size
+        for (const s of [r.near, r.far]) {
+            expect(s.size).toEqual([360, 180]);
+            expect(s.k).toBe(1);
+            expect(s.clip).toEqual([-180, 180, -90, 90]);
+            expect(s.globe).toEqual([0, 0, 0, 1, 1, 1]);
+        }
+        // Moved: back on the plane its view takes what the globe shows
+        expect(r.start.moved).toBe(false);
+        expect(r.near.moved).toBe(true);
     });
 
-    test("one data viewport for both (Kaveh 2026-11-15): the globe takes the plane's view as drawn, width by height (2:1 at the world view, a saved view's own shape); its + is the plane's; back on the plane the view is the globe's box", async ({
+    test("one data viewport for both (Kaveh 2026-11-15; 2026-11-23, 'Frame it, globe stays whole'): the user's switch turns the whole globe to face the plane's view and frames it (the Front pose for the world, nearer for a narrower view, the Front pose for one reaching past the horizon); back on the plane after a move the view is what the globe shows in the middle of the screen; an untouched return keeps the plane's view", async ({
         prismPage: page,
     }) => {
         const r = await page.evaluate(async () => {
             const vm = APP.viewportManager;
             const cm = APP.clippingManager;
-            const cell = (APP.DATA_EXTENTS.lonMax - APP.DATA_EXTENTS.lonMin) / APP.WORLD_SIZE.x;
-            /** On the plane: a view, the clipping its edges (as the keys leave it), then on the globe */
+            const pick = async (mode) => {
+                APP.setProjection(mode, { user: true });
+                await G.landed();
+            };
+            /** On the plane: a view, the clipping its edges (as the keys leave it), then the user's switch to the globe */
             const handOver = async (setView) => {
-                APP.setProjection('planar');
+                await pick('planar');
                 setView();
                 vm.recreateTexture();
                 cm.setPlanarClippingToViewport();
-                const plane = [vm._continuousSizeX * cell, vm._continuousSizeY * cell];
-                APP.setProjection('spherical');
-                await G.sleep(100);
-                return { plane, globe: [G.g.width, G.g.height], box: G.g.box(), k: G.g.growth() };
+                const p = vm.planeView();
+                await pick('spherical');
+                return {
+                    plane: { lon: p.lon, lat: p.lat, width: p.width, height: p.height },
+                    centre: G.g.centre(),
+                    size: [G.g.width, G.g.height],
+                    framed: { ...G.g.framed },
+                    k: G.g.growth(),
+                    clip: G.box(),
+                    pose: G.pose(),
+                };
             };
             const out = {};
             out.world = await handOver(() => vm.setViewportFromGeo(-180, 180, -90, 90));
-            // + held on the plane: between whole cells
+            // + held on the plane: between whole cells, about 92° wide
             out.zoomed = await handOver(() => {
                 for (let i = 0; i < 45; i++) vm.zoomViewport(0.97);
             });
-            // A saved view's own shape: 120° by 30°
-            out.saved = await handOver(() => vm.setViewportToRange(-59.75, 59.75, 0.25, 29.75));
-            // + on the globe, 10 frames: the plane's step, square at once (the plane's rule)
-            const before = G.g.width;
-            await G.zoom('+', 10);
-            out.plus = { ratio: G.g.width / before, size: [G.g.width, G.g.height], box: G.g.box() };
-            // Back on the plane: its view the globe's box, to the cell
-            APP.setProjection('planar');
-            await G.sleep(100);
+            // A saved view's own shape, 180° by 90° on the equator: reaching past the horizon from any nearer pose,
+            // whatever the 3-D view's shape
+            out.saved = await handOver(() => vm.setViewportToRange(-89.75, 89.75, -44.75, 44.75));
+            // A narrow view, then + on the globe: back on the plane, the globe's middle
+            out.narrow = await handOver(() => vm.setViewportFromGeo(10, 30, 35, 50));
+            G.vm.keys['+'] = true;
+            await G.frames(20);
+            G.vm.keys['+'] = false;
+            await G.frames(3);
+            out.middle = APP.globeCamera.middleArea();
+            await pick('planar');
             out.back = vm.getViewEdges();
+            // An untouched round trip: the plane's view kept
+            const key = vm.planeView().key;
+            await pick('spherical');
+            await pick('planar');
+            out.untouched = vm.planeView().key === key;
             return out;
         });
-        // The world view: the whole globe, 2:1, not grown
-        expect(r.world.globe).toEqual([360, 180]);
-        expect(r.world.box).toEqual({ west: -180, east: 180, south: -90, north: 90 });
+        const FRONT = Math.hypot(2, 1.5, 2);
+        // The world view: the whole globe, the Front pose
+        expect(r.world.size).toEqual([360, 180]);
         expect(r.world.k).toBe(1);
-        // As the plane draws it, not its whole cells: grown from that width
-        close(r.zoomed.globe, r.zoomed.plane, 9);
-        expect(r.zoomed.globe[0] % 0.5).not.toBe(0);
-        expect(Math.abs(r.zoomed.k - 2 / ((r.zoomed.plane[0] * Math.PI) / 180))).toBeLessThan(1e-9);
-        // Its own shape
-        close(r.saved.globe, [120, 30], 9);
-        close(Object.values(r.saved.box), [-60, 60, 0, 30], 6);
-        // Wider than 2 radians (about 115°): not grown
-        expect(r.saved.k).toBe(1);
-        // 10 frames of the plane's 0.97; its height the width
-        expect(Math.abs(r.plus.ratio - 0.97 ** 10)).toBeLessThan(1e-9);
-        expect(r.plus.size[1]).toBe(r.plus.size[0]);
-        const b = r.plus.box;
+        expect(r.world.framed).toEqual({ width: 360, height: 180 });
+        close(r.world.pose.position, [0, 0, FRONT]);
+        close(r.world.pose.target, [0, 0, 0]);
+        // A narrower view: the globe whole, facing its centre, the camera nearer and straight above that centre
+        close([r.zoomed.centre.lon, r.zoomed.centre.lat], [r.zoomed.plane.lon, r.zoomed.plane.lat], 6);
+        expect(r.zoomed.size).toEqual([360, 180]);
+        expect(r.zoomed.k).toBe(1);
+        close([r.zoomed.framed.width, r.zoomed.framed.height], [r.zoomed.plane.width, r.zoomed.plane.height], 9);
+        close(r.zoomed.pose.position.slice(0, 2), [0, 0]);
+        expect(r.zoomed.pose.position[2]).toBeLessThan(FRONT - 0.5);
+        close(r.zoomed.pose.target, [0, 0, 1]);
+        expect(r.zoomed.clip).toEqual([-180, 180, -90, 90]);
+        // 180° wide: the Front pose
+        close(r.saved.pose.position, [0, 0, FRONT]);
+        expect(r.saved.size).toEqual([360, 180]);
+        // The narrow view framed nearer still
+        expect(r.narrow.pose.position[2]).toBeLessThan(r.zoomed.pose.position[2]);
+        // Back on the plane after +: centred on what the globe showed in the middle, as wide (to a cell each side)
+        const m = r.middle;
         const e = r.back;
-        for (const [plane, globe] of [
-            [e.lonMin, b.west],
-            [e.lonMax, b.east],
-            [e.latMin, b.south],
-            [e.latMax, b.north],
-        ])
-            expect(Math.abs(plane - globe)).toBeLessThanOrEqual(0.5);
+        expect(Math.abs((e.lonMin + e.lonMax) / 2 - (m.west + m.east) / 2)).toBeLessThanOrEqual(0.5);
+        expect(Math.abs((e.latMin + e.latMax) / 2 - (m.south + m.north) / 2)).toBeLessThanOrEqual(0.5);
+        expect(Math.abs(e.lonMax - e.lonMin - (m.east - m.west))).toBeLessThanOrEqual(1);
+        expect(m.east - m.west).toBeLessThan(20);
+        expect(r.untouched).toBe(true);
     });
 
     test("the Lighting Mode (Kaveh 2026-11-16): From Camera by default on both projections, the scene light turning with the camera; Sun from the data viewport centre's sky", async ({
@@ -378,7 +395,7 @@ test.describe('Globe data viewport', () => {
         expect(r.plane.shaders.every((v) => v === 1)).toBe(true);
     });
 
-    test("the user's switch (Projection dropdown, Kaveh 2026-11-16, 'like a Front one'): to the globe the camera goes to the Front pose facing the data viewport centre, back to Planar to its plane pose; a view switched by code keeps its camera", async ({
+    test("the user's switch (Projection dropdown, Kaveh 2026-11-16, 'like a Front one'): from the plane's whole world the camera goes to the Front pose facing the data viewport centre, back to Planar to its plane pose; a view switched by code keeps its camera", async ({
         prismPage: page,
     }) => {
         const r = await page.evaluate(async () => {
@@ -395,6 +412,11 @@ test.describe('Globe data viewport', () => {
                 await G.sleep(200);
             };
             APP.setProjection('planar');
+            // The plane's whole world: the user's switch takes the Front pose (a narrower plane view is framed nearer:
+            // Kaveh 2026-11-23, "Frame it, globe stays whole")
+            APP.viewportManager.setViewportFromGeo(-180, 180, -90, 90);
+            APP.viewportManager.recreateTexture();
+            APP.clippingManager.setPlanarClippingToViewport();
             // A pose on the plane
             const cam = APP.userCamera;
             cam.position.set(1.2, 1.4, 2.1);
@@ -425,13 +447,13 @@ test.describe('Globe data viewport', () => {
         expect(r.coded).toEqual(r.back);
     });
 
-    test('the grid stays where the user put it: the keys turn and grow the globe under it, never it', async ({
+    test('the grid stays where the user put it: the arrows turn the globe under it, + and − move the camera, never the grid', async ({
         prismPage: page,
     }) => {
         const r = await page.evaluate(async () => {
             const THREE = await import('three');
-            // A corner of the grid: where the scene draws it (in the user's frame, under the globe's turn and growth
-            // undone, seen by the camera drawn with) and where the user's camera sees the grid's own corner
+            // A corner of the grid: where the scene draws it (in the user's frame, under the globe's turn undone, seen
+            // by the camera drawn with) and where the user's camera sees the grid's own corner
             const off = () => {
                 APP.scene.updateMatrixWorld();
                 const drawn = new THREE.Vector3(1, 0, 1).applyMatrix4(APP.userRoot.matrixWorld).project(APP.camera);
@@ -439,9 +461,13 @@ test.describe('Globe data viewport', () => {
                 return Math.hypot(drawn.x - own.x, drawn.y - own.y);
             };
             const out = { start: off() };
+            const distance = APP.userCamera.position.length();
             await G.turn(['ArrowLeft', 'ArrowUp'], 5, 4);
-            await G.zoom('+', 40);
-            out.moved = { off: off(), k: G.g.growth(), turned: G.g.state() };
+            G.vm.keys['+'] = true;
+            await G.frames(20);
+            G.vm.keys['+'] = false;
+            await G.frames(3);
+            out.moved = { off: off(), closer: APP.userCamera.position.length() < distance - 0.1, turned: G.g.state() };
             APP.setProjection('planar');
             out.plane = {
                 same: APP.camera === APP.userCamera,
@@ -451,12 +477,12 @@ test.describe('Globe data viewport', () => {
             return out;
         });
         expect(r.start).toBeLessThan(1e-9);
-        expect(r.moved.k).toBeGreaterThan(1);
+        expect(r.moved.closer).toBe(true);
         expect(r.moved.off).toBeLessThan(1e-9);
         expect(r.plane).toEqual({ same: true, identity: true, off: 0 });
     });
 
-    test('a box across 180° clips the terrain and the volumes on the globe; back on the plane the view takes it, shifted to fit; an untouched return brings it back', async ({
+    test('a box across 180° (a state saved before 2026-11-23) clips the terrain and the volumes on the globe; back on the plane the view takes it, shifted to fit; an untouched return brings its centre back, the globe whole ("Frame it, globe stays whole")', async ({
         prismPage: page,
     }) => {
         const r = await page.evaluate(async () => {
@@ -483,41 +509,48 @@ test.describe('Globe data viewport', () => {
         const e = r.plane.edges;
         close([e.lonMin, e.lonMax, e.latMin, e.latMax], [120, 180, -30, 30]);
         close(r.plane.clip, [e.lonMin, e.lonMax, e.latMin, e.latMax]);
-        expect(r.back.state).toEqual({ lon: 179, lat: 0, width: 60, height: 60, heading: 0 });
-        close(r.back.clip, [149, -151, -30, 30]);
+        expect(r.back.state).toEqual({ lon: 179, lat: 0, width: 360, height: 180, heading: 0 });
+        expect(r.back.clip).toEqual([-180, 180, -90, 90]);
     });
 
-    test('Go to layer on the globe moves the data viewport; a project file keeps it; Reset Clipping gives back its box', async ({
+    test("Go to layer on the globe (Kaveh 2026-11-23, 'Frame it, globe stays whole'): the globe turns to face the layer, whole, and the camera flies in to frame it; nothing cut; a project file keeps its centre; Reset Clipping gives back the whole globe", async ({
         prismPage: page,
     }) => {
         const r = await page.evaluate(async () => {
             const { NavigationHelpers } = await import('./src/app/NavigationHelpers.js');
             const { applyView } = await import('./src/app/Prism.js');
             new NavigationHelpers(APP).navigateToGeoBounds(0, 40, 30, 46);
-            await G.sleep(100);
-            const went = { state: G.g.state(), clip: G.box() };
+            await G.landed();
+            const went = { state: G.g.state(), framed: { ...G.g.framed }, clip: G.box(), pose: G.pose() };
             const view = APP.projectManager._onSerializeView();
             // Moved away, then the file's view back
             await G.turn(['ArrowLeft'], 2, 40);
             applyView(APP, view);
             await G.sleep(200);
             const restored = { state: G.g.state(), clip: G.box() };
-            // Slider edits, then Reset Clipping: the data viewport's box
+            // Slider edits, then Reset Clipping: the data viewport's box, the whole globe
             APP.clippingManager.setBox({ west: 5, east: 10, south: 35, north: 40 });
             const reset = [...document.querySelectorAll('button')].find((b) => b.textContent === 'Reset Clipping');
             reset.click();
             await G.sleep(100);
             return { went, saved: view.globe, restored, reset: G.box() };
         });
-        expect(r.went.state).toEqual({ lon: 20, lat: 38, width: 60, height: 60, heading: 0 });
-        close(r.went.clip, [-10, 50, 8, 68]);
+        expect(r.went.state).toEqual({ lon: 20, lat: 38, width: 360, height: 180, heading: 0 });
+        // The layer with the plane's margin: half again each way
+        expect(r.went.framed).toEqual({ width: 60, height: 24 });
+        expect(r.went.clip).toEqual([-180, 180, -90, 90]);
+        // Straight above its centre, nearer than the Front pose
+        close(r.went.pose.position.slice(0, 2), [0, 0]);
+        expect(r.went.pose.position[2]).toBeGreaterThan(1);
+        expect(r.went.pose.position[2]).toBeLessThan(Math.hypot(2, 1.5, 2) - 0.5);
+        close(r.went.pose.target, [0, 0, 1]);
         expect(r.saved).toEqual(r.went.state);
         expect(r.restored.state).toEqual(r.went.state);
-        close(r.restored.clip, [-10, 50, 8, 68]);
-        close(r.reset, [-10, 50, 8, 68]);
+        expect(r.restored.clip).toEqual([-180, 180, -90, 90]);
+        expect(r.reset).toEqual([-180, 180, -90, 90]);
     });
 
-    test("a regional plane view under a whole-world clipping box (an example's): the globe opens on that view, the clipping set to it (Kaveh 2026-11-16, 'What the plane shows'); turned, the clipping follows; an untouched return leaves the plane's view", async ({
+    test("a regional plane view under a whole-world clipping box (an example's): the globe faces that view, whole, nothing cut (Kaveh 2026-11-23, 'Frame it, globe stays whole'); turned, still nothing cut; an untouched return leaves the plane's view, its clipping its edges", async ({
         prismPage: page,
     }) => {
         const r = await page.evaluate(async () => {
@@ -533,30 +566,30 @@ test.describe('Globe data viewport', () => {
             const range = await regional();
             APP.setProjection('spherical');
             await G.sleep(200);
-            const entered = { state: G.g.state(), clip: G.box() };
+            const entered = { state: G.g.state(), framed: { ...G.g.framed }, clip: G.box() };
             await G.turn(['ArrowRight'], 3, 0.5);
             const turned = G.box();
-            // Untouched this time: back on the plane, its own view and clipping
+            // Untouched this time: back on the plane, its own view
             const range2 = await regional();
             APP.setProjection('spherical');
             await G.sleep(200);
             APP.setProjection('planar');
             await G.sleep(200);
-            return { range, entered, turned, range2, back: vm.getEffectiveLatLonRange(), clip: G.box() };
+            const edges = vm.getViewEdges();
+            return { range, entered, turned, range2, back: vm.getEffectiveLatLonRange(), clip: G.box(), edges };
         });
-        // Centred on the view, its size, the clipping its box (cut from the start)
+        // Facing the view's centre, the globe whole, the view framed, nothing cut
         const s = r.entered.state;
         expect(s.heading).toBe(0);
-        expect(s.width).toBeLessThan(60);
+        expect([s.width, s.height]).toEqual([360, 180]);
         expect(Math.abs(s.lon - (r.range.lonMin + r.range.lonMax) / 2)).toBeLessThan(0.5);
-        const box = [s.lon - s.width / 2, s.lon + s.width / 2, s.lat - s.height / 2, s.lat + s.height / 2];
-        r.entered.clip.forEach((v, i) => expect(Math.abs(v - box[i])).toBeLessThan(1e-3));
-        // Turned east: the clipping follows the box
-        expect(r.turned[0]).toBeGreaterThan(r.entered.clip[0]);
-        expect(r.turned[1] - r.turned[0]).toBeCloseTo(r.entered.clip[1] - r.entered.clip[0], 6);
-        // Untouched: the plane's own view; the clipping the box it showed
+        expect(r.entered.framed.width).toBeLessThan(60);
+        expect(r.entered.clip).toEqual([-180, 180, -90, 90]);
+        expect(r.turned).toEqual([-180, 180, -90, 90]);
+        // Untouched: the plane's own view, the clipping its edges
         expect(r.back).toEqual(r.range2);
-        r.clip.forEach((v, i) => expect(Math.abs(v - box[i])).toBeLessThan(1e-3));
+        const e = r.edges;
+        close(r.clip, [e.lonMin, e.lonMax, e.latMin, e.latMax]);
     });
 
     test("mouse drags on the globe: the Orbit Mode's, Auto-Center from the start (Kaveh 2026-11-15): sideways about the vertical through the orbit's target ('Globe turns, camera stays'), the camera's right level, reversed upside down as Blender; its pivot in the volume under the pointer, in the user's frame; back on the plane north up", async ({

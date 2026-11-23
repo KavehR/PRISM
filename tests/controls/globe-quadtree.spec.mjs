@@ -258,6 +258,11 @@ test.describe('Globe Quadtree', () => {
                 afterProjection: rows.indexOf('Acceleration Structure') === rows.indexOf('Projection') + 1,
                 plane: G.shown('Acceleration Structure'),
             };
+            // The plane's whole world: the user's switch takes the Front pose (a narrower plane view is framed nearer:
+            // Kaveh 2026-11-23, "Frame it, globe stays whole")
+            APP.viewportManager.setViewportFromGeo(-180, 180, -90, 90);
+            APP.viewportManager.recreateTexture();
+            APP.clippingManager.setPlanarClippingToViewport();
             APP.setProjection('spherical', { user: true });
             await G.sleep(1500);
             const dem = G.dem();
@@ -319,6 +324,11 @@ test.describe('Globe Quadtree', () => {
     }) => {
         const r = await page.evaluate(async () => {
             const out = {};
+            // The plane's whole world: the user's switch takes the Front pose (a narrower plane view is framed nearer:
+            // Kaveh 2026-11-23, "Frame it, globe stays whole")
+            APP.viewportManager.setViewportFromGeo(-180, 180, -90, 90);
+            APP.viewportManager.recreateTexture();
+            APP.clippingManager.setPlanarClippingToViewport();
             APP.setProjection('spherical', { user: true });
             await G.sleep(1500);
             // The whole world in the data viewport (the full boot's plane view is narrower): no node left out by the box
@@ -364,6 +374,11 @@ test.describe('Globe Quadtree', () => {
         prismPage: page,
     }) => {
         const r = await page.evaluate(async () => {
+            // The plane's whole world: the user's switch takes the Front pose (a narrower plane view is framed nearer:
+            // Kaveh 2026-11-23, "Frame it, globe stays whole")
+            APP.viewportManager.setViewportFromGeo(-180, 180, -90, 90);
+            APP.viewportManager.recreateTexture();
+            APP.clippingManager.setPlanarClippingToViewport();
             APP.setProjection('spherical', { user: true });
             await G.sleep(1500);
             G.pick('quadtree');
@@ -410,6 +425,11 @@ test.describe('Globe Quadtree', () => {
         prismPage: page,
     }) => {
         const r = await page.evaluate(async () => {
+            // The plane's whole world: the user's switch takes the Front pose (a narrower plane view is framed nearer:
+            // Kaveh 2026-11-23, "Frame it, globe stays whole")
+            APP.viewportManager.setViewportFromGeo(-180, 180, -90, 90);
+            APP.viewportManager.recreateTexture();
+            APP.clippingManager.setPlanarClippingToViewport();
             APP.setProjection('spherical', { user: true });
             await G.sleep(1500);
             G.pick('quadtree');
@@ -457,6 +477,11 @@ test.describe('Globe Quadtree', () => {
         const r = await page.evaluate(async () => {
             const THREE = await import('three');
             const m = await import('./src/rendering/renderers/GlobeQuadtree.js');
+            // The plane's whole world: the user's switch takes the Front pose (a narrower plane view is framed nearer:
+            // Kaveh 2026-11-23, "Frame it, globe stays whole")
+            APP.viewportManager.setViewportFromGeo(-180, 180, -90, 90);
+            APP.viewportManager.recreateTexture();
+            APP.clippingManager.setPlanarClippingToViewport();
             APP.setProjection('spherical', { user: true });
             await G.sleep(1500);
             G.world();
@@ -565,6 +590,11 @@ test.describe('Globe Quadtree', () => {
                     zoom: document.getElementById('zoom-value').textContent,
                 };
             };
+            // The plane's whole world: the user's switch takes the Front pose (a narrower plane view is framed nearer:
+            // Kaveh 2026-11-23, "Frame it, globe stays whole")
+            APP.viewportManager.setViewportFromGeo(-180, 180, -90, 90);
+            APP.viewportManager.recreateTexture();
+            APP.clippingManager.setPlanarClippingToViewport();
             APP.setProjection('spherical', { user: true });
             await G.sleep(1500);
             G.world();
@@ -637,6 +667,11 @@ test.describe('Globe Quadtree', () => {
         prismPage: page,
     }) => {
         const r = await page.evaluate(async () => {
+            // The plane's whole world: the user's switch takes the Front pose (a narrower plane view is framed nearer:
+            // Kaveh 2026-11-23, "Frame it, globe stays whole")
+            APP.viewportManager.setViewportFromGeo(-180, 180, -90, 90);
+            APP.viewportManager.recreateTexture();
+            APP.clippingManager.setPlanarClippingToViewport();
             APP.setProjection('spherical', { user: true });
             await G.sleep(1500);
             G.world();

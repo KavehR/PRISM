@@ -21,6 +21,7 @@ import { eventBus } from '../utils/EventBus.js';
 import { createLogger } from '../utils/Logger.js';
 import { VIEWS } from './CameraMotion.js';
 import { CLIP_CONTROL_LABELS } from './ClippingManager.js';
+import { FRONT_DISTANCE } from './GlobeCamera.js';
 import { PrismOrbitControls } from './PrismOrbitControls.js';
 
 const log = createLogger('ControlFolders');
@@ -49,13 +50,14 @@ const TESS_LEVELS = [
 ];
 
 /**
- * The Front pose the user's switch to the globe takes (Kaveh 2026-11-16, "like a Front one"): on the Z axis at the
- * grid's level, facing the data viewport centre (the globe's front, GlobeViewport.matrix) and the globe's centre
- * behind it, the grid seen edge on; as far as the start camera is from the grid's centre.
+ * The Front pose the user's switch to the globe takes from the plane's whole world (Kaveh 2026-11-16, "like a Front
+ * one"): on the Z axis at the grid's level, facing the data viewport centre (the globe's front, GlobeViewport.matrix)
+ * and the globe's centre behind it, the grid seen edge on; as far as the start camera is from the grid's centre. A
+ * narrower plane view is framed nearer (GlobeCamera.framePose; Kaveh 2026-11-23, "Frame it, globe stays whole").
  * @returns {{position: THREE.Vector3, target: THREE.Vector3, up: THREE.Vector3}}
  */
 const FRONT_POSE = () => ({
-    position: new THREE.Vector3(0, 0, Math.hypot(2, 1.5, 2)),
+    position: new THREE.Vector3(0, 0, FRONT_DISTANCE),
     target: new THREE.Vector3(0, 0, 0),
     up: new THREE.Vector3(0, 1, 0),
 });
@@ -231,7 +233,8 @@ export function createControlFolders(app, page) {
     /**
      * The projection every layer follows, with the data viewport, clipping, camera, lasso and scene furniture. The
      * user's switch (the Projection dropdown: `user`) moves the camera too (Kaveh 2026-11-16, "like a Front one"): to
-     * the globe, the Front pose on the Z axis at the grid's level, facing the data viewport centre; back on the plane,
+     * the globe, on the Z axis at the grid's level, facing the data viewport centre, the Front pose from the plane's
+     * whole world, a narrower view framed nearer (Kaveh 2026-11-23, "Frame it, globe stays whole"); back on the plane,
      * the pose it had there ("Back to its plane pose"). A view restored (files, examples) keeps its own camera.
      * @param {'planar'|'spherical'} mode
      * @param {{user?: boolean}} [options]
@@ -242,10 +245,17 @@ export function createControlFolders(app, page) {
         const planar = mode === 'planar';
         const from = app.currentProjection;
         const camera = app.userCamera ?? app.camera;
+        const leavesGlobe = planar && from === 'spherical' && !!vm?.globe;
 
-        // Back on the plane (Kaveh 2026-11-14): its view takes the globe's box when the globe's data viewport moved
-        // away from it, before the layers draw the plane again
-        const handedBack = planar && from === 'spherical' && !!vm?.globe && vm.fromGlobe();
+        // Back on the plane (Kaveh 2026-11-14; 2026-11-23, "Frame it, globe stays whole"): its view takes what the
+        // globe shows in the middle of the screen when the globe or its camera moved there, before the layers draw
+        // the plane again
+        const handedBack = leavesGlobe && vm.fromGlobe(app.globeCamera?.middleArea?.() ?? null);
+
+        // To the globe (Kaveh 2026-11-23, "Frame it, globe stays whole"): the globe whole, turned to face what the plane
+        // shows, its view framed (GlobeViewport.enter); the clipping box it takes: the whole globe, none where the
+        // clipping cuts the plane's view (an example's narrowed area kept)
+        const globeBox = planar ? null : (vm?.globe?.enter(vm.planeView(), cm?.box()) ?? null);
 
         // The globe is seen in perspective; on the user's switch from the Front pose (below), else from the Persp view
         if (mode === 'spherical' && app.currentView !== 'persp') {
@@ -262,7 +272,8 @@ export function createControlFolders(app, page) {
                     up: camera.up.clone(),
                     view: app.currentView,
                 };
-                page.motion.animateTo({ ...FRONT_POSE(), duration: 400, enableRotate: true });
+                const pose = app.globeCamera?.framePose?.(vm?.globe?.framed) ?? FRONT_POSE();
+                page.motion.animateTo({ ...pose, duration: 400, enableRotate: true });
             } else if (planePose) {
                 const pose = planePose;
                 planePose = null;
@@ -301,13 +312,10 @@ export function createControlFolders(app, page) {
             if (app.lassoTool.vertices.length > 0) app.lassoTool.reprojectVertices(mode);
         }
 
-        // The globe's data viewport: what the plane shows, the clipping set to it (unless the plane's view is the one
-        // the globe handed it)
-        const globeBox = planar ? null : (vm?.globe?.enter(vm.planeView(), cm?.box()) ?? null);
-
-        // The clipping box as it was (Kaveh 2026-11-14): its values for the shaders follow the mode; the plane's view
-        // taken from the globe sets it, as the arrow keys there; back on the globe untouched, the globe's own box
-        if (handedBack) cm?.setPlanarClippingToViewport();
+        // The clipping box as it was (Kaveh 2026-11-14): its values for the shaders follow the mode. Back on the plane its
+        // view sets it, as the arrow keys there, when the plane took what the globe showed or nothing cut the globe
+        const whole = (b) => !!b && b.west <= -180 && b.east >= 180 && b.south <= -90 && b.north >= 90;
+        if (handedBack || (leavesGlobe && whole(cm?.box()))) cm?.setPlanarClippingToViewport();
         cm?.followProjection();
         if (globeBox) cm?.setGlobeClippingToViewport(globeBox);
         if (handedBack && cm) vm.globe.handed(vm.planeView().key, cm.box());

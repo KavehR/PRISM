@@ -1117,7 +1117,7 @@ export class ClippingManager {
             if (APP.currentProjection === 'planar') {
                 self.setPlanarClippingToViewport();
             } else {
-                // The globe's data viewport box, as the plane's view (the whole globe until + narrows it)
+                // The globe's data viewport box: the whole globe (a state saved before 2026-11-23: its own box)
                 const b = self.vm?.globe?.box() ?? { west: -180, east: 180, south: -90, north: 90 };
                 clip.topDepth = DEPTH_MIN;
                 clip.bottomDepth = DEPTH_MAX;

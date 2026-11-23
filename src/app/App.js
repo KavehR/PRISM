@@ -361,14 +361,17 @@ export function linkViewport(app, { labels }) {
     }
 
     /**
-     * The globe's data viewport under the held keys: the globe turns and grows under the camera, which a key never
-     * moves (Kaveh 2026-11-15, "Globe turns, camera stays", "Globe grows, camera stays"); the clipping follows its
-     * box.
+     * The held keys on the globe: + and − move the camera as the wheel does (Kaveh 2026-11-23, "Zoom like the wheel":
+     * GlobeCamera.keyZoom); the arrows turn the globe under it (Kaveh 2026-11-15, "Globe turns, camera stays"), slower
+     * as it closes in (turnScale); the clipping follows a box a saved state narrowed.
      */
     function globeKeys() {
-        const move = globe?.navigate(vm.keys, vm.moveSpeed);
-        if (!move) return;
-        if (move.boxChanged) app.clippingManager?.setGlobeClippingToViewport(globe.box());
+        const zoomed = globeCamera.keyZoom(vm.keys);
+        const k = vm.keys;
+        const arrows = k.ArrowLeft || k.ArrowRight || k.ArrowUp || k.ArrowDown;
+        const move = arrows ? globe?.navigate(vm.keys, vm.moveSpeed * globeCamera.turnScale()) : null;
+        if (!move && !zoomed) return;
+        if (move?.boxChanged) app.clippingManager?.setGlobeClippingToViewport(globe.box());
         // Drawn turned and grown from this frame on: the labels read it
         globeCamera.sync();
         app.requestRender?.(2);

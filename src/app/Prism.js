@@ -232,13 +232,13 @@ export function applyView(app, view) {
     // The box the synced datasets clip to (ClippingManager)
     if (view.clipping) app.clippingManager?.setBox(view.clipping);
     // The globe's data viewport (Kaveh 2026-11-14, "Save it"): a file saved on the globe keeps its centre, turn and
-    // box width; one saved on the plane takes it from its plane view and clipping box. Either way it stands until
-    // the plane's view moves (GlobeViewport.handed)
+    // box (the whole globe since 2026-11-23); one saved on the plane takes its centre from its plane view. Either way
+    // it stands until the plane's view moves (GlobeViewport.handed)
     const vm = app.viewportManager;
     if (vm?.globe && (view.globe || view.viewport)) {
         const plane = vm.planeView();
         if (view.globe) vm.globe.setState(view.globe);
-        else vm.globe.fromPlane(plane, app.clippingManager?.box() ?? null);
+        else vm.globe.fromPlane(plane);
         // Saved on the globe: its own while the clipping stays the file's (GlobeViewport.enter)
         vm.globe.handed(plane.key, view.globe ? (app.clippingManager?.box() ?? null) : null);
     }

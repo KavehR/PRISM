@@ -168,83 +168,41 @@ test("the box: the plane's, width by height; across 180° west past east; past a
     expect(r.whole.box).toEqual({ west: -180, east: 180, south: -90, north: 90 });
 });
 
-test("held keys move it a frame at the plane's speeds, + and − by the plane's rule (the height follows the width, at most 180°); nothing held, nothing moved; the box told when it changes", async ({
+test("held arrows turn it a frame at the plane's speeds, fewer cells a frame as asked; + and − are the camera's (Kaveh 2026-11-23, 'Zoom like the wheel'): nothing held or only they, nothing moved; the box told when it changes", async ({
     page,
 }) => {
     const r = await page.evaluate(async () => {
         const { GlobeViewport, CELL_DEG, MIN_SPAN } = await import('../../src/app/GlobeViewport.js');
-        const { ViewportManager, ZOOM_RATE } = await import('../../src/app/ViewportManager.js');
-        const { DATA_EXTENTS, WORLD_SIZE } = await import('../../src/utils/CoordinateTransforms.js');
         const g = new GlobeViewport();
         const out = { cell: CELL_DEG, min: MIN_SPAN };
-        // + and − are off on the globe (Kaveh 2026-11-18, "just unfold the sphere towards the planar projection's plane
-        // shape"): they move nothing; their rule stays tested switched on
-        out.offByDefault = g.navigate({ '+': true }, 0.5);
-        g.zoomKeys = true;
         out.none = g.navigate({}, 0.5);
-        const right = g.navigate({ ArrowRight: true }, 0.5);
-        out.right = { lon: g.centre().lon, turned: !!right.turn, boxChanged: right.boxChanged };
-        const zoom = g.navigate({ '+': true }, 0.5);
-        out.zoom = {
-            width: g.width,
-            height: g.height,
-            before: zoom.before,
-            after: zoom.after,
-            boxChanged: zoom.boxChanged,
-        };
-        // The plane's own view, 1 and 40 frames of + from the world view: the same sizes
-        const plane = new ViewportManager({ DATA_EXTENTS: { ...DATA_EXTENTS }, WORLD_SIZE: { ...WORLD_SIZE } });
-        const deg = (cells) => cells * CELL_DEG;
-        const step = ViewportManager.zoomFactor(-1, ZOOM_RATE, 1 / 60);
-        plane.zoomViewport(step);
-        out.planeOne = [deg(plane._continuousSizeX), deg(plane._continuousSizeY)];
-        for (let i = 1; i < 40; i++) {
-            plane.zoomViewport(step);
-            g.navigate({ '+': true }, 0.5);
-        }
-        out.forty = { globe: [g.width, g.height], plane: [deg(plane._continuousSizeX), deg(plane._continuousSizeY)] };
-        // A box not square (Go to layer on a wide layer, a saved view): + gives it the plane's shape
-        g.width = 200;
-        g.height = 60;
-        g.navigate({ '+': true }, 0.5);
-        out.wide = [g.width, g.height];
-        g.width = 100;
+        // + and − move the camera (GlobeCamera.keyZoom), never the box
+        out.zoomKeys = g.navigate({ '+': true, '=': true, NumpadAdd: true, '-': true, NumpadSubtract: true }, 0.5);
+        out.sizes = [g.width, g.height];
+        out.movedByZoomKeys = g.moved;
+        const right = g.navigate({ ArrowRight: true, '+': true }, 0.5);
+        out.right = { lon: g.centre().lon, turned: !!right.turn, boxChanged: right.boxChanged, moved: g.moved };
+        // Fewer cells a frame (the camera close to the ground: GlobeCamera.turnScale)
+        g.setCentre(0, 0);
+        g.navigate({ ArrowRight: true }, 0.05);
+        out.slow = g.centre().lon;
+        // A box a state saved before narrowed: told when it turns
+        g.width = 40;
         g.height = 40;
-        g.navigate({ '+': true }, 0.5);
-        out.narrowWide = [g.width, g.height];
-        // − at the whole globe: nothing moves
-        g.width = 360;
-        g.height = 180;
-        out.out = g.navigate({ '-': true }, 0.5);
-        // Every longitude but a band: − gives it every latitude, as the plane
-        g.height = 40;
-        const band = g.navigate({ '-': true }, 0.5);
-        out.band = { height: g.height, boxChanged: band?.boxChanged };
-        // Never narrower than the plane's narrowest view
-        g.width = MIN_SPAN;
-        g.height = MIN_SPAN;
-        out.narrowest = g.navigate({ NumpadAdd: true }, 0.5);
+        out.narrowed = g.navigate({ ArrowUp: true }, 0.5).boxChanged;
         return out;
     });
-    expect(r.offByDefault).toBeNull();
     expect(r.none).toBeNull();
+    expect(r.zoomKeys).toBeNull();
+    expect(r.sizes).toEqual([360, 180]);
+    expect(r.movedByZoomKeys).toBe(false);
     expect(round(r.right.lon, 6)).toBe(round(0.5 * r.cell, 6));
     expect(r.right.turned).toBe(true);
+    expect(r.right.moved).toBe(true);
     // The whole globe turned stays the whole globe: the clipping is left alone
     expect(r.right.boxChanged).toBe(false);
-    // From the world view: narrower by the plane's step, every latitude still (2:1 until 180° wide)
-    expect(round(r.zoom.width, 6)).toBe(round(360 * 0.97, 6));
-    expect(r.zoom).toMatchObject({ height: 180, before: 360, boxChanged: true });
-    expect(r.planeOne.map((v) => round(v, 6))).toEqual([round(r.zoom.width, 6), 180]);
-    expect(r.forty.globe.map((v) => round(v, 6))).toEqual(r.forty.plane.map((v) => round(v, 6)));
-    // 40 frames: under 180° wide, square
-    expect(r.forty.globe[0]).toBeLessThan(180);
-    expect(round(r.forty.globe[1], 6)).toBe(round(r.forty.globe[0], 6));
-    expect(r.wide.map((v) => round(v, 6))).toEqual([round(200 * 0.97, 6), 180]);
-    expect(r.narrowWide.map((v) => round(v, 6))).toEqual([97, 97]);
-    expect(r.out).toBeNull();
-    expect(r.band).toEqual({ height: 180, boxChanged: true });
-    expect(r.narrowest).toBeNull();
+    expect(round(r.slow, 6)).toBe(round(0.05 * r.cell, 6));
+    expect(r.narrowed).toBe(true);
     expect(round(r.min, 6)).toBe(round(8 * r.cell, 6));
 });
 
@@ -357,31 +315,31 @@ test("the Sun: azimuth from the centre's north towards its east, elevation above
     expect(r.northOver[1]).toBeLessThan(0);
 });
 
-test("a switch: what the plane shows (Kaveh 2026-11-16): its centre and its view's width and height as drawn, cut by a narrower clipping box (across 180° too), the clipping then set to the box; its own centre, turn and box while the plane's view is the one handed over and the clipping unchanged; the plane takes it back once moved; saved state back; Go to layer", async ({
+test("a switch (Kaveh 2026-11-23, 'Frame it, globe stays whole'): the globe whole, turned to face the plane's view centre, its view framed as drawn; the clipping takes the whole globe unless it cuts the plane's view (kept); its own centre and turn while the plane's view is the one handed over and the clipping unchanged; moved once turned or its camera moved; saved state back; Go to layer frames the layer with the plane's margin", async ({
     page,
 }) => {
     const r = await page.evaluate(async () => {
-        const { GlobeViewport } = await import('../../src/app/GlobeViewport.js');
+        const { GlobeViewport, planeFit } = await import('../../src/app/GlobeViewport.js');
         const g = new GlobeViewport();
         const out = {};
         const sizes = () => [g.width, g.height];
-        // The plane's view between whole cells (+ held): its edges the clipping box, its sizes as drawn
+        // The plane's view between whole cells (+ held): its edges the clipping box
         const edges = { west: -10, east: 30, south: 0, north: 40 };
         out.first = g.enter({ lon: 10, lat: 20, width: 40.3, height: 40.3, edges, key: 'a' }, { ...edges });
-        out.fromPlane = { centre: g.centre(), sizes: sizes(), moved: g.moved };
-        // Not square (a saved view, Go to layer on a wide layer): as it is
-        g.enter({ lon: 0, lat: 0, width: 300, height: 90, key: 'n' }, null);
-        out.notSquare = sizes();
-        // A regional view whose clipping box is the whole world (an example's): the view (Kaveh 2026-11-16, "What
-        // the plane shows")
+        out.fromPlane = { centre: g.centre(), sizes: sizes(), framed: { ...g.framed }, moved: g.moved };
+        // No clipping known: the whole globe; a view not square framed as it is
+        out.noClip = g.enter({ lon: 0, lat: 0, width: 300, height: 90, key: 'n' }, null);
+        out.notSquare = { ...g.framed };
+        // A regional view whose clipping box is the whole world: nothing cut
         const view = { west: -5, east: 35, south: 18, north: 58 };
-        g.enter(
+        out.wholeClip = g.enter(
             { lon: 15, lat: 38, width: 40, height: 40, edges: view, key: 'w' },
             { west: -180, east: 180, south: -90, north: 90 }
         );
-        out.wholeClip = g.state();
-        // A clipping box across 180° over a view up to 180°: the part of the view it keeps (170°E to 180°)
-        g.enter(
+        out.wholeState = g.state();
+        // A clipping box cutting the view (an example's narrowed area, across 180° too): kept, the globe whole, facing
+        // the view's centre
+        out.cut = g.enter(
             {
                 lon: 160,
                 lat: 0,
@@ -392,8 +350,8 @@ test("a switch: what the plane shows (Kaveh 2026-11-16): its centre and its view
             },
             { west: 170, east: -170, south: -10, north: 10 }
         );
-        out.acrossClip = sizes();
-        // Turned on the globe past a pole: moved, the plane takes its box; handed back with the box the plane took
+        out.cutState = g.state();
+        // Turned on the globe past a pole: moved; handed back with the clipping the plane took
         g.turn(0, 100);
         out.moved = g.moved;
         const handedClip = { west: -170, east: 180, south: 30, north: 90 };
@@ -401,24 +359,28 @@ test("a switch: what the plane shows (Kaveh 2026-11-16): its centre and its view
         out.afterHandBack = g.moved;
         g.handed('b', handedClip);
         const kept = g.state();
-        // The plane untouched since: its own centre and turn, its own box too (and the plane takes it again)
+        // The plane untouched since: its own centre and turn, nothing moved
         const whole = { lon: 0, lat: 60, width: 360, height: 180, key: 'b' };
         out.keptBox = g.enter(whole, { ...handedClip });
         out.kept = g.state();
         out.keptMoved = g.moved;
         out.expectedKept = kept;
+        // Its camera moved on the globe (+ and −, the wheel, a drag): moved
+        g.cameraMoved();
+        out.cameraMoved = g.moved;
         g.handedBack('b');
         g.handed('b', handedClip);
-        // The clipping edited on the plane since: what the plane shows now (the edited box), nothing taken back
-        out.editedBox = g.enter(
+        // The clipping edited on the plane since, cutting its view: what the plane shows now, the cut kept
+        out.edited = g.enter(
             { ...whole, edges: { west: -180, east: 180, south: -90, north: 90 } },
             { ...handedClip, west: 0, north: 80 }
         );
-        out.editedMoved = g.moved;
-        // The plane's view moved: the globe takes its centre and sizes, north up
+        out.editedState = g.state();
+        // The plane's view moved: the globe faces its centre, north up
         out.newPlane = g.enter({ lon: -40, lat: -10, width: 90, height: 90, key: 'c' }, null);
         out.newState = g.state();
-        // Saved and back: the plane takes it back
+        out.newFramed = { ...g.framed };
+        // Saved and back (a state saved before 2026-11-23 may narrow the box: as saved)
         g.setCentre(-100, 70, 180);
         g.width = 30;
         g.height = 25;
@@ -430,58 +392,69 @@ test("a switch: what the plane shows (Kaveh 2026-11-16): its centre and its view
         out.restoredMoved = h.moved;
         h.setState({ lon: 'x' });
         out.ignored = h.state();
-        // Go to layer: the centre on the box, the plane's margin, square; a layer wider than 180° as high as its own
-        // margin; moved
+        // Go to layer: the centre on the box, the globe whole, its area with the plane's margin framed; moved
         g.handedBack('d');
         g.goTo({ west: -2.15, east: -1.95, south: 48.6, north: 48.75 });
-        out.small = g.state();
+        out.small = { state: g.state(), framed: { ...g.framed } };
         out.goToMoved = g.moved;
         g.goTo({ west: 0, east: 40, south: 30, north: 46 });
-        out.wide = g.state();
-        g.goTo({ west: -100, east: 100, south: 0, north: 40 });
-        out.wider = g.state();
+        out.wide = { state: g.state(), framed: { ...g.framed } };
         g.goTo({ west: -180, east: 180, south: -90, north: 90 });
-        out.world = g.state();
+        out.world = { state: g.state(), framed: { ...g.framed } };
         // An older state (a file saved before 2026-11-17): its square span, northUp: false north at the bottom
         h.setState({ lon: 10, lat: 10, span: 30, northUp: false });
         out.legacy = { heading: h.heading(), sizes: [h.width, h.height] };
         h.setState({ lon: 10, lat: 10, span: 300 });
         out.legacyWide = [h.width, h.height];
+        // The plane takes a box across 180° shifted to fit, on its middle's side
+        out.fitEast = planeFit({ west: 160, east: -170, south: 0, north: 10 });
+        out.fitWest = planeFit({ west: 175, east: -165, south: 0, north: 10 });
         return out;
     });
-    // The clipping takes the globe's box (the view as drawn)
-    expect(r.first.west).toBeCloseTo(-10.15, 9);
-    expect(r.first.east).toBeCloseTo(30.15, 9);
+    const WHOLE = { west: -180, east: 180, south: -90, north: 90 };
+    expect(r.first).toEqual(WHOLE);
     expect(round(r.fromPlane.centre.lon)).toBe(10);
     expect(round(r.fromPlane.centre.lat)).toBe(20);
-    expect(r.fromPlane.sizes).toEqual([40.3, 40.3]);
+    expect(r.fromPlane.sizes).toEqual([360, 180]);
+    expect(r.fromPlane.framed).toEqual({ width: 40.3, height: 40.3 });
     expect(r.fromPlane.moved).toBe(false);
-    expect(r.notSquare).toEqual([300, 90]);
-    expect(r.wholeClip).toEqual({ lon: 15, lat: 38, width: 40, height: 40, heading: 0 });
-    expect(r.acrossClip.map((v) => round(v))).toEqual([10, 20]);
+    expect(r.noClip).toEqual(WHOLE);
+    expect(r.notSquare).toEqual({ width: 300, height: 90 });
+    expect(r.wholeClip).toEqual(WHOLE);
+    expect(r.wholeState).toEqual({ lon: 15, lat: 38, width: 360, height: 180, heading: 0 });
+    expect(r.cut).toBeNull();
+    expect(r.cutState).toEqual({ lon: 160, lat: 0, width: 360, height: 180, heading: 0 });
     expect(r.moved).toBe(true);
     expect(r.afterHandBack).toBe(false);
     expect(r.kept).toEqual(r.expectedKept);
     expect(Math.abs(r.kept.heading)).toBe(180);
-    expect(r.keptBox).not.toBeNull();
-    expect(r.keptMoved).toBe(true);
-    for (const [side, v] of Object.entries({ west: 0, east: 180, south: 30, north: 80 })) {
-        expect(r.editedBox[side]).toBeCloseTo(v, 9);
-    }
-    expect(r.editedMoved).toBe(false);
-    expect(r.newPlane).not.toBeNull();
-    expect(r.newState).toEqual({ lon: -40, lat: -10, width: 90, height: 90, heading: 0 });
+    expect(r.keptBox).toEqual(WHOLE);
+    expect(r.keptMoved).toBe(false);
+    expect(r.cameraMoved).toBe(true);
+    expect(r.edited).toBeNull();
+    expect(r.editedState).toEqual({ lon: 0, lat: 60, width: 360, height: 180, heading: 0 });
+    expect(r.newPlane).toEqual(WHOLE);
+    expect(r.newState).toEqual({ lon: -40, lat: -10, width: 360, height: 180, heading: 0 });
+    expect(r.newFramed).toEqual({ width: 90, height: 90 });
     expect(r.saved).toMatchObject({ lon: -100, lat: 70, width: 30, height: 25 });
     expect(Math.abs(r.saved.heading)).toBe(180);
     expect(r.restored).toEqual(r.saved);
     expect(r.restoredMoved).toBe(true);
     expect(r.ignored).toEqual(r.saved);
-    expect(r.small).toEqual({ lon: -2.05, lat: 48.675, width: 10, height: 10, heading: 0 });
+    expect(r.small).toEqual({
+        state: { lon: -2.05, lat: 48.675, width: 360, height: 180, heading: 0 },
+        framed: { width: 10, height: 6 },
+    });
     expect(r.goToMoved).toBe(true);
-    expect(r.wide).toEqual({ lon: 20, lat: 38, width: 60, height: 60, heading: 0 });
-    expect(r.wider).toEqual({ lon: 0, lat: 20, width: 300, height: 60, heading: 0 });
-    expect(r.world).toMatchObject({ width: 360, height: 180, heading: 0 });
+    expect(r.wide).toEqual({
+        state: { lon: 20, lat: 38, width: 360, height: 180, heading: 0 },
+        framed: { width: 60, height: 24 },
+    });
+    expect(r.world.framed).toEqual({ width: 360, height: 180 });
+    expect(r.world.state).toMatchObject({ width: 360, height: 180, heading: 0 });
     expect(Math.abs(r.legacy.heading)).toBe(180);
     expect(r.legacy.sizes).toEqual([30, 30]);
     expect(r.legacyWide).toEqual([300, 180]);
+    expect(r.fitEast).toEqual({ west: 150, east: 180, south: 0, north: 10 });
+    expect(r.fitWest).toEqual({ west: -180, east: -160, south: 0, north: 10 });
 });

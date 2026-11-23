@@ -196,6 +196,11 @@ test("C6 on the globe's Quadtree: three layers read per point (L4 toward the lim
         await APP.bundles.step('tsunami');
         projectManager.setActiveDataset(bundledId('gebco'));
         await Q.sleep(300);
+        // The plane's whole world: the user's switch takes the Front pose (a narrower plane view is framed nearer:
+        // Kaveh 2026-11-23, "Frame it, globe stays whole")
+        APP.viewportManager.setViewportFromGeo(-180, 180, -90, 90);
+        APP.viewportManager.recreateTexture();
+        APP.clippingManager.setPlanarClippingToViewport();
         APP.setProjection('spherical', { user: true });
         await Q.sleep(1500);
         Q.world();
@@ -258,6 +263,11 @@ test("placed on the Quadtree where the Visible Patch places it and where the glo
         const layer = Q.blueMarble();
         layer.renderer.maxZoom = 4;
         layer.renderer.onTilesWanted?.();
+        // The plane's whole world: the user's switch takes the Front pose (a narrower plane view is framed nearer:
+        // Kaveh 2026-11-23, "Frame it, globe stays whole")
+        APP.viewportManager.setViewportFromGeo(-180, 180, -90, 90);
+        APP.viewportManager.recreateTexture();
+        APP.clippingManager.setPlanarClippingToViewport();
         APP.setProjection('spherical', { user: true });
         await Q.sleep(1500);
         Q.world();

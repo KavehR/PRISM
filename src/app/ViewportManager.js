@@ -10,7 +10,7 @@
 
 import { createLogger } from '../utils/Logger.js';
 import { MIN_VIEWPORT_CELLS } from '../utils/CoordinateTransforms.js';
-import { GlobeViewport } from './GlobeViewport.js';
+import { GlobeViewport, planeFit } from './GlobeViewport.js';
 
 const log = createLogger('ViewportManager');
 
@@ -292,15 +292,19 @@ export class ViewportManager {
     }
 
     /**
-     * Back on the plane (Kaveh 2026-11-14): its view takes the globe's box when the globe's data viewport moved
-     * there (GlobeViewport.moved), shifted to fit (the plane cannot cross 180°); either way the globe keeps its
-     * own centre until the plane's view moves.
-     * @returns {boolean} Whether the plane took the globe's box (its clipping box then follows its view)
+     * Back on the plane (Kaveh 2026-11-14; 2026-11-23, "Frame it, globe stays whole"): its view takes what the globe
+     * shows in the middle of the screen (GlobeCamera.middleArea; a box a state saved before narrowed: that box) when
+     * the globe or its camera moved there (GlobeViewport.moved), shifted to fit (the plane cannot cross 180°); either
+     * way the globe keeps its own centre until the plane's view moves.
+     * @param {{west: number, east: number, south: number, north: number}|null} [area] - Degrees, west past east
+     *   across 180°
+     * @returns {boolean} Whether the plane took it (its clipping box then follows its view)
      */
-    fromGlobe() {
+    fromGlobe(area = null) {
         const moved = this.globe.moved;
         if (moved) {
-            const b = this.globe.planeBox();
+            const narrowed = this.globe.width < 360 || this.globe.height < 180;
+            const b = planeFit(narrowed || !area ? this.globe.box() : area);
             this.setViewportFromGeo(b.west, b.east, b.south, b.north);
             this.recreateTexture();
         }

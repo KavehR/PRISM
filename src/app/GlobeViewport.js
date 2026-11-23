@@ -4,19 +4,19 @@
  * (ViewportManager), on the globe a centre that turns and a box around it, the shared clipping box
  * (ClippingManager.setGlobeClippingToViewport).
  *
- * The keys move the data and the mouse the camera, on both projections (Kaveh 2026-11-15, "Globe turns, camera
- * stays"): the arrows turn the globe under the camera, its centre always facing the front (+Z, its north +Y: Kaveh
- * 2026-11-16, "like a Front one"); left and right about the polar axis, the centre along its parallel, up and down
- * about the centre's east, over a pole like anywhere else ("Goes over the top": north then at the bottom, sideways
- * reversed as Blender does). Its box is the plane's view (Kaveh 2026-11-15, "One data viewport for both"): as wide and
- * high in degrees, 2:1 at the world view, + and − the plane's zoom (narrower and wider at the plane's rate, its height
- * following its width as on the plane), − back to the whole globe; only the globe goes on past 180° (west past east)
- * and past a pole (a polar cap, every longitude), the plane taking it back shifted to fit. A key never moves the camera:
- * as the box narrows the globe grows behind its centre, a sphere k times bigger touching it there ("Globe grows, camera
- * stays", "Box stays in front"), so a box narrower than about 115° keeps the plane's width and flattens as one digs.
- * matrix() is that turn and growth (W: the globe's frame → the user's); GlobeCamera.js draws the globe through it. The
- * Sun lights the centre ("Everything lit follows it": sun, the lights' azimuth and elevation measured from the centre's
- * horizon).
+ * The arrows move the data (Kaveh 2026-11-15, "Globe turns, camera stays"): they turn the globe under the camera, its
+ * centre always facing the front (+Z, its north +Y: Kaveh 2026-11-16, "like a Front one"); left and right about the
+ * polar axis, the centre along its parallel, up and down about the centre's east, over a pole like anywhere else ("Goes
+ * over the top": north then at the bottom, sideways reversed as Blender does). + and − zoom the camera, as the wheel
+ * (Kaveh 2026-11-23, "Zoom like the wheel": GlobeCamera.keyZoom), never the box: "I don't want to associate zoom keys
+ * '-' and '+' to clipping planes in spherical projection" (2026-11-18). The globe stays whole (Kaveh 2026-11-23, "Frame
+ * it, globe stays whole"): a switch from the plane and Go to layer turn it to face their area (`framed`, which the
+ * camera then frames: GlobeCamera.framePose), and only the Geographic Clipping cuts it. Its box is the whole globe but
+ * in a state saved before (Kaveh 2026-11-15, "One data viewport for both": as wide and high as the plane's view, past
+ * 180° west past east, past a pole a polar cap), the globe then grown behind its centre, a sphere k times bigger
+ * touching it there ("Globe grows, camera stays", "Box stays in front"). matrix() is that turn and growth (W: the
+ * globe's frame → the user's); GlobeCamera.js draws the globe through it. The Sun lights the centre ("Everything lit
+ * follows it": sun, the lights' azimuth and elevation measured from the centre's horizon).
  *
  * The centre is a frame (a quaternion): the centre on the unit globe (its local +Z; 0°E towards +Z, 90°E towards
  * +X, north +Y, as lonLatToSphere), its east (+X) and its up (+Y: north until a pole is passed) as the arrows turn
@@ -38,9 +38,8 @@ export const CELL_DEG = (DATA_EXTENTS.lonMax - DATA_EXTENTS.lonMin) / WORLD_SIZE
 /** The narrowest box, a side (degrees): the plane's narrowest view */
 export const MIN_SPAN = MIN_VIEWPORT_CELLS * CELL_DEG;
 
-/** The plane's + and − a frame (ViewportManager: ZOOM_RATE over one frame at 60 a second) */
-const ZOOM_IN = 0.97;
-const ZOOM_OUT = 1 / 0.97;
+/** The whole globe, as a box */
+const WHOLE = Object.freeze({ west: -180, east: 180, south: -90, north: 90 });
 
 /** The plane's width in the scene (its view's longer side: the grid, getSubRectDims) */
 export const PLANE_WIDTH = 2;
@@ -55,13 +54,6 @@ function wrapLon(lon) {
 /** @returns {number} A value with 4 decimals (about 10 m), as a file keeps it (never −0) */
 function round4(v) {
     return Math.round(v * 1e4) / 1e4 + 0;
-}
-
-/** @returns {number} A box's width in degrees of longitude: 360 for every longitude, west past east across 180° */
-function lonWidth(box) {
-    if (box.west <= -180 && box.east >= 180) return 360;
-    const w = box.east - box.west;
-    return w > 0 ? Math.min(w, 360) : w + 360;
 }
 
 /** @returns {boolean} Whether two boxes have the same sides */
@@ -94,22 +86,36 @@ function overlap(view, clip) {
     return { west, east, south, north };
 }
 
+/**
+ * A box as the plane takes it: its view cannot cross 180°, so a box across it is shifted east or west to fit, on the
+ * side of its middle.
+ * @param {{west: number, east: number, south: number, north: number}} box - Degrees, west past east across 180°
+ * @returns {{west: number, east: number, south: number, north: number}}
+ */
+export function planeFit(box) {
+    if (box.west <= box.east) return box;
+    const width = box.east + 360 - box.west;
+    return wrapLon(box.west + width / 2) >= 0
+        ? { ...box, west: 180 - width, east: 180 }
+        : { ...box, west: -180, east: -180 + width };
+}
+
 export class GlobeViewport {
     constructor() {
         /** The centre's frame: the centre (local +Z), its east (+X) and north (+Y) as the arrows move them */
         this.frame = new THREE.Quaternion();
         /** The box's width (degrees of longitude, 360: every longitude) and height (degrees of latitude, at most 180):
-         *  the plane's view, 2:1 at the world view */
+         *  the whole globe, but in a state saved before 2026-11-23 (setState: the plane's view then) */
         this.width = 360;
         this.height = 180;
-        /** Whether + and − narrow and widen the box (navigate). Off (Kaveh 2026-11-18): "I don't want to associate
-         *  zoom keys '-' and '+' to clipping planes in spherical projection, but just unfold the sphere towards the
-         *  planar projection's plane shape. Just desactivate that": until the unfold, the keys leave the box, its
-         *  clipping and the growth as they are */
-        this.zoomKeys = false;
+        /** The area the globe last turned to face (degrees of longitude and latitude): the plane's view at a switch,
+         *  a layer with its margin (goTo); the camera frames it (GlobeCamera.framePose; Kaveh 2026-11-23, "Frame it,
+         *  globe stays whole") */
+        this.framed = { width: 360, height: 180 };
         /** Bumped at every turn of the frame (the Sun and the labels follow) */
         this.version = 0;
-        // Moved on the globe since the plane handed it over: back on the plane, its view takes the globe's box
+        // Moved on the globe since the plane handed it over (the arrows, the camera, Go to layer): back on the plane,
+        // its view takes what the globe shows in the middle of the screen
         this._moved = false;
         // The plane's view as last handed over (handed): the globe keeps its own centre while it stands; the clipping
         // box the plane took from the globe
@@ -199,23 +205,6 @@ export class GlobeViewport {
     }
 
     /**
-     * + and − by `factor` (Kaveh 2026-11-15, "One data viewport for both": the plane's zoom on both projections): the
-     * width times the factor, from the plane's narrowest view to every longitude, the height as many degrees, at most
-     * 180 (2:1 at the world view), as ViewportManager.zoomViewport sizes the plane's view.
-     * @param {number} factor - < 1 narrower
-     * @returns {number} The width's ratio, new over old (1 at either end)
-     */
-    zoom(factor) {
-        const width = clamp(this.width * factor, MIN_SPAN, 360);
-        const height = clamp(width, MIN_SPAN, 180);
-        const ratio = width / this.width;
-        if (width !== this.width || height !== this.height) this._moved = true;
-        this.width = width;
-        this.height = height;
-        return ratio;
-    }
-
-    /**
      * The box around the centre (degrees): `width` wide in longitude, `height` high in latitude, its west past its east
      * when it crosses 180°; a box past a pole, or every longitude wide, is a band of every longitude (past a pole a
      * polar cap); the whole globe at 360 by 180.
@@ -236,49 +225,39 @@ export class GlobeViewport {
         return { west, east: east === -180 ? 180 : east, south, north };
     }
 
-    /** @returns {{west: number, east: number, south: number, north: number}} The box the plane takes (its view
-     *   cannot cross 180°: shifted east or west to fit) */
+    /** @returns {{west: number, east: number, south: number, north: number}} The box as the plane takes it (planeFit) */
     planeBox() {
-        const box = this.box();
-        if (box.west <= box.east) return box;
-        const width = box.east + 360 - box.west;
-        return this.centre().lon >= 0
-            ? { ...box, west: 180 - width, east: 180 }
-            : { ...box, west: -180, east: -180 + width };
+        return planeFit(this.box());
     }
 
     /**
-     * The held keys' move this frame: the arrows turn the centre `moveSpeed` cells of the plane's grid a frame as
-     * Blender's turntable does (turn), + and − narrow and widen the box at the plane's rate (one frame at 60 a
-     * second, as there) while `zoomKeys` (off since Kaveh 2026-11-18).
+     * The held arrows' move this frame: they turn the centre `moveSpeed` cells of the plane's grid a frame as
+     * Blender's turntable does (turn); + and − are the camera's (GlobeCamera.keyZoom).
      * @param {Object} keys - Held keys (ViewportManager.keys)
-     * @param {number} moveSpeed - Cells a frame
-     * @returns {{turn: THREE.Quaternion|null, before: number, after: number, boxChanged: boolean}|null} null when
-     *   no key moves it; before and after: the box's width
+     * @param {number} moveSpeed - Cells a frame (GlobeCamera.turnScale: fewer close to the ground)
+     * @returns {{turn: THREE.Quaternion, boxChanged: boolean}|null} null when no arrow is held
      */
     navigate(keys, moveSpeed) {
         const step = moveSpeed * CELL_DEG;
         const dRight = (keys.ArrowRight ? step : 0) - (keys.ArrowLeft ? step : 0);
         const dUp = (keys.ArrowUp ? step : 0) - (keys.ArrowDown ? step : 0);
-        let factor = 1;
-        if (this.zoomKeys && (keys['+'] || keys['='] || keys.NumpadAdd)) factor *= ZOOM_IN;
-        if (this.zoomKeys && (keys['-'] || keys['_'] || keys.NumpadSubtract)) factor *= ZOOM_OUT;
-        if (!dRight && !dUp && factor === 1) return null;
+        if (!dRight && !dUp) return null;
         const boxBefore = this.box();
-        const before = this.width;
-        const heightBefore = this.height;
-        const turn = dRight || dUp ? this.turn(dRight, dUp) : null;
-        if (factor !== 1) this.zoom(factor);
-        if (!turn && this.width === before && this.height === heightBefore) return null;
+        const turn = this.turn(dRight, dUp);
         const box = this.box();
         const boxChanged = ['west', 'east', 'south', 'north'].some((side) => box[side] !== boxBefore[side]);
-        return { turn, before, after: this.width, boxChanged };
+        return { turn, boxChanged };
+    }
+
+    /** The camera moved on the globe (+ and −, the wheel, a drag): back on the plane, its view takes what it shows */
+    cameraMoved() {
+        this._moved = true;
     }
 
     /**
-     * Go to a layer (Kaveh 2026-11-14, "Moves the viewport"): the centre north up on the box's middle, the box its
-     * area with the plane's margin (navigateToGeoBounds: half again each way, at least 10° by 6°): square as the
-     * plane makes it, as wide as its longer side, a layer wider than 180° as high as its own margin.
+     * Go to a layer (Kaveh 2026-11-14, "Moves the viewport"; 2026-11-23, "Frame it, globe stays whole"): the centre
+     * north up on the box's middle, the globe whole; `framed` its area with the plane's margin (navigateToGeoBounds:
+     * half again each way, at least 10° by 6°), which the camera then frames.
      * @param {{west: number, east: number, south: number, north: number}} b - Degrees
      */
     goTo(b) {
@@ -287,8 +266,9 @@ export class GlobeViewport {
         const halfLon = Math.max(lonSpan * 0.75, 5);
         const halfLat = Math.max(latSpan * 0.75, 3);
         this.setCentre((b.west + b.east) / 2, (b.south + b.north) / 2);
-        this.width = clamp(2 * Math.max(halfLon, halfLat), MIN_SPAN, 360);
-        this.height = clamp(this.width > 180 ? 2 * halfLat : this.width, MIN_SPAN, 180);
+        this.width = 360;
+        this.height = 180;
+        this.framed = { width: clamp(2 * halfLon, MIN_SPAN, 360), height: clamp(2 * halfLat, MIN_SPAN, 180) };
         this._moved = true;
     }
 
@@ -338,17 +318,16 @@ export class GlobeViewport {
     }
 
     /**
-     * Switched to the globe: what the plane shows (Kaveh 2026-11-16, "What the plane shows": its view, Kaveh
-     * 2026-11-15 "One data viewport for both", cut by the clipping box, Kaveh's spec item 6 "box = the clipping
-     * box"), the clipping then set to that box (cut from the start: an example's narrowed area kept); the globe keeps
-     * its own centre and turn while the plane's view is the one it handed over (a round trip that moved nothing on
-     * the plane loses nothing: the plane cannot hold a centre past 180°, over a pole or on a whole-world view), its
-     * own box too while the clipping is the box the plane took.
+     * Switched to the globe (Kaveh 2026-11-23, "Frame it, globe stays whole"): the globe whole, turned to face what the
+     * plane shows (fromPlane), its view `framed` for the camera; the clipping cuts the globe only where it cuts the
+     * plane's view (an example's narrowed area kept). The globe keeps its own centre and turn while the plane's view is
+     * the one it handed over and the clipping the one the plane took (a round trip that moved nothing on the plane
+     * loses nothing: the plane cannot hold a centre past 180°, over a pole or on a whole-world view).
      * @param {{lon: number, lat: number, width: number, height: number, edges: Object, key: string}} plane -
      *   ViewportManager.planeView
      * @param {{west: number, east: number, south: number, north: number}} [clip] - The clipping box now
-     * @returns {{west: number, east: number, south: number, north: number}|null} The box the clipping takes (the
-     *   globe's), else null: the clipping stays as it is
+     * @returns {{west: number, east: number, south: number, north: number}|null} The box the clipping takes: the
+     *   whole globe; null where the clipping cuts the plane's view (it stays as it is)
      */
     enter(plane, clip = null) {
         const kept = this._handedClip;
@@ -357,44 +336,40 @@ export class GlobeViewport {
             !!kept &&
             !!clip &&
             ['west', 'east', 'south', 'north'].every((s) => clip[s] === kept[s]);
-        // Not its own (handed by the plane or a view restored there, or the clipping changed since): what the plane
-        // shows now
-        if (!own) {
-            this.fromPlane(plane, clip);
-            return this.box();
-        }
-        // Its own box again: back on the plane, the plane takes it again
-        this._moved = true;
-        return this.box();
+        // Its own: its centre and turn kept; else (handed by the plane or a view restored there, or the clipping changed
+        // since) what the plane shows now
+        if (own) this.frameWhole(plane);
+        else this.fromPlane(plane);
+        if (!clip || !plane.edges) return { ...WHOLE };
+        const shown = overlap(plane.edges, clip);
+        return shown && sameBox(shown, plane.edges) ? { ...WHOLE } : null;
     }
 
     /**
-     * What the plane shows (Kaveh 2026-11-16, "What the plane shows"): the centre north up on the plane's view
-     * centre, the box the plane's view as it draws it (its width and height, between whole cells while + and − move
-     * it); cut by a clipping box narrower than the view, the part of the view it keeps (an example's whole world over
-     * a regional view: the view). It stands while the plane's view does.
-     * @param {{lon: number, lat: number, width: number, height: number, edges: Object, key: string}} plane -
-     *   ViewportManager.planeView
-     * @param {{west: number, east: number, south: number, north: number}} [clip]
+     * What the plane shows (Kaveh 2026-11-16, "What the plane shows"; 2026-11-23, "Frame it, globe stays whole"): the
+     * centre north up on the plane's view centre, the globe whole, its view `framed` as the plane draws it (its width
+     * and height, between whole cells while + and − move it). It stands while the plane's view does.
+     * @param {{lon: number, lat: number, width: number, height: number, key: string}} plane - ViewportManager.planeView
      */
-    fromPlane(plane, clip = null) {
-        const shown = clip && plane.edges ? overlap(plane.edges, clip) : null;
-        if (shown && !sameBox(shown, plane.edges)) {
-            const width = lonWidth(shown);
-            const lon = shown.west + width / 2;
-            this.setCentre(lon > 180 ? lon - 360 : lon, (shown.south + shown.north) / 2);
-            this.width = clamp(width, MIN_SPAN, 360);
-            this.height = clamp(shown.north - shown.south, MIN_SPAN, 180);
-        } else {
-            this.setCentre(plane.lon, plane.lat);
-            this.width = clamp(plane.width, MIN_SPAN, 360);
-            this.height = clamp(plane.height, MIN_SPAN, 180);
-        }
-        this._moved = false;
+    fromPlane(plane) {
+        this.setCentre(plane.lon, plane.lat);
+        this.frameWhole(plane);
         this.handed(plane.key);
     }
 
-    /** @returns {boolean} Whether it moved on the globe since the plane handed it over (the plane then takes its box) */
+    /**
+     * The globe whole, its centre as it is, the plane's view `framed`; nothing moved since
+     * @param {{width: number, height: number}} plane - ViewportManager.planeView
+     */
+    frameWhole(plane) {
+        this.width = 360;
+        this.height = 180;
+        this.framed = { width: clamp(plane.width, MIN_SPAN, 360), height: clamp(plane.height, MIN_SPAN, 180) };
+        this._moved = false;
+    }
+
+    /** @returns {boolean} Whether it moved on the globe since the plane handed it over (the plane then takes what the
+     *   globe shows in the middle of the screen: ViewportManager.fromGlobe) */
     get moved() {
         return this._moved;
     }
@@ -410,7 +385,7 @@ export class GlobeViewport {
         this._handedClip = clip ? { west: clip.west, east: clip.east, south: clip.south, north: clip.north } : null;
     }
 
-    /** Back on the plane, which took the globe's box or kept its own view: nothing moved since */
+    /** Back on the plane, which took what the globe showed or kept its own view: nothing moved since */
     handedBack(key) {
         this._moved = false;
         this.handed(key);

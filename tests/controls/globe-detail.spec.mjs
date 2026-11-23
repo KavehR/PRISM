@@ -109,6 +109,11 @@ test.describe('Globe detail by distance', () => {
         prismPage: page,
     }) => {
         const r = await page.evaluate(async () => {
+            // The plane's whole world: the user's switch takes the Front pose (a narrower plane view is framed nearer:
+            // Kaveh 2026-11-23, "Frame it, globe stays whole")
+            APP.viewportManager.setViewportFromGeo(-180, 180, -90, 90);
+            APP.viewportManager.recreateTexture();
+            APP.clippingManager.setPlanarClippingToViewport();
             APP.setProjection('spherical', { user: true });
             G.box(0, 0, 360);
             const out = { front: await G.state() };
@@ -139,6 +144,11 @@ test.describe('Globe detail by distance', () => {
         prismPage: page,
     }) => {
         const r = await page.evaluate(async () => {
+            // The plane's whole world: the user's switch takes the Front pose (a narrower plane view is framed nearer:
+            // Kaveh 2026-11-23, "Frame it, globe stays whole")
+            APP.viewportManager.setViewportFromGeo(-180, 180, -90, 90);
+            APP.viewportManager.recreateTexture();
+            APP.clippingManager.setPlanarClippingToViewport();
             APP.setProjection('spherical', { user: true });
             // Earthquakes vs UU-P07's 16° over the central Mediterranean
             G.box(14.5, 37.5, 16);
@@ -161,6 +171,11 @@ test.describe('Globe detail by distance', () => {
         prismPage: page,
     }) => {
         const r = await page.evaluate(async () => {
+            // The plane's whole world: the user's switch takes the Front pose (a narrower plane view is framed nearer:
+            // Kaveh 2026-11-23, "Frame it, globe stays whole")
+            APP.viewportManager.setViewportFromGeo(-180, 180, -90, 90);
+            APP.viewportManager.recreateTexture();
+            APP.clippingManager.setPlanarClippingToViewport();
             APP.setProjection('spherical', { user: true });
             // The switch's flight over (it moves the camera until then)
             for (let i = 0; i < 50 && !APP.controls.enabled; i++) await G.sleep(100);
@@ -207,6 +222,11 @@ test.describe('Globe detail by distance', () => {
                 dem.sphereMaterial.uniforms.holeOn.value
                     ? dem.sphereMaterial.uniforms.holeBox.value.toArray().map((v) => +v.toFixed(3))
                     : null;
+            // The plane's whole world: the user's switch takes the Front pose (a narrower plane view is framed nearer:
+            // Kaveh 2026-11-23, "Frame it, globe stays whole")
+            APP.viewportManager.setViewportFromGeo(-180, 180, -90, 90);
+            APP.viewportManager.recreateTexture();
+            APP.clippingManager.setPlanarClippingToViewport();
             APP.setProjection('spherical', { user: true });
             for (let i = 0; i < 50 && !APP.controls.enabled; i++) await G.sleep(100);
             G.box(0, 0, 360);
@@ -244,6 +264,11 @@ test.describe('Globe detail by distance', () => {
         prismPage: page,
     }) => {
         const r = await page.evaluate(async () => {
+            // The plane's whole world: the user's switch takes the Front pose (a narrower plane view is framed nearer:
+            // Kaveh 2026-11-23, "Frame it, globe stays whole")
+            APP.viewportManager.setViewportFromGeo(-180, 180, -90, 90);
+            APP.viewportManager.recreateTexture();
+            APP.clippingManager.setPlanarClippingToViewport();
             APP.setProjection('spherical', { user: true });
             for (let i = 0; i < 50 && !APP.controls.enabled; i++) await G.sleep(100);
             G.box(0, 0, 360);
@@ -321,7 +346,14 @@ test.describe('Globe detail by distance', () => {
             for (let i = 0; i < notches; i++) await page.mouse.wheel(0, dy);
             await page.waitForTimeout(200);
         };
-        await page.evaluate(() => APP.setProjection('spherical', { user: true }));
+        await page.evaluate(() => {
+            // The plane's whole world: the user's switch takes the Front pose (a narrower plane view is framed nearer:
+            // Kaveh 2026-11-23, "Frame it, globe stays whole")
+            APP.viewportManager.setViewportFromGeo(-180, 180, -90, 90);
+            APP.viewportManager.recreateTexture();
+            APP.clippingManager.setPlanarClippingToViewport();
+            APP.setProjection('spherical', { user: true });
+        });
         await still();
         const middle = await page.evaluate(() => {
             const c = APP.renderer.domElement.getBoundingClientRect();

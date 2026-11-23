@@ -143,8 +143,19 @@ test('the globe: hover and the probe answer inside the clipping box only', async
     await page.evaluate(() => APP.setProjection('spherical', { user: true }));
     await page.waitForFunction(() => APP.controls.enabled === true, null, { timeout: 15000 });
     await page.evaluate(() => window.settle());
-    const box = await page.evaluate(() => APP.viewportManager.globe.box());
-    // A clipping box inside the globe's data viewport box: its middle third
+    // The area the switch framed (the plane's view), the globe whole (Kaveh 2026-11-23, "Frame it, globe stays whole")
+    const box = await page.evaluate(() => {
+        const g = APP.viewportManager.globe;
+        const { lon, lat } = g.centre();
+        const f = g.framed;
+        return {
+            west: lon - f.width / 2,
+            east: lon + f.width / 2,
+            south: lat - f.height / 2,
+            north: lat + f.height / 2,
+        };
+    });
+    // A clipping box inside that area: its middle third
     const w = (box.east - box.west) / 6;
     const h = (box.north - box.south) / 6;
     const midLon = (box.west + box.east) / 2;
