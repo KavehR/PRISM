@@ -49,6 +49,12 @@
  * like any other). A pan keeps the last splits, a zoom or a jump chooses afresh. On either frame, once the view has
  * rested REST_MS the nodes are chosen afresh: the hysteresis damps flicker while it moves, never at rest.
  *
+ * Its cost for each visitor (Kaveh 2026-11-23, "how much the Quadtree may fetch and draw for online visitors ?"): the
+ * samples a pixel count page pixels (the canvas's rows over its pixel ratio, GlobeCamera: a high-density screen asks
+ * for what a normal one does); its engine's frames lower them while they run slow (DEMEngine.detail, from
+ * src/app/TerrainDetail.js: "Adapt to the GPU"); while the camera flies (an animated move) no tile but the roots is
+ * asked for, the view it lands on asking its own ("No tiles while flying").
+ *
  * @license MIT
  */
 import * as THREE from 'three';
@@ -1707,7 +1713,8 @@ function copyUniforms(from) {
 export class GlobeQuadtree {
     /**
      * @param {Object} dem - DEMTileRenderer: metadata, maxZoom, alignmentOffset, options.folder, tileCache,
-     *   _tileAtlas, _failedTiles, _fetchIntoCache, _tileUrl, _atlasMaterial, settings, _globeOverlayOn (its picture)
+     *   _tileAtlas, _failedTiles, _fetchIntoCache, _tileUrl, _atlasMaterial, settings, _globeOverlayOn (its picture),
+     *   _engine (the detail its frames allow, its camera's flights)
      */
     constructor(dem) {
         this.dem = dem;
@@ -2051,7 +2058,8 @@ export class GlobeQuadtree {
     }
 
     /**
-     * The camera the globe is drawn with (GlobeCamera: the globe's frame, its growth in) and the canvas's pixel rows
+     * The camera the globe is drawn with (GlobeCamera: the globe's frame, its growth in) and the canvas's rows in page
+     * pixels (its pixel ratio out: Kaveh 2026-11-23, "Count page pixels")
      * @param {THREE.Camera|null} camera
      * @param {number} rows
      */
@@ -2265,7 +2273,9 @@ export class GlobeQuadtree {
         const limit = ATLAS_SHARE * capacity;
         const reliefOf = (z, x, y) => this._reliefOf(relief, z, x, y);
         this._freshBounds = 0;
-        let spp = Math.min(SAMPLES_PER_PIXEL, this._spp);
+        // At most the share of them the frames allow (DEMEngine.detail: TerrainDetail.js)
+        const most = SAMPLES_PER_PIXEL * this._detail();
+        let spp = Math.min(most, this._spp);
         let chosen;
         let order;
         let priority;
@@ -2285,7 +2295,7 @@ export class GlobeQuadtree {
             spp *= Math.min(0.97, Math.sqrt(BUDGET_AIM / load));
             load = choose(spp);
         }
-        const up = Math.min(SAMPLES_PER_PIXEL, spp * Math.sqrt(BUDGET_AIM / Math.max(1e-6, load)));
+        const up = Math.min(most, spp * Math.sqrt(BUDGET_AIM / Math.max(1e-6, load)));
         if (load <= 1 && up > spp * 1.03) {
             const kept = { chosen, order, priority, spp, load };
             spp = up;
@@ -2349,6 +2359,33 @@ export class GlobeQuadtree {
         if (!this._active) return;
         this.update(true);
         this._scheduleCommit();
+    }
+
+    /**
+     * The share of the samples a pixel its engine's frames allow (DEMEngine.detail; Kaveh 2026-11-23, "Adapt to the
+     * GPU"): 1 without an engine
+     */
+    _detail() {
+        const share = this.dem._engine?.detail;
+        return share > 0 ? Math.min(1, share) : 1;
+    }
+
+    /** That share changed (DEMEngine.setDetail): the nodes chosen afresh at the new rule */
+    detailChanged() {
+        if (!this._active || this._disposed) return;
+        this._split = null;
+        this.update(true);
+    }
+
+    /**
+     * Its engine's camera landed (DEMEngine.setFlying): the nodes chosen afresh for the pose it landed on (none of the
+     * splits its flight passed through), their tiles asked for
+     */
+    flightEnded() {
+        if (!this._active || this._disposed) return;
+        this._split = null;
+        this.update(true);
+        this._pump();
     }
 
     /** The nodes chosen afresh once the view has rested REST_MS (each move starts the wait again) */
@@ -2478,12 +2515,18 @@ export class GlobeQuadtree {
         return !!entry?.floatData;
     }
 
-    /** Ask for the next wanted tiles, at most FETCH_SLOTS at once; a tile no longer wanted is not asked for */
+    /**
+     * Ask for the next wanted tiles, at most FETCH_SLOTS at once; a tile no longer wanted is not asked for. While its
+     * engine's camera flies none but the roots (first in the list): the poses a flight passes through want tiles their
+     * landing drops (Kaveh 2026-11-23, "No tiles while flying": the switch's flight asked 459, 37 MB online)
+     */
     _pump() {
         const dem = this.dem;
         if (!this._active || !this._shown || this._disposed || dem._disposed || !this.grid) return;
         const failed = dem._failedTiles;
+        const flying = dem._engine?.flying === true;
         while (this._inFlight < FETCH_SLOTS && this._cursor < this._wanted.length) {
+            if (flying && this._wanted[this._cursor].z !== this.grid.root) break;
             const t = this._wanted[this._cursor++];
             const key = this._key(t);
             if (this._asked.has(key) || failed?.has(key) || this._present(key)) continue;

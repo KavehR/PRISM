@@ -48,6 +48,44 @@ export class DEMEngine {
         this.atlas = null;
         this._users = new Set();
         this._timer = null;
+        /**
+         * The share of their samples a pixel the host's frames allow the quadtrees (TerrainDetail.js; Kaveh 2026-11-23,
+         * "Adapt to the GPU"): 1 all, less while the frames run slow
+         */
+        this.detail = 1;
+        /**
+         * The host's camera flies (an animated move): the quadtrees ask for no tiles meanwhile (Kaveh 2026-11-23, "No
+         * tiles while flying")
+         */
+        this.flying = false;
+    }
+
+    /**
+     * The share of the quadtrees' samples a pixel the frames allow (TerrainDetail.js): each renderer told
+     * @param {number} share - 0 to 1
+     */
+    setDetail(share) {
+        const next = Math.min(1, share);
+        if (!(next > 0) || next === this.detail) return;
+        this.detail = next;
+        for (const user of this._users) user.detailChanged?.();
+    }
+
+    /**
+     * The host's camera flies, or has landed: then each renderer asks for what its view needs
+     * @param {boolean} flying
+     */
+    setFlying(flying) {
+        flying = !!flying;
+        if (flying === this.flying) return;
+        this.flying = flying;
+        if (!flying) for (const user of this._users) user.flightEnded?.();
+    }
+
+    /** @returns {boolean} Whether one of its renderers draws its quadtree now (the frames then tell its detail) */
+    drawsQuadtree() {
+        for (const user of this._users) if (user.quadtreeShown?.()) return true;
+        return false;
     }
 
     /** Renderers using the engine. */

@@ -5032,6 +5032,24 @@ ${TERRAIN_COLOUR_GLSL}
     }
 
     /**
+     * The share of the quadtree's samples a pixel its engine's frames allow changed (DEMEngine.setDetail; Kaveh
+     * 2026-11-23, "Adapt to the GPU")
+     */
+    detailChanged() {
+        this._globeQuadtree?.detailChanged();
+    }
+
+    /** Its engine's camera landed (DEMEngine.setFlying; Kaveh 2026-11-23, "No tiles while flying") */
+    flightEnded() {
+        this._globeQuadtree?.flightEnded();
+    }
+
+    /** @returns {boolean} Whether it draws its quadtree now (on, shown, its roots in) */
+    quadtreeShown() {
+        return !!(this._quadtree && this._globeQuadtree?.group.visible);
+    }
+
+    /**
      * Render tiles — settle debounce.
      * - One-shot (>100ms since last call): fires in 16ms for snappy response.
      * - Burst (held keys): only the settle timer fires 150ms after last call.

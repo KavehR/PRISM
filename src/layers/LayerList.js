@@ -104,7 +104,8 @@ export class LayerList {
     /**
      * The plane's camera, to every layer that chooses by it (Kaveh 2026-11-20, phase 5: the terrain's quadtree laid
      * flat on the plane, its nodes by their distance), when it moved.
-     * @param {{camera: Object, rows: number}|null} view - The camera the plane is drawn with; the canvas's pixel rows
+     * @param {{camera: Object, rows: number}|null} view - The camera the plane is drawn with; the canvas's rows in
+     *   page pixels
      */
     setPlaneView(view) {
         this._planeView = view;

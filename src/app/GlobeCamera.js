@@ -44,7 +44,7 @@ export function createGlobeCamera(app) {
     let boxGiven = null;
     // What the camera saw of the globe as last given (none since the globe was left)
     let seenGiven = null;
-    // The plane's camera as last given (its matrices and the canvas's rows; none since the plane was left)
+    // The plane's camera as last given (its matrices and the canvas's page rows; none since the plane was left)
     const planeGiven = new Float64Array(33);
     let planeKnown = false;
     // The orbits bound (bind): the page's first is made after this camera (prism-app.html: linkViewport, then
@@ -52,6 +52,12 @@ export function createGlobeCamera(app) {
     const bound = new WeakSet();
 
     const onGlobe = () => app.currentProjection === 'spherical' && !!globe;
+    /**
+     * The canvas's rows in page pixels, its pixel ratio out: the terrain's quadtree counts its samples a pixel in them
+     * (Kaveh 2026-11-23, "Count page pixels": on a screen of twice the density it asked 1.5-4x the tiles and drew 4x
+     * the triangles of a normal one, a globe session 775 MB online instead of 517)
+     */
+    const pageRows = () => (app.renderer?.domElement?.height || 0) / (app.renderer?.getPixelRatio?.() || 1);
 
     /** An orbit's moves followed at once (pointer and wheel move it between frames); its wheel on the globe by height */
     function bind(controls) {
@@ -157,10 +163,10 @@ export function createGlobeCamera(app) {
             // The ground at the middle of the screen: a picked level held there (Kaveh 2026-11-18, "Hold it in the
             // centre")
             seen.centre = groundAtMiddle(twin);
-            // The camera itself and the canvas's rows: the terrain's quadtree chooses its nodes by their distance
-            // (Kaveh 2026-11-20, "Globe Quadtree")
+            // The camera itself and the canvas's rows in page pixels: the terrain's quadtree chooses its nodes by
+            // their distance (Kaveh 2026-11-20, "Globe Quadtree")
             seen.camera = twin;
-            seen.rows = rows;
+            seen.rows = pageRows();
         }
         const moved = (a, b) => (a && b ? a.lon !== b.lon || a.lat !== b.lat : a !== b);
         if (
@@ -185,12 +191,12 @@ export function createGlobeCamera(app) {
 
     /**
      * The plane's camera to the layers that choose by it (the terrain's quadtree laid flat on the plane: Kaveh
-     * 2026-11-20, phase 5), when it moved or the canvas changed: its matrices and the canvas's pixel rows
+     * 2026-11-20, phase 5), when it moved or the canvas changed: its matrices and the canvas's rows in page pixels
      * @param {THREE.Camera} camera
      */
     function givePlane(camera) {
         if (!app.layers?.setPlaneView) return;
-        const rows = app.renderer?.domElement?.height || 0;
+        const rows = pageRows();
         const w = camera.matrixWorld.elements;
         const p = camera.projectionMatrix.elements;
         let same = planeKnown && planeGiven[32] === rows;

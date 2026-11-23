@@ -66,7 +66,8 @@ export const LAYER_METHODS = Object.freeze([
  * the ground under the camera, radians of arc; `size`: the whole globe's
  * diameter on screen over the 3-D view's height; `centre`: the ground in the
  * middle of the screen, {lon, lat} or null; `camera`: the camera the globe is
- * drawn with, its matrices current; `rows`: the canvas's pixel rows) whenever
+ * drawn with, its matrices current; `rows`: the canvas's rows in page pixels,
+ * its pixel ratio out) whenever
  * it changes on the globe (again on each return to it): the terrain's patch
  * draws that, inside the data viewport box, so its level and mesh follow the
  * camera's distance (Kaveh 2026-11-18, "Globe Detail by Distance": A,
@@ -75,7 +76,7 @@ export const LAYER_METHODS = Object.freeze([
  *
  * planeView: registration `planeView: true`. setPlaneView({camera, rows})
  * with the camera the plane is drawn with (its matrices current) and the
- * canvas's pixel rows whenever it moves on the plane (again on each return to
+ * canvas's rows in page pixels whenever it moves on the plane (again on each return to
  * it; a layer made later gets the last one): the terrain's quadtree laid flat
  * on the plane chooses each node's level by its distance from it (Kaveh
  * 2026-11-20, phase 5, "Quadtree on the plane too").

@@ -278,7 +278,7 @@ class DemLayer {
         this._seenPixel = null; // a screen pixel's size on the ground under the camera then, radians of arc
         this._seenMiddle = null; // the ground in the middle of the screen then, {lon, lat}
         this._seenCamera = null; // the camera the globe is drawn with then (the quadtree's selection)
-        this._seenRows = 0; // the canvas's pixel rows then
+        this._seenRows = 0; // the canvas's rows then, in page pixels
         this._planeCamera = null; // the plane's camera (setPlaneView: the plane's quadtree's selection)
         this._planeRows = 0;
         this._patchBox = null; // the box the globe's patch draws (_repatch)
@@ -533,6 +533,7 @@ class DemLayer {
      * The plane's camera (Kaveh 2026-11-20, phase 5, "Quadtree on the plane too"), handed by GlobeCamera.sync when it
      * moves: the plane's quadtree chooses its nodes by their distance from it.
      * @param {{camera: THREE.Camera, rows: number}|null} view - The camera the plane is drawn with; the canvas's rows
+     *   in page pixels
      */
     setPlaneView(view) {
         this._planeCamera = view?.camera ?? null;
@@ -571,8 +572,8 @@ class DemLayer {
         this._seenPixel = box?.pixel ?? null;
         this._seenSize = box?.size ?? null;
         this._seenMiddle = box?.centre ?? null;
-        // The camera the globe is drawn with and the canvas's rows: the quadtree's nodes by distance (Kaveh
-        // 2026-11-20); the patch keeps its box's level
+        // The camera the globe is drawn with and the canvas's rows in page pixels: the quadtree's nodes by distance
+        // (Kaveh 2026-11-20); the patch keeps its box's level
         this._seenCamera = box?.camera ?? null;
         this._seenRows = box?.rows ?? 0;
         this._movedAt = performance.now();

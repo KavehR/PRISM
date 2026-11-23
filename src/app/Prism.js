@@ -18,6 +18,7 @@ import { createHost } from './Host.js';
 import { readManifest } from './Manifest.js';
 import { completeProfile, NEUTRAL_PROFILE, spinoffTitle } from './profile.js';
 import { createShaderWarmup } from './ShaderWarmup.js';
+import { createTerrainDetail } from './TerrainDetail.js';
 
 const log = createLogger('PRISM');
 
@@ -283,6 +284,10 @@ function renderLoop(app, frame) {
     // The materials not drawn yet (the globe's on the plane, hidden layers'), compiled while the page rests
     const warmup = createShaderWarmup(app);
     app.shaderWarmup = warmup;
+    // The terrain's quadtrees: their detail from the frames' pace, the camera's flights told to them (Kaveh
+    // 2026-11-23, "Adapt to the GPU", "No tiles while flying")
+    const detail = createTerrainDetail(app);
+    app.terrainDetail = detail;
 
     function animate() {
         if (!app.running) return;
@@ -291,6 +296,9 @@ function renderLoop(app, frame) {
         const now = performance.now();
 
         frame.input?.(now);
+        // The page's camera flies (its animated move: frame.busy, CameraMotion's on both pages): told the terrain
+        // before the camera reaches it, so a flight asks for no tiles from its first pose
+        detail.fly(!!frame.busy?.());
         // The camera drawn with, from the user's camera and the globe's turn and growth (GlobeCamera.js)
         app.syncCamera?.();
         const render =
@@ -315,6 +323,7 @@ function renderLoop(app, frame) {
         }
         frame.after?.(now);
         app.perfMonitor?.end();
+        detail.tick(now, render);
         // Not while the page animates (a flight, the timeline): its frames first
         if (!frame.busy?.() && !app.timelineAnimator?.isPlaying) warmup.tick(now, now - lastActivity);
     }
