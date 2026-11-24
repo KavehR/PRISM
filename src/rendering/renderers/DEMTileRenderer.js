@@ -36,6 +36,7 @@ import {
     drapeUniforms,
 } from './terrainShading.js';
 import { GlobeQuadtree } from './GlobeQuadtree.js';
+import { composeTile, readFrom, weightsOf } from './demMosaic.js';
 
 const log = createLogger('DEMTileRenderer');
 
@@ -151,10 +152,11 @@ function setGeoAffine(dem, out, zoom, ax, ay) {
  */
 function sampleEntry(dem, z, tx, ty) {
     const cache = dem.tileCache;
-    const folder = dem.options.folder || 'dem';
+    // The keys' space: its own pyramid's, or under its quadtree's mosaic the tiles composed there (tileKey)
+    const folder = (dem.options.folder || 'dem') + (dem._quadtree ? (dem._mosaicSpace ?? '') : '');
     const side = 2 ** z;
     if (typeof cache?.version !== 'number' || !(tx >= 0 && ty >= 0 && tx < side && ty < side)) {
-        return cache?.get(`${folder}/${z}/${tx}/${ty}`);
+        return cache?.get(dem.tileKey(z, tx, ty));
     }
     let memo = dem._sampleMemo;
     if (!memo || memo.version !== cache.version || memo.folder !== folder) {
@@ -166,7 +168,7 @@ function sampleEntry(dem, z, tx, ty) {
     const index = ty * side + tx;
     let entry = level.get(index);
     if (entry === undefined) {
-        entry = cache.peek(`${folder}/${z}/${tx}/${ty}`) ?? null;
+        entry = cache.peek(dem.tileKey(z, tx, ty)) ?? null;
         level.set(index, entry);
     }
     memo.z = z;
@@ -174,6 +176,18 @@ function sampleEntry(dem, z, tx, ty) {
     memo.y = ty;
     memo.entry = entry;
     return entry;
+}
+
+/**
+ * The source a mosaic tile draws at a pixel (Kaveh 2026-11-24, "One surface, finest wins": its `drawn` and `sources`,
+ * DEMTileRenderer._composeIntoCache)
+ * @param {Object} entry - A tile cache entry
+ * @param {number} i - The pixel
+ * @returns {Object|null} MosaicSource; null: the terrain's own pyramid
+ */
+function drawnSource(entry, i) {
+    const k = entry.drawn ? entry.drawn[i] : 0;
+    return k > 0 ? (entry.sources?.[k - 1] ?? null) : null;
 }
 
 /**
@@ -355,6 +369,10 @@ export class DEMTileRenderer extends BaseRenderer {
         // Levels each tile format exists at: raw .bin is fetched where it
         // exists (no worker decompression), .lz4 where .bin is absent or fails
         this.formats = options.formats ?? TODAY_FORMATS;
+        // The finer elevation sources shown over its own pyramid, finest first (Kaveh 2026-11-24, "One surface,
+        // finest wins": setMosaicSources; the quadtree draws them, demMosaic.js)
+        this.mosaicSources = [];
+        this._sourceFetches = new Map(); // a source tile's fetch in flight, by its key
 
         // Opt-in fixed snapshot (mosaic) size, in texels per side.
         //
@@ -1588,7 +1606,8 @@ export class DEMTileRenderer extends BaseRenderer {
      * O(1) lookup — no assembled buffer needed. Falls back to parent tiles.
      * @param {number} mosaicX — mosaic pixel X at the zoom read
      * @param {number} mosaicY — mosaic pixel Y at the zoom read
-     * @param {{level: number}|null} [out] — receives the zoom level of the tile read
+     * @param {{level: number, source?: Object|null}|null} [out] — receives the zoom level of the tile read, and under a
+     *     mosaic the source drawn there (MosaicSource; null: its own pyramid)
      * @param {number} [zoom] — the level read: the current zoom, or the level the globe's quadtree draws at a point
      *     (DemSample.demValueAt)
      * @returns {number} elevation in metres, or NaN if unavailable
@@ -1616,7 +1635,10 @@ export class DEMTileRenderer extends BaseRenderer {
             const lx = Math.floor(mosaicX) - tileX * ts;
             const ly = Math.floor(mosaicY) - tileY * ts;
             if (lx >= 0 && lx < ts && ly >= 0 && ly < ts) {
-                if (out) out.level = zoom;
+                if (out) {
+                    out.level = zoom;
+                    out.source = drawnSource(cached, ly * ts + lx);
+                }
                 return cached.floatData[ly * ts + lx];
             }
         }
@@ -1633,7 +1655,10 @@ export class DEMTileRenderer extends BaseRenderer {
                 const lx = Math.floor(pmx) - ptx * ts;
                 const ly = Math.floor(pmy) - pty * ts;
                 if (lx >= 0 && lx < ts && ly >= 0 && ly < ts) {
-                    if (out) out.level = z;
+                    if (out) {
+                        out.level = z;
+                        out.source = drawnSource(pc, ly * ts + lx);
+                    }
                     return pc.floatData[ly * ts + lx];
                 }
             }
@@ -2686,6 +2711,7 @@ ${DRAPE_TILES_GLSL}
                     // Draped tiles, as on the plane: black under an opaque bottom layer (as its picture's
                     // ground), the gradient under a transparent one
                     if (drapeKeepsGround < 0.5) color.rgb = vec3(0.0);
+                    drapeLand = hasData && safeElev >= 0.0 ? 1.0 : 0.0;
                     color.rgb = drapeTiles(color.rgb, drapeG, drapeGdx, drapeGdy, drapeCover);
                     if (drapeCover > 0.01) color.a = 1.0;
                 } else {
@@ -3664,10 +3690,10 @@ ${TERRAIN_COLOUR_GLSL}
      * draped picture, if any, paints them as before).
      * @param {{globe?: boolean, quadtree?: boolean, atlas: THREE.Texture, map: THREE.Texture, affine: number[],
      *   keepsGround: boolean, layers: {x0: number, y0: number, cols: number, rows: number, row: number, scale: number,
-     *   opacity: number}[]}|null} state - For the globe or the plane; the tiles' array texture, the layers' maps
-     *   (one texture, a band of rows each), the overlay grid at the finest layer's level as an affine (cx, sx,
-     *   cy, sy) of the plane's mosaic pixel or of the globe's longitude and latitude, and per layer its window,
-     *   its first map row, its scale from the finest level and its opacity. For the quadtree: GlobeQuadtree.setDrape's
+     *   opacity: number, landOnly?: boolean}[]}|null} state - For the globe or the plane; the tiles' array texture,
+     *   the layers' maps (one texture, a band of rows each), the overlay grid at the finest layer's level as an affine
+     *   (cx, sx, cy, sy) of the plane's mosaic pixel or of the globe's longitude and latitude, and per layer its
+     *   window, its first map row, its scale from the finest level, its opacity and whether it shows on land only. For the quadtree: GlobeQuadtree.setDrape's
      */
     setDrapeTiles(state) {
         const globe = !!state?.globe;
@@ -3690,7 +3716,7 @@ ${TERRAIN_COLOUR_GLSL}
         for (let i = 0; i < count; i++) {
             const l = layers[i];
             u.drapeBox.value[i].set(l.x0, l.y0, l.cols, l.rows);
-            u.drapeLayer.value[i].set(l.row, l.scale, l.opacity, 0);
+            u.drapeLayer.value[i].set(l.row, l.scale, l.opacity, l.landOnly ? 1 : 0);
         }
         u.drapeKeepsGround.value = state.keepsGround ? 1.0 : 0.0;
     }
@@ -5755,6 +5781,137 @@ ${TERRAIN_COLOUR_GLSL}
                 }
             }
         }
+    }
+
+    /**
+     * The finer elevation sources shown over its own pyramid (Kaveh 2026-11-24, "One surface, finest wins": GEBCO under
+     * EMODnet under Ifremer's surveys): its quadtree draws, where each has data, the finest shown there over the coarser
+     * ones and its own heights (demMosaic.js); none: its own pyramid alone
+     * @param {Object[]} sources - MosaicSource (GlobeQuadtree.js), finest first
+     */
+    setMosaicSources(sources) {
+        const next = [...(sources ?? [])];
+        const was = this.mosaicSources;
+        if (next.length === was.length && next.every((s, i) => s === was[i])) return;
+        this.mosaicSources = next;
+        // The CPU readers' tiles are the mosaic's from now (tileKey)
+        this._sampleMemo = null;
+        this._mosaicSpace = next.length ? `~${next.map((s) => s.id).join('+')}` : '';
+        this._globeQuadtree?.mosaicChanged();
+    }
+
+    /**
+     * A data tile's key in the cache as the drawn terrain names it: under its quadtree's mosaic the tile composed there
+     * (GlobeQuadtree._keyOf), else its own pyramid's
+     * @param {number} z
+     * @param {number} x
+     * @param {number} y
+     * @returns {string}
+     */
+    tileKey(z, x, y) {
+        const q = this._globeQuadtree;
+        if (this._quadtree && q?.grid?.sources.length) return q._keyOf(z, x, y);
+        return `${this.options.folder || 'dem'}/${z}/${x}/${y}`;
+    }
+
+    /** @returns {Object|null|undefined} A cache entry without reordering the cache */
+    _cacheEntry(key) {
+        const cache = this.tileCache;
+        return cache?.peek ? cache.peek(key) : cache?.cache?.get(key);
+    }
+
+    /** @returns {Promise<Float32Array|null>} Its own pyramid's tile (z, x, y), from the cache or fetched into it */
+    async _baseHeights(z, x, y) {
+        const key = `${this.options.folder || 'dem'}/${z}/${x}/${y}`;
+        if (!this._cacheEntry(key)?.floatData && !this._failedTiles.has(key)) {
+            await this._fetchIntoCache([{ key, url: this._tileUrl(z, x, y) }], z);
+        }
+        return this._cacheEntry(key)?.floatData ?? null;
+    }
+
+    /**
+     * A mosaic source's tile (z, x, y): its heights (NaN where it has none) and, on its footprint's edge, its blend
+     * weights, from the cache or fetched into it (one fetch a tile); null where it has none
+     * @param {Object} source - MosaicSource
+     * @returns {Promise<{floatData: Float32Array, weights: Float32Array|null}|null>}
+     */
+    _sourceTile(source, z, x, y) {
+        const key = `${source.folder}/${z}/${x}/${y}`;
+        const cached = this._cacheEntry(key);
+        if (cached?.floatData) return Promise.resolve(cached);
+        if (this._failedTiles.has(key)) return Promise.resolve(null);
+        let job = this._sourceFetches.get(key);
+        if (job) return job;
+        const signal = this._lifetimeAbort?.signal;
+        const get = (url) =>
+            fetch(url, signal ? { signal } : undefined)
+                .then((r) => (r.ok ? r.arrayBuffer() : null))
+                .catch(() => null);
+        const cells = this.tileSize * this.tileSize;
+        job = Promise.all([
+            get(`${source.folder}/${z}/${x}/${y}.bin`),
+            source.weighted?.(z, x, y) ? get(`${source.folder}/${z}/${x}/${y}.w`) : null,
+        ])
+            .then(([h, w]) => {
+                if (this._disposed) return null;
+                if (h?.byteLength !== cells * 4) {
+                    this._failedTiles.add(key);
+                    return null;
+                }
+                const entry = {
+                    floatData: new Float32Array(h),
+                    weights: w?.byteLength === cells ? weightsOf(new Uint8Array(w)) : null,
+                };
+                this.tileCache.set(key, entry);
+                return entry;
+            })
+            .finally(() => this._sourceFetches.delete(key));
+        this._sourceFetches.set(key, job);
+        return job;
+    }
+
+    /**
+     * A mosaic tile into the cache (Kaveh 2026-11-24, "One surface, finest wins"): its own pyramid's tile for it (past
+     * its last level read from its ancestor, as the shader reads a parent) under each source drawn there, coarsest
+     * first (demMosaic.composeTile); per pixel the source drawn kept beside the heights (`drawn`: 0 its own pyramid,
+     * i + 1 `sources[i]`), for hover. Its own pyramid's tile failing fails it.
+     * @param {string} key - Its key (GlobeQuadtree._keyOf)
+     * @param {number} z
+     * @param {number} x
+     * @param {number} y
+     * @param {Object[]} sources - The sources over it, finest first (GlobeQuadtree.covering)
+     * @private
+     */
+    async _composeIntoCache(key, z, x, y, sources) {
+        const zb = Math.min(z, this.maxZoom);
+        const db = z - zb;
+        const [base, ...tiles] = await Promise.all([
+            this._baseHeights(zb, x >> db, y >> db),
+            ...sources.map((s) => {
+                const d = z - Math.min(z, s.maxZoom);
+                return this._sourceTile(s, z - d, x >> d, y >> d);
+            }),
+        ]);
+        if (this._disposed) return;
+        if (!base) {
+            this._failedTiles.add(key);
+            return;
+        }
+        const layers = [];
+        for (let i = sources.length - 1; i >= 0; i--) {
+            const t = tiles[i];
+            if (!t) continue;
+            const d = z - Math.min(z, sources[i].maxZoom);
+            layers.push({
+                heights: readFrom(t.floatData, d, x, y),
+                weights: t.weights ? readFrom(t.weights, d, x, y) : null,
+                index: i + 1,
+            });
+        }
+        const drawn = new Uint8Array(this.tileSize * this.tileSize);
+        const floatData = composeTile(readFrom(base, db, x, y), layers, undefined, drawn);
+        this.tileCache.set(key, { floatData, drawn, sources });
+        this._tileEpoch++;
     }
 
     /**

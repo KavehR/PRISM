@@ -118,7 +118,8 @@ export function demValueAt(dem, lon, lat, out = null) {
  * @param {{level: number, affine: number[], top: number, bottom: number, width: number}} drawn - dem.levelAt's
  * @param {number} lon
  * @param {number} lat
- * @param {{level: number}|null} out
+ * @param {{level: number, source?: Object|null}|null} out - Also, under a terrain mosaic, the source drawn at the
+ *   pixel nearest the point (Kaveh 2026-11-24, "One surface, finest wins": null, the terrain's own pyramid)
  * @returns {number}
  */
 function drawnValueAt(dem, drawn, lon, lat, out) {
@@ -133,14 +134,17 @@ function drawnValueAt(dem, drawn, lon, lat, out) {
     const y1 = Math.min(drawn.bottom - 1, y0 + 1);
     const column = (x) => ((x % world) + world) % world;
     const levels = [zoom, zoom, zoom, zoom];
-    const read = { level: -1 };
+    const sources = [null, null, null, null];
+    const read = { level: -1, source: null };
     const sample = (x, y, c) => {
         read.level = -1;
+        read.source = null;
         const v = dem.sampleAtMosaic(column(x), y, read, zoom);
         levels[c] = read.level;
+        sources[c] = read.source ?? null;
         return v;
     };
-    return blend(
+    const v = blend(
         sample(x0, y0, 0),
         sample(x0 + 1, y0, 1),
         sample(x0, y1, 2),
@@ -150,6 +154,8 @@ function drawnValueAt(dem, drawn, lon, lat, out) {
         levels,
         out
     );
+    if (out) out.source = sources[(mx - x0 < 0.5 ? 0 : 1) + (my - y0 < 0.5 ? 0 : 2)];
+    return v;
 }
 
 /**

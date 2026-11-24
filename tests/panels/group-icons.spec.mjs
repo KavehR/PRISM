@@ -52,6 +52,8 @@ const ICON_BEFORE = {
     // World Tsunami Risk's layers (2026-11-10; recorded apart from potential 2026-11-11)
     'Recorded tsunamis': 'stream',
     'Potential tsunamis': 'stream',
+    // The Multi-source Bathymetry Mosaic's sources (2026-11-24)
+    'Bathymetry sources': 'globe',
 };
 const FOLDED_BEFORE = ['IHO S-111', 'IHO S-102', 'IHO S-104'];
 

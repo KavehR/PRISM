@@ -513,6 +513,24 @@ class WmsLayer {
         return this.shown ? this._opacity : 0;
     }
 
+    /**
+     * Whether it is drawn on its terrain's land only (Kaveh 2026-11-24, "On land only": NASA's Blue Marble over land,
+     * the sea in the terrain's depth colours): read tile by tile, none where the ground lies under sea level
+     * (wmsMetadata.landOnly; a draped picture is drawn everywhere)
+     */
+    get landOnly() {
+        return this.dataset.wmsMetadata?.landOnly === true;
+    }
+
+    /** @param {boolean} on - Drawn on land only (Visualization Controls › Rendering › On land only) */
+    setLandOnly(on) {
+        const wm = (this.dataset.wmsMetadata ??= {});
+        if ((wm.landOnly === true) === !!on) return;
+        wm.landOnly = !!on;
+        // Read tile by tile: the layers' flags and the ground kept under the bottom one in the terrain's uniforms
+        this._applyDrapeOpacity();
+    }
+
     /** Re-apply the drape opacity, plane and globe, keeping the images (no tile-fetch flash). */
     _applyDrapeOpacity() {
         const dem = this.drapeTerrain;

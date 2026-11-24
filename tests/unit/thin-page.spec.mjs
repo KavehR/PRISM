@@ -122,7 +122,7 @@ test('the Yelkouan page is the template filled with its own manifest: 3 datasets
         bundles: [],
         entries: [
             ['coastlines', 'Coastlines', true],
-            ['dem', 'GEBCO_2024', true],
+            ['dem', 'GEBCO_2026', true],
             ['tracks', 'Yelkouan Tracking', true],
         ],
         select: 'yelkouan',

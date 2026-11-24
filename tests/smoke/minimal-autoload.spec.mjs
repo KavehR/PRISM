@@ -34,7 +34,7 @@ test('minimal mode: GEBCO registered in projectManager + present in Outliner', a
         };
     });
     expect(info.idSet).toBe(true);
-    expect(info.name).toBe('GEBCO_2024');
+    expect(info.name).toBe('GEBCO_2026');
     expect(info.visible).toBe(true);
     expect(info.rendererExists).toBe(true);
 });

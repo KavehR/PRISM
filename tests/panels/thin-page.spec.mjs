@@ -1049,14 +1049,14 @@ test("the new page clips as the author did: the view's box, a DEM's own box", as
         return {
             box: APP.clippingManager.box(),
             selected: projectManager.getActiveDataset()?.name,
-            gebco: clipOf('GEBCO_2024'),
+            gebco: clipOf('GEBCO_2026'),
             vgga: clipOf('SWOT - VGGA 2025'),
             sliders: ['West (°)', 'East (°)', 'South (°)', 'North (°)'].map((k) => values[k]),
             synced: APP.controlPanel.getFolder('Geographic Clipping')._headerCheckbox.checked,
         };
     });
     expect(r.box).toEqual(CLIP_BOX);
-    expect(r.selected).toBe('GEBCO_2024');
+    expect(r.selected).toBe('GEBCO_2026');
     // GEBCO clips to its own box, VGGA (synced) to the shared one
     expect(r.gebco).toEqual(GEBCO_BOX);
     expect(r.vgga).toEqual(CLIP_BOX);

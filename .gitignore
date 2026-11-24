@@ -104,6 +104,9 @@ Giuseppe/
 # ============================================================================
 data/GEBCO_2024_tile_lz4/
 data/GEBCO_2024_tile_lz4.zip
+# GEBCO 2026 (tools/dem_tiles.py --grid) and the Multi-source Bathymetry Mosaic's sources (--source)
+data/GEBCO_2026_tile/
+data/EMODnet_2024_tile/
 data/old_vgg_smooth_8km_tile_lz4/
 data/old_vgg_smooth_8km_tile_lz4.zip
 data/vgg_smooth_Oct16_tile_lz4/

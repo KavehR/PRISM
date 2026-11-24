@@ -116,7 +116,9 @@ test('a node splits exactly where the level its nearest point wants passes its o
             const dc = view.distance;
             return Math.sqrt(Math.max(0, dc * dc + 1 - 2 * dc * cos));
         };
-        const decode = (k) => ({ z: Math.floor(k / 16777216), y: Math.floor((k % 16777216) / 4096), x: k % 4096 });
+        // A node's number (GlobeQuadtree nodeKey): level, row and column in base 2^24
+        const SPAN = 16777216;
+        const decode = (k) => ({ z: Math.floor(k / SPAN / SPAN), y: Math.floor(k / SPAN) % SPAN, x: k % SPAN });
         const relief = { rMin: 0.9985, rMax: 1.0012 };
         let checked = 0;
         const wrong = [];

@@ -79,7 +79,7 @@ test('a project file brings every DEM back with its look, eye, ramp and clipping
         { options: DEM_DATASETS.dem.b, ramp: RAMP, box: BOX, gebcoBox: GEBCO_BOX }
     );
     const before = await readDems(page);
-    expect(before.find((d) => d.name === 'GEBCO_2024')).toMatchObject({
+    expect(before.find((d) => d.name === 'GEBCO_2026')).toMatchObject({
         visible: true,
         opacity: 0.55,
         shading: 2,
@@ -98,7 +98,7 @@ test('a project file brings every DEM back with its look, eye, ramp and clipping
     const file = fs.readFileSync(await (await download).path());
     const manifest = JSON.parse(new TextDecoder().decode(unzipSync(new Uint8Array(file))['manifest.json']));
     expect(manifest.entries.filter((e) => e.type === 'dem').map((e) => [e.name, e.assets])).toEqual([
-        ['GEBCO_2024', undefined],
+        ['GEBCO_2026', undefined],
         ['DEM b', undefined],
     ]);
     expect(manifest.recipes.map((s) => s.step)).not.toContain('bundle.gebco');
@@ -119,7 +119,7 @@ test('a project file brings every DEM back with its look, eye, ramp and clipping
     // The bundled GEBCO is known again: a bundle step does not add a second one
     const gebcos = await page.evaluate(() => {
         APP.bundles.step('gebco');
-        return projectManager.getAllDatasets().filter((d) => d.name === 'GEBCO_2024').length;
+        return projectManager.getAllDatasets().filter((d) => d.name === 'GEBCO_2026').length;
     });
     expect(gebcos).toBe(1);
 });

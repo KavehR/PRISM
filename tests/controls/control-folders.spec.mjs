@@ -25,7 +25,7 @@ const SPINOFF_BOOT = {
             label: 'Probe spin-off',
             entries: [
                 { ...bundleEntry('coastlines', 'Coastlines'), id: 'probe-coast' },
-                { ...bundleEntry('gebco', 'GEBCO_2024'), id: 'probe-gebco' },
+                { ...bundleEntry('gebco', 'GEBCO_2026'), id: 'probe-gebco' },
             ],
             view: { currentProjection: 'spherical' },
             select: 'probe-gebco',

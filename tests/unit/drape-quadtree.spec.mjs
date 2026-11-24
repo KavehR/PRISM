@@ -380,7 +380,7 @@ test("on the Quadtree in the app's flow: a coarse level first, then from the mid
         quadtree: true,
         width: 256,
         shift: 0,
-        layers: [{ min: 1, max: 6, opacity: 0.8 }],
+        layers: [{ min: 1, max: 6, opacity: 0.8, landOnly: false }],
         keepsGround: true,
         atlas: true,
     });
@@ -416,7 +416,9 @@ test("the Quadtree's shader reads them from each point's own longitude and latit
         const text = {
             gradients: main.indexOf('dFdx(vGeo)') > 0 && main.indexOf('dFdx(vGeo)') < main.indexOf('discard;'),
             blend: frag.includes('textureGrad(drapeAtlas, vec3(uv, slot), gdx * kk, gdy * kk)'),
-            premultiplied: frag.includes('color = color * (1.0 - c.a * info.z) + c.rgb * info.z;'),
+            premultiplied:
+                frag.includes('float a = info.z * (info.w > 0.5 ? drapeLand : 1.0);') &&
+                frag.includes('color = color * (1.0 - c.a * a) + c.rgb * a;'),
             drawn: main.includes('qtDrawnLevel(int(vQtLevel + 0.5), vGeo)'),
             picture: main.includes('(vec2(lon, vGeo.y) - overlayBounds.xy)'),
             contours: main.includes('overlayColor.a <= 0.01 && drapeCover <= 0.01'),

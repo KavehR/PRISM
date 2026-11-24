@@ -268,6 +268,9 @@ export function createWmsBridge(app, datasetId) {
                 case 'ambient':
                     if (dem) dem._setShadingUniform('uAmbient', value);
                     break;
+                case 'land_only':
+                    layer.setLandOnly?.(!!value);
+                    break;
                 case 'wms_style':
                     layer.renderer.setStyle(value);
                     break;

@@ -19,7 +19,7 @@ const WMS = { serverUrl: 'https://ogc.test/wms', layerName: 'a', version: '1.3.0
 const DATASETS = [
     d('coast', 'coastlines', { type: 'file', path: 'data/coastlines.json', format: 'json' }),
     d('coastHD', 'coastlines', { type: 'tiles', path: 'data/CoastlinesHD/tiles', format: 'json-tiles' }),
-    d('gebco', 'dem', { type: 'tiled', metadataPath: 'data/GEBCO_2024_metadata.json' }),
+    d('gebco', 'dem', { type: 'tiled', metadataPath: 'data/GEBCO_2026_metadata.json' }),
     d('vgga', 'dem', { type: 'tiled', metadataPath: 'data/vgg_smooth_Oct16_metadata.json' }),
     d('tracks', 'tracks', { type: 'csv', path: 'data/all-datasets-yelkouans_latest.csv' }),
     d('tracksImported', 'tracks', { type: 'file', format: 'csv' }, { localData: { text: 'id,time\n1,2' } }),

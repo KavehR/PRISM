@@ -68,14 +68,14 @@ test('the opening screen reads GEBCO and the coastlines from the data home', asy
     });
     await expect.poll(() => fromHome(heavy, 'data/CoastlinesHD/'), { timeout: 60000 }).toBe(true);
 
-    expect(fromHome(heavy, 'data/GEBCO_2024_tile_lz4/')).toBe(true);
+    expect(fromHome(heavy, 'data/GEBCO_2026_tile/')).toBe(true);
     expect(fromHome(heavy, 'data/coastlines.json')).toBe(true);
     // Light files from the install itself: the boot manifest, bundles, the DEM's metadata
     expect(own).toEqual(
         expect.arrayContaining([
             `${OWN_ROOT}data/autoload.json`,
             `${OWN_ROOT}data/bundles/gebco.json`,
-            `${OWN_ROOT}data/GEBCO_2024_metadata.json`,
+            `${OWN_ROOT}data/GEBCO_2026_metadata.json`,
         ])
     );
     // None from this install, none refused (a 404 is an answer: open-sea coastline tiles do not exist)

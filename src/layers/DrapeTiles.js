@@ -69,6 +69,16 @@ const GRID_EPS = 1e-7;
 const clamp = (v, lo, hi) => Math.max(lo, Math.min(hi, v));
 
 /**
+ * Whether the terrain keeps its colours under the bottom layer: a transparent one, or one drawn on land only (Kaveh
+ * 2026-11-24, "On land only": the sea in the terrain's depth colours); else black under it, as its picture's ground
+ * @param {Object} layer - The bottom draped layer (WmsLayer)
+ * @returns {boolean}
+ */
+function keepsGround(layer) {
+    return !!layer.renderer.transparent || layer.landOnly === true;
+}
+
+/**
  * The overlay grid at `level` (tile units: x from 180°W, y from 90°N, square tiles 360° / 2^level a side:
  * WMSOverlayRenderer._tilesForBounds) as an affine of a terrain's mosaic pixels at its committed zoom:
  * x = cx + mosaic.x × sx, y = cy + mosaic.y × sy. The terrain's own rule for a mosaic pixel's place
@@ -933,6 +943,7 @@ export class DrapeTiles {
                 row,
                 scale: 2 ** (level - plan.reference),
                 opacity: layer._drapeOpacity(),
+                landOnly: layer.landOnly === true,
             });
             row += win.rows;
         }
@@ -946,7 +957,7 @@ export class DrapeTiles {
             map: this._mapTex,
             affine: [a.cx, a.sx, a.cy, a.sy],
             layers,
-            keepsGround: !!this.layers[0].renderer.transparent,
+            keepsGround: keepsGround(this.layers[0]),
         });
         this.layers[0].renderer.onDrawn?.();
     }
@@ -1017,8 +1028,9 @@ export class DrapeTiles {
                 min: p.spec.min,
                 max: p.spec.max,
                 opacity: p.layer._drapeOpacity(),
+                landOnly: p.layer.landOnly === true,
             })),
-            keepsGround: !!this.layers[0].renderer.transparent,
+            keepsGround: keepsGround(this.layers[0]),
         });
         // Drawn: frames for as long as its cells still ease in
         this.layers[0].renderer.onDrawn?.(fades.left());

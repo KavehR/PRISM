@@ -11,6 +11,8 @@
  *                   in a view missing the data (unless it covers the world)
  *   checkSaveRestore (K04) a saved entry, restored, draws what the dataset
  *                   drew, its control values replayed through the bridge
+ * A layer without a surface of its own (a terrain mosaic's source, drawn by
+ * its terrain: `draws: false`) must draw nothing, before and after.
  * Each check resolves to a list of problems; empty means the layer conforms.
  */
 import * as THREE from 'three';
@@ -227,15 +229,28 @@ export async function checkPair(h, a, b, box) {
     return problems;
 }
 
-/** K03: the scene, GPU memory and timeline adapters return to baseline. */
-export async function checkAddRemove(h, dataset, box) {
+/** No surface of its own: once its data was read, the frame it leaves (nothing drawn), else null */
+async function drewNothing(h) {
+    await sleep(LATE_WORK_MS);
+    const img = h.render();
+    return litCount(img) ? null : img;
+}
+
+const NEVER_DREW = 'the layer never drew in view';
+const DREW = 'a layer without a surface of its own drew';
+
+/**
+ * K03: the scene, GPU memory and timeline adapters return to baseline.
+ * @param {{draws?: boolean}} [options] - false: the layer has no surface of its own
+ */
+export async function checkAddRemove(h, dataset, box, { draws = true } = {}) {
     h.state.view = makeView(box);
     const base = h.memory();
     const list = new LayerList(h.host);
     const problems = [];
 
     list.create(dataset);
-    if (!(await settled(h))) problems.push('the layer never drew in view');
+    if (!(draws ? await settled(h) : await drewNothing(h))) problems.push(draws ? NEVER_DREW : DREW);
     list.remove(dataset.id);
     h.render();
     problems.push(...memoryDiff('after removal', base, h.memory()));
@@ -300,8 +315,9 @@ export async function checkOutOfView(h, dataset, box, { worldwide = false } = {}
 /**
  * K04 (types that save themselves): set the opacity control, save the
  * dataset's entry, remove it, restore the entry; the layer must draw the same.
+ * @param {{draws?: boolean}} [options] - false: the layer has no surface of its own (drawn nothing, restored the same)
  */
-export async function checkSaveRestore(h, dataset, box) {
+export async function checkSaveRestore(h, dataset, box, { draws = true } = {}) {
     if (!savesItself(dataset)) return [];
     h.state.view = makeView(box);
     const list = new LayerList(h.host);
@@ -318,10 +334,10 @@ export async function checkSaveRestore(h, dataset, box) {
     ) {
         bridgeFor(dataset).applyValue('opacity', 0.6);
     }
-    const before = await settled(h);
+    const before = draws ? await settled(h) : await drewNothing(h);
     if (!before) {
         list.clear();
-        return ['the layer never drew in view'];
+        return [draws ? NEVER_DREW : DREW];
     }
     // Through a project file: JSON, embedded data as files.
     const { entries, files } = packEntries([saveEntry(dataset)]);
@@ -330,7 +346,8 @@ export async function checkSaveRestore(h, dataset, box) {
     const restored = restoreEntry(entry, { projectManager, layers: list, bridgeFor });
     const problems = [];
     if (restored.id !== dataset.id || restored.name !== dataset.name) problems.push('restored id or name differs');
-    if (!same(await settled(h), before)) problems.push('the restored layer draws differently');
+    const after = draws ? await settled(h) : await drewNothing(h);
+    if (!same(after, before)) problems.push('the restored layer draws differently');
     list.clear();
     return problems;
 }

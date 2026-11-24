@@ -64,7 +64,7 @@ test('Yelkouan spin-off loads without errors', async ({ page }) => {
     });
     expect(state.datasets).toEqual([
         ['Coastlines', true],
-        ['GEBCO_2024', true],
+        ['GEBCO_2026', true],
         ['Yelkouan Tracking', true],
     ]);
     expect(state.drawn).toEqual([true, true, true]);

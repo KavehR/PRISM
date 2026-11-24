@@ -6,6 +6,7 @@ import { typeRegistry } from './TypeRegistry.js';
 import { zarrStores } from '../data/import/zarrStores.js';
 import './volume.js';
 import './dem.js';
+import './mosaic-source.js';
 import './tracks.js';
 import './coastlines.js';
 import './vector-field.js';

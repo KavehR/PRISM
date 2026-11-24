@@ -32,7 +32,7 @@ test('programs/hello-world/: its manifest booted, "Hello, world!" over Monaco, h
     expect(r.datasets).toEqual({
         Coastlines: ['coastlines', false],
         'Coastlines HD': ['coastlines', true],
-        GEBCO_2024: ['dem', true],
+        GEBCO_2026: ['dem', true],
         'Hello world': ['hello', true],
     });
     // The manifest's view: the Mediterranean (lonMin, lonMax, latMin, latMax)

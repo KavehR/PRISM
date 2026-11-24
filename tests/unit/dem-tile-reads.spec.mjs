@@ -37,6 +37,7 @@ test.beforeEach(async ({ page }) => {
                 _wrapLatitude: false,
                 options: { folder: 'dem' },
                 tileCache: cache,
+                tileKey: DEMTileRenderer.prototype.tileKey,
                 read(mx, my) {
                     const out = { level: -1 };
                     const v = DEMTileRenderer.prototype.sampleAtMosaic.call(this, mx, my, out);

@@ -2,9 +2,11 @@
   "format": "prism-data-home/v1",
   "label": "The heavy data, not in git: an install without its own copy (no check file) reads these paths from url",
   "url": "https://prism.ciesm.org/app/",
-  "check": "data/GEBCO_2024_tile_lz4/0/0/0.bin",
+  "check": "data/GEBCO_2026_tile/0/0/0.bin",
   "paths": [
+    "data/GEBCO_2026_tile/",
     "data/GEBCO_2024_tile_lz4/",
+    "data/EMODnet_2024_tile/",
     "data/vgg_smooth_Oct16_tile_lz4/",
     "data/coastlines.json",
     "data/CoastlinesHD/",

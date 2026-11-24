@@ -62,7 +62,7 @@ const HELPERS = () => {
         tiles: () =>
             performance
                 .getEntriesByType('resource')
-                .filter((e) => /GEBCO_2024_tile_lz4\/\d+\/\d+\/\d+\.bin/.test(e.name)),
+                .filter((e) => /GEBCO_2026_tile\/\d+\/\d+\/\d+\.bin/.test(e.name)),
         /** Frames asked for while `ok()` is false, at most `ms` */
         async until(ok, ms) {
             const t0 = performance.now();

@@ -59,7 +59,7 @@ test.describe('Bathymetric Flight — Mesh Resolution', () => {
         let releaseMetadata;
         const metadataGate = new Promise(resolve => { releaseMetadata = resolve; });
 
-        await page.route('**/GEBCO_2024_metadata.json', async route => {
+        await page.route('**/GEBCO_2026_metadata.json', async route => {
             const response = await route.fetch();
             const body = await response.body();
             releaseMetadata();

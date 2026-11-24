@@ -18,11 +18,11 @@ const UNTITLED = 'Untitled Project';
 
 /** Scenario → its end: selected dataset, project name, viewport cells [x, y, w, h], camera, exaggeration. */
 const END = {
-    'boot:full': { selected: 'GEBCO_2024', project: 'UU-P07 Sample', ...MASCLE, exag: [40, 40] },
-    'boot:minimal': { selected: 'GEBCO_2024', project: UNTITLED, cells: WORLD, ...START, exag: [40, 40] },
+    'boot:full': { selected: 'GEBCO_2026', project: 'UU-P07 Sample', ...MASCLE, exag: [40, 40] },
+    'boot:minimal': { selected: 'GEBCO_2026', project: UNTITLED, cells: WORLD, ...START, exag: [40, 40] },
     'all-datasets': { selected: UU, project: 'UU-P07 Sample', cells: [347, 56, 98, 98], ...START, exag: [40, 40] },
     'ciesm-c1': { selected: 'Coastlines', project: UNTITLED, ...MASCLE, exag: [40, 40] },
-    'ciesm-hms': { selected: 'GEBCO_2024', project: UNTITLED, cells: WORLD, ...START, exag: [40, 40] },
+    'ciesm-hms': { selected: 'GEBCO_2026', project: UNTITLED, cells: WORLD, ...START, exag: [40, 40] },
     'earthquakes-uup07': {
         selected: UU,
         project: 'UU-P07 Sample',

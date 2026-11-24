@@ -37,6 +37,29 @@ const PYRAMIDS = {
 };
 const TILE = 256;
 
+// Sources of a terrain's mosaic (types/mosaic-source.js, tools/dem_tiles.py --source): where each has data, its
+// metadata's `pyramid` block (levels 2-3) and its tiles' index (prism-tile-index/v1: level 2's tile 6, level 3's 28)
+const SOURCES = {
+    s: { west: 0, east: 10, south: 40, north: 45 },
+    t: { west: 20, east: 30, south: 30, north: 35 },
+};
+const sourceMetadata = (bounds) => ({
+    bounds,
+    Minimum: -100,
+    Maximum: -1,
+    pyramid: {
+        tileFolder: 'tiles',
+        tileSize: 256,
+        zoom: { min: 2, start: 2, max: 3 },
+        formats: { bin: [2, 3] },
+        alignment: { x: 0, y: 0 },
+        wrapLon: true,
+        unit: 'm',
+        noData: 'NaN',
+    },
+});
+const SOURCE_INDEX = { format: 'prism-tile-index/v1', zooms: { 2: [6], 3: [28] } };
+
 // The last level's mosaic is the pyramid's width (square pixels).
 const metadata = ({ elevation: value, latSpan, maxZoom, units = 'm', pyramid }) => ({
     minX: -180,
@@ -73,6 +96,16 @@ export async function routeDems(page) {
         const url = new URL(route.request().url());
         const [k, part] = url.pathname.split('/').slice(1, 3);
         const headers = { 'Access-Control-Allow-Origin': '*' };
+        if (k in SOURCES) {
+            const json = (body) =>
+                route.fulfill({
+                    body: JSON.stringify(body),
+                    headers: { ...headers, 'Content-Type': 'application/json' },
+                });
+            if (part === 'metadata.json') return json(sourceMetadata(SOURCES[k]));
+            if (part === 'tiles' && url.pathname.endsWith('/index.json')) return json(SOURCE_INDEX);
+            return route.fulfill({ status: 404, body: '' });
+        }
         if (!(k in PYRAMIDS)) return route.fulfill({ status: 404, body: '' });
         if (part === 'metadata.json') {
             return route.fulfill({
@@ -109,6 +142,20 @@ export const DEM_DATASETS = {
         // Two 2048² planes take seconds per frame in software WebGL
         settleMs: 30000,
     },
+};
+
+/**
+ * Two sources of a terrain's mosaic: no surface of their own (their terrain draws them; none in the conformance
+ * harness), so the checks of a drawn layer do not apply (`ownSurface`)
+ */
+const source = (k) => ({
+    name: `Source ${k}`,
+    dataSpec: 'mosaic-source',
+    dataSource: { type: 'tiled', metadataPath: `${DEM_HOST}/${k}/metadata.json` },
+    visualization: { visible: true, projection: 'planar', opacity: 1 },
+});
+export const MOSAIC_SOURCES = {
+    'mosaic-source': { a: source('s'), b: source('t'), ownSurface: false },
 };
 
 /** A pyramid spanning ±45° of latitude (tests/unit/dem-layer.spec.mjs). */

@@ -1,17 +1,23 @@
 {
   "format": "prism-bundle/v1",
-  "label": "GEBCO 2024 bathymetry and elevation",
+  "label": "GEBCO 2026 bathymetry and elevation",
   "entries": [
     {
       "type": "dem",
-      "name": "GEBCO_2024",
+      "name": "GEBCO_2026",
       "source": {
         "dataSource": {
           "type": "tiled",
-          "metadataPath": "data/GEBCO_2024_metadata.json"
+          "metadataPath": "data/GEBCO_2026_metadata.json"
         },
         "dataMetadata": {
-          "description": "GEBCO 2024 bathymetry and elevation data"
+          "description": "GEBCO 2026 bathymetry and elevation data: a continuous terrain model of the oceans and land at 15 arc-seconds (about 460 m), 28.7 % of the seafloor mapped to modern standards. Not for navigation.",
+          "references": [
+            {
+              "text": "GEBCO Bathymetric Compilation Group 2026 (2026). The GEBCO_2026 Grid - a continuous terrain model for oceans and land at 15 arc-second intervals. NERC EDS British Oceanographic Data Centre NOC.",
+              "url": "https://doi.org/10.5285/4f68d5c7-45eb-f999-e063-7086abc036fa"
+            }
+          ]
         }
       },
       "state": {

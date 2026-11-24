@@ -608,6 +608,7 @@ test.describe('Production sampleAtMosaic Y-wrap', () => {
                 zoom: 5,
                 metadata: { width: 86400, height: 43200 },
                 options: { folder: 'dem' },
+                tileKey: proto.tileKey,
                 tileCache: {
                     get: k => cacheMap.get(k),
                     has: k => cacheMap.has(k),

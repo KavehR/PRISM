@@ -33,7 +33,7 @@
     { "step": "loading.hide" }
   ],
   "settings": {
-    "gebco": { "GEBCO_2024": { "opacity": 0.2 } },
+    "gebco": { "GEBCO_2026": { "opacity": 0.2 } },
     "jellywatch": {
       "Pelagia noctiluca, summer 2020 (source zones)": {
         "run_year": "2013",

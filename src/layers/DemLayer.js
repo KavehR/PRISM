@@ -442,6 +442,31 @@ class DemLayer {
     }
 
     /**
+     * A terrain mosaic's source shown or hidden on this DEM (Kaveh 2026-11-24, "One surface, finest wins":
+     * MosaicSourceLayer.js): its quadtree draws the shown ones over its own pyramid where they have data, the finest
+     * over the coarser (among equals the one shown last above)
+     * @param {Object} layer - The source's layer (its `source`: MosaicSource, GlobeQuadtree.js)
+     * @param {boolean} shown
+     */
+    setMosaicSource(layer, shown) {
+        this._mosaic ??= new Map();
+        if (shown && layer.source) {
+            this._mosaic.delete(layer);
+            this._mosaic.set(layer, layer.source);
+        } else if (!this._mosaic.delete(layer)) {
+            return;
+        }
+        const list = [...this._mosaic.values()].reverse().sort((a, b) => b.maxZoom - a.maxZoom);
+        this.renderer.setMosaicSources(list);
+        this.host.requestRender?.(2);
+    }
+
+    /** @returns {Object[]} Its mosaic's shown sources, finest first (MosaicSource) */
+    get mosaicSources() {
+        return this.renderer?.mosaicSources ?? [];
+    }
+
+    /**
      * @returns {{west, east, south, north}|null} The plane under the view, in degrees; under the plane's quadtree the
      *   data viewport it draws (no plane under the view: a draped picture is made over it)
      */

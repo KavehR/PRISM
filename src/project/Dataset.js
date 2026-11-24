@@ -75,6 +75,7 @@ export const DataSpec = {
     OVERLAY_2D: '2d-field',
     GEO_TECTONIC: 'vector-features',
     PARTICLES: 'particles',
+    MOSAIC_SOURCE: 'mosaic-source', // a finer source of the terrain's mosaic
     KEGG_NETWORK: 'kegg-network', // module: metacube
     METAGENOME: 'metagenome', // module: metacube
 };

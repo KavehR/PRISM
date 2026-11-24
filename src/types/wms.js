@@ -22,6 +22,8 @@ const service = serviceEntry('wmsMetadata', [
     'transparent',
     // A tile set kept on another grid (its tiles.json: NASA's Blue Marble, tileGrid.js)
     'tileGrid',
+    // Drawn on its terrain's land only (Kaveh 2026-11-24, "On land only")
+    'landOnly',
 ]);
 
 /** OGC WMS raster overlay (server-rendered map tiles; or a picture imported from a file). */
@@ -130,6 +132,17 @@ function wmsControls(ds) {
                 options: { min: 0, max: 1, step: 0.01 },
                 lockable: true,
                 default: 0.25,
+            },
+            // Over land only, the sea in the terrain's depth colours (Kaveh 2026-11-24, "On land only")
+            {
+                id: 'land_only',
+                label: 'On land only',
+                type: 'checkbox',
+                group: 'Rendering',
+                valueKey: 'wmsMetadata.landOnly',
+                options: {},
+                lockable: false,
+                default: false,
             }
         );
     }

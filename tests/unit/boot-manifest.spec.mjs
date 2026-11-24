@@ -65,6 +65,7 @@ test('the examples index is the Examples menu', () => {
                 items: [
                     leaf('examples-c1-geotectonic', 'Prof. Jean Mascle Geo-tectonics layers', 'ciesm-c1.prism'),
                     leaf('examples-c1-earthquakes', 'Earthquakes vs UU-P07', 'earthquakes-uup07.prism'),
+                    leaf('examples-c1-bathymetry-mosaic', 'Multi-source Bathymetry Mosaic', 'bathymetry-mosaic.prism'),
                 ],
             },
             {

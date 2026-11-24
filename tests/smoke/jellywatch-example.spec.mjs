@@ -132,7 +132,7 @@ test('Jellywatch - Simulation: as saved; the timeline row, Size and Trail both w
     const drawn = await page.evaluate(() => {
         const ds = projectManager.getDataset(projectManager.activeDatasetId);
         const r = APP.layers.get(ds.id).renderer;
-        const gebco = projectManager.getAllDatasets().find((d) => d.name === 'GEBCO_2024');
+        const gebco = projectManager.getAllDatasets().find((d) => d.name === 'GEBCO_2026');
         return {
             sizes: [r._pointMaterial.uniforms.uSize.value, r._pointMaterial.uniforms.uDeadSize.value],
             width: r._trailMaterial.linewidth,

@@ -35,10 +35,10 @@ test("the flight page's manifest: GEBCO, the NASA drape, the start pose, both na
     expect(manifest.spinoff.app).toBe('flight');
     expect(flightContent(manifest)).toEqual({
         dem: {
-            name: 'GEBCO_2024',
-            metadataPath: 'data/GEBCO_2024_metadata.json',
+            name: 'GEBCO_2026',
+            metadataPath: 'data/GEBCO_2026_metadata.json',
             tileFolder: null,
-            description: 'GEBCO 2024 bathymetry and elevation data',
+            description: 'GEBCO 2026 bathymetry and elevation data',
         },
         // PRISM's own copy of NASA's Blue Marble (Kaveh 2026-11-12, "Our own copy"): its tile set, not NASA's server
         imagery: {

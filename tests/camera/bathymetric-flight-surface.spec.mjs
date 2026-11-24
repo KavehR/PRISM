@@ -54,7 +54,7 @@ test('HUD select: three options in order, default DEM ramp, named from the manif
     expect(info.exists).toBe(true);
     expect(info.options).toEqual([
         { value: 'imagery',   label: 'NASA Blue Marble' },
-        { value: 'ramp',      label: 'GEBCO_2024' },
+        { value: 'ramp',      label: 'GEBCO_2026' },
         { value: 'wireframe', label: 'Wireframe (Debug)' },
     ]);
     expect(info.value).toBe('ramp');
@@ -534,7 +534,7 @@ test('setSurfaceMode before metadata applies after init completes', async ({ pag
     const metadataGate = new Promise(resolve => { releaseMetadata = resolve; });
     let metadataBody;
 
-    await page.route('**/GEBCO_2024_metadata.json', async route => {
+    await page.route('**/GEBCO_2026_metadata.json', async route => {
         // Fetch the real metadata so we can release it later
         const response = await route.fetch();
         metadataBody = await response.body();

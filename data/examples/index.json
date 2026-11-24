@@ -17,7 +17,12 @@
           "label": "Prof. Jean Mascle Geo-tectonics layers",
           "file": "ciesm-c1.prism"
         },
-        { "id": "examples-c1-earthquakes", "label": "Earthquakes vs UU-P07", "file": "earthquakes-uup07.prism" }
+        { "id": "examples-c1-earthquakes", "label": "Earthquakes vs UU-P07", "file": "earthquakes-uup07.prism" },
+        {
+          "id": "examples-c1-bathymetry-mosaic",
+          "label": "Multi-source Bathymetry Mosaic",
+          "file": "bathymetry-mosaic.prism"
+        }
       ]
     },
     {

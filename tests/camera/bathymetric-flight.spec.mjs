@@ -85,7 +85,7 @@ test.describe('Bathymetric Flight', () => {
         // Track tile network requests
         page.on('response', resp => {
             const url = resp.url();
-            if (url.includes('GEBCO_2024_tile_lz4')) {
+            if (url.includes('GEBCO_2026_tile')) {
                 tileRequests.set(url, resp.status());
             }
         });
@@ -531,7 +531,7 @@ test.describe('Bathymetric Flight', () => {
         // Hold the metadata response so boot() is still awaiting terrain.init()
         let releaseMetadata;
         const metadataGate = new Promise(r => { releaseMetadata = r; });
-        await page.route('**/GEBCO_2024_metadata**', async route => {
+        await page.route('**/GEBCO_2026_metadata**', async route => {
             await metadataGate;
             const response = await route.fetch();
             await route.fulfill({ response });

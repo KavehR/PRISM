@@ -8,7 +8,7 @@ import { BUNDLED, bundledDataset, isBundled } from '../../src/app/BundledData.js
 test('a bundled dataset is known by where it is read from', () => {
     const uu = { dataSource: { type: 'file', path: 'data/sat_world.bin', format: 'binary' } };
     const userBin = { dataSource: { type: 'file', path: 'sat_world.bin', format: 'binary' } };
-    const gebco = { dataSource: { type: 'tiled', metadataPath: 'data/GEBCO_2024_metadata.json' } };
+    const gebco = { dataSource: { type: 'tiled', metadataPath: 'data/GEBCO_2026_metadata.json' } };
     const marble = { dataSource: { type: 'wms' }, wmsMetadata: { layerName: 'BlueMarble_ShadedRelief_Bathymetry' } };
 
     expect(isBundled(uu, 'uup07')).toBe(true);

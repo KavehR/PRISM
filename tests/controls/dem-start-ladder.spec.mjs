@@ -26,7 +26,7 @@ test('the world view shows level 3, then level 4, then level 5 as its tiles arri
         open[z] = n;
         for (const resume of waiting.splice(0)) resume();
     };
-    await page.route(/GEBCO_2024_tile_lz4\/\d+\/\d+\/\d+\.bin$/, async (route) => {
+    await page.route(/GEBCO_2026_tile\/\d+\/\d+\/\d+\.bin$/, async (route) => {
         const [z, x, y] = route
             .request()
             .url()

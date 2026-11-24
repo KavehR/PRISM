@@ -151,8 +151,11 @@ export const DRAPE_UNIFORMS_GLSL = `
             uniform int drapeCount;
             uniform vec4 drapeAffine;    // the overlay grid at the finest layer's level: cx, sx, cy, sy (of the plane's mosaic pixel, of the globe's longitude and latitude)
             uniform vec4 drapeBox[4];    // per layer: its first column and row, its columns and rows (its level)
-            uniform vec4 drapeLayer[4];  // per layer: its first row in the map, its scale from the finest level, opacity
+            uniform vec4 drapeLayer[4];  // per layer: its first row in the map, its scale from the finest level, opacity, on land only (1)
             uniform float drapeKeepsGround; // 1: a transparent bottom layer, the gradient stays under it
+            // The fragment's ground for the layers drawn on land only (Kaveh 2026-11-24, "On land only": drapeLayer w,
+            // the quadtree's qtDrapeLayer w): 1 at or above sea level, 0 under it; set before the drape is read
+            float drapeLand = 1.0;
 `;
 
 /**
@@ -188,8 +191,10 @@ export const DRAPE_TILES_GLSL = `
                         slot = entry.g;
                     }
                     vec4 c = textureGrad(drapeAtlas, vec3(uv, slot), gdx * k, gdy * k);
-                    color = color * (1.0 - c.a * info.z) + c.rgb * info.z;
-                    cover = max(cover, c.a * info.z);
+                    // Its opacity; a layer on land only, none under sea level
+                    float a = info.z * (info.w > 0.5 ? drapeLand : 1.0);
+                    color = color * (1.0 - c.a * a) + c.rgb * a;
+                    cover = max(cover, c.a * a);
                 }
                 return color;
             }
@@ -444,6 +449,7 @@ export function terrainColourGlsl(drape) {
                     // Draped tiles: black under an opaque bottom layer (as its picture's ground), the
                     // gradient under a transparent one
                     if (drapeKeepsGround < 0.5) color.rgb = vec3(0.0);
+                    drapeLand = fragRawElev >= 0.0 ? 1.0 : 0.0;
                     color.rgb = ${drape};
                     if (drapeCover > 0.01) color.a = 1.0;
                 } else {

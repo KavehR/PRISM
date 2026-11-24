@@ -24,7 +24,7 @@ test('Raw Data table follows group selection', async ({ prismPage: page }) => {
         panel.hide();
         return { dem, pair, single };
     });
-    expect(r.dem.title).toBe('Raw Data — GEBCO_2024');
+    expect(r.dem.title).toBe('Raw Data — GEBCO_2026');
     expect(r.pair.title).toBe('Raw Data');
     expect(r.pair.rows).toBe(0);
     expect(r.pair.text).toContain('Select one layer of this group to see its values');

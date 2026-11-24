@@ -20,6 +20,14 @@ import { inGlobeBox } from '../layers/grownGlobe.js';
 
 const DEG = 180 / Math.PI;
 
+/** Text as HTML shows it (a source's name in the cursor's label) */
+function escapeHtml(text) {
+    return String(text).replace(
+        /[&<>"']/g,
+        (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]
+    );
+}
+
 /**
  * The relief a DEM's globe is drawn with (its vertex shader's): the sphere's radius, the values' clamp (the
  * colour range) and the exaggerations above and below sea level.
@@ -548,15 +556,20 @@ export function createHover(app) {
     {
         const canvas = document.getElementById('canvas-container');
         canvas.addEventListener('mousemove', (e) => {
-            // Only when a DEM dataset is active
+            // Only when a DEM dataset is active, or a source of a terrain's mosaic: its terrain read (the Multi-source
+            // Bathymetry Mosaic opens with EMODnet's row selected)
             const pm = app.projectManager;
-            const dsId = pm?.activeDatasetId;
-            const ds = dsId ? pm.getDataset(dsId) : null;
-            if (!ds || ds.dataSpec !== DataSpec.DEM_TILED) return;
-
-            const demLayer = demLayerOf(app, dsId);
+            const ds = pm?.activeDatasetId ? pm.getDataset(pm.activeDatasetId) : null;
+            if (!ds) return;
+            const demLayer =
+                ds.dataSpec === DataSpec.DEM_TILED
+                    ? demLayerOf(app, ds.id)
+                    : ds.dataSpec === DataSpec.MOSAIC_SOURCE
+                      ? (app.layers?.get(ds.id)?.terrain ?? null)
+                      : null;
             const dem = demLayer?.renderer;
             if (!dem) return;
+            const dsId = demLayer.dataset.id;
             // On the globe its sphere (the globe's frame) whether the whole sphere, its patch or its quadtree draws it;
             // on the plane its mesh, or its quadtree laid flat (Kaveh 2026-11-20, phase 5)
             const onGlobe = app.currentProjection === 'spherical';
@@ -598,13 +611,22 @@ export function createHover(app) {
         };
     }
 
-    /** The point's position and value: the status bar, the label beside the cursor */
+    /**
+     * The point's position and value: the status bar, the label beside the cursor; under a terrain mosaic the source
+     * drawn there (Kaveh 2026-11-24, "One surface, finest wins": the terrain's own name where none is)
+     */
     function showDemReading(e, demLayer, lat, lon, elev) {
         // Metres read as depth; other values by their unit
         const word = demLayer.isElevation ? 'Depth' : 'Value';
         const value = elev.toFixed(1) + (demLayer.unit ? ' ' + demLayer.unit : '');
         showStatusGeo(lat, lon, word, value);
-        demCursorLabel.innerHTML = `Lat ${lat.toFixed(4)}\u00b0<br>Lon ${lon.toFixed(4)}\u00b0<br>${word} ${value}`;
+        let source = '';
+        if (demLayer.mosaicSources?.length) {
+            const read = {};
+            demLayer.elevationAt(lon, lat, read);
+            source = `<br>Source ${escapeHtml(read.source?.name ?? demLayer.dataset.name)}`;
+        }
+        demCursorLabel.innerHTML = `Lat ${lat.toFixed(4)}\u00b0<br>Lon ${lon.toFixed(4)}\u00b0<br>${word} ${value}${source}`;
         demCursorLabel.style.left = e.clientX + 14 + 'px';
         demCursorLabel.style.top = e.clientY + 14 + 'px';
         demCursorLabel.style.display = 'block';

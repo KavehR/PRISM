@@ -15,7 +15,7 @@ import { CURRENTS } from '../helpers/currents-fixtures.mjs';
 import { COASTLINE_DATASETS, routeCoastlines } from '../helpers/coastline-fixtures.mjs';
 import { VOLUME_DATASETS } from '../helpers/volume-fixtures.mjs';
 import { TS_DATASETS, routeStations } from '../helpers/ts-fixtures.mjs';
-import { DEM_DATASETS, routeDems } from '../helpers/dem-fixtures.mjs';
+import { DEM_DATASETS, MOSAIC_SOURCES, routeDems } from '../helpers/dem-fixtures.mjs';
 import { PARTICLE_DATASETS, routeParticles } from '../helpers/particle-fixtures.mjs';
 import { importsFor } from '../../tools/import-map.mjs';
 
@@ -42,6 +42,7 @@ const FIXTURES = {
     ...VOLUME_DATASETS,
     ...TS_DATASETS,
     ...DEM_DATASETS,
+    ...MOSAIC_SOURCES,
     ...PARTICLE_DATASETS,
 };
 
@@ -274,12 +275,15 @@ for (const [typeId, fx] of Object.entries(FIXTURES)) {
                 if (fx.exaggeration) h.host.exaggeration = () => fx.exaggeration;
                 if (fx.settleMs) h.settleMs = fx.settleMs;
                 const ds = (o) => new Dataset(structuredClone(o));
+                // A layer without a surface of its own (a terrain mosaic's source) draws nothing: no pair or view to
+                // compare, nothing drawn before and after
+                const draws = fx.ownSurface !== false;
                 return {
                     methods: [...conf.checkMethods(h, ds(fx.a)), ...conf.checkMethods(h, ds(fx.b))],
-                    pair: await conf.checkPair(h, ds(fx.a), ds(fx.b), box),
-                    addRemove: await conf.checkAddRemove(h, ds(fx.a), box),
-                    outOfView: await conf.checkOutOfView(h, ds(fx.a), box, { worldwide: fx.worldwide }),
-                    saveRestore: await conf.checkSaveRestore(h, ds(fx.b), box),
+                    pair: draws ? await conf.checkPair(h, ds(fx.a), ds(fx.b), box) : [],
+                    addRemove: await conf.checkAddRemove(h, ds(fx.a), box, { draws }),
+                    outOfView: draws ? await conf.checkOutOfView(h, ds(fx.a), box, { worldwide: fx.worldwide }) : [],
+                    saveRestore: await conf.checkSaveRestore(h, ds(fx.b), box, { draws }),
                 };
             },
             { fx, box: BOX }

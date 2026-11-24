@@ -176,9 +176,9 @@ test("the page's own manifest: GEBCO from its pyramid, the NASA drape, both name
         };
     });
     expect(state).toEqual({
-        folder: 'data/GEBCO_2024_tile_lz4',
+        folder: 'data/GEBCO_2026_tile',
         levels: [0, 9],
-        alignment: { x: -1, y: -1 },
+        alignment: { x: 0, y: 0 },
         modes: ['ramp', 'imagery', 'wireframe'],
         drape: 'BlueMarble_ShadedRelief_Bathymetry',
         start: { lat: 42.9, lon: 5.9, heading: (3 * Math.PI) / 4, scale: 30 },

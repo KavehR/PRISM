@@ -72,8 +72,12 @@ const log = createLogger('GlobeQuadtree');
 
 /** The roots' level: its 32 tiles of GEBCO's pyramid */
 export const ROOT_LEVEL = 3;
-/** The finest mesh level: one segment of a node at 12 is one sample of GEBCO's level 9 */
-export const MESH_MAX = 12;
+/**
+ * The finest mesh level: one segment of a node at 12 is one sample of GEBCO's level 9; a mosaic's finer sources
+ * (Kaveh 2026-11-24, "One surface, finest wins") mesh three levels past theirs, to 18 (data to 15: a mesh pixel's
+ * number 256 x 2^18 an int, a data pixel's 256 x 2^15 exact as a float)
+ */
+export const MESH_MAX = 18;
 /** Mesh levels past the pyramid's last (each a level of points between its samples, at most 8 a segment) */
 const PAST_DATA = 3;
 /** Segments of a node a side (33 × 33 points) */
@@ -131,17 +135,23 @@ const UPLOADS_PER_COMMIT = 128;
 const PAGES_WIDTH = 256;
 /** A tile's relief bounds are kept down to this level; a finer node reads its ancestor's there */
 const BOUNDS_LEVEL = 7;
-/** Uniform arrays' length: levels 0..12 */
+/** Uniform arrays' length: levels 0..18 */
 const LEVELS = MESH_MAX + 1;
-/** The drape's map (DrapeTiles' quadtree mode): its texels a row; a head texel per layer and level 0..12 before the bands */
+/**
+ * The drape's map (DrapeTiles' quadtree mode): its texels a row; a head texel per layer and level 0..12 before the bands
+ * (a draped layer is read at level 12 at most: its heads' first column + first row × 4096)
+ */
 export const DRAPE_MAP_WIDTH = 256;
-export const DRAPE_LEVELS = LEVELS;
+export const DRAPE_LEVELS = 13;
 
 const DEG = Math.PI / 180;
 
-/** @returns {number} A node's number: level, row and column in one integer */
+/** Columns or rows a level may hold for a node's or a tile's number: 2^24 (levels to 24) */
+const SPAN = 16777216;
+
+/** @returns {number} A node's number: level, row and column in one integer (exact to 2^53: levels to 24) */
 export function nodeKey(z, x, y) {
-    return z * 16777216 + y * 4096 + x;
+    return (z * SPAN + y) * SPAN + x;
 }
 
 /** A longitude in [-180, 180) */
@@ -183,19 +193,27 @@ export function levelAffine(md, zoom, alignment = { x: 0, y: 0 }) {
 /**
  * The pyramid's grid as the quadtree walks it: per level its tiles (the valid ones; past its last level its last
  * level's, subdivided), the ideal grid's affine (the nodes' boxes, no alignment), the data's affine (the shader's),
- * its first and past-last data row in mesh pixels; whether it reaches each pole and wraps round the world.
+ * its first and past-last data row in mesh pixels; whether it reaches each pole and wraps round the world. A mosaic's
+ * sources (Kaveh 2026-11-24, "One surface, finest wins": demMosaic.js) carry its data levels past the base's last
+ * (`baseMax`) where they have tiles: `maxZoom` the finest of them, the levels' tiles the base's subdivided.
  * @param {Object} md - Metadata
- * @param {{maxZoom: number, alignment?: {x: number, y: number}, folder?: string}} options
+ * @param {{maxZoom: number, baseMax?: number, alignment?: {x: number, y: number}, folder?: string,
+ *   sources?: Object[]}} options - sources: MosaicSource, finest first
  * @returns {Object}
  */
-export function pyramidGrid(md, { maxZoom, alignment = { x: 0, y: 0 }, folder = 'dem' }) {
+export function pyramidGrid(
+    md,
+    { maxZoom, baseMax = maxZoom, alignment = { x: 0, y: 0 }, folder = 'dem', sources = [] }
+) {
+    baseMax = Math.min(baseMax, maxZoom);
     const root = Math.min(ROOT_LEVEL, maxZoom);
     const meshMax = Math.min(MESH_MAX, maxZoom + PAST_DATA);
     const levels = [];
     for (let z = 0; z <= meshMax; z++) {
         const D = Math.min(z, maxZoom);
-        const s = z - D;
-        const b = calculateValidTileBounds(md, D, maxZoom, TILE);
+        const B = Math.min(z, baseMax);
+        const s = z - B;
+        const b = calculateValidTileBounds(md, B, baseMax, TILE);
         const n = 2 ** z;
         const level = {
             z,
@@ -217,12 +235,58 @@ export function pyramidGrid(md, { maxZoom, alignment = { x: 0, y: 0 }, folder = 
     return {
         root,
         maxZoom,
+        baseMax,
+        // The base's last mesh level: past it a node splits only over a source's data (meshesOn)
+        baseMesh: Math.min(MESH_MAX, baseMax + PAST_DATA),
+        sources,
         meshMax,
         folder,
         levels,
         poleNorth: md.maxY >= 90 - 1e-9,
         poleSouth: md.minY <= -90 + 1e-9,
     };
+}
+
+/**
+ * A terrain mosaic's source (Kaveh 2026-11-24, "One surface, finest wins"; demMosaic.js): a sparse pyramid on the
+ * base's grid, its levels and the tiles it has
+ * @typedef {{id: string, name?: string, folder: string, minZoom: number, maxZoom: number,
+ *   has: (z: number, x: number, y: number) => boolean, weighted?: (z: number, x: number, y: number) => boolean}}
+ *   MosaicSource
+ */
+
+/** @returns {boolean} Whether data tile (z, x, y) exists: the base's to its last level, past it a source's own */
+export function hasData(grid, z, x, y) {
+    if (z <= grid.baseMax) return true;
+    for (const s of grid.sources) if (z >= s.minZoom && z <= s.maxZoom && s.has(z, x, y)) return true;
+    return false;
+}
+
+/**
+ * @returns {Object[]} The sources drawn over data tile (z, x, y), finest first: those with its tile, or past their last
+ *   level its ancestor there (none: the base's tile alone)
+ */
+export function covering(grid, z, x, y) {
+    const out = [];
+    for (const s of grid.sources) {
+        if (z < s.minZoom) continue;
+        const d = z - Math.min(z, s.maxZoom);
+        if (s.has(z - d, x >> d, y >> d)) out.push(s);
+    }
+    return out;
+}
+
+/**
+ * Whether a node past the base's last mesh level splits on: a source's data under it reaches three levels past it (no
+ * finer node where only the base's coarser tiles lie)
+ */
+function meshesOn(grid, z, x, y) {
+    for (const s of grid.sources) {
+        if (z < s.minZoom || z >= s.maxZoom + PAST_DATA) continue;
+        const d = z - Math.min(z, s.maxZoom);
+        if (s.has(z - d, x >> d, y >> d)) return true;
+    }
+    return false;
 }
 
 /** @returns {{w: number, e: number, s: number, n: number}} A node's box in degrees, west to east unwrapped */
@@ -644,7 +708,7 @@ export function selectNodes(grid, view, options = {}) {
         if (plane ? d < 0 : !nodeVisible(shape, view, own.rMin, own.rMax, occluder)) return;
         const key = nodeKey(z, x, y);
         const next = grid.levels[z + 1];
-        let splits = z < meshMax && !!next?.exists;
+        let splits = z < meshMax && !!next?.exists && (z < grid.baseMesh || meshesOn(grid, z, x, y));
         if (splits && z >= floor) {
             const wasSplit = !!was?.has(key);
             const reachZ = wasSplit ? reachWas[z] : reach[z];
@@ -719,15 +783,19 @@ export function neighbourLevels(grid, leaves, split = null, set = null) {
 
 /**
  * A leaf's data tile: its own, or past the last level drawn (the pyramid's, or a picked Data Resolution level) the
- * tile under it
+ * tile under it; past the base's last level, the finest a mosaic's source has there (else the base's)
  * @param {Object} grid
  * @param {{z: number, x: number, y: number}} leaf
  * @param {number} [cap] - The last level drawn (default the pyramid's)
  * @returns {{D: number, x: number, y: number}}
  */
 export function dataTile(grid, leaf, cap = grid.maxZoom) {
-    const D = Math.min(leaf.z, cap, grid.maxZoom);
-    const s = leaf.z - D;
+    let D = Math.min(leaf.z, cap, grid.maxZoom);
+    let s = leaf.z - D;
+    while (D > grid.baseMax && !hasData(grid, D, leaf.x >> s, leaf.y >> s)) {
+        D--;
+        s++;
+    }
     return { D, x: leaf.x >> s, y: leaf.y >> s };
 }
 
@@ -938,7 +1006,7 @@ export function drawnParts(grid, leaves, plan = {}) {
  * @param {{z: number, x: number, y: number}[]} leaves
  * @param {{cap?: number, held?: Object|null}} [plan] - The last level drawn; a picked level's held box
  * @returns {{tiles: Map<number, Set<number>>, bands: Map<number, {x0: number, y0: number, w: number, h: number}>}}
- *   tiles: per level, y × 4096 + x
+ *   tiles: per level, y × 2^24 + x
  */
 export function pageBands(grid, leaves, plan = {}) {
     const cap = plan.cap ?? grid.maxZoom;
@@ -953,7 +1021,7 @@ export function pageBands(grid, leaves, plan = {}) {
         }
         let set = tiles.get(D);
         if (!set) tiles.set(D, (set = new Set()));
-        set.add(y * 4096 + x);
+        set.add(y * SPAN + x);
     };
     const r = grid.levels[grid.root];
     for (let y = r.ty0; y <= r.ty1; y++) for (let x = r.tx0; x <= r.tx1; x++) add(grid.root, x, y);
@@ -965,9 +1033,9 @@ export function pageBands(grid, leaves, plan = {}) {
     for (const leaf of leaves) {
         const t = dataTile(grid, leaf, cap);
         around(t.D, t.x, t.y);
-        heldTilesOf(grid, leaf, held, (x, y) => heldTiles.add(y * 4096 + x));
+        heldTilesOf(grid, leaf, held, (x, y) => heldTiles.add(y * SPAN + x));
     }
-    for (const k of heldTiles) around(held.level, k % 4096, Math.floor(k / 4096));
+    for (const k of heldTiles) around(held.level, k % SPAN, Math.floor(k / SPAN));
     const bands = new Map();
     for (const [D, set] of tiles) {
         const level = grid.levels[D];
@@ -975,10 +1043,10 @@ export function pageBands(grid, leaves, plan = {}) {
         let y1 = -Infinity;
         const columns = new Set();
         for (const k of set) {
-            const y = Math.floor(k / 4096);
+            const y = Math.floor(k / SPAN);
             y0 = Math.min(y0, y);
             y1 = Math.max(y1, y);
-            columns.add(k % 4096);
+            columns.add(k % SPAN);
         }
         const cols = [...columns].sort((a, b) => a - b);
         let x0 = cols[0];
@@ -1042,8 +1110,8 @@ export function pageTable(grid, leaves, slotFor, plan = {}, fades = null) {
         const n = grid.levels[D].n;
         const start = starts.get(D);
         for (const k of set) {
-            const y = Math.floor(k / 4096);
-            const x = k % 4096;
+            const y = Math.floor(k / SPAN);
+            const x = k % SPAN;
             const at = (start + (y - b.y0) * b.w + ((((x - b.x0) % n) + n) % n)) * 4;
             data[at + 2] = 0;
             data[at + 3] = FADE_NONE;
@@ -1187,6 +1255,8 @@ export function fetchOrder(grid, leaves, priority = null, plan = {}) {
         const key = nodeKey(z, x, y);
         if (seen.has(key)) return;
         seen.add(key);
+        // Past the base's last level only a source's own tiles exist
+        if (z > grid.baseMax && !hasData(grid, z, x, y)) return;
         out.push({ z, x, y });
     };
     const r = grid.levels[grid.root];
@@ -1201,14 +1271,12 @@ export function fetchOrder(grid, leaves, priority = null, plan = {}) {
               return list;
           })
         : null;
-    const last = Math.min(cap, grid.maxZoom);
+    const own = tiles ? null : leaves.map((leaf) => dataTile(grid, leaf, cap));
     for (const up of [4, 2, 0]) {
         for (const i of order) {
             if (!tiles) {
-                const leaf = leaves[i];
-                const D = Math.min(leaf.z, last);
-                const s = leaf.z - D + up;
-                if (D - up >= Math.min(grid.root, D)) add(D - up, leaf.x >> s, leaf.y >> s);
+                const t = own[i];
+                if (t.D - up >= Math.min(grid.root, t.D)) add(t.D - up, t.x >> up, t.y >> up);
                 continue;
             }
             for (const t of tiles[i]) {
@@ -1628,8 +1696,8 @@ const QUADTREE_FRAGMENT_GLSL = `${TERRAIN_FRAGMENT_HEAD_GLSL}
             uniform vec4 qtHeld;
             uniform vec4 qtHeldIdeal;
 
-            // The draped layers (DrapeTiles.js, its quadtree mode): per layer its coarsest and finest level and its opacity
-            // (w unused); the levels every point's drape is lowered by to fit the atlas; drapeMap's texels a row. drapeMap: per layer a head texel for each level 0..${MESH_MAX} (its band's
+            // The draped layers (DrapeTiles.js, its quadtree mode): per layer its coarsest and finest level, its opacity
+            // and whether it is drawn on land only (w: 1); the levels every point's drape is lowered by to fit the atlas; drapeMap's texels a row. drapeMap: per layer a head texel for each level 0..${DRAPE_LEVELS - 1} (its band's
             // first column + first row × 4096, columns, rows, first texel; no columns: no band), then the bands,
             // row-major, each texel its tile's slot (r), else its nearest parent's (g) and the levels up to it (b)
             uniform vec4 qtDrapeLayer[4];
@@ -1684,8 +1752,8 @@ ${TILE_FADE_GLSL}
                     if (i >= drapeCount) break;
                     vec4 info = qtDrapeLayer[i];
                     int lo = int(info.x);
-                    for (int l = clamp(drawn - 2 - int(qtDrapeShift), lo, min(int(info.y), ${MESH_MAX})); l >= lo; l--) {
-                        vec4 head = qtDrapeTexel(i * ${LEVELS} + l);
+                    for (int l = clamp(drawn - 2 - int(qtDrapeShift), lo, min(int(info.y), ${DRAPE_LEVELS - 1})); l >= lo; l--) {
+                        vec4 head = qtDrapeTexel(i * ${DRAPE_LEVELS} + l);
                         if (head.y < 0.5) continue;
                         // The overlay grid at level l: x from 180°W, y from 90°N, square cells
                         float k = exp2(float(l)) / 360.0;
@@ -1714,8 +1782,10 @@ ${TILE_FADE_GLSL}
                                 : qtDrapeRead(float(before.x), before.y, cell, inCell, k, gdx, gdy);
                             c = mix(was, c, t);
                         }
-                        color = color * (1.0 - c.a * info.z) + c.rgb * info.z;
-                        cover = max(cover, c.a * info.z);
+                        // Its opacity; a layer on land only (Kaveh 2026-11-24, "On land only"), none under sea level
+                        float a = info.z * (info.w > 0.5 ? drapeLand : 1.0);
+                        color = color * (1.0 - c.a * a) + c.rgb * a;
+                        cover = max(cover, c.a * a);
                         break;
                     }
                 }
@@ -1961,15 +2031,58 @@ export class GlobeQuadtree {
         u.qtPlaneScale.value = place.s;
     }
 
+    /**
+     * The grid from its renderer's pyramid, with its mosaic's shown sources past the base's last level (Kaveh
+     * 2026-11-24, "One surface, finest wins": DEMTileRenderer.mosaicSources)
+     */
+    _makeGrid() {
+        const dem = this.dem;
+        const sources = dem.mosaicSources ?? [];
+        return pyramidGrid(dem.metadata, {
+            maxZoom: Math.max(dem.maxZoom, ...sources.map((s) => s.maxZoom)),
+            baseMax: dem.maxZoom,
+            alignment: dem.alignmentOffset,
+            folder: dem.options?.folder || 'dem',
+            sources,
+        });
+    }
+
+    /** The grid's per level rows and data affine, its poles, its last data level */
+    _gridUniforms(u) {
+        for (const level of this.grid.levels) {
+            u.qtRows.value[level.z].set(level.top, level.bottom);
+            if (level.z <= this.grid.maxZoom) u.qtAffine.value[level.z].set(...level.affine);
+        }
+        u.qtPole.value.x = this.grid.poleNorth ? 1 : 0;
+        u.qtPole.value.y = this.grid.poleSouth ? 1 : 0;
+        u.qtDataMax.value = this.grid.maxZoom;
+    }
+
+    /**
+     * Its mosaic's shown sources changed (DEMTileRenderer.setMosaicSources): the grid with their levels, each tile's key
+     * afresh (a tile under a source is the mosaic's, composed from them: demMosaic.js), the nodes chosen again; what
+     * it showed eases into what it shows (tileFade.js)
+     */
+    mosaicChanged() {
+        if (!this.grid || this._disposed) return;
+        this.grid = this._makeGrid();
+        this._keys.clear();
+        const u = this.material?.uniforms;
+        if (u) {
+            this._gridUniforms(u);
+            this._planeUniforms(u);
+        }
+        this._plan = { cap: Infinity, held: null };
+        this._pagesDirty = true;
+        this._instancesDirty = true;
+        this.update(true);
+    }
+
     /** Built once the pyramid is read: the grid, the mesh and its material */
     _build() {
         if (this.grid || !this.dem.metadata) return !!this.grid;
         const dem = this.dem;
-        this.grid = pyramidGrid(dem.metadata, {
-            maxZoom: dem.maxZoom,
-            alignment: dem.alignmentOffset,
-            folder: dem.options?.folder || 'dem',
-        });
+        this.grid = this._makeGrid();
         const uniforms = copyUniforms(dem._atlasMaterial?.uniforms);
         Object.assign(uniforms, {
             // The light's frame: the globe's, or the plane's on the plane (_frameUniforms); no picture, draped tiles,
@@ -2025,11 +2138,7 @@ export class GlobeQuadtree {
         set('normMin', st.normMin || 0);
         set('normMax', st.normMax || 0);
         if (st.opacity != null) set('opacity', st.opacity);
-        for (const level of this.grid.levels) {
-            uniforms.qtRows.value[level.z].set(level.top, level.bottom);
-            if (level.z <= this.grid.maxZoom) uniforms.qtAffine.value[level.z].set(...level.affine);
-        }
-        uniforms.qtPole.value.set(this.grid.poleNorth ? 1 : 0, this.grid.poleSouth ? 1 : 0, 0, 0);
+        this._gridUniforms(uniforms);
         uniforms.rampTexture = { value: dem.gradientTexture ?? uniforms.rampTexture?.value ?? null };
         this.material = new THREE.ShaderMaterial({
             glslVersion: THREE.GLSL3,
@@ -2175,9 +2284,9 @@ export class GlobeQuadtree {
      * The draped layers read tile by tile (DrapeTiles' quadtree mode, DEMTileRenderer.setDrapeTiles), bottom to top;
      * null: none
      * @param {{atlas: THREE.Texture, map: THREE.Texture, width: number, shift: number, keepsGround: boolean,
-     *   layers: {min: number, max: number, opacity: number}[]}|null} state - The tiles' array
+     *   layers: {min: number, max: number, opacity: number, landOnly?: boolean}[]}|null} state - The tiles' array
      *   texture; the map (a head texel per layer and level, then the bands) and its texels a row; the levels every
-     *   point is lowered by; per layer its coarsest and finest level and its opacity
+     *   point is lowered by; per layer its coarsest and finest level, its opacity and whether it shows on land only
      */
     setDrape(state) {
         const u = this.material?.uniforms;
@@ -2192,7 +2301,7 @@ export class GlobeQuadtree {
         u.qtDrapeShift.value = state.shift;
         for (let i = 0; i < count; i++) {
             const l = layers[i];
-            u.qtDrapeLayer.value[i].set(l.min, l.max, l.opacity, 0);
+            u.qtDrapeLayer.value[i].set(l.min, l.max, l.opacity, l.landOnly ? 1 : 0);
         }
         u.drapeKeepsGround.value = state.keepsGround ? 1.0 : 0.0;
     }
@@ -2522,7 +2631,7 @@ export class GlobeQuadtree {
         let hi = -Infinity;
         for (const leaf of this.leaves) {
             levels[leaf.z] = (levels[leaf.z] ?? 0) + 1;
-            const d = Math.min(leaf.z, plan.cap, grid.maxZoom);
+            const d = dataTile(grid, leaf, plan.cap).D;
             if (d < lo) lo = d;
             if (d > hi) hi = d;
         }
@@ -2566,13 +2675,20 @@ export class GlobeQuadtree {
         return out;
     }
 
-    /** @returns {string} A data tile's key in the cache and the atlas (kept: no string built twice) */
+    /**
+     * @returns {string} A data tile's key in the cache and the atlas (kept: no string built twice): the base's tile, or
+     *   under a mosaic's shown sources the tile composed from them, named by them (another set shown: another tile)
+     */
     _keyOf(z, x, y) {
         const n = nodeKey(z, x, y);
         let key = this._keys.get(n);
         if (key === undefined) {
             if (this._keys.size >= SHAPES_MAX) this._keys.clear();
-            key = `${this.grid.folder}/${z}/${x}/${y}`;
+            const grid = this.grid;
+            const over = grid.sources.length ? covering(grid, z, x, y) : null;
+            key = over?.length
+                ? `${grid.folder}~${over.map((s) => s.id).join('+')}/${z}/${x}/${y}`
+                : `${grid.folder}/${z}/${x}/${y}`;
             this._keys.set(n, key);
         }
         return key;
@@ -2608,8 +2724,14 @@ export class GlobeQuadtree {
             if (this._asked.has(key) || failed?.has(key) || this._present(key)) continue;
             this._asked.add(key);
             this._inFlight++;
+            // Under a mosaic's shown sources the tile is composed from theirs and the base's (demMosaic.js)
+            const over = this.grid.sources.length ? covering(this.grid, t.z, t.x, t.y) : null;
             Promise.resolve()
-                .then(() => dem._fetchIntoCache([{ key, url: dem._tileUrl(t.z, t.x, t.y) }], t.z))
+                .then(() =>
+                    over?.length
+                        ? dem._composeIntoCache(key, t.z, t.x, t.y, over)
+                        : dem._fetchIntoCache([{ key, url: dem._tileUrl(t.z, t.x, t.y) }], t.z)
+                )
                 .catch((err) => log.warn(`Tile ${key} not read: ${err?.message || err}`))
                 .finally(() => {
                     this._inFlight--;
@@ -2804,7 +2926,7 @@ export class GlobeQuadtree {
                 n[o] = leaf.z;
                 n[o + 1] = leaf.x;
                 n[o + 2] = leaf.y;
-                n[o + 3] = Math.min(leaf.z, this._plan.cap, this.grid.maxZoom);
+                n[o + 3] = dataTile(this.grid, leaf, this._plan.cap).D;
                 for (let k = 0; k < 4; k++) {
                     ed[o + k] = edges[e + k];
                     co[o + k] = edges[e + 4 + k];

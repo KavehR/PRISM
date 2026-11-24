@@ -286,7 +286,9 @@ test("the terrain's shader reads the draped tiles: the mosaic's grid coordinate 
             // The heights' own mosaic pixel
             sameMosaic: main.includes('mosaicOrigin.x + vUv.x * planeSize, mosaicOrigin.y + (1.0 - vUv.y) * planeSize'),
             mipmapped: glsl.includes('textureGrad(drapeAtlas, vec3(uv, slot), gdx * k, gdy * k)'),
-            premultiplied: glsl.includes('color = color * (1.0 - c.a * info.z) + c.rgb * info.z;'),
+            premultiplied:
+                glsl.includes('float a = info.z * (info.w > 0.5 ? drapeLand : 1.0);') &&
+                glsl.includes('color = color * (1.0 - c.a * a) + c.rgb * a;'),
             // Contours skip what the drape covers
             contours: main.includes('overlayColor.a <= 0.01 && drapeCover <= 0.01'),
         };
@@ -640,6 +642,7 @@ test("per tile on the terrain: a coarse level whole first, then the view's from 
         row: 0,
         scale: 1,
         opacity: 0.8,
+        landOnly: false,
         // Level 4 over the zoom-3 mosaic (2048 px, its rows from 512): two cells per terrain tile
         affine: [0, 1 / 128, -4, 1 / 128],
         keepsGround: true,
@@ -803,6 +806,7 @@ test("per tile on the globe: its whole box at the globe's level plus one, a coar
         row: 0,
         scale: 1,
         opacity: 0.8,
+        landOnly: false,
         // Level 4 from longitude and latitude: 16 / 360 a degree, from 180°W and 90°N
         affine: [8, +(16 / 360).toFixed(9), 4, -(16 / 360).toFixed(9)],
         keepsGround: true,
@@ -819,6 +823,7 @@ test("per tile on the globe: its whole box at the globe's level plus one, a coar
         row: 0,
         scale: 1,
         opacity: 0.8,
+        landOnly: false,
         affine: [0, 1 / 128, -4, 1 / 128],
         shown: 128,
         fetched: 0,

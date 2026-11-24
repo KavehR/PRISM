@@ -85,7 +85,7 @@ test('a project file brings both coastline datasets back by reference', async ({
         undefined,
     ]);
     // GEBCO saves itself too; no bundle step brings coastlines back twice
-    expect(manifest.entries.filter((e) => e.type === 'dem').map((e) => e.name)).toEqual(['GEBCO_2024']);
+    expect(manifest.entries.filter((e) => e.type === 'dem').map((e) => e.name)).toEqual(['GEBCO_2026']);
     expect(manifest.recipes.map((s) => s.step)).not.toContain('bundle.gebco');
     expect(manifest.recipes.map((s) => s.step)).not.toContain('bundle.coastlinesGebco');
 

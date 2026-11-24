@@ -45,7 +45,7 @@ test.beforeEach(async ({ page }) => {
 });
 
 // Types that came later: no older strings name them
-const NEWER_IDS = ['particles', 'geotraces-station'];
+const NEWER_IDS = ['particles', 'geotraces-station', 'mosaic-source'];
 
 test('every type id has one registration; old strings are aliases', async ({ page }) => {
     const r = await page.evaluate(async (oldToId) => {
@@ -129,6 +129,7 @@ const APTITUDES = {
     'ts-water-column': [['nearest:Nearest', 'linear:Linear'], ['planar:Planar'], false, false, true],
     'geotraces-station': [['linear:Linear', 'nearest:Nearest'], ['planar:Planar'], false, false, true],
     particles: [[], PS, false, false, true],
+    'mosaic-source': [['surface:Surface'], PS, false, false, false],
     'kegg-network': [[], [], false, false, false],
     metagenome: [[], [], false, false, false],
 };
@@ -236,6 +237,8 @@ const CONTROL_IDS = {
         'geotraces_screen_size',
     ],
     particles: [...EXAG, 'point_size', 'dead_size', 'trail_hours', 'trail_width', 'opacity'],
+    // Its look is the terrain's
+    'mosaic-source': [],
     'kegg-network': ['compound_opacity', 'pipe_opacity', 'grid_opacity', 'scale_x', 'scale_y', 'scale_z'],
     metagenome: [
         'reactions_opacity',
@@ -319,7 +322,15 @@ test('control schemas come from the registrations', async ({ page }) => {
     expect(r.deepVolume).toBe('depth_ruler');
     expect(r.lonSamples).toBe(100);
     expect(r.thresholdUnit).toBe('degC');
-    expect(r.wms).toEqual(['shading_model', 'diffuse_intensity', 'ambient', 'wms_style', 'wms_time', 'wms_elevation']);
+    expect(r.wms).toEqual([
+        'shading_model',
+        'diffuse_intensity',
+        'ambient',
+        'land_only',
+        'wms_style',
+        'wms_time',
+        'wms_elevation',
+    ]);
     expect(r.wmsElevation).toBe('10 m');
     expect(r.wmsDepths).toEqual([
         { value: '-1.0182366371154785', label: '-1.018 m' },

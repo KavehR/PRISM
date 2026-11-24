@@ -20,7 +20,7 @@ test('flight page loads code and data from this checkout', async ({ page }) => {
     for (const rel of [
         'libs/three.js-master/build/three.module.min.js',
         'src/spinoffs/bathymetric-flight/main.js',
-        'data/GEBCO_2024_metadata.json',
+        'data/GEBCO_2026_metadata.json',
     ]) {
         expect(local).toContain(root + rel);
     }

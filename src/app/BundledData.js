@@ -12,8 +12,10 @@ const by = (section, field, value) => Object.freeze({ [section]: Object.freeze({
 /** Each bundled dataset → the dataset fields that identify it. */
 export const BUNDLED = Object.freeze({
     uup07: by('dataSource', 'path', 'data/sat_world.bin'),
-    gebco: by('dataSource', 'metadataPath', 'data/GEBCO_2024_metadata.json'),
+    gebco: by('dataSource', 'metadataPath', 'data/GEBCO_2026_metadata.json'),
     vgg: by('dataSource', 'metadataPath', 'data/vgg_smooth_Oct16_metadata.json'),
+    // The Multi-source Bathymetry Mosaic's EMODnet DTM (Kaveh 2026-11-24; a terrain mosaic's source)
+    emodnet: by('dataSource', 'metadataPath', 'data/EMODnet_2024_metadata.json'),
     yelkouan: by('dataSource', 'path', 'data/all-datasets-yelkouans_latest.csv'),
     coastlines: by('dataSource', 'path', 'data/coastlines.json'),
     coastlinesHD: by('dataSource', 'path', 'data/CoastlinesHD/tiles'),
