@@ -8,7 +8,8 @@ mosaic a level: level z has 2^z x 2^z tiles of 360 / (256 2^z) degrees a pixel, 
 rows (rows from 2^z 256 / 4), so pixel (qx, qy)'s centre lies at
     lon = -180 + (qx + 0.5) p,   lat = 90 - (qy - 2^z 256 / 4 + 0.5) p,   p = 360 / (256 2^z)
 (GlobeQuadtree levelAffine with no alignment shift; NaN where there is no data). The last level samples the grid at
-those centres (bilinear); each coarser level is the mean of the 2 x 2 pixels under it.
+those centres (bilinear); each coarser level is the mean of the 2 x 2 pixels under it; a grid of whole numbers
+(GEBCO's metres) is written in whole numbers (pyramid).
 
 --grid: a global grid (lat, lon; pixel-area cells; longitudes round the world) -> every tile of levels 0..max, and the
 pyramid's description (--meta): its grid, statistics, the pyramid block (demPyramid.js), the colour ramp and its range
@@ -80,8 +81,10 @@ def read_weights(out, z, x, y):
     return np.fromfile(p, dtype=np.uint8).reshape(TILE, TILE).astype(np.float32) / 255 if os.path.exists(p) else None
 
 
-def write_row(out, z, ty, rows):
-    """One tile row of a level (256 x mosaic) as its tiles"""
+def write_row(out, z, ty, rows, whole=False):
+    """One tile row of a level (256 x mosaic) as its tiles; `whole`: in whole metres (-0 as 0)"""
+    if whole:
+        rows = np.round(rows) + np.float32(0)
     for tx in range(rows.shape[1] // TILE):
         write_tile(out, z, tx, ty, rows[:, tx * TILE:(tx + 1) * TILE])
 
@@ -195,7 +198,13 @@ def columns(grid, z):
 
 
 def pyramid(grid, out, top, rows=None, log=print):
-    """Every level 0..top: the last sampled, each coarser the mean of the one above, written tile row by tile row"""
+    """
+    Every level 0..top: the last sampled, each coarser the mean of the one above, written tile row by tile row. A grid
+    of whole numbers (GEBCO's int16 metres) is written in whole metres, its own precision, the means taken before: the
+    fractions bilinear sampling and means add are below what it holds, and whole-number float32 tiles compress to about
+    half (gzip on the way out: L5 86% -> 41%, a visitor's first view as GEBCO 2024's; Kaveh 2026-11-25, "Whole metres")
+    """
+    whole = np.issubdtype(grid.var.dtype, np.integer)
     cols_k = columns(grid, top)
     _, first, past = band(top)
     t0, t1 = first // TILE, past // TILE
@@ -208,7 +217,7 @@ def pyramid(grid, out, top, rows=None, log=print):
     start = time.time()
     for ty in range(t0, t1):
         rows_z = top_rows(grid, top, ty, cols_k)
-        write_row(out, top, ty, rows_z)
+        write_row(out, top, ty, rows_z, whole)
         if rows:
             continue
         z, ty_z = top, ty
@@ -221,7 +230,7 @@ def pyramid(grid, out, top, rows=None, log=print):
             rows_z = np.concatenate(pending[z], axis=0)
             pending[z] = []
             ty_z //= 2
-            write_row(out, z, ty_z, rows_z)
+            write_row(out, z, ty_z, rows_z, whole)
             if z == 2:
                 level2.append(rows_z)
         done = ty - t0 + 1
@@ -238,7 +247,7 @@ def pyramid(grid, out, top, rows=None, log=print):
         square = np.full((mosaic, mosaic), np.nan, dtype=np.float32)
         square[first:past] = rows_z
         for ty in range(mosaic // TILE):
-            write_row(out, z, ty, square[ty * TILE:(ty + 1) * TILE])
+            write_row(out, z, ty, square[ty * TILE:(ty + 1) * TILE], whole)
 
 
 def pyramid_block(out, zmin, zmax, start=None):
