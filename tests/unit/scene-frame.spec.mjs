@@ -41,10 +41,11 @@ test('frame constants keep their values', () => {
     expect(frame.GLOBE_R).toEqual({
         dem: 1.005,
         field: 1.005,
+        // On the terrain's sea level, its coast, as on the plane: 2 m (Kaveh 2026-11-26, "Coastlines only")
+        coast: 1.005 + 2 * frame.GLOBE_Y_PER_METER,
         wms: 1.006,
         wfs: 1.007,
         sos: 1.009,
-        coast: 1.01,
         geotectonic: 1.012,
         tracking: 1.015,
         s111: 1.02,
@@ -147,7 +148,8 @@ test('spherical layers sit on their globe radii', async ({ prismPage: page }) =>
         };
     });
     expect(r.projection).toBe('spherical');
-    expect(r.coast).toBeCloseTo(1.01, 6);
+    // The coastlines on the terrain's sea level (1.005), with the IHO surface flush with it
+    expect(r.coast).toBeCloseTo(1.005, 6);
     expect(r.s102).toBeCloseTo(1.005, 6);
     expect(pageErrors).toEqual([]);
 });

@@ -154,17 +154,24 @@ export const LEGACY_PLANAR_Y = Object.freeze({
     wms: 0.255,
 });
 
+/** The terrain's sea level on the globe: its heights are drawn from this radius (GLOBE_R.dem) */
+const GLOBE_SEA_R = 1.005;
+
 /**
  * Globe radii (unit sphere = sea level). Layers stack outward in this order
- * so each one draws over the layers below it.
+ * so each one draws over the layers below it. The coastlines are not stacked:
+ * they lie on the terrain's sea level, its coast, as on the plane (their
+ * STACK_OFFSET_M metres, drawn over the terrain without a depth test): a shell
+ * above it shifted them off the drawn coast in a tilted view, ~40 px at 360 km
+ * (Kaveh 2026-11-26, "Coastlines only").
  */
 export const GLOBE_R = Object.freeze({
-    dem: 1.005, // GEBCO/VGG globe
-    field: 1.005, // 2-D field surfaces, flush with the DEM globe
+    dem: GLOBE_SEA_R, // GEBCO/VGG globe
+    field: GLOBE_SEA_R, // 2-D field surfaces, flush with the DEM globe
+    coast: GLOBE_SEA_R + STACK_OFFSET_M.coastHD * GLOBE_Y_PER_METER,
     wms: 1.006,
     wfs: 1.007,
     sos: 1.009,
-    coast: 1.01,
     geotectonic: 1.012,
     tracking: 1.015,
     s111: 1.02,

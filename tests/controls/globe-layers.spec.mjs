@@ -8,6 +8,7 @@
  */
 /* global G */
 import { test, expect } from '../fixtures/prism-app.fixture.mjs';
+import { GLOBE_R } from '../../src/utils/CoordinateTransforms.js';
 
 test.setTimeout(240000);
 
@@ -113,6 +114,7 @@ test.describe('Globe layers on the grown globe', () => {
             }
             const cr = coast.layer.renderer;
             await G.until(() => cr._currentZoom === 8);
+            await G.until(() => !!cr.groupSpherical.children[0]?.geometry?.attributes?.position);
             const u = volume.layer.slot.materialSpherical.uniforms;
             const { topM, bottomM } = volume.layer.alt;
             const exag = volume.layer._exag;
@@ -128,6 +130,15 @@ test.describe('Globe layers on the grown globe', () => {
                     zoom: cr._currentZoom,
                     scale: cr.groupSpherical.scale.x,
                     cut: coast.layer._clip.uniforms.globeBoxOn.value,
+                    // Where its line is drawn and where the terrain draws its sea level, the globe grown
+                    radius: (() => {
+                        const p = cr.groupSpherical.children[0].geometry.attributes.position.array;
+                        return Math.hypot(p[0], p[1], p[2]) * cr.groupSpherical.scale.x;
+                    })(),
+                    seaLevel: (() => {
+                        const dem = APP.terrainDem();
+                        return (dem._globeQuadtree?.material ?? dem._atlasMaterial).uniforms.globeRadius.value;
+                    })(),
                 },
                 shell: { outer: u.outerRadius.value, inner: u.innerRadius.value, topM, bottomM, exag },
             };
@@ -152,8 +163,18 @@ test.describe('Globe layers on the grown globe', () => {
         expect(r.tracks.cut).toBe(1);
         expect(r.tracks.shown).toBeGreaterThan(0);
         expect(r.tracks.outside).toBe(0);
-        expect(r.coast).toEqual({ zoom: 8, scale: expect.any(Number), cut: 1 });
-        expect(r.coast.scale).toBeCloseTo((1 + 0.01 / k) / 1.01, 9);
+        expect(r.coast).toEqual({
+            zoom: 8,
+            scale: expect.any(Number),
+            cut: 1,
+            radius: expect.any(Number),
+            seaLevel: expect.any(Number),
+        });
+        expect(r.coast.scale).toBeCloseTo((1 + (GLOBE_R.coast - 1) / k) / GLOBE_R.coast, 9);
+        // On the terrain's sea level as the globe grows, its coast (2 m over k above it): no shift when tilted
+        // (Kaveh 2026-11-26, "Coastlines only"; the shell at 1.01 sat ~40 px off at 360 km)
+        expect(r.coast.seaLevel).toBeCloseTo(1 + 0.005 / k, 9);
+        expect(Math.abs(r.coast.radius - r.coast.seaLevel)).toBeLessThan(1e-6);
         // The plane's depth in the user's frame (× k) once it is the shallower
         const depthOf = (s, kk) => (s.outer - s.inner) * kk;
         expect(depthOf(r.deepest, r.deepest.k)).toBeCloseTo(r.planeDepth, 6);

@@ -106,7 +106,10 @@ class CoastlineLayer {
         this.renderer?.setProjection(mode);
     }
 
-    /** The globe grown k times: its lift above sea level divided by k (one radius: the group scaled). */
+    /**
+     * The globe grown k times: its lift above sea level divided by k (one radius: the group scaled), so it stays on the
+     * terrain's sea level as grown (its globeRadius).
+     */
     setGrowth(k) {
         this._growth = k;
         this._applyGrowth();

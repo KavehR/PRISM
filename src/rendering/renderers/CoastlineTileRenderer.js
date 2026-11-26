@@ -58,7 +58,7 @@ function tileKeys(z, columns, firstRow, lastRow) {
 /**
  * CoastlineTileRenderer
  */
-const SPHERE_RADIUS = GLOBE_R.coast; // matches CoastlineRenderer
+const SPHERE_RADIUS = GLOBE_R.coast; // on the terrain's sea level, as CoastlineRenderer
 const _xyz = [0, 0, 0]; // lonLatToSphere scratch
 
 export class CoastlineTileRenderer {

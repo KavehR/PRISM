@@ -232,7 +232,7 @@ Scope: source files, bundled builds, addons, internal hooks, disguised overrides
 - z0-2 tiles are large (30-60MB) — browser should use existing `coastlines.json` for overview, HD tiles for z3+
 - `src/rendering/renderers/CoastlineTileRenderer.js` — browser-side tile loader, viewport-reactive, tile cache, 100ms debounce
 - **Merged LineSegments**: all linestrings per rebuild are collected into a single `THREE.LineSegments` (1 draw call instead of ~870K). Planar uses flat `verts[]` array; spherical uses pre-allocated `Float32Array`.
-- **Spherical**: the globe's data viewport box's tiles at the plane's level for a view that wide (`_globeTiles`; the whole globe z3, 32 tiles, 4.2M points), cut at the box by the layer's `GlobeBoxClip`. `cameraPosition` is Three.js built-in (auto-updates per frame for view-dependent opacity fade).
+- **Spherical**: the globe's data viewport box's tiles at the plane's level for a view that wide (`_globeTiles`; the whole globe z3, 32 tiles, 4.2M points), cut at the box by the layer's `GlobeBoxClip`; on the terrain's sea level, its coast (`GLOBE_R.coast` = `GLOBE_R.dem` + the plane's 2 m, grown with the globe), drawn over it without a depth test as on the plane (Kaveh 2026-11-26, "Coastlines only": a shell at 1.01, ~32 km above it, shifted the lines off the drawn coast in tilted views, ~40 px at 360 km). `cameraPosition` is Three.js built-in (auto-updates per frame for view-dependent opacity fade).
 - **Planar cutoff**: lonRange > 180° bails to low-res fallback. Below that, z3-z9 via `zoomForViewport()`.
 - Outliner: "Coastlines HD" dataset (DataSpec.COASTLINES), visibility toggle, viewport via its layer (CoastlineLayer)
 

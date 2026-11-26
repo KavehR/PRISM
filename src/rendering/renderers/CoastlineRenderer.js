@@ -54,7 +54,7 @@ export const ProjectionMode = {
 };
 
 /**
- * Default surface radius for spherical coastlines (slightly above 1.0)
+ * The globe's coastlines lie on the terrain's sea level (GLOBE_R.coast: its coast; drawn over it without a depth test)
  */
 const SPHERICAL_SURFACE_RADIUS = GLOBE_R.coast;
 
