@@ -115,3 +115,48 @@ test('materials without a program compiled in the background, once the page rest
     expect(r.recompiled).toBe(5);
     expect(r.finally).toBe(0);
 });
+
+test('a material disposed while it compiles is dropped (an example opened meanwhile): no error, the warmup ends and runs again; a context lost meanwhile ends it', async ({
+    page,
+}) => {
+    const errors = [];
+    page.on('pageerror', (err) => errors.push(String(err)));
+    const r = await page.evaluate(async () => {
+        const THREE = await import('three');
+        const { createShaderWarmup } = await import('../../src/app/ShaderWarmup.js');
+        const sleep = (ms) => new Promise((done) => setTimeout(done, ms));
+        const within = (promise, ms) => Promise.race([promise, sleep(ms).then(() => 'stuck')]);
+        const renderer = new THREE.WebGLRenderer({ canvas: document.createElement('canvas') });
+        renderer.setSize(64, 64, false);
+        const scene = new THREE.Scene();
+        const camera = new THREE.PerspectiveCamera(60, 1, 0.1, 10);
+        const box = new THREE.BoxGeometry(1, 1, 1);
+        // A program of its own each
+        const shader = (n) =>
+            new THREE.ShaderMaterial({
+                vertexShader: 'void main() { gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0); }',
+                fragmentShader: `void main() { gl_FragColor = vec4(${n}.0 / 8.0, 0.5, 1.0, 1.0); }`,
+            });
+        const warmup = createShaderWarmup({ renderer, scene, camera });
+        const out = {};
+        const gone = new THREE.Mesh(box, shader(1));
+        scene.add(gone, new THREE.Mesh(box, shader(2)));
+        const run = warmup.run();
+        scene.remove(gone);
+        gone.material.dispose();
+        out.ran = await within(run, 5000);
+        out.pending = warmup.pending();
+        // Not stuck: the next material compiled by the next run
+        scene.add(new THREE.Mesh(box, shader(3)));
+        out.next = await within(warmup.run(), 5000);
+        // A context lost while it waits: the wait ends, nothing counted
+        scene.add(new THREE.Mesh(box, shader(4)));
+        const lost = warmup.run();
+        renderer.getContext().getExtension('WEBGL_lose_context').loseContext();
+        out.lost = await within(lost, 5000);
+        renderer.dispose();
+        return out;
+    });
+    expect(r).toEqual({ ran: 2, pending: 0, next: 1, lost: 0 });
+    expect(errors).toEqual([]);
+});

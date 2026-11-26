@@ -3,9 +3,9 @@
  * four new issues"). A material is compiled the first time it is drawn, and the page stops until the driver is done:
  * the full page's first switch to the globe stood 1.66 s on four of them (UU-P07's spherical raymarcher, the geology's
  * globe lines, points and dots), its flight done at 1.87 s instead of 0.4. The globe's layers, the hidden ones and
- * those a layer adds later sit in the scene before they show: compiled ahead in the background (Three's compileAsync:
- * the driver compiles them in parallel, KHR_parallel_shader_compile, without the page waiting), the switch flies at
- * once. A context restored after a loss starts the count again.
+ * those a layer adds later sit in the scene before they show: compiled ahead in the background (as Three's
+ * compileAsync: the driver compiles them in parallel, KHR_parallel_shader_compile, without the page waiting), the
+ * switch flies at once. A context restored after a loss starts the count again.
  *
  * @license MIT
  */
@@ -17,6 +17,37 @@ const log = createLogger('ShaderWarmup');
 export const WARMUP_CHECK_MS = 2000;
 /** How long the page rests first, no input (ms) */
 export const WARMUP_REST_MS = 500;
+/** How often the programs being compiled are asked whether they are ready (ms; as Three's compileAsync) */
+const READY_CHECK_MS = 10;
+
+/**
+ * The scene's materials compiled without the page waiting, as Three's compileAsync, but robust to what happens
+ * meanwhile (Kaveh 2026-11-26, "Fix it now"): a material disposed while its program compiles (a project closed, an
+ * example opened) is dropped, where Three's check read its program and threw ('reading isReady', uncaught: the warmup
+ * then never ran again); a context lost meanwhile ends the wait (its programs never report ready).
+ * @returns {Promise<boolean>} Whether every program is ready (false: the context was lost)
+ */
+function compileInBackground(renderer, scene, camera) {
+    return new Promise((resolve, reject) => {
+        const gl = renderer.getContext();
+        const props = renderer.properties;
+        const waiting = renderer.compile(scene, camera);
+        const check = () => {
+            try {
+                if (gl.isContextLost()) return resolve(false);
+                for (const material of waiting) {
+                    const program = props.has(material) ? props.get(material).currentProgram : null;
+                    if (!program || program.isReady()) waiting.delete(material);
+                }
+                if (waiting.size) setTimeout(check, READY_CHECK_MS);
+                else resolve(true);
+            } catch (err) {
+                reject(err);
+            }
+        };
+        setTimeout(check, READY_CHECK_MS);
+    });
+}
 
 /**
  * @param {Object} app - renderer, scene, camera
@@ -50,7 +81,7 @@ export function createShaderWarmup(app) {
         return count;
     }
 
-    /** @returns {Promise<number>} The materials that waited, compiled in the background (0: none) */
+    /** @returns {Promise<number>} The materials that waited, compiled in the background (0: none, or the context lost) */
     function run() {
         if (running) return running;
         const renderer = app.renderer;
@@ -58,9 +89,9 @@ export function createShaderWarmup(app) {
         const count = pending();
         if (!count) return Promise.resolve(0);
         const start = performance.now();
-        running = renderer
-            .compileAsync(app.scene, app.camera)
-            .then(() => {
+        running = compileInBackground(renderer, app.scene, app.camera)
+            .then((ready) => {
+                if (!ready) return 0;
                 log.info(`${count} materials compiled ahead (${Math.round(performance.now() - start)} ms)`);
                 return count;
             })
