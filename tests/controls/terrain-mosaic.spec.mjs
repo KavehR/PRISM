@@ -206,6 +206,19 @@ test("the mosaic: EMODnet over GEBCO 2026 where it has data, at its level 11, na
         (name) => APP.projectManager.getAllDatasets().find((d) => d.name === name).id,
         varName
     );
+    // Ifremer's surveys in their own sub-folder of "Bathymetry sources", closed at first (Kaveh 2026-11-26, "IFREMER
+    // samples"): opened, its rows shown
+    const ifremerRows = await page.evaluate(async () => {
+        let folder = null;
+        APP.outlinerPanel.fancytree.visit((n) => {
+            if (n.title === 'IFREMER samples' && n.parent?.title === 'Bathymetry sources') folder = n;
+        });
+        // Opened at once: while its rows slide open the pointer would land on the row above
+        await folder?.setExpanded(true, { noAnimation: true });
+        return folder ? folder.children.map((c) => c.title) : null;
+    });
+    expect(ifremerRows).toContain(varName);
+    expect(ifremerRows).toHaveLength(15);
     await page.locator('#outliner-panel .fancytree-title', { hasText: varName }).hover();
     await page.waitForFunction((id) => APP.layers.get(id).outline?.shown === true, varId, { timeout: 30000 });
     const outline = await page.evaluate(async (id) => {
