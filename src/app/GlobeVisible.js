@@ -144,6 +144,7 @@ function onScreen(camera, point) {
  */
 export function groundAtMiddle(camera) {
     _ray.setFromCamera(_ndc.set(0, 0), camera);
+    _globe.radius = 1;
     if (!_ray.ray.intersectSphere(_globe, _point)) return null;
     return { lon: Math.atan2(_point.x, _point.z) * DEG, lat: Math.asin(Math.max(-1, Math.min(1, _point.y))) * DEG };
 }
@@ -153,11 +154,14 @@ export function groundAtMiddle(camera) {
  * its horizon where it is on screen (an orthographic camera's: the half facing it); a pole on screen on the near
  * side, every longitude to that pole.
  * @param {THREE.Camera} camera - The camera the globe is drawn with, its matrices current (GlobeCamera.sync)
- * @param {{edge?: number, horizon?: number}} [samples] - Points along each screen edge, along the horizon
+ * @param {{edge?: number, horizon?: number, radius?: number}} [samples] - Points along each screen edge, along the
+ *   horizon; the sphere's radius (default the unit sphere; the lowest ground drawn for a camera under it: Kaveh
+ *   2026-11-26, down to the seabed)
  * @returns {{west: number, east: number, south: number, north: number}|null} null when the camera is not above the
- *   globe or sees none of it
+ *   sphere or sees none of it
  */
-export function visibleBox(camera, { edge = 12, horizon = 96 } = {}) {
+export function visibleBox(camera, { edge = 12, horizon = 96, radius = 1 } = {}) {
+    _globe.radius = radius;
     // The point under the camera (its direction from the centre) and the horizon's angle from it
     let cosHorizon;
     if (camera.isOrthographicCamera) {
@@ -165,9 +169,9 @@ export function visibleBox(camera, { edge = 12, horizon = 96 } = {}) {
         cosHorizon = 0;
     } else {
         const d = camera.position.length();
-        if (!(d > 1 + 1e-7)) return null;
+        if (!(d > radius * (1 + 1e-7))) return null;
         _up.copy(camera.position).divideScalar(d);
-        cosHorizon = 1 / d;
+        cosHorizon = radius / d;
     }
     const sinHorizon = Math.sqrt(1 - cosHorizon * cosHorizon);
     const underLon = Math.atan2(_up.x, _up.z) * DEG;
@@ -210,13 +214,14 @@ export function visibleBox(camera, { edge = 12, horizon = 96 } = {}) {
             .copy(_up)
             .multiplyScalar(cosHorizon)
             .addScaledVector(_east, sinHorizon * Math.cos(a))
-            .addScaledVector(_north, sinHorizon * Math.sin(a));
+            .addScaledVector(_north, sinHorizon * Math.sin(a))
+            .multiplyScalar(radius);
         if (onScreen(camera, _point)) add(_point);
     }
     if (!seen) return null;
     // A pole on the near side and on screen: every longitude, to that pole
-    const northPole = NORTH.dot(_up) >= cosHorizon && onScreen(camera, NORTH);
-    const southPole = SOUTH.dot(_up) >= cosHorizon && onScreen(camera, SOUTH);
+    const northPole = NORTH.dot(_up) >= cosHorizon && onScreen(camera, _point.copy(NORTH).multiplyScalar(radius));
+    const southPole = SOUTH.dot(_up) >= cosHorizon && onScreen(camera, _point.copy(SOUTH).multiplyScalar(radius));
     if (northPole || southPole) {
         return { west: -180, east: 180, south: southPole ? -90 : south, north: northPole ? 90 : north };
     }

@@ -74,9 +74,12 @@ class PrismOrbitControls extends EventDispatcher {
         this.rotateSpeed = 0.5;
         this.zoomSpeed = 1.0;
         // A perspective wheel's move for `notches` (units along the view, negative forward) from the host, undefined
-        // for the constant step: on the globe a share of the camera's height (GlobeCamera.bindControls; Kaveh
-        // 2026-11-18, "Step by height")
+        // for the constant step: a share of the camera's distance to the ground ahead (GlobeCamera.bindControls; Kaveh
+        // 2026-11-26, "By ground distance"; on the globe its height before, 2026-11-18)
         this.wheelDistance = null;
+        // The perspective camera's near plane a thousandth of the orbit's radius; false: the host places it (GlobeCamera
+        // placeNear: by the ground's distance, Kaveh 2026-11-26)
+        this.autoNear = true;
         this.panSpeed = 1.0;
         this.keyPanSpeed = 7.0;
 
@@ -271,9 +274,11 @@ class PrismOrbitControls extends EventDispatcher {
             this._inited = true;
         } else {
             // Detect external camera/target moves (animation, view
-            // switch, project load, ortho toggle).
+            // switch, project load, ortho toggle): a millionth of the
+            // orbit's radius (it may be a metre of ground: Kaveh
+            // 2026-11-26), far above rounding.
             _v.copy(this.target).add(this._offset);
-            if (_v.distanceToSquared(this.object.position) > 1e-6) {
+            if (_v.distanceToSquared(this.object.position) > Math.max(1e-30, 1e-12 * this._offset.lengthSq())) {
                 this._syncFromCamera();
             }
         }
@@ -383,8 +388,9 @@ class PrismOrbitControls extends EventDispatcher {
 
         // ── Dynamic near plane — scale with orbit distance so the
         // camera can zoom arbitrarily close without clipping.
-        // far stays fixed; near shrinks proportionally.
-        if (this.object.isPerspectiveCamera) {
+        // far stays fixed; near shrinks proportionally. (Unless the
+        // host places it: autoNear false.)
+        if (this.autoNear && this.object.isPerspectiveCamera) {
             const dist = this._offset.length();
             const nearVal = Math.max(1e-7, dist * 0.001);
             if (this.object.near > nearVal * 1.5 || this.object.near < nearVal * 0.5) {
@@ -474,7 +480,9 @@ class PrismOrbitControls extends EventDispatcher {
     _syncFromCamera() {
         this._offset.subVectors(this.object.position, this.target);
 
-        if (this._offset.lengthSq() < 1e-10) {
+        // The camera on its target (or nowhere): a unit back. Only then: a metre of ground ahead is 4.5e-6 units at
+        // the plane's smallest view, 1.6e-7 on the globe (Kaveh 2026-11-26, the camera down to 1 m of the ground)
+        if (!(this._offset.lengthSq() > 1e-60)) {
             this._offset.set(0, 0, 1);
         }
 

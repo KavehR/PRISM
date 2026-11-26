@@ -711,6 +711,15 @@ export class ViewportManager {
         return true;
     }
 
+    /**
+     * Whether + can shrink the view no further: its smallest, MIN_VIEWPORT_CELLS a side (past it + moves the camera
+     * on: GlobeCamera.planeKeyZoom, Kaveh 2026-11-26)
+     * @returns {boolean}
+     */
+    atZoomMax() {
+        return this._continuousSizeX <= MIN_VIEWPORT_CELLS * (1 + 1e-9);
+    }
+
     // ====================================================================
     // SHARED ZOOM FACTOR
     // ====================================================================
@@ -767,8 +776,10 @@ export class ViewportManager {
      * the onIdlePrefetch callback (wired to coastline tile prefetch).
      *
      * @param {Function} [onNavUpdate] - Optional extra callback after navigation update
+     * @param {{zoom?: boolean}} [opts] - zoom false: + and − left alone this frame (the camera took them: past the
+     *   smallest view, GlobeCamera.planeKeyZoom)
      */
-    processKeyboardInput(onNavUpdate) {
+    processKeyboardInput(onNavUpdate, { zoom = true } = {}) {
         const now = performance.now();
         const overBudget = this._prevFrameStart > 0 && now - this._prevFrameStart > 14;
         this._prevFrameStart = now;
@@ -841,11 +852,11 @@ export class ViewportManager {
         // (mesh scale update only — no expensive texture extraction).
         const DT_FRAME = 1 / 60;
         let needsMeshOnly = false;
-        if (this.keys['+'] || this.keys['='] || this.keys['NumpadAdd']) {
+        if (zoom && (this.keys['+'] || this.keys['='] || this.keys['NumpadAdd'])) {
             if (this.zoomViewport(ViewportManager.zoomFactor(-1, ZOOM_RATE, DT_FRAME))) needsUpdate = true;
             else needsMeshOnly = true;
         }
-        if (this.keys['-'] || this.keys['_'] || this.keys['NumpadSubtract']) {
+        if (zoom && (this.keys['-'] || this.keys['_'] || this.keys['NumpadSubtract'])) {
             if (this.zoomViewport(ViewportManager.zoomFactor(+1, ZOOM_RATE, DT_FRAME))) needsUpdate = true;
             else needsMeshOnly = true;
         }

@@ -280,6 +280,7 @@ class DemLayer {
         this._seenCamera = null; // the camera the globe is drawn with then (the quadtree's selection)
         this._seenRows = 0; // the canvas's rows then, in page pixels
         this._planeCamera = null; // the plane's camera (setPlaneView: the plane's quadtree's selection)
+        this._planeMiddle = null; // the drawn ground in the middle of the screen then, {lon, lat}
         this._planeRows = 0;
         this._patchBox = null; // the box the globe's patch draws (_repatch)
         this._patchZoom = null; // its level (null: the plane's rule over the data viewport box)
@@ -563,10 +564,12 @@ class DemLayer {
     setPlaneView(view) {
         this._planeCamera = view?.camera ?? null;
         this._planeRows = view?.rows ?? 0;
+        // The drawn ground in the middle of the screen (Kaveh 2026-11-26: the loader starts there)
+        this._planeMiddle = view?.middle ?? null;
         const r = this.renderer;
         if (!r._quadtree || this._mode !== 'planar' || !this._planeCamera) return;
         this._movedAt = performance.now();
-        r._globeQuadtree?.setView(this._planeCamera, this._planeRows);
+        r._globeQuadtree?.setView(this._planeCamera, this._planeRows, this._planeMiddle);
     }
 
     /**
@@ -604,7 +607,7 @@ class DemLayer {
         this._movedAt = performance.now();
         // (a view kept from the globe reaches a layer made on the plane: not the plane's camera)
         if (this.renderer._quadtree && this._mode === 'spherical' && this._seenCamera) {
-            this.renderer._globeQuadtree?.setView(this._seenCamera, this._seenRows);
+            this.renderer._globeQuadtree?.setView(this._seenCamera, this._seenRows, this._seenMiddle);
         }
         this._repatch();
     }
@@ -631,7 +634,7 @@ class DemLayer {
         if (r.projection === 'spherical' && r._quadtree) {
             const q = r._globeQuadtree;
             q?.setBox(this._globeBox);
-            if (this._seenCamera) q?.setView(this._seenCamera, this._seenRows);
+            if (this._seenCamera) q?.setView(this._seenCamera, this._seenRows, this._seenMiddle);
             return;
         }
         if (r.projection === 'spherical' && r._patch) {
@@ -931,7 +934,7 @@ class DemLayer {
         q.setPlane(planePlace(view, metersToWorldY(STACK_OFFSET_M.dem)), box, {
             floor: Math.min(AUTO_MIN_LEVEL, r.maxZoom),
         });
-        if (this._planeCamera) q.setView(this._planeCamera, this._planeRows);
+        if (this._planeCamera) q.setView(this._planeCamera, this._planeRows, this._planeMiddle);
     }
 
     /**

@@ -327,7 +327,7 @@ test.describe('Globe detail by distance', () => {
         expect(r.prefetched).toBe(0);
     });
 
-    test("the wheel on the globe steps by the camera's height (Kaveh 2026-11-18, 'Step by height'): a fifth of it a notch in, never below 1 km, as much a notch out, the level following; the plane keeps its constant step", async ({
+    test("the wheel steps by the distance to the drawn ground ahead (Kaveh 2026-11-26, 'By ground distance'; by the camera's height on the globe before, 2026-11-18): a fifth of it a notch in, down to the seabed, never nearer than 1 m, as much a notch out, the level following; the plane the same", async ({
         prismPage: page,
     }) => {
         /** Until the switch's flight to its pose is over (the orbit off while it flies) and the camera stays put */
@@ -341,7 +341,8 @@ test.describe('Globe detail by distance', () => {
                     last = now;
                 }
             });
-        const height = () => page.evaluate(() => (APP.camera.position.length() - 1) * 6371);
+        // The drawn ground ahead, metres (the user's frame: the globe's radius the Earth's)
+        const ahead = () => page.evaluate(() => APP.globeCamera.groundAhead()?.distance * 6371000);
         const wheel = async (notches, dy) => {
             for (let i = 0; i < notches; i++) await page.mouse.wheel(0, dy);
             await page.waitForTimeout(200);
@@ -360,31 +361,41 @@ test.describe('Globe detail by distance', () => {
             return { x: c.left + c.width / 2, y: c.top + c.height / 2 };
         });
         await page.mouse.move(middle.x, middle.y);
-        const r = { start: await height() };
+        const r = { start: await ahead() };
         await wheel(14, -100);
-        r.in14 = await height();
+        r.in14 = await ahead();
         r.level14 = await page.evaluate(async () => (await G.drawn()) && G.dem()._renderedZoom);
-        await wheel(60, -100);
-        r.floor = await height();
+        // ~85 m over the seabed, its finest tiles drawn there, then down to the floor over them
+        await wheel(40, -100);
         r.levelFloor = await page.evaluate(async () => (await G.drawn()) && G.dem()._renderedZoom);
+        await wheel(30, -100);
+        r.floor = await ahead();
+        // The seabed in the middle of the Front pose (the Gulf of Guinea, ~5 km deep) is drawn below the unit sphere
+        r.radius = await page.evaluate(() => APP.camera.position.length());
         await wheel(10, 100);
-        r.out10 = await height();
+        r.out10 = await ahead();
         await page.evaluate(() => APP.setProjection('planar', { user: true }));
         await still();
-        const before = await page.evaluate(() => APP.userCamera.position.toArray());
+        // The plane's terrain placed again under the camera
+        await page.waitForFunction(() => !!APP.globeCamera.groundAhead(), null, { timeout: 30000 });
+        const before = await page.evaluate(() => ({
+            position: APP.userCamera.position.toArray(),
+            ahead: APP.globeCamera.groundAhead()?.distance,
+        }));
         await wheel(1, -100);
         const after = await page.evaluate(() => APP.userCamera.position.toArray());
-        r.planeStep = Math.hypot(...after.map((v, i) => v - before[i]));
+        r.planeStep = Math.hypot(...after.map((v, i) => v - before.position[i])) / before.ahead;
 
-        // 14 notches in keep 0.8^14 of the height
+        // 14 notches in keep 0.8^14 of the distance
         expect(r.in14 / r.start).toBeCloseTo(0.8 ** 14, 3);
         expect(r.level14).toBeGreaterThan(5);
-        // Never below 1 km above sea level, at GEBCO's finest there
+        // Never nearer than 1 m, under the unit sphere, at GEBCO's finest there
         expect(r.floor).toBeCloseTo(1, 3);
+        expect(r.radius).toBeLessThan(1);
         expect(r.levelFloor).toBe(9);
-        // 10 notches out from the floor: 1 km / 0.8^10
+        // 10 notches out from the floor: 1 m / 0.8^10
         expect(r.out10).toBeCloseTo(1 / 0.8 ** 10, 2);
-        // The plane: 0.3 a notch, as before
-        expect(r.planeStep).toBeCloseTo(0.3, 6);
+        // The plane: a fifth of its distance to the ground ahead a notch
+        expect(r.planeStep).toBeCloseTo(0.2, 4);
     });
 });

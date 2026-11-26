@@ -416,13 +416,17 @@ export function cameraView(camera, rows) {
 }
 
 /**
- * The sea-level ground at the middle of the screen, else (the middle off the globe) the point under the camera
+ * The sea-level ground at the middle of the screen, else (the middle off the globe, or the camera under sea level:
+ * Kaveh 2026-11-26, down to a seabed drawn below it, where the ray meets it on the far side) the point under the camera
+ * @param {Object} view - cameraView
+ * @param {number} [sea] - Sea level's radius (the terrain draws it at its globeRadius; default the unit sphere)
  * @returns {{x: number, y: number, z: number, hit: boolean}} A unit direction
  */
-export function middleOf(view) {
+export function middleOf(view, sea = 1) {
     const dir = view.camera.getWorldDirection(new THREE.Vector3());
     const ray = new THREE.Ray(view.position.clone(), dir);
-    const hit = ray.intersectSphere(new THREE.Sphere(new THREE.Vector3(), 1), new THREE.Vector3());
+    const hit =
+        view.distance > sea && ray.intersectSphere(new THREE.Sphere(new THREE.Vector3(), sea), new THREE.Vector3());
     const p = hit ? hit.normalize() : view.back.clone();
     return { x: p.x, y: p.y, z: p.z, hit: !!hit };
 }
@@ -503,6 +507,20 @@ export function planeView(camera, rows, place) {
     return view;
 }
 
+/** @returns {{x: number, y: number, z: number, hit: boolean}} A place's direction on the unit sphere (as middleOf's) */
+function groundDirection({ lon, lat }) {
+    const c = Math.cos(lat * DEG);
+    return { x: c * Math.sin(lon * DEG), y: Math.sin(lat * DEG), z: c * Math.cos(lon * DEG), hit: true };
+}
+
+/** @returns {{lon: number, lat: number}} A place moved into a box (the plane's: no wrap) */
+function clampToBox({ lon, lat }, box) {
+    return {
+        lon: Math.max(box.west, Math.min(box.east, lon)),
+        lat: Math.max(box.south, Math.min(box.north, lat)),
+    };
+}
+
 /**
  * The ground in the middle of the screen on the plane: the view's ray at sea level, else (looking up) the point under
  * the camera; within the box when given. As the globe's middleOf: a direction on the unit sphere (the loader's order
@@ -539,8 +557,9 @@ export function planeMiddleOf(view, box = null) {
 
 /**
  * A node on the plane (its box in world X and Z, Z growing south; its relief from yMin to yMax): -1 when that box lies
- * outside the camera's frustum, else the distance from the camera to its nearest point on the flat ground (sea level).
- * No object made: a pan chooses the nodes every frame
+ * outside the camera's frustum, else the distance from the camera to its nearest point within that box (its relief:
+ * Kaveh 2026-11-26, "To the drawn relief"; from sea level a camera near a deep seabed stayed its depth away). No object
+ * made: a pan chooses the nodes every frame
  */
 function planeReach(shape, view, yMin, yMax) {
     const p = view.plane;
@@ -561,7 +580,7 @@ function planeReach(shape, view, yMin, yMax) {
     const c = view.position;
     const dx = c.x < x0 ? x0 - c.x : c.x > x1 ? c.x - x1 : 0;
     const dz = c.z < z0 ? z0 - c.z : c.z > z1 ? c.z - z1 : 0;
-    const dy = c.y - p.y0;
+    const dy = c.y > yMax ? c.y - yMax : c.y < yMin ? yMin - c.y : 0;
     return Math.sqrt(dx * dx + dy * dy + dz * dz);
 }
 
@@ -591,16 +610,22 @@ function nearestCos(shape, view) {
 }
 
 /**
- * The distance from the camera to a node's nearest point on the sea-level sphere (nearestCos); with an incidence
- * factor, lengthened as the ground there slants away from the line of sight.
+ * The distance from the camera to a node's nearest point (nearestCos's direction) within its relief, from its lowest
+ * radius to its highest (Kaveh 2026-11-26, "To the drawn relief": on the unit sphere, 32 km under the drawn sea level,
+ * every node stayed ~32 km away close up, La Baule's survey held at L15); with an incidence factor, lengthened as the
+ * ground there slants away from the line of sight.
+ * @param {number} [rMin] - The node's lowest radius (default the unit sphere)
+ * @param {number} [rMax] - Its highest
  */
-function nearestDistance(shape, view, incidence = INCIDENCE) {
+function nearestDistance(shape, view, incidence = INCIDENCE, rMin = 1, rMax = 1) {
     const cos = nearestCos(shape, view);
     const dc = view.distance;
-    const d = Math.sqrt(Math.max(0, dc * dc + 1 - 2 * dc * cos));
+    // The radius nearest the camera along that direction: its foot there, within the relief
+    const r = Math.min(Math.max(dc * cos, rMin), rMax);
+    const d = Math.sqrt(Math.max(0, dc * dc + r * r - 2 * dc * r * cos));
     if (!incidence || !(d > 0)) return d;
     // The angle between the ground's normal there and the line of sight
-    const facing = Math.max(0.1, (dc * cos - 1) / d);
+    const facing = Math.max(0.1, (dc * cos - r) / d);
     return d * (1 + incidence * (1 / facing - 1));
 }
 
@@ -714,7 +739,7 @@ export function selectNodes(grid, view, options = {}) {
             const reachZ = wasSplit ? reachWas[z] : reach[z];
             splits = !view.persp
                 ? flat > z - (wasSplit ? hysteresis : 0)
-                : (plane ? d : nearestDistance(shape, view, incidence)) < reachZ;
+                : (plane ? d : nearestDistance(shape, view, incidence, own.rMin, own.rMax)) < reachZ;
         }
         if (splits) {
             split.add(key);
@@ -2268,13 +2293,17 @@ export class GlobeQuadtree {
 
     /**
      * The camera the globe is drawn with (GlobeCamera: the globe's frame, its growth in) and the canvas's rows in page
-     * pixels (its pixel ratio out: Kaveh 2026-11-23, "Count page pixels")
+     * pixels (its pixel ratio out: Kaveh 2026-11-23, "Count page pixels"); the drawn ground in the middle of the screen
+     * when the host knows it (Kaveh 2026-11-26, "To the drawn relief": the loader starts there, the status bar reads
+     * its level there; else the view's ray at sea level)
      * @param {THREE.Camera|null} camera
      * @param {number} rows
+     * @param {{lon: number, lat: number}|null} [middle] - Degrees
      */
-    setView(camera, rows) {
+    setView(camera, rows, middle = null) {
         this._camera = camera ?? null;
         this._rows = rows > 0 ? rows : this._rows;
+        this._middleAt = Number.isFinite(middle?.lon) && Number.isFinite(middle?.lat) ? { ...middle } : null;
         this.update();
     }
 
@@ -2364,7 +2393,7 @@ export class GlobeQuadtree {
     _relief() {
         const u = this.material?.uniforms;
         const plane = this.frame === 'plane';
-        if (!u) return { rMin: plane ? 0 : 1, rMax: plane ? 0 : 1, radius: () => (plane ? 0 : 1) };
+        if (!u) return { rMin: plane ? 0 : 1, rMax: plane ? 0 : 1, sea: plane ? 0 : 1, radius: () => (plane ? 0 : 1) };
         const ranged = u.normMin.value !== 0 || u.normMax.value !== 0;
         const minZ = ranged ? u.normMin.value : u.mean.value - u.stdDev_mult.value * u.stdDev.value;
         const maxZ = ranged ? u.normMax.value : u.mean.value + u.stdDev_mult.value * u.stdDev.value;
@@ -2380,6 +2409,7 @@ export class GlobeQuadtree {
         return {
             rMin: Math.min(a, b, sea),
             rMax: Math.max(a, b, sea),
+            sea,
             radius,
             stamp: `${minZ} ${maxZ} ${up} ${down} ${sea}`,
         };
@@ -2467,8 +2497,14 @@ export class GlobeQuadtree {
         this._signature = signature;
         this._keptSplits = !!this._split;
         const view = place ? planeView(camera, this._rows, place) : cameraView(camera, this._rows);
-        // The ground at the middle of the screen (else under the camera): the loader starts there, the drape's too
-        const middle = place ? planeMiddleOf(view, box) : middleOf(view);
+        // The ground at the middle of the screen (else under the camera): the loader starts there, the drape's too. The
+        // drawn ground the host found there (Kaveh 2026-11-26), else the view's ray at sea level
+        const at = this._middleAt;
+        const middle = at
+            ? groundDirection(place && box ? clampToBox(at, box) : at)
+            : place
+              ? planeMiddleOf(view, box)
+              : middleOf(view, relief.sea);
         this.middle = {
             lon: Math.atan2(middle.x, middle.z) / DEG,
             lat: Math.asin(Math.max(-1, Math.min(1, middle.y))) / DEG,

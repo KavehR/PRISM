@@ -420,11 +420,15 @@ export function linkViewport(app, { labels }) {
 
     /**
      * Every frame: the held arrow and zoom keys move the viewport (the plane's view, the planar clipping with it;
-     * on the globe its data viewport), the labels follow, the Sun with the globe's centre
+     * on the globe its data viewport), the labels follow, the Sun with the globe's centre. Past the plane's smallest
+     * view + moves the camera on, − takes it back first (Kaveh 2026-11-26, "Camera goes on": GlobeCamera.planeKeyZoom)
      */
     function keyboard() {
         if (app.currentProjection === 'spherical' && globe) globeKeys();
-        else vm.processKeyboardInput(() => app.clippingManager.setPlanarClippingToViewport());
+        else {
+            const camera = globeCamera.planeKeyZoom(vm.keys);
+            vm.processKeyboardInput(() => app.clippingManager.setPlanarClippingToViewport(), { zoom: !camera });
+        }
         updateLabels();
         updateSun();
     }

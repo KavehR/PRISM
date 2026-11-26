@@ -91,15 +91,17 @@ async function SETUP(gebco) {
     window.Q = { THREE, m, grid, sph, at, camera, cameras, DEG };
 }
 
-test('a node splits exactly where the level its nearest point wants passes its own: the formula before phase 4, with the hysteresis', async ({
+test('a node splits exactly where the level its nearest point wants passes its own: the formula before phase 4, the point within its relief (Kaveh 2026-11-26, "To the drawn relief"), with the hysteresis', async ({
     page,
 }) => {
     const r = await page.evaluate(() => {
         const { m, grid, cameras, DEG } = window.Q;
         const H = 0.15;
         const wrapLon = (lon) => ((((lon + 180) % 360) + 360) % 360) - 180;
+        const relief = { rMin: 0.9985, rMax: 1.0012 };
         // The nearest distance as phase 1 computed it: the camera's latitude clamped into the box, off its longitudes
-        // along the nearer meridian edge to the latitude nearest the camera (atan2), then clamped
+        // along the nearer meridian edge to the latitude nearest the camera (atan2), then clamped; at the radius of the
+        // relief nearest the camera along that direction (its foot there, within the relief)
         const reference = (nb, view) => {
             const half = (nb.e - nb.w) / 2;
             const dl = wrapLon(view.lon - (nb.w + half));
@@ -114,12 +116,12 @@ test('a node splits exactly where the level its nearest point wants passes its o
                 cos = Math.sin(lat) * view.sinLat + Math.cos(lat) * view.cosLat * cosLon;
             }
             const dc = view.distance;
-            return Math.sqrt(Math.max(0, dc * dc + 1 - 2 * dc * cos));
+            const r = Math.min(Math.max(dc * cos, relief.rMin), relief.rMax);
+            return Math.sqrt(Math.max(0, dc * dc + r * r - 2 * dc * r * cos));
         };
         // A node's number (GlobeQuadtree nodeKey): level, row and column in base 2^24
         const SPAN = 16777216;
         const decode = (k) => ({ z: Math.floor(k / SPAN / SPAN), y: Math.floor(k / SPAN) % SPAN, x: k % SPAN });
-        const relief = { rMin: 0.9985, rMax: 1.0012 };
         let checked = 0;
         const wrong = [];
         let was = null;

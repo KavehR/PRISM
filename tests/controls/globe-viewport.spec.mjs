@@ -207,9 +207,11 @@ test.describe('Globe data viewport', () => {
         close(r.demSun45, r.sun45, 5);
     });
 
-    test("+ and − move the camera as the wheel does (Kaveh 2026-11-23, 'Zoom like the wheel'): towards the ground in the middle of the screen, the orbit's target there, 1 km from it at the nearest; − back to the whole globe as the Projection switch shows it; the box, the clipping and the globe's size untouched; the arrows slower close to the ground", async ({
+    test("+ and − move the camera as the wheel does (Kaveh 2026-11-23, 'Zoom like the wheel'; 2026-11-26, 'Camera goes on'): towards the drawn ground in the middle of the screen, the orbit's target there, 1 m from it at the nearest, the near plane nearer still; − back to the whole globe as the Projection switch shows it; the box, the clipping and the globe's size untouched; the arrows slower close to the ground", async ({
         prismPage: page,
     }) => {
+        // ~550 frames each way (1 m from ~16,000 km at 3% a frame)
+        test.setTimeout(120000);
         const r = await page.evaluate(async () => {
             const { groundAtMiddle } = await import('./src/app/GlobeVisible.js');
             const { FRONT_DISTANCE } = await import('./src/app/GlobeCamera.js');
@@ -237,13 +239,13 @@ test.describe('Globe data viewport', () => {
         });
         // The ground in the middle of the screen stays there all the way in
         close([r.near.middle.lon, r.near.middle.lat], [r.start.middle.lon, r.start.middle.lat], 3);
-        // 1 km from it at the nearest, the orbit's target on it straight ahead, the near plane nearer still
-        expect(Math.abs(r.near.gap - 1 / 6371)).toBeLessThan(1e-7);
+        // 1 m from it at the nearest, the orbit's target on it straight ahead, the near plane nearer still
+        expect(Math.abs(r.near.gap * 6371000 - 1)).toBeLessThan(1e-6);
         close(r.near.camera, r.near.target, 4);
         expect(r.near.nearPlane).toBeLessThan(r.near.gap / 10);
-        // The arrows' pace: at most the Front pose's, under a thousandth of it 1 km up
+        // The arrows' pace: at most the Front pose's, under a millionth of it 1 m up
         expect(r.start.scale).toBeLessThanOrEqual(1);
-        expect(r.near.scale).toBeLessThan(1e-3);
+        expect(r.near.scale).toBeLessThan(1e-6 * 1.001);
         // Back out: the whole globe as the Projection switch shows it
         expect(Math.abs(r.far.distance - r.front)).toBeLessThan(1e-6);
         // Never the box, the clipping or the globe's size

@@ -12,21 +12,49 @@
  * of the screen (middleArea). On the plane the camera drawn with is the user's own, handed to the layers that choose by
  * it when it moves (the terrain's quadtree laid flat: setPlaneView, Kaveh 2026-11-20, phase 5).
  *
+ * Near the ground, both projections (Kaveh 2026-11-26, the camera round): the user's camera's near plane a quarter of
+ * its distance to the nearest drawn ground, above it or beneath it (placeNear, "Ground distance"); the wheel by the
+ * distance to the drawn ground ahead, the seabed too, down to a metre of it (wheelStep, "By ground distance"); + past
+ * the plane's smallest view moves the camera on as the globe's + does, − back the way it came (planeKeyZoom, "Camera
+ * goes on"). The ground: CameraGround.js.
+ *
  * app.userCamera: the camera the user moves (the orbit's, CameraMotion's, the one files keep); app.camera: the camera
  * the scene is drawn and picked with (the user's on the plane, its twin on the globe).
  *
  * @license MIT
  */
 import * as THREE from 'three';
+import {
+    drawnGround,
+    groundAlong,
+    heightOver,
+    lowestRadius,
+    METRES_PER_DEGREE,
+    nearestGround,
+    placeOf,
+} from './CameraGround.js';
 import { groundAtMiddle, visibleBox } from './GlobeVisible.js';
-import { globeRelief } from './Hover.js';
 import { ZOOM_RATE } from './ViewportManager.js';
 import { EARTH_RADIUS_KM } from '../utils/CoordinateTransforms.js';
 
-// A wheel notch on the globe (Kaveh 2026-11-18, "Step by height"): the camera's height above sea level kept by a
-// notch in (divided by it out), never below WHEEL_FLOOR_KM
+// A wheel notch (Kaveh 2026-11-26, "By ground distance", both projections; on the globe "Step by height" before,
+// 2026-11-18): the camera's distance to the drawn ground ahead kept by a notch in (divided by it out)
 const WHEEL_KEEP = 0.8;
-const WHEEL_FLOOR_KM = 1;
+// The nearest the wheel and + bring the camera to the ground ahead (Kaveh 2026-11-26: "never nearer than ~1 m of
+// ground", the seabed too)
+const GROUND_FLOOR_M = 1;
+// With no ground drawn, the globe's wheel and + keep the camera's height over sea level (the unit sphere), never below
+// this, as before
+const HEIGHT_FLOOR_KM = 1;
+// framePose frames an area from no nearer its middle than this
+const FRAME_FLOOR_KM = 1;
+// The near plane (Kaveh 2026-11-26, "Ground distance"): a quarter of the camera's distance to the nearest drawn ground,
+// never more than the orbit's rule before (a thousandth of its radius), never under NEAR_MIN; that ground read again
+// when the camera moves, else this often (tiles come, the globe turns under it)
+const NEAR_SHARE = 0.25;
+const NEAR_ORBIT = 0.001;
+const NEAR_MIN = 1e-10;
+const NEAR_REREAD_MS = 250;
 
 /**
  * The Projection switch's Front pose (Kaveh 2026-11-16, "like a Front one"): the camera on the Z axis as far from the
@@ -91,16 +119,24 @@ export function createGlobeCamera(app) {
     const unturn = new THREE.Quaternion();
     const toUserFrame = new THREE.Matrix4();
     const centre = new THREE.Vector3();
-    const ahead = {
-        ray: new THREE.Ray(),
-        sphere: new THREE.Sphere(new THREE.Vector3(), 1),
-        point: new THREE.Vector3(),
-    };
     const toGlobeFrame = new THREE.Matrix4();
     const aheadTurn = new THREE.Quaternion();
+    const aheadFrom = new THREE.Vector3();
+    const aheadDir = new THREE.Vector3();
+    const nearFrom = new THREE.Vector3();
     const forward = new THREE.Vector3();
     // + or − held on the globe: the time of the frame before (null: neither held)
     let keyZoomAt = null;
+    // + or − held past the plane's smallest view: the time of the frame before; the way back + made (the distance
+    // still to go, the orbit's target before it, the camera's pose after its last step: another move forgets it)
+    let planeZoomAt = null;
+    let backOut = null;
+    // The user's camera when the ground round it was last read for the near plane (its place, the globe's turn and
+    // growth, the projection), and when
+    const nearRead = { x: NaN, y: NaN, z: NaN, k: NaN, version: NaN, mode: null, time: 0 };
+    // The camera drawn with on the globe when the ground ahead (and under the unit sphere, round it) was last read (its
+    // pose), what was read
+    const groundRead = { key: '', height: null, centre: null };
     // The growth the layers were last given, whether the user's frame hangs turned; the box they were last given
     // (none since the globe was left: given again on the way back)
     let grownTo = 1;
@@ -124,15 +160,17 @@ export function createGlobeCamera(app) {
     const pageRows = () => (app.renderer?.domElement?.height || 0) / (app.renderer?.getPixelRatio?.() || 1);
 
     /**
-     * An orbit's moves followed at once (pointer and wheel move it between frames); its wheel on the globe by height;
-     * a drag or a wheel there moves what the globe shows (back on the plane, its view takes it)
+     * An orbit's moves followed at once (pointer and wheel move it between frames); its wheel by the distance to the
+     * ground ahead, both projections; its near plane placed here (placeNear); a drag or a wheel on the globe moves
+     * what the globe shows (back on the plane, its view takes it)
      */
     function bind(controls) {
         if (!controls || bound.has(controls)) return;
         bound.add(controls);
         controls.addEventListener?.('change', sync);
         controls.addEventListener?.('start', () => onGlobe() && globe.cameraMoved());
-        controls.wheelDistance = (notches) => (onGlobe() ? wheelStep(notches, controls.zoomSpeed) : undefined);
+        controls.wheelDistance = (notches) => wheelStep(notches, controls.zoomSpeed);
+        controls.autoNear = false;
     }
 
     /** The camera the scene is drawn and picked with; the lasso picks with it too */
@@ -155,6 +193,7 @@ export function createGlobeCamera(app) {
         // Its own matrices too: on the globe no render updates them, and the orbit reads them (its pan's axes, its
         // pivot seen on screen)
         user.updateMatrixWorld();
+        placeNear(user);
         const root = app.userRoot;
         if (!onGlobe()) {
             if (root && rootTurned) {
@@ -206,15 +245,45 @@ export function createGlobeCamera(app) {
         }
         // What the camera sees of the globe, to the layers that draw only that (the terrain's patch: Kaveh 2026-11-18,
         // "Globe Detail by Distance"), when it changed; before the data viewport's box, so that a return to the globe
-        // places the patch once. Kept while the camera is under sea level or sees none of the globe
-        const seen = visibleBox(twin);
-        // With the camera's height above sea level (globe radii; none for an orthographic camera): the levels farther
-        // out (Kaveh 2026-11-18, "5, 4 and 3"); and a screen pixel's size on the ground under it (radians of arc):
-        // the crisp level ("ideally crisped")
+        // places the patch once. Kept while the camera sees none of the globe
+        let seen = visibleBox(twin);
+        // Under the unit sphere (Kaveh 2026-11-26, the camera goes on down to the seabed: one deeper than ~1.5 km at
+        // 40× is drawn below it): what it sees of the lowest ground drawn, else every longitude; the quadtree still
+        // given its camera
+        const under = !seen && twin.isPerspectiveCamera && twin.position.length() <= 1 + 1e-7;
+        if (under) {
+            const ground = drawnGround(app);
+            const lowest = ground && !ground.plane ? lowestRadius(ground) : 0;
+            seen = (lowest > 0 && visibleBox(twin, { radius: lowest })) || {
+                west: -180,
+                east: 180,
+                south: -90,
+                north: 90,
+            };
+        }
+        // The drawn ground ahead (the middle of the screen: the quadtree's loader starts there, the status bar reads its
+        // level there; Kaveh 2026-11-26, "To the drawn relief") and, under the unit sphere, the ground round it: read
+        // again only when the camera moved (the frames run while idle)
+        if (seen) {
+            const p = twin.position;
+            const q = twin.quaternion;
+            const key = `${p.x} ${p.y} ${p.z} ${q.x} ${q.y} ${q.z} ${q.w} ${k} ${under}`;
+            if (key !== groundRead.key) {
+                const ahead = groundAhead();
+                Object.assign(groundRead, {
+                    key,
+                    height: under ? groundNear(user) / k : null,
+                    centre: ahead ? { lon: ahead.lon, lat: ahead.lat } : groundAtMiddle(twin),
+                });
+            }
+        }
+        // With the camera's height above sea level (globe radii; none for an orthographic camera; under the unit sphere
+        // its height over the ground round it): the levels farther out (Kaveh 2026-11-18, "5, 4 and 3"); and a screen
+        // pixel's size on the ground under it (radians of arc): the crisp level ("ideally crisped")
         if (seen) {
             // The view's height on the ground under the camera (its frustum there), over the canvas's pixel rows
             const rows = app.renderer?.domElement?.height || 0;
-            seen.height = twin.isPerspectiveCamera ? twin.position.length() - 1 : null;
+            seen.height = twin.isPerspectiveCamera ? (under ? groundRead.height : twin.position.length() - 1) : null;
             const tall = twin.isPerspectiveCamera
                 ? seen.height * 2 * Math.tan((twin.fov * Math.PI) / 360)
                 : twin.top - twin.bottom;
@@ -229,8 +298,8 @@ export function createGlobeCamera(app) {
                     : null
                 : (2 * twin.zoom) / (twin.top - twin.bottom);
             // The ground at the middle of the screen: a picked level held there (Kaveh 2026-11-18, "Hold it in the
-            // centre")
-            seen.centre = groundAtMiddle(twin);
+            // centre"); the drawn ground ahead (else the view's ray at the unit sphere)
+            seen.centre = groundRead.centre;
             // The camera itself and the canvas's rows in page pixels: the terrain's quadtree chooses its nodes by
             // their distance (Kaveh 2026-11-20, "Globe Quadtree")
             seen.camera = twin;
@@ -274,68 +343,159 @@ export function createGlobeCamera(app) {
         planeGiven.set(p, 16);
         planeGiven[32] = rows;
         planeKnown = true;
-        app.layers.setPlaneView({ camera, rows });
+        // The drawn ground in the middle of the screen (Kaveh 2026-11-26, "To the drawn relief": the quadtree's loader
+        // starts there, the status bar reads its level there)
+        const ahead = groundAhead();
+        app.layers.setPlaneView({ camera, rows, middle: ahead ? { lon: ahead.lon, lat: ahead.lat } : null });
     }
 
     /**
-     * How far a wheel moves the user's camera on the globe (Kaveh 2026-11-18, "Step by height"): along its view by a
-     * fifth of its height above sea level a notch in (WHEEL_KEEP), as much more a notch out, never below
-     * WHEEL_FLOOR_KM; the user's frame, where the globe is k times its radius.
+     * One metre of ground in the user's frame: on the globe a metre of its radius (k times the Earth's), on the plane a
+     * metre north–south at the view's scale (its degrees of latitude and longitude drawn alike)
+     * @returns {number} 0 when the plane's view is not known
+     */
+    function groundMetre() {
+        if (onGlobe()) return globe.growth() / (EARTH_RADIUS_KM * 1000);
+        const view = app.viewportManager?.getSubRectDims?.();
+        return view?.lonRange > 0 ? view.scaleX / view.lonRange / METRES_PER_DEGREE : 0;
+    }
+
+    /**
+     * The nearest drawn ground to a camera of the user's frame, above it or beneath it (CameraGround.nearestGround)
+     * @param {THREE.Camera} cam
+     * @returns {number} The user's frame; Infinity where no ground is drawn near it
+     */
+    function groundNear(cam) {
+        const ground = drawnGround(app);
+        if (!ground) return Infinity;
+        nearFrom.copy(cam.position);
+        if (ground.plane) return nearestGround(ground, nearFrom);
+        globe.matrix(toUserFrame);
+        toGlobeFrame.copy(toUserFrame).invert();
+        return nearestGround(ground, nearFrom.applyMatrix4(toGlobeFrame)) * globe.growth();
+    }
+
+    /** @returns {boolean} Whether a camera of the user's frame is beneath the drawn ground (false where none is drawn) */
+    function beneathGround(cam) {
+        const ground = drawnGround(app);
+        if (!ground) return false;
+        nearFrom.copy(cam.position);
+        if (!ground.plane) {
+            globe.matrix(toUserFrame);
+            toGlobeFrame.copy(toUserFrame).invert();
+            nearFrom.applyMatrix4(toGlobeFrame);
+        }
+        return heightOver(ground, nearFrom.x, nearFrom.y, nearFrom.z) < 0;
+    }
+
+    /**
+     * The user's camera's near plane (Kaveh 2026-11-26, "Ground distance": "make sure we are never able to near-clip
+     * it", above the grid or beneath it): a quarter of its distance to the nearest drawn ground (NEAR_SHARE), never
+     * more than the orbit's rule before (NEAR_ORBIT of its radius), never under NEAR_MIN. Set again only when it must
+     * come nearer (to half of that: room to close in) or may go eight times farther, so the terrain's quadtree, which
+     * reads the camera's projection, chooses again seldom. The ground read when the camera moved, else every
+     * NEAR_REREAD_MS (tiles come, the globe turns under it). Perspective only.
+     * @param {THREE.Camera} user
+     */
+    function placeNear(user) {
+        if (!user.isPerspectiveCamera) return;
+        const now = performance.now();
+        const p = user.position;
+        const k = onGlobe() ? globe.growth() : 1;
+        const version = onGlobe() ? (globe.version ?? 0) : 0;
+        const r = nearRead;
+        const still =
+            p.x === r.x &&
+            p.y === r.y &&
+            p.z === r.z &&
+            k === r.k &&
+            version === r.version &&
+            app.currentProjection === r.mode;
+        if (still && now - r.time < NEAR_REREAD_MS) return;
+        Object.assign(r, { x: p.x, y: p.y, z: p.z, k, version, mode: app.currentProjection, time: now });
+        const target = app.controls?.target;
+        const radius = target ? p.distanceTo(target) : 0;
+        let ideal = radius > 0 ? radius * NEAR_ORBIT : user.near;
+        const ground = groundNear(user);
+        if (ground < Infinity) ideal = Math.min(ideal, NEAR_SHARE * ground);
+        ideal = Math.max(NEAR_MIN, ideal);
+        if (user.near > ideal || user.near < ideal / 8) {
+            user.near = Math.max(NEAR_MIN, ideal / 2);
+            user.updateProjectionMatrix();
+        }
+    }
+
+    /**
+     * How far a wheel moves the user's camera (Kaveh 2026-11-26, "By ground distance", both projections; on the globe
+     * by its height before, 2026-11-18): along its view by a fifth of its distance to the drawn ground ahead a notch in
+     * (WHEEL_KEEP), the seabed too, else to the nearest ground round it, never nearer than GROUND_FLOOR_M; as much back
+     * a notch out. With no ground drawn: on the globe a fifth of its height over sea level, never below HEIGHT_FLOOR_KM
+     * (as before); on the plane the orbit's own constant step.
      * @param {number} notches - Negative: in
      * @param {number} [speed] - The orbit's zoomSpeed
-     * @returns {number} Units along the view, negative forward
+     * @returns {number|undefined} Units along the view, negative forward (the user's frame); undefined: the orbit's
      */
     function wheelStep(notches, speed = 1) {
+        const cam = app.userCamera;
+        if (!cam) return undefined;
+        const keep = WHEEL_KEEP ** (Math.abs(notches) * speed);
+        let d = groundAhead()?.distance;
+        if (!(d > 0)) {
+            const near = groundNear(cam);
+            if (near < Infinity) d = near;
+        }
+        if (d > 0) {
+            const floor = groundMetre() * GROUND_FLOOR_M;
+            if (notches < 0) return -Math.max(0, d - Math.max(floor, d * keep));
+            return Math.max(0, Math.max(d, floor) / keep - d);
+        }
+        if (!onGlobe()) return undefined;
         const k = globe.growth();
         centre.set(0, 0, 0).applyMatrix4(globe.matrix(toUserFrame));
-        const height = app.userCamera.position.distanceTo(centre) - k;
-        const floor = (k * WHEEL_FLOOR_KM) / EARTH_RADIUS_KM;
-        const steps = Math.abs(notches) * speed;
-        if (notches < 0) return -Math.max(0, height - Math.max(floor, height * WHEEL_KEEP ** steps));
-        return Math.max(0, Math.max(height, floor) / WHEEL_KEEP ** steps - height);
+        const height = cam.position.distanceTo(centre) - k;
+        const floor = (k * HEIGHT_FLOOR_KM) / EARTH_RADIUS_KM;
+        if (notches < 0) return -Math.max(0, height - Math.max(floor, height * keep));
+        return Math.max(0, Math.max(height, floor) / keep - height);
     }
 
     /**
-     * The ground ahead: where the user's camera's view meets the globe in the middle of the screen; on land its relief
-     * as the terrain draws it (Hover globeRelief, the value read where the view meets it, a few times over), over the
-     * sea sea level. The user's frame.
-     * @returns {{point: THREE.Vector3, lon: number, lat: number, distance: number}|null} null when the view misses
-     *   the globe
+     * The drawn ground ahead (Kaveh 2026-11-26: the seabed too, from above it or beneath it): where the user's camera's
+     * view meets it in the middle of the screen (CameraGround.groundAlong), both projections. The user's frame.
+     * @returns {{point: THREE.Vector3, lon: number, lat: number, distance: number}|null} null when the view meets none
      */
     function groundAhead() {
         const cam = app.userCamera;
-        globe.matrix(toUserFrame);
-        toGlobeFrame.copy(toUserFrame).invert();
-        const { ray, sphere, point } = ahead;
-        ray.origin.copy(cam.position).applyMatrix4(toGlobeFrame);
-        ray.direction.set(0, 0, -1).applyQuaternion(cam.quaternion).applyQuaternion(globe.rotation(aheadTurn).invert());
-        const dem = app.layers?.terrain?.layer?.()?.renderer;
-        const relief = dem?.sphereMaterial ? globeRelief(dem) : null;
-        const sea = relief?.radius ?? 1;
-        sphere.radius = sea;
-        if (!ray.intersectSphere(sphere, point)) return null;
-        let lon = 0;
-        let lat = 0;
-        for (let i = 0; i < 4; i++) {
-            lon = Math.atan2(point.x, point.z) / DEG;
-            lat = Math.asin(clamp(point.y / point.length(), -1, 1)) / DEG;
-            const value = relief ? app.layers.terrain.elevationAt(lon, lat) : NaN;
-            const radius = value > 0 ? sea + Math.min(value, relief.maxZ) * relief.up : sea;
-            if (Math.abs(radius - sphere.radius) < 1e-9) break;
-            sphere.radius = radius;
-            if (!ray.intersectSphere(sphere, point)) break;
+        const ground = cam ? drawnGround(app) : null;
+        if (!ground) return null;
+        const k = ground.plane ? 1 : globe.growth();
+        aheadFrom.copy(cam.position);
+        aheadDir.set(0, 0, -1).applyQuaternion(cam.quaternion);
+        if (!ground.plane) {
+            globe.matrix(toUserFrame);
+            toGlobeFrame.copy(toUserFrame).invert();
+            aheadFrom.applyMatrix4(toGlobeFrame);
+            aheadDir.applyQuaternion(globe.rotation(aheadTurn).invert());
         }
-        const at = point.clone().applyMatrix4(toUserFrame);
-        return { point: at, lon, lat, distance: cam.position.distanceTo(at) };
+        // From half the nearest ground round it (no crossing nearer), a hair under the floor at the least
+        const near = nearestGround(ground, aheadFrom);
+        const floor = (groundMetre() / k) * GROUND_FLOOR_M;
+        const from = Math.max(floor / 8, near < Infinity ? near / 2 : 0) || 1e-12;
+        const t = groundAlong(ground, aheadFrom, aheadDir, from, aheadFrom.length() + (ground.plane ? 8 : 4));
+        if (t === null) return null;
+        const point = aheadFrom.clone().addScaledVector(aheadDir, t);
+        const { lon, lat } = placeOf(ground, point.x, point.y, point.z);
+        if (!ground.plane) point.applyMatrix4(toUserFrame);
+        return { point, lon, lat, distance: t * k };
     }
 
     /**
-     * + and − on the globe (Kaveh 2026-11-23, "Zoom like the wheel"): held, the user's camera closes in on the ground
-     * in the middle of the screen (groundAhead, the orbit's target set there) at the plane's + and − pace (ZOOM_RATE:
-     * its distance × 0.97 a sixtieth of a second, whatever the screen's rate), never nearer than WHEEL_FLOOR_KM to it
-     * nor lower above sea level; − back, no farther than the whole globe as the Projection switch shows it
-     * (FRONT_DISTANCE from its centre). A view missing the globe moves along by its height, as the wheel; an
-     * orthographic camera's zoom at the same pace. Never the box or the clipping; not while a camera flight runs.
+     * + and − on the globe (Kaveh 2026-11-23, "Zoom like the wheel"; 2026-11-26, "Camera goes on"): held, the user's
+     * camera closes in on the drawn ground in the middle of the screen, the seabed too (groundAhead, the orbit's target
+     * set there) at the plane's + and − pace (ZOOM_RATE: its distance × 0.97 a sixtieth of a second, whatever the
+     * screen's rate), never nearer than GROUND_FLOOR_M to it; − back, no farther than the whole globe as the
+     * Projection switch shows it (FRONT_DISTANCE from its centre). A view meeting no ground moves along by its height
+     * over sea level, never below HEIGHT_FLOOR_KM, as before; an orthographic camera's zoom at the same pace. Never
+     * the box or the clipping; not while a camera flight runs.
      * @param {Object} keys - Held keys (ViewportManager.keys)
      * @param {number} [now] - performance.now()
      * @returns {boolean} Whether the camera moved
@@ -353,7 +513,7 @@ export function createGlobeCamera(app) {
         keyZoomAt = now;
         const keep = Math.exp(-ZOOM_RATE * dt);
         const k = globe.growth();
-        const floor = (k * WHEEL_FLOOR_KM) / EARTH_RADIUS_KM;
+        const floor = groundMetre() * GROUND_FLOOR_M;
         if (cam.isOrthographicCamera) {
             // Its frustum's height on the ground: no wider than the Front pose shows the globe, no narrower than the
             // floor (a camera already past either left there)
@@ -369,28 +529,110 @@ export function createGlobeCamera(app) {
             globe.cameraMoved();
             return true;
         }
+        const ground = groundAhead();
         centre.set(0, 0, 0).applyMatrix4(globe.matrix(toUserFrame));
         forward.set(0, 0, -1).applyQuaternion(cam.quaternion);
-        const ground = groundAhead();
         // Units along the view, positive forward
         let step;
         if (ground) {
+            // Never past the ground ahead, under sea level too (down to a seabed drawn below the unit sphere)
             const d = ground.distance;
             step = zoomIn ? Math.max(0, d - Math.max(floor, d * keep)) : d - d / keep;
         } else {
+            // Beneath the drawn ground looking away from it (a finer tile came over the camera): + stays
+            if (zoomIn && beneathGround(cam)) return false;
             const height = cam.position.distanceTo(centre) - k;
-            step = zoomIn
-                ? Math.max(0, height - Math.max(floor, height * keep))
-                : height - Math.max(height, floor) / keep;
+            const low = (k * HEIGHT_FLOOR_KM) / EARTH_RADIUS_KM;
+            step = zoomIn ? Math.max(0, height - Math.max(low, height * keep)) : height - Math.max(height, low) / keep;
+            if (zoomIn) step = Math.min(step, roomAhead(cam.position, forward, centre, k + low));
         }
-        if (zoomIn) step = Math.min(step, roomAhead(cam.position, forward, centre, k + floor));
-        else step = -Math.min(-step, roomBehind(cam.position, forward, centre, FRONT_DISTANCE * k));
+        if (!zoomIn) step = -Math.min(-step, roomBehind(cam.position, forward, centre, FRONT_DISTANCE * k));
         if (!(Math.abs(step) > 1e-12)) return false;
         cam.position.addScaledVector(forward, step);
         if (ground) controls.target.copy(ground.point);
         else controls.target.addScaledVector(forward, step);
         controls.syncFromCamera?.();
         globe.cameraMoved();
+        return true;
+    }
+
+    /** @returns {boolean} Whether the user's camera still stands where the plane's + left it (backOut) */
+    function standsAsLeft(cam) {
+        if (!backOut) return false;
+        const scale = Math.max(1, cam.position.length());
+        return (
+            cam.position.distanceTo(backOut.position) <= 1e-12 * scale &&
+            1 - Math.abs(cam.quaternion.dot(backOut.quaternion)) <= 1e-12
+        );
+    }
+
+    /**
+     * + and − past the plane's smallest view (Kaveh 2026-11-26, "Camera goes on": "when the '+' key zoom level is at
+     * max, keep zooming on a linearly interpolated version of the area"): held at that view (MIN_VIEWPORT_CELLS a
+     * side), + moves the user's camera on towards the drawn ground in the middle of the screen at the view's own pace
+     * (ZOOM_RATE), as the globe's +: slower as it nears, never nearer than GROUND_FLOOR_M (past the finest tiles the
+     * terrain's mesh draws the last level's samples linearly between them); the orbit's target set there. − then takes
+     * it back out the way it came, the target given back at the end, before the view grows again; a camera moved since
+     * (the wheel, a drag, a flight) is where − starts the view's own zoom.
+     * @param {Object} keys - Held keys (ViewportManager.keys)
+     * @param {number} [now] - performance.now()
+     * @returns {boolean} Whether it took the zoom keys this frame (the view's zoom then left alone)
+     */
+    function planeKeyZoom(keys = {}, now = performance.now()) {
+        const zoomIn = !!(keys['+'] || keys['='] || keys.NumpadAdd);
+        const zoomOut = !!(keys['-'] || keys['_'] || keys.NumpadSubtract);
+        const cam = app.userCamera;
+        const controls = app.controls;
+        const vm = app.viewportManager;
+        if (cam && backOut && !standsAsLeft(cam)) backOut = null;
+        const takes =
+            !onGlobe() &&
+            zoomIn !== zoomOut &&
+            !!cam?.isPerspectiveCamera &&
+            !!controls &&
+            controls.enabled !== false &&
+            (zoomIn ? !!vm?.atZoomMax?.() : !!backOut);
+        if (!takes) {
+            planeZoomAt = null;
+            return false;
+        }
+        const dt = planeZoomAt === null ? 1 / 60 : clamp((now - planeZoomAt) / 1000, 0, 0.1);
+        planeZoomAt = now;
+        const keep = Math.exp(-ZOOM_RATE * dt);
+        forward.set(0, 0, -1).applyQuaternion(cam.quaternion);
+        let step;
+        if (zoomIn) {
+            const ground = groundAhead();
+            if (!ground) return true;
+            const d = ground.distance;
+            step = Math.max(0, d - Math.max(groundMetre() * GROUND_FLOOR_M, d * keep));
+            if (!(step > 1e-15)) return true;
+            backOut ??= {
+                left: 0,
+                target: controls.target.clone(),
+                position: new THREE.Vector3(),
+                quaternion: new THREE.Quaternion(),
+            };
+            backOut.left += step;
+            cam.position.addScaledVector(forward, step);
+            controls.target.copy(ground.point);
+        } else {
+            // Back at the pace it came: the distance to the ground it closed in on grown by 1 / keep
+            const d = cam.position.distanceTo(controls.target);
+            step = Math.min(backOut.left, Math.max(d / keep - d, backOut.left * (1 - keep)));
+            backOut.left -= step;
+            cam.position.addScaledVector(forward, -step);
+            if (backOut.left <= 1e-12 * Math.max(1, cam.position.length())) {
+                controls.target.copy(backOut.target);
+                backOut = null;
+            }
+        }
+        controls.syncFromCamera?.();
+        if (backOut) {
+            backOut.position.copy(cam.position);
+            backOut.quaternion.copy(cam.quaternion);
+        }
+        app.requestRender?.(2);
         return true;
     }
 
@@ -434,7 +676,7 @@ export function createGlobeCamera(app) {
         const halfH = Math.min(Math.PI / 2, (area.width / 2) * DEG * Math.cos(globe.centre().lat * DEG));
         // A point that far from the middle lies at the view's edge from this distance to the globe's centre (radii)
         const fit = (a, t) => Math.cos(a) + Math.sin(a) / t;
-        const d = Math.max(fit(halfV, tanV), fit(halfH, tanH), 1 + WHEEL_FLOOR_KM / EARTH_RADIUS_KM);
+        const d = Math.max(fit(halfV, tanV), fit(halfH, tanH), 1 + FRAME_FLOOR_KM / EARTH_RADIUS_KM);
         if (!(d < FRONT_DISTANCE) || Math.acos(1 / d) < Math.max(halfV, halfH)) return whole;
         return { position: new THREE.Vector3(0, 0, d), target: new THREE.Vector3(0, 0, 1), up };
     }
@@ -487,7 +729,8 @@ export function createGlobeCamera(app) {
         sync,
         /**
          * An orbit's moves are followed at once (pointer and wheel move it between frames); its wheel on the globe
-         * steps by the camera's height (Kaveh 2026-11-18, "Step by height"); sync binds the app's own too
+         * steps by the distance to the ground ahead (Kaveh 2026-11-26, "By ground distance"), its near plane set by
+         * sync; sync binds the app's own too
          */
         bindControls: bind,
         /** @returns {number} How many times the globe is grown (1 on the plane) */
@@ -497,8 +740,13 @@ export function createGlobeCamera(app) {
         /** A point of the user's frame in the globe's (in place); as it is on the plane */
         toGlobe: (v) => (onGlobe() ? v.applyMatrix4(inverse.copy(globe.matrix(W)).invert()) : v),
         keyZoom,
+        planeKeyZoom,
         turnScale,
         framePose,
         middleArea,
+        groundAhead,
+        /** @returns {number} The nearest drawn ground to the user's camera, its frame (Infinity: none drawn near) */
+        groundNear: () => (app.userCamera ? groundNear(app.userCamera) : Infinity),
+        wheelStep,
     };
 }
