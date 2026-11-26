@@ -1,0 +1,47 @@
+{
+    "name": "Var canyon 25 m (Ifremer synthesis, 2007)",
+    "minX": -180.0,
+    "maxX": 180.0,
+    "minY": -90.0,
+    "maxY": 90.0,
+    "resX": 0.000171661376953125,
+    "resY": -0.000171661376953125,
+    "width": 2097152,
+    "height": 1048576,
+    "bounds": {
+        "west": 7.057001810901085,
+        "east": 7.881703957162972,
+        "south": 43.31213383603642,
+        "north": 43.754552552795076
+    },
+    "resolution": "25 m",
+    "Minimum": -2437.28515625,
+    "Maximum": -8.450750350952148,
+    "maxZoom": 13,
+    "pyramid": {
+        "tileFolder": "Ifremer_VarCanyon_2007_tile",
+        "tileSize": 256,
+        "zoom": {
+            "min": 10,
+            "start": 10,
+            "max": 13
+        },
+        "formats": {
+            "bin": [
+                10,
+                13
+            ],
+            "lz4": null
+        },
+        "alignment": {
+            "x": 0,
+            "y": 0
+        },
+        "wrapLon": true,
+        "unit": "m",
+        "noData": "NaN"
+    },
+    "sources": [
+        "Synthese_CanyonVar_25m_BATHY.tif"
+    ]
+}

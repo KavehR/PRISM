@@ -1,0 +1,47 @@
+{
+    "name": "Spartel shelf edge 15 m (SHOM NOMADS09, 2009)",
+    "minX": -180.0,
+    "maxX": 180.0,
+    "minY": -90.0,
+    "maxY": 90.0,
+    "resX": 0.000171661376953125,
+    "resY": -0.000171661376953125,
+    "width": 2097152,
+    "height": 1048576,
+    "bounds": {
+        "west": -6.351570353283872,
+        "east": -5.898438916182771,
+        "south": 35.56405008716873,
+        "north": 35.88987460862366
+    },
+    "resolution": "15 m",
+    "Minimum": -449.03106689453125,
+    "Maximum": -44.88047790527344,
+    "maxZoom": 13,
+    "pyramid": {
+        "tileFolder": "SHOM_Spartel_2009_tile",
+        "tileSize": 256,
+        "zoom": {
+            "min": 11,
+            "start": 11,
+            "max": 13
+        },
+        "formats": {
+            "bin": [
+                11,
+                13
+            ],
+            "lz4": null
+        },
+        "alignment": {
+            "x": 0,
+            "y": 0
+        },
+        "wrapLon": true,
+        "unit": "m",
+        "noData": "NaN"
+    },
+    "sources": [
+        "spartel_15m.tif"
+    ]
+}

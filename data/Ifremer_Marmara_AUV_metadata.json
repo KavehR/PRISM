@@ -1,0 +1,53 @@
+{
+    "name": "Sea of Marmara 2 m (AsterX AUV)",
+    "minX": -180.0,
+    "maxX": 180.0,
+    "minY": -90.0,
+    "maxY": 90.0,
+    "resX": 2.1457672119140625e-05,
+    "resY": -2.1457672119140625e-05,
+    "width": 16777216,
+    "height": 8388608,
+    "bounds": {
+        "west": 27.468830329759005,
+        "east": 29.141132416655054,
+        "south": 40.704809518152494,
+        "north": 40.88602245645269
+    },
+    "resolution": "2 m",
+    "Minimum": -1267.1453857421875,
+    "Maximum": -275.0257568359375,
+    "maxZoom": 16,
+    "pyramid": {
+        "tileFolder": "Ifremer_Marmara_AUV_tile",
+        "tileSize": 256,
+        "zoom": {
+            "min": 11,
+            "start": 11,
+            "max": 16
+        },
+        "formats": {
+            "bin": [
+                11,
+                16
+            ],
+            "lz4": null
+        },
+        "alignment": {
+            "x": 0,
+            "y": 0
+        },
+        "wrapLon": true,
+        "unit": "m",
+        "noData": "NaN"
+    },
+    "sources": [
+        "AUV_bathy_Central_High_v2.tif",
+        "AUV_bathy_Cinarcik_Basin_N_v2.tif",
+        "AUV_bathy_Cinarcik_Basin_S_v2.tif",
+        "AUV_bathy_Tekirdag_Basin_NW_v2.tif",
+        "AUV_bathy_Tekirdag_Basin_W_v2.tif",
+        "AUV_bathy_Western_High_E_v2.tif",
+        "AUV_bathy_Western_High_v2.tif"
+    ]
+}

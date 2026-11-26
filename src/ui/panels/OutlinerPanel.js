@@ -709,11 +709,17 @@ export class OutlinerPanel {
             if (node) this._showNodeContextMenu(e.pageX, e.pageY, node);
         });
 
-        // ── Hover: a dataset's child row tells its type (registration outliner.hover(d, node, entering)) ──
+        // ── Hover: a dataset's child row tells its type (registration outliner.hover(d, node, entering)); a dataset's
+        // own row, its layer (`dataset:outliner-hover`: Kaveh 2026-11-26, "highlight the extents of a layer when I
+        // hover it in the Outliner") ──
         let hovered = null;
         const hover = (node, entering) => {
             const d = node?.data;
-            if (!d?.datasetId || d.dataSpec) return;
+            if (!d?.datasetId) return;
+            if (d.dataSpec) {
+                eventBus.emit('dataset:outliner-hover', { datasetId: d.datasetId, entering });
+                return;
+            }
             typeRegistry.get(projectManager.getDataset(d.datasetId)?.dataSpec)?.outliner?.hover?.(d, node, entering);
         };
         $(this.treeElement).on('mouseover', '.fancytree-node', (e) => {

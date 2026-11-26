@@ -17,6 +17,12 @@ typeRegistry.register({
     controls: () => [],
     bridge: () => ({ applyValue() {} }),
     createLayer: createMosaicSourceLayer,
+    // Its footprint's outline while its Outliner row is hovered (Kaveh 2026-11-26, "Its data footprint"): on the
+    // ground of both projections, pulsing each frame
+    highlights: true,
+    grows: true,
+    globeBox: true,
+    tick: true,
     // The pyramid it is read from
     save: (ds) => ({
         dataSource: { ...ds.dataSource },

@@ -6,7 +6,9 @@
  * data at its level 11 and names it, the land stays GEBCO's; hidden, the terrain is GEBCO's alone again. NASA's Blue
  * Marble is drawn on land only ("On land only": the sea in the terrain's depth colours), a box in its Visualization
  * Controls, saved with it. GEBCO 2026 for every example ("Whole app on 2026"), its values at its pixels' centres (no
- * alignment shift). No console error.
+ * alignment shift). Ifremer's and SHOM's survey grids over EMODnet (Kaveh 2026-11-26), finest first, among equal levels
+ * the later in the example's list above; a source's Outliner row hovered, the outline of where it has data pulses.
+ * No console error.
  */
 import { test, expect } from '@playwright/test';
 import { APP_BASE } from '../helpers/app-base.mjs';
@@ -25,9 +27,15 @@ async function openExample(page) {
         { timeout: 240000 }
     );
     await page.evaluate(() => APP.handleExampleLoad('data/examples/bathymetry-mosaic.prism'));
-    await page.waitForFunction(() => (APP.layers?.terrain?.layer()?.mosaicSources?.length ?? 0) > 0, null, {
-        timeout: 120000,
-    });
+    // Every source row of the example joined the terrain (each once its description came)
+    await page.waitForFunction(
+        () => {
+            const rows = APP.projectManager.getAllDatasets().filter((d) => d.dataSpec === 'mosaic-source');
+            return rows.length > 0 && APP.layers?.terrain?.layer()?.mosaicSources?.length === rows.length;
+        },
+        null,
+        { timeout: 120000 }
+    );
     return errors;
 }
 
@@ -72,11 +80,45 @@ test("the mosaic: EMODnet over GEBCO 2026 where it has data, at its level 11, na
             ['GEBCO_2026', 'dem'],
             ['NASA BlueMarble Shaded Relief + Bathymetry', 'wms'],
             ['EMODnet DTM 2024', 'mosaic-source'],
+            ['Var canyon off Nice (Ifremer EM1000, 1991)', 'mosaic-source'],
+            ['Ligurian shelf 10 m (ROV3G, 2021)', 'mosaic-source'],
+            ['Ligurian shelf 5 m (ROV3G, 2021)', 'mosaic-source'],
+            ['La Baule bay 1 m (topo-bathymetric LiDAR, 2018)', 'mosaic-source'],
+            ['La Baule bay 4 m (topo-bathymetric LiDAR, 2017)', 'mosaic-source'],
+            ['Sea of Marmara 2 m (AsterX AUV)', 'mosaic-source'],
+            ['Spartel shelf edge 15 m (SHOM NOMADS09, 2009)', 'mosaic-source'],
+            ['Var canyon 25 m (Ifremer synthesis, 2007)', 'mosaic-source'],
+            ['Rhône deep-sea fan (MARION, 2000)', 'mosaic-source'],
+            ['Hérault, Sète and Montpellier canyons 25 m (STRATAFORM 1, 2002)', 'mosaic-source'],
+            ['Bourcart and Hérault canyons 20 m (STRATAFORM 1, 2002)', 'mosaic-source'],
+            ['Cassidaigne canyon 25 m (STRATAFORM 1, 2002)', 'mosaic-source'],
+            ['Capbreton canyon 40 m (Ifremer synthesis, 2007)', 'mosaic-source'],
+            ['Grande Vasière 60 m (TROPHAL I, 2002)', 'mosaic-source'],
+            ['Karreg Jean 5 m (Pla-GV, 2006)', 'mosaic-source'],
         ])
     );
     expect(opened.terrain).toBe('GEBCO_2026');
     expect(opened.alignment).toEqual({ x: 0, y: 0 });
-    expect(opened.sources).toEqual([['EMODnet DTM 2024', 6, 11]]);
+    // The surveys from Ifremer's catalogues (Kaveh 2026-11-26) over EMODnet, finest first; among equal last levels the
+    // later in the example's list above, whatever order their descriptions came in ("Fixed: example's order")
+    expect(opened.sources).toEqual([
+        ['La Baule bay 1 m (topo-bathymetric LiDAR, 2018)', 11, 17],
+        ['Sea of Marmara 2 m (AsterX AUV)', 11, 16],
+        ['Karreg Jean 5 m (Pla-GV, 2006)', 10, 15],
+        ['La Baule bay 4 m (topo-bathymetric LiDAR, 2017)', 11, 15],
+        ['Ligurian shelf 5 m (ROV3G, 2021)', 10, 15],
+        ['Ligurian shelf 10 m (ROV3G, 2021)', 10, 14],
+        ['Cassidaigne canyon 25 m (STRATAFORM 1, 2002)', 10, 13],
+        ['Bourcart and Hérault canyons 20 m (STRATAFORM 1, 2002)', 10, 13],
+        ['Hérault, Sète and Montpellier canyons 25 m (STRATAFORM 1, 2002)', 10, 13],
+        ['Var canyon 25 m (Ifremer synthesis, 2007)', 10, 13],
+        ['Spartel shelf edge 15 m (SHOM NOMADS09, 2009)', 11, 13],
+        ['Var canyon off Nice (Ifremer EM1000, 1991)', 10, 13],
+        ['Grande Vasière 60 m (TROPHAL I, 2002)', 10, 12],
+        ['Capbreton canyon 40 m (Ifremer synthesis, 2007)', 10, 12],
+        ['Rhône deep-sea fan (MARION, 2000)', 10, 12],
+        ['EMODnet DTM 2024', 6, 11],
+    ]);
     expect(opened.selected).toBe('EMODnet DTM 2024');
 
     // Close over the Gulf of Lion's canyons (sea) and the Provence coast (land)
@@ -120,17 +162,84 @@ test("the mosaic: EMODnet over GEBCO 2026 where it has data, at its level 11, na
     expect(label).toMatch(/Depth -\d/);
     expect(label).toContain('Source EMODnet DTM 2024');
 
-    // Hidden: GEBCO's alone (its level 9 at most), the source named nowhere
+    // Hidden: it leaves the mosaic (the surveys stay), GEBCO's heights there, the source named nowhere (the Rhône fan's
+    // survey has tiles there, none of its data at that point: their level, GEBCO's values)
     const hidden = await page.evaluate(async () => {
         const ds = APP.projectManager.getAllDatasets().find((d) => d.name === 'EMODnet DTM 2024');
         APP.outlinerPanel._toggleDatasetVisibility(ds.id);
         const terrain = APP.layers.terrain.layer();
-        return terrain.mosaicSources.length;
+        return terrain.mosaicSources.map((s) => s.name);
     });
-    expect(hidden).toBe(0);
+    expect(hidden).toEqual(opened.sources.map((s) => s[0]).filter((name) => name !== 'EMODnet DTM 2024'));
     const gebco = await page.evaluate(READ, [4.4, 42.8]);
     expect(gebco.source).toBeNull();
-    expect(gebco.level).toBeLessThanOrEqual(9);
+
+    // Equal levels: off Nice the 2007 synthesis covers the 1991 grid (both level 13), listed after it: drawn above
+    const VAR = [7.161283, 43.642073];
+    await page.evaluate(([lon, lat]) => {
+        const vm = APP.viewportManager;
+        vm.setViewportFromGeo(7.06, 7.26, 43.57, 43.71);
+        vm.recreateTexture?.();
+        vm.onViewportChanged?.();
+        // The camera over the point: the view is one 0.5° cell, a square filling the scene's grid (its edges the
+        // cell's sides); the quadtree draws nothing off the screen
+        const e = vm.getViewEdges();
+        const half = APP.SCENE_GRID_SIZE / 2;
+        const x = ((lon - e.lonMin) / (e.lonMax - e.lonMin) - 0.5) * 2 * half;
+        const z = ((e.latMax - lat) / (e.latMax - e.latMin) - 0.5) * 2 * half;
+        const c = APP.controls;
+        c.target.set(x, 0, z);
+        c.object.position.set(x, 0.25, z + 0.35);
+        c.object.lookAt(c.target);
+        c.syncFromCamera?.();
+        c.update();
+        APP.syncCamera();
+    }, VAR);
+    const var2007 = await page.evaluate(READ, [...VAR, 13]);
+    expect(var2007.source).toBe('Var canyon 25 m (Ifremer synthesis, 2007)');
+    expect(var2007.level).toBe(13);
+
+    // Its Outliner row hovered: the outline of where it has data pulses on the ground (Kaveh 2026-11-26, "Its data
+    // footprint"), gone when the pointer leaves the Outliner
+    const varName = 'Var canyon 25 m (Ifremer synthesis, 2007)';
+    const varId = await page.evaluate(
+        (name) => APP.projectManager.getAllDatasets().find((d) => d.name === name).id,
+        varName
+    );
+    await page.locator('#outliner-panel .fancytree-title', { hasText: varName }).hover();
+    await page.waitForFunction((id) => APP.layers.get(id).outline?.shown === true, varId, { timeout: 30000 });
+    const outline = await page.evaluate(async (id) => {
+        const o = APP.layers.get(id).outline;
+        const before = o.opacity;
+        await new Promise((done) => setTimeout(done, 400));
+        return {
+            segments: o.segments,
+            planar: o.planar.visible,
+            sphere: o.sphere.visible,
+            pulsed: o.opacity !== before,
+        };
+    }, varId);
+    expect(outline.segments).toBeGreaterThan(100);
+    expect(outline).toMatchObject({ planar: true, sphere: false, pulsed: true });
+    await page.mouse.move(middle[0], middle[1]);
+    await page.waitForFunction((id) => APP.layers.get(id).outline?.shown === false, varId, { timeout: 10000 });
+    // Selected, its outline kept, steady red ("if the layer is selected, keep a red outline on it"); another selected,
+    // gone
+    const selected = await page.evaluate(async (id) => {
+        const sleep = (ms) => new Promise((done) => setTimeout(done, ms));
+        APP.projectManager.setActiveDataset(id);
+        await sleep(300);
+        const o = APP.layers.get(id).outline;
+        const a = { shown: o.shown, hovered: o.hovered, color: o.color, opacity: o.opacity };
+        await sleep(400);
+        a.steady = o.opacity === a.opacity;
+        const other = APP.projectManager.getAllDatasets().find((d) => d.name === 'EMODnet DTM 2024');
+        APP.projectManager.setActiveDataset(other.id);
+        await sleep(300);
+        a.after = o.shown;
+        return a;
+    }, varId);
+    expect(selected).toEqual({ shown: true, hovered: false, color: 0xff3b30, opacity: 1, steady: true, after: false });
 
     const { filterKnownErrors } = await import('../helpers/known-errors.mjs');
     expect(filterKnownErrors(errors)).toEqual([]);

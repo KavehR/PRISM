@@ -1,0 +1,47 @@
+{
+    "name": "Grande Vasi\u00e8re 60 m (TROPHAL I, 2002)",
+    "minX": -180.0,
+    "maxX": 180.0,
+    "minY": -90.0,
+    "maxY": 90.0,
+    "resX": 0.00034332275390625,
+    "resY": -0.00034332275390625,
+    "width": 1048576,
+    "height": 524288,
+    "bounds": {
+        "west": -4.967048969776308,
+        "east": -3.416379150745603,
+        "south": 46.58307562578908,
+        "north": 47.33346226874885
+    },
+    "resolution": "60 m",
+    "Minimum": -209.204345703125,
+    "Maximum": -85.76000213623047,
+    "maxZoom": 12,
+    "pyramid": {
+        "tileFolder": "Ifremer_GrandeVasiere_TROPHAL_2002_tile",
+        "tileSize": 256,
+        "zoom": {
+            "min": 10,
+            "start": 10,
+            "max": 12
+        },
+        "formats": {
+            "bin": [
+                10,
+                12
+            ],
+            "lz4": null
+        },
+        "alignment": {
+            "x": 0,
+            "y": 0
+        },
+        "wrapLon": true,
+        "unit": "m",
+        "noData": "NaN"
+    },
+    "sources": [
+        "TROPHAL1_Gascogne_60m_BATHY.tif"
+    ]
+}

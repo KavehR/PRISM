@@ -1,0 +1,47 @@
+{
+    "name": "Ligurian shelf 5 m (ROV3G, 2021)",
+    "minX": -180.0,
+    "maxX": 180.0,
+    "minY": -90.0,
+    "maxY": 90.0,
+    "resX": 4.291534423828125e-05,
+    "resY": -4.291534423828125e-05,
+    "width": 8388608,
+    "height": 4194304,
+    "bounds": {
+        "west": 7.887223876767229,
+        "east": 8.02978387676723,
+        "south": 43.77816587069729,
+        "north": 43.83783587069729
+    },
+    "resolution": "5 m",
+    "Minimum": -581.8400268554688,
+    "Maximum": -27.339689254760742,
+    "maxZoom": 15,
+    "pyramid": {
+        "tileFolder": "Ifremer_LigurianShelf_5m_tile",
+        "tileSize": 256,
+        "zoom": {
+            "min": 10,
+            "start": 10,
+            "max": 15
+        },
+        "formats": {
+            "bin": [
+                10,
+                15
+            ],
+            "lz4": null
+        },
+        "alignment": {
+            "x": 0,
+            "y": 0
+        },
+        "wrapLon": true,
+        "unit": "m",
+        "noData": "NaN"
+    },
+    "sources": [
+        "93327_5m.dtm.nc"
+    ]
+}

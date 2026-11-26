@@ -35,6 +35,8 @@ Usage:
       --min 6 --max 11 --sea D:/PRISM_Bathymetry/gebco_2026/GEBCO_2026.nc --base data/GEBCO_2026_tile \
       --out data/EMODnet_2024_tile --meta data/EMODnet_2024_metadata.json --name "EMODnet DTM 2024" \
       --resolution "1/16 arc-minute (~115 m)"
+  python -I tools/dem_tiles.py --source D:/PRISM_Bathymetry/downloads/ifremer/rov3g_liguria/93327_5m.dtm.nc --survey       --min 10 --max 15 --sea D:/PRISM_Bathymetry/gebco_2026/GEBCO_2026.nc --out data/Ifremer_LigurianShelf_5m_tile       --meta data/Ifremer_LigurianShelf_5m_metadata.json --name "Ligurian shelf 5 m (ROV3G, 2021)" --resolution "5 m"
+      (an Ifremer survey: its NetCDF's `elevation` variable, --var; its gaps unsurveyed sea, blended, none raised)
   --rows 200:202   (--grid) only those tile rows of the last level (a check; no coarser level, no metadata)
 
 License: MIT
@@ -295,6 +297,21 @@ def grid_metadata(grid, stats, out, top, like):
 # Regional grids: a mosaic's source
 
 
+def variable_path(path, var='elevation'):
+    """The path rasterio opens for a grid: a container of several (NetCDF: Globe's .dtm.nc, EMODnet's HR grids) its
+    variable `var`, else the path itself"""
+    import rasterio
+
+    with rasterio.open(path) as ds:
+        subs = list(ds.subdatasets or [])
+    if not subs:
+        return path
+    named = [d for d in subs if d.rsplit(':', 1)[-1] == var]
+    if not named:
+        raise SystemExit(f'{path}: no variable {var} among {[d.rsplit(":", 1)[-1] for d in subs]}')
+    return named[0]
+
+
 def raster_paths(patterns):
     """Each pattern's files; a .zip as the raster it holds (zip://path!name)"""
     out = []
@@ -318,16 +335,19 @@ class Raster:
     values times `scale` plus `offset` (depths given positive down: scale -1; another vertical datum: its offset, m).
     """
 
-    def __init__(self, path, scale=1.0, offset=0.0):
+    def __init__(self, path, scale=1.0, offset=0.0, var='elevation', nodata=None):
         import rasterio
 
-        with rasterio.open(path) as ds:
+        with rasterio.open(variable_path(path, var)) as ds:
             t = ds.transform
             if t.b != 0 or t.d != 0:
                 raise SystemExit(f'{path}: a rotated grid')
             a = ds.read(1).astype(np.float32)
             if ds.nodata is not None:
                 a[a == np.float32(ds.nodata)] = np.nan
+            # Another fill value it holds (La Baule's LiDAR: 0 beside its declared -999), before any redrawing
+            if nodata is not None:
+                a[a == np.float32(nodata)] = np.nan
             if ds.crs and not ds.crs.is_geographic:
                 a, t = self._geographic(ds, a)
             elif t.e > 0:
@@ -381,14 +401,16 @@ def smoothstep(t):
     return t * t * (3 - 2 * t)
 
 
-def footprint_edges(raster, sea, ramp_cells, coast_cells, open_sides):
+def footprint_edges(raster, sea, ramp_cells, coast_cells, open_sides, survey=False):
     """
     Where the raster's data ends against the base's sea (sea: a Grid, GEBCO), on its cells: (weights, near); None each
     when there is none.
     weights: 0 at the edge of its data where the open sea goes on past its footprint, 1 ramp_cells in. Edges: its cells
     without data reached from past its sides with no neighbour grid (open_sides: 'w', 'e', 's', 'n') through cells
     without data the base draws under sea level, more than coast_cells from the base's land: its footprint's limits at
-    sea (EMODnet's at 36°W, 15°N, 43°E, round the Caribbean), never a coast or an island inside it.
+    sea (EMODnet's at 36°W, 15°N, 43°E, round the Caribbean), never a coast or an island inside it. A survey
+    (`survey`: an Ifremer cruise's grid; its pixels without data unsurveyed, not land): every edge of its data over the
+    base's sea, its gaps too, and no `near` (none raised).
     near: its cells inside its footprint (not so reached) within ramp_cells of its data (Chebyshev, its data cells too):
     where its pixels without data are islets, harbour works, strips along coasts its finer coastline gives the land
     (EMODnet: no data = land) that the base, too coarse to have them, may draw as sea (source_top raises those pixels to
@@ -432,9 +454,9 @@ def footprint_edges(raster, sea, ramp_cells, coast_cells, open_sides):
         wet[r0:r1] = missing[r0:r1] & (d > 0)
         far[r0:r1] = missing[r0:r1] & (d > coast_cells)
     del missing
-    # Outside its footprint: the base's sea reached from past its open sides
-    outside = np.zeros_like(wet)
-    if open_sides:
+    # Outside its footprint: the base's sea reached from past its open sides (a survey: all its unsurveyed sea)
+    outside = wet.copy() if survey else np.zeros_like(wet)
+    if open_sides and not survey:
         ring = np.zeros_like(wet)
         ring[:pn] = True
         ring[rows - ps:] = True
@@ -456,21 +478,25 @@ def footprint_edges(raster, sea, ramp_cells, coast_cells, open_sides):
             weights = w
     del edge, far, wet
     # Inside it: within ramp_cells of its data (its data cells too: a pixel on one may sample none, at its edge)
+    if survey:
+        return weights, None
     near = ~outside[pn:rows - ps, pw:cols - pe]
     del outside
     near &= ndimage.binary_dilation(have, structure=np.ones((3, 3), dtype=bool), iterations=int(math.ceil(ramp_cells)))
     return weights, (None if have.all() else near)
 
 
-def extent(path):
+def extent(path, var='elevation'):
     """A grid's box (degrees: west, east, south, north) from its header (a projected one's, redrawn)"""
     import rasterio
     from rasterio.warp import transform_bounds
 
-    with rasterio.open(path) as ds:
+    with rasterio.open(variable_path(path, var)) as ds:
         b = ds.bounds
         if ds.crs and not ds.crs.is_geographic:
-            return transform_bounds(ds.crs, 'EPSG:4326', *b)
+            # transform_bounds answers (west, south, east, north)
+            w, s, e, n = transform_bounds(ds.crs, 'EPSG:4326', *b)
+            return (w, e, s, n)
         return (b.left, b.right, min(b.bottom, b.top), max(b.bottom, b.top))
 
 
@@ -665,7 +691,7 @@ def source_pyramid(args):
     top, zmin = args.max, args.min
     os.makedirs(args.out, exist_ok=True)
     # The grids' parts, and which of their sides no other grid continues (their boxes from their headers)
-    parts = parts_of([extent(path) for path in paths])
+    parts = parts_of([extent(path, args.var) for path in paths])
     written = set()
     stats = {'Minimum': math.inf, 'Maximum': -math.inf}
     bounds = [math.inf, -math.inf, math.inf, -math.inf]
@@ -675,7 +701,7 @@ def source_pyramid(args):
     for i, path in enumerate(paths):
         if only and not any(os.path.basename(path.split('!')[0]).startswith(t) for t in only):
             continue
-        r = Raster(path, args.scale, args.offset)
+        r = Raster(path, args.scale, args.offset, args.var, args.nodata)
         v = r.a[np.isfinite(r.a)]
         if not v.size:
             continue
@@ -685,7 +711,11 @@ def source_pyramid(args):
         bounds = [min(bounds[0], part[0]), max(bounds[1], part[1]), min(bounds[2], part[2]), max(bounds[3], part[3])]
         ramp_cells = args.ramp * p_top / r.dx
         coast_cells = args.coast * p_top / r.dx
-        weights, near = footprint_edges(r, sea, ramp_cells, coast_cells, sides) if sea else (None, None)
+        if args.survey:
+            sides = set('wesn')
+        weights, near = (
+            footprint_edges(r, sea, ramp_cells, coast_cells, sides, args.survey) if sea else (None, None)
+        )
         raised = source_top(r, part, args.out, top, weights, written, near, base)
         print(f'{i + 1}/{len(paths)} {os.path.basename(path)}: {len(written)} tiles, {time.time() - start:.0f} s'
               f'{" (edge weights)" if weights is not None else ""}'
@@ -738,8 +768,11 @@ def main():
     ap.add_argument('--base-max', type=int, default=9, help="(--source) the terrain's own last level")
     ap.add_argument('--ramp', type=float, default=16, help='(--source) blend ramp, pixels of the last level')
     ap.add_argument('--coast', type=float, default=8, help='(--source) no ramp within this many pixels of land')
+    ap.add_argument('--survey', action='store_true', help="(--source) a survey's grid (Ifremer's): its pixels without "
+                    'data unsurveyed, not land: blended into the base at every edge over its sea, none raised')
     ap.add_argument('--scale', type=float, default=1.0, help='(--source) values times this (depths positive down: -1)')
     ap.add_argument('--offset', type=float, default=0.0, help='(--source) plus this, m (another vertical datum)')
+    ap.add_argument('--nodata', type=float, help='(--source) a value read as no data besides the declared one')
     ap.add_argument('--name', help='(--source) its name in the description')
     ap.add_argument('--resolution', help='(--source) its resolution as Data Info shows it')
     ap.add_argument('--meta', help='the pyramid description to write')

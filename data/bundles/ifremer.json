@@ -1,0 +1,458 @@
+{
+  "format": "prism-bundle/v1",
+  "label": "Survey bathymetries from Ifremer's data catalogues (EMODnet's HR DTMs, SEANOE, Sextant), drawn on the terrain's mosaic over EMODnet and GEBCO",
+  "entries": [
+    {
+      "type": "mosaic-source",
+      "name": "Var canyon off Nice (Ifremer EM1000, 1991)",
+      "source": {
+        "dataSource": {
+          "type": "tiled",
+          "metadataPath": "data/Ifremer_VarCanyon_1991_metadata.json"
+        },
+        "dataMetadata": {
+          "description": "Ifremer's 1991 trial survey of the EM1000 multibeam echosounder off Nice and Antibes: the Var canyon and the Baie des Anges slope from 8 to 1,053 m deep, gridded at 1/64 arc-minute (about 25 m) for EMODnet Bathymetry's high-resolution DTMs (HRSM project, 2020). Drawn over EMODnet and GEBCO where it has data, blended into them at the edges of its survey lines. Not for navigation.",
+          "group": "Bathymetry sources",
+          "groupIcon": "globe",
+          "references": [
+            {
+              "text": "486 HRDTM 1/64 ESSAIS EM1000 1991 survey. Ifremer / IDM / SISMER, for EMODnet Bathymetry (HR DTMs).",
+              "url": "https://sextant.ifremer.fr/record/SDN_CPRD_486_HR_1_64_ESSAIS_EM1000/"
+            },
+            {
+              "text": "Licensed under the Creative Commons Attribution 4.0 International (CC BY 4.0) license.",
+              "url": "https://creativecommons.org/licenses/by/4.0/"
+            }
+          ]
+        }
+      },
+      "state": {
+        "visible": true
+      }
+    },
+    {
+      "type": "mosaic-source",
+      "name": "Ligurian shelf 10 m (ROV3G, 2021)",
+      "source": {
+        "dataSource": {
+          "type": "tiled",
+          "metadataPath": "data/Ifremer_LigurianShelf_10m_metadata.json"
+        },
+        "dataMetadata": {
+          "description": "The continental shelf offshore Santo Stefano al Mare and San Lorenzo al Mare (Liguria, Italy), 27 to 582 m deep, surveyed in October 2021 by the ME70 multibeam echosounder of R/V Europe during the ROV3G cruise (Géoazur, Université Côte d'Azur, with Ifremer), gridded at 10 m with Ifremer's GLOBE software: ridges that may be paleo-shorelines over the Flysch. Drawn over EMODnet and GEBCO, blended into them at its edges. Not for navigation.",
+          "group": "Bathymetry sources",
+          "groupIcon": "globe",
+          "references": [
+            {
+              "text": "Leclerc F., Soubigou O., Dano A., Corradi N., Clodic G., Larroque C., Migeon S., Morelli D., Ratzov G., Boughanemi A., Bramardi G., Gouet M., Llorens F., Palagonia S., Papin L. (2021). ROV3G 2021 database: geophysical data on the continental shelf offshore Santo Stefano al Mare and San Lorenzo al mare, Liguria, Italy. SEANOE.",
+              "url": "https://doi.org/10.17882/87801"
+            },
+            {
+              "text": "Licensed under the Creative Commons Attribution Non Commercial Share Alike 4.0 International (CC BY-NC-SA 4.0) license.",
+              "url": "https://creativecommons.org/licenses/by-nc-sa/4.0/"
+            }
+          ]
+        }
+      },
+      "state": {
+        "visible": true
+      }
+    },
+    {
+      "type": "mosaic-source",
+      "name": "Ligurian shelf 5 m (ROV3G, 2021)",
+      "source": {
+        "dataSource": {
+          "type": "tiled",
+          "metadataPath": "data/Ifremer_LigurianShelf_5m_metadata.json"
+        },
+        "dataMetadata": {
+          "description": "The shallowest part of the same Ligurian shelf survey (ROV3G 2021, R/V Europe's ME70 echosounder, Géoazur with Ifremer), gridded at 5 m with Ifremer's GLOBE software. Drawn over the 10 m grid, EMODnet and GEBCO where it has data, blended into them at its edges. Not for navigation.",
+          "group": "Bathymetry sources",
+          "groupIcon": "globe",
+          "references": [
+            {
+              "text": "Leclerc F., Soubigou O., Dano A., Corradi N., Clodic G., Larroque C., Migeon S., Morelli D., Ratzov G., Boughanemi A., Bramardi G., Gouet M., Llorens F., Palagonia S., Papin L. (2021). ROV3G 2021 database: geophysical data on the continental shelf offshore Santo Stefano al Mare and San Lorenzo al mare, Liguria, Italy. SEANOE.",
+              "url": "https://doi.org/10.17882/87801"
+            },
+            {
+              "text": "Licensed under the Creative Commons Attribution Non Commercial Share Alike 4.0 International (CC BY-NC-SA 4.0) license.",
+              "url": "https://creativecommons.org/licenses/by-nc-sa/4.0/"
+            }
+          ]
+        }
+      },
+      "state": {
+        "visible": true
+      }
+    },
+    {
+      "type": "mosaic-source",
+      "name": "La Baule bay 1 m (topo-bathymetric LiDAR, 2018)",
+      "source": {
+        "dataSource": {
+          "type": "tiled",
+          "metadataPath": "data/Ifremer_LaBaule_2018_1m_metadata.json"
+        },
+        "dataMetadata": {
+          "description": "The bay of La Baule (Loire-Atlantique, France) and its beach, from 10 m deep to the dunes 27 m high, by the airborne topo-bathymetric LiDAR (Titan DW 600) of the Nantes-Rennes platform in August 2018: full-waveform green returns processed by ray tracing to 1 m (heights above the NGF datum, about mean sea level). Drawn over EMODnet and GEBCO, the land too, blended into them where the laser found no bottom. Not for navigation.",
+          "group": "Bathymetry sources",
+          "groupIcon": "globe",
+          "references": [
+            {
+              "text": "Launeau P., Giraud M., Robin M., Baltzer A. (2019). Full-waveform LiDAR bathymetry of the La Baule bay. SEANOE.",
+              "url": "https://doi.org/10.17882/58968"
+            },
+            {
+              "text": "Licensed under the Creative Commons Attribution Non Commercial 4.0 International (CC BY-NC 4.0) license.",
+              "url": "https://creativecommons.org/licenses/by-nc/4.0/"
+            }
+          ]
+        }
+      },
+      "state": {
+        "visible": true
+      }
+    },
+    {
+      "type": "mosaic-source",
+      "name": "La Baule bay 4 m (topo-bathymetric LiDAR, 2017)",
+      "source": {
+        "dataSource": {
+          "type": "tiled",
+          "metadataPath": "data/Ifremer_LaBaule_2017_4m_metadata.json"
+        },
+        "dataMetadata": {
+          "description": "The same bay of La Baule surveyed in October 2017 by the same airborne LiDAR, gridded at 4 m: under the 2018 survey where it has data, its own elsewhere. Not for navigation.",
+          "group": "Bathymetry sources",
+          "groupIcon": "globe",
+          "references": [
+            {
+              "text": "Launeau P., Giraud M., Robin M., Baltzer A. (2019). Full-waveform LiDAR bathymetry of the La Baule bay. SEANOE.",
+              "url": "https://doi.org/10.17882/58968"
+            },
+            {
+              "text": "Licensed under the Creative Commons Attribution Non Commercial 4.0 International (CC BY-NC 4.0) license.",
+              "url": "https://creativecommons.org/licenses/by-nc/4.0/"
+            }
+          ]
+        }
+      },
+      "state": {
+        "visible": true
+      }
+    },
+    {
+      "type": "mosaic-source",
+      "name": "Sea of Marmara 2 m (AsterX AUV)",
+      "source": {
+        "dataSource": {
+          "type": "tiled",
+          "metadataPath": "data/Ifremer_Marmara_AUV_metadata.json"
+        },
+        "dataMetadata": {
+          "description": "Seven patches of the North Anatolian Fault's floor in the Sea of Marmara (Tekirdag and Cinarcik basins, Western and Central highs), 275 to 1,267 m deep, mapped at 2 m by Ifremer's autonomous underwater vehicle AsterX. Drawn over EMODnet and GEBCO where it has data, blended into them at its edges. Not for navigation.",
+          "group": "Bathymetry sources",
+          "groupIcon": "globe",
+          "references": [
+            {
+              "text": "Grall C., Dupre S., Guerin C., Normand A., Gaillot A., Fleury J., Henry P. (2018). Processed AsterX AUV data from the Sea of Marmara: high-resolution bathymetry and seafloor backscatter images. SEANOE.",
+              "url": "https://doi.org/10.17882/55744"
+            },
+            {
+              "text": "Licensed under the Creative Commons Attribution Non Commercial Share Alike 4.0 International (CC BY-NC-SA 4.0) license.",
+              "url": "https://creativecommons.org/licenses/by-nc-sa/4.0/"
+            }
+          ]
+        }
+      },
+      "state": {
+        "visible": true
+      }
+    },
+    {
+      "type": "mosaic-source",
+      "name": "Spartel shelf edge 15 m (SHOM NOMADS09, 2009)",
+      "source": {
+        "dataSource": {
+          "type": "tiled",
+          "metadataPath": "data/SHOM_Spartel_2009_metadata.json"
+        },
+        "dataMetadata": {
+          "description": "The shelf edge and upper slope of the Moroccan margin off Cape Spartel, at the Atlantic entrance of the Strait of Gibraltar, 45 to 449 m deep: a field of north-south ridges more than 20 m high, surveyed in 2009 by SHOM's NOMADS09 cruise with a Kongsberg EM1002 multibeam echosounder and published as a 15 m DTM (its points gridded here at 15 m, each cell their median; the file's corrupt lines left out). Drawn over EMODnet and GEBCO where it has data, blended into them at its edges. Not for navigation.",
+          "group": "Bathymetry sources",
+          "groupIcon": "globe",
+          "references": [
+            {
+              "text": "Le Roy P., Virat L., Sahabi M., Franzetti M., Garlan T., Lobo F. (2025). DTM resolution 15m, Continental shelf edge of the Moroccan Atlantic margin offshore Spartel Headland (Gibraltar Strait). SEANOE.",
+              "url": "https://doi.org/10.17882/109440"
+            },
+            {
+              "text": "Licensed under the Creative Commons Attribution 4.0 International (CC BY 4.0) license.",
+              "url": "https://creativecommons.org/licenses/by/4.0/"
+            }
+          ]
+        }
+      },
+      "state": {
+        "visible": true
+      }
+    },
+    {
+      "type": "mosaic-source",
+      "name": "Var canyon 25 m (Ifremer synthesis, 2007)",
+      "source": {
+        "dataSource": {
+          "type": "tiled",
+          "metadataPath": "data/Ifremer_VarCanyon_2007_metadata.json"
+        },
+        "dataMetadata": {
+          "description": "The Var canyon and the Ligurian margin off Nice, 8 to 2,437 m deep: Ifremer's 2007 synthesis of the EM300 multibeam surveys of R/V Le Suroît's ESS300/1 (2000) and GMO1 (2001) cruises, gridded at 25 m (vertical reference: observed sea level). Drawn over the 1991 grid where both have data, over EMODnet and GEBCO elsewhere, blended into them at its edges. Not for navigation.",
+          "group": "Bathymetry sources",
+          "groupIcon": "globe",
+          "references": [
+            {
+              "text": "Bathymétrie - Méditerranée, canyon du Var (synthèse, 2007). Ifremer, Sextant.",
+              "url": "https://doi.org/10.12770/52b63c90-e275-11df-8e6b-005056987263"
+            },
+            {
+              "text": "Cochonat P. (2001). GMO1 cruise, RV Le Suroît.",
+              "url": "https://doi.org/10.17600/1020040"
+            },
+            {
+              "text": "Allenou J.-P. (2000). ESS300/1 cruise, RV Le Suroît.",
+              "url": "https://doi.org/10.17600/20160"
+            },
+            {
+              "text": "Licensed under the Creative Commons Attribution 4.0 International (CC BY 4.0) license.",
+              "url": "https://creativecommons.org/licenses/by/4.0/"
+            }
+          ]
+        }
+      },
+      "state": {
+        "visible": true
+      }
+    },
+    {
+      "type": "mosaic-source",
+      "name": "Rhône deep-sea fan (MARION, 2000)",
+      "source": {
+        "dataSource": {
+          "type": "tiled",
+          "metadataPath": "data/Ifremer_RhoneFan_MARION_2000_metadata.json"
+        },
+        "dataMetadata": {
+          "description": "The Rhône deep-sea fan in the Gulf of Lion, 22 to 2,628 m deep, surveyed in 2000 by R/V Le Suroît's MARION cruise (S. Berné), gridded at 1/32 arc-minute (about 60 m). Drawn over EMODnet and GEBCO where it has data, under the finer STRATAFORM grids, blended into them at its edges. Not for navigation.",
+          "group": "Bathymetry sources",
+          "groupIcon": "globe",
+          "references": [
+            {
+              "text": "Bathymétrie - éventail sous-marin du Rhône (campagne MARION, 2000). Ifremer, Sextant.",
+              "url": "https://sextant.ifremer.fr/record/ed7577ab-ec3e-4d0b-b129-3412a536a48a/"
+            },
+            {
+              "text": "Berné S. (2000). MARION cruise, RV Le Suroît.",
+              "url": "https://doi.org/10.17600/20110"
+            },
+            {
+              "text": "Licensed under the Creative Commons Attribution 4.0 International (CC BY 4.0) license.",
+              "url": "https://creativecommons.org/licenses/by/4.0/"
+            }
+          ]
+        }
+      },
+      "state": {
+        "visible": true
+      }
+    },
+    {
+      "type": "mosaic-source",
+      "name": "Hérault, Sète and Montpellier canyons 25 m (STRATAFORM 1, 2002)",
+      "source": {
+        "dataSource": {
+          "type": "tiled",
+          "metadataPath": "data/Ifremer_HeraultSete_STRATAFORM_2002_metadata.json"
+        },
+        "dataMetadata": {
+          "description": "The Hérault, Sète and Montpellier canyons on the Gulf of Lion's slope, 93 to 761 m deep, surveyed in 2002 by the EM300 multibeam echosounder of R/V Le Suroît (STRATAFORM 1 cruise, S. Berné, Université de Perpignan Via Domitia), gridded at 25 m (vertical reference: observed sea level). Drawn over the coarser grids where it has data, blended into them at its edges. Not for navigation.",
+          "group": "Bathymetry sources",
+          "groupIcon": "globe",
+          "references": [
+            {
+              "text": "Bathymétrie - golfe du Lion, canyons de l'Hérault, de Sète et de Montpellier (campagne STRATAFORM 1, 2002). Ifremer, Sextant.",
+              "url": "https://sextant.ifremer.fr/record/71997a30-e75e-11df-a98e-005056987263/"
+            },
+            {
+              "text": "Berné S., Campagne STRATAFORM 1, Université de Perpignan Via Domitia, 2002.",
+              "url": "https://doi.org/10.17600/2020030"
+            },
+            {
+              "text": "Licensed under the Creative Commons Attribution 4.0 International (CC BY 4.0) license.",
+              "url": "https://creativecommons.org/licenses/by/4.0/"
+            }
+          ]
+        }
+      },
+      "state": {
+        "visible": true
+      }
+    },
+    {
+      "type": "mosaic-source",
+      "name": "Bourcart and Hérault canyons 20 m (STRATAFORM 1, 2002)",
+      "source": {
+        "dataSource": {
+          "type": "tiled",
+          "metadataPath": "data/Ifremer_BourcartHerault_STRATAFORM_2002_metadata.json"
+        },
+        "dataMetadata": {
+          "description": "The interfluve between the Bourcart (Aude) and Hérault canyons on the Gulf of Lion's slope, 91 to 443 m deep, surveyed in 2002 by the EM300 and EM1000 echosounders of R/V Le Suroît (STRATAFORM 1 cruise, S. Berné, Université de Perpignan Via Domitia): the part gridded at 20 m (vertical reference: observed sea level). Drawn over the 25 m grid where both have data (they agree there), over the coarser ones elsewhere, blended into them at its edges. Not for navigation.",
+          "group": "Bathymetry sources",
+          "groupIcon": "globe",
+          "references": [
+            {
+              "text": "Bathymétrie - golfe du Lion, canyons Bourcart et de l'Hérault (campagne STRATAFORM 1, 2002). Ifremer, Sextant.",
+              "url": "https://sextant.ifremer.fr/record/518c53a0-e738-11df-a98e-005056987263/"
+            },
+            {
+              "text": "Berné S., Campagne STRATAFORM 1, Université de Perpignan Via Domitia, 2002.",
+              "url": "https://doi.org/10.17600/2020030"
+            },
+            {
+              "text": "Licensed under the Creative Commons Attribution 4.0 International (CC BY 4.0) license.",
+              "url": "https://creativecommons.org/licenses/by/4.0/"
+            }
+          ]
+        }
+      },
+      "state": {
+        "visible": true
+      }
+    },
+    {
+      "type": "mosaic-source",
+      "name": "Cassidaigne canyon 25 m (STRATAFORM 1, 2002)",
+      "source": {
+        "dataSource": {
+          "type": "tiled",
+          "metadataPath": "data/Ifremer_Cassidaigne_STRATAFORM_2002_metadata.json"
+        },
+        "dataMetadata": {
+          "description": "The Cassidaigne canyon off Cassis, east of Marseille, 76 to 405 m deep, surveyed in 2002 by the EM300 multibeam echosounder of R/V Le Suroît (STRATAFORM 1 cruise, S. Berné, Université de Perpignan Via Domitia), gridded at 25 m (vertical reference: observed sea level). Drawn over the coarser grids where it has data, blended into them at its edges. Not for navigation.",
+          "group": "Bathymetry sources",
+          "groupIcon": "globe",
+          "references": [
+            {
+              "text": "Bathymétrie - golfe du Lion, canyon de Cassidaigne (campagne STRATAFORM 1, 2002). Ifremer, Sextant.",
+              "url": "https://sextant.ifremer.fr/record/f10bf6d0-e74f-11df-a98e-005056987263/"
+            },
+            {
+              "text": "Berné S., Campagne STRATAFORM 1, Université de Perpignan Via Domitia, 2002.",
+              "url": "https://doi.org/10.17600/2020030"
+            },
+            {
+              "text": "Licensed under the Creative Commons Attribution 4.0 International (CC BY 4.0) license.",
+              "url": "https://creativecommons.org/licenses/by/4.0/"
+            }
+          ]
+        }
+      },
+      "state": {
+        "visible": true
+      }
+    },
+    {
+      "type": "mosaic-source",
+      "name": "Capbreton canyon 40 m (Ifremer synthesis, 2007)",
+      "source": {
+        "dataSource": {
+          "type": "tiled",
+          "metadataPath": "data/Ifremer_Capbreton_2007_metadata.json"
+        },
+        "dataMetadata": {
+          "description": "The Capbreton canyon (Gouf de Capbreton) in the south-east corner of the Bay of Biscay, 6 to 784 m deep: Ifremer's 2007 synthesis of EM1000 multibeam surveys (R/V Thalia and Le Suroît, 1993-2004), gridded at 40 m (vertical reference: observed sea level). Shown in French waters only, as Ifremer's terms ask for foreign waters: its data nearer the Spanish coast are left out (the median line with Spain, with a 2 km margin). Drawn over EMODnet and GEBCO where it has data, blended into them at its edges. Not for navigation.",
+          "group": "Bathymetry sources",
+          "groupIcon": "globe",
+          "references": [
+            {
+              "text": "Bourillet J.-F., Augris C., Cirac P., Maze J.-P., Normand A., Loubrieu B., Crusson A., Gaudin M., Poirier D., Satra Le Bris C., Simplet L. (2007). Le canyon de Capbreton. Cartes morpho-bathymétriques. Ifremer, Université Bordeaux 1, 1/50 000.",
+              "url": "https://doi.org/10.12770/72e2f750-c255-11df-a9b6-005056987263"
+            },
+            {
+              "text": "Licensed under the Creative Commons Attribution 4.0 International (CC BY 4.0) license.",
+              "url": "https://creativecommons.org/licenses/by/4.0/"
+            }
+          ]
+        }
+      },
+      "state": {
+        "visible": true
+      }
+    },
+    {
+      "type": "mosaic-source",
+      "name": "Grande Vasière 60 m (TROPHAL I, 2002)",
+      "source": {
+        "dataSource": {
+          "type": "tiled",
+          "metadataPath": "data/Ifremer_GrandeVasiere_TROPHAL_2002_metadata.json"
+        },
+        "dataMetadata": {
+          "description": "The northern part of the Grande Vasière, the great mud belt of the Bay of Biscay's shelf, 86 to 209 m deep, surveyed in 2002 by the EM300 multibeam echosounder of R/V Le Suroît (TROPHAL I cruise, C. Hily and J.-F. Bourillet), gridded at 60 m (vertical reference: observed sea level). Drawn over EMODnet and GEBCO where it has data, under the Karreg Jean grid, blended into them at its edges. Not for navigation.",
+          "group": "Bathymetry sources",
+          "groupIcon": "globe",
+          "references": [
+            {
+              "text": "Bathymétrie - grande vasière (campagne TROPHAL I, 2002), résolution 60 m. Ifremer, Sextant.",
+              "url": "https://sextant.ifremer.fr/record/ae635c40-c55a-11df-a9b6-005056987263/"
+            },
+            {
+              "text": "Bourillet J.-F., campagne Trophal, Golfe de Gascogne (Nord de la Grande Vasière), Ifremer, 2002.",
+              "url": "https://doi.org/10.17600/2020050"
+            },
+            {
+              "text": "Licensed under the Creative Commons Attribution 4.0 International (CC BY 4.0) license.",
+              "url": "https://creativecommons.org/licenses/by/4.0/"
+            }
+          ]
+        }
+      },
+      "state": {
+        "visible": true
+      }
+    },
+    {
+      "type": "mosaic-source",
+      "name": "Karreg Jean 5 m (Pla-GV, 2006)",
+      "source": {
+        "dataSource": {
+          "type": "tiled",
+          "metadataPath": "data/Ifremer_KarregJean_PLAGV_2006_metadata.json"
+        },
+        "dataMetadata": {
+          "description": "Karreg Jean, in the Grande Vasière off southern Brittany, 102 to 112 m deep, surveyed in August 2006 by the EM1000 multibeam echosounder of R/V Thalia (Pla-GV cruise, J.-F. Bourillet), reprocessed by ERMS and gridded at 5 m in 2008 (vertical reference: observed sea level). Drawn over the coarser grids where it has data, blended into them at its edges. Not for navigation.",
+          "group": "Bathymetry sources",
+          "groupIcon": "globe",
+          "references": [
+            {
+              "text": "Bathymétrie - golfe de Gascogne, Karreg Jean (campagne Pla-GV, 2006) résolution 5 m. Ifremer, Sextant.",
+              "url": "https://sextant.ifremer.fr/record/ad5af060-c4bf-11df-a9b6-005056987263/"
+            },
+            {
+              "text": "Bourillet J.-F., campagne Pla-GV - zone Karreg Jean, Golfe de Gascogne, Ifremer, 2006.",
+              "url": "https://doi.org/10.17600/6070200"
+            },
+            {
+              "text": "Licensed under the Creative Commons Attribution 4.0 International (CC BY 4.0) license.",
+              "url": "https://creativecommons.org/licenses/by/4.0/"
+            }
+          ]
+        }
+      },
+      "state": {
+        "visible": true
+      }
+    }
+  ]
+}

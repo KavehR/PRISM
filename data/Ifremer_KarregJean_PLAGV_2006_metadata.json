@@ -1,0 +1,47 @@
+{
+    "name": "Karreg Jean 5 m (Pla-GV, 2006)",
+    "minX": -180.0,
+    "maxX": 180.0,
+    "minY": -90.0,
+    "maxY": 90.0,
+    "resX": 4.291534423828125e-05,
+    "resY": -4.291534423828125e-05,
+    "width": 8388608,
+    "height": 4194304,
+    "bounds": {
+        "west": -4.3916666868779535,
+        "east": -4.141612787488803,
+        "south": 47.29999996834694,
+        "north": 47.48334887650824
+    },
+    "resolution": "5 m",
+    "Minimum": -112.44914245605469,
+    "Maximum": -102.14289093017578,
+    "maxZoom": 15,
+    "pyramid": {
+        "tileFolder": "Ifremer_KarregJean_PLAGV_2006_tile",
+        "tileSize": 256,
+        "zoom": {
+            "min": 10,
+            "start": 10,
+            "max": 15
+        },
+        "formats": {
+            "bin": [
+                10,
+                15
+            ],
+            "lz4": null
+        },
+        "alignment": {
+            "x": 0,
+            "y": 0
+        },
+        "wrapLon": true,
+        "unit": "m",
+        "noData": "NaN"
+    },
+    "sources": [
+        "PLAGV_KarregJean_5m_BATHY.tif"
+    ]
+}

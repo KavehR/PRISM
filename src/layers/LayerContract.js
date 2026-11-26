@@ -80,6 +80,14 @@ export const LAYER_METHODS = Object.freeze([
  * it; a layer made later gets the last one): the terrain's quadtree laid flat
  * on the plane chooses each node's level by its distance from it (Kaveh
  * 2026-11-20, phase 5, "Quadtree on the plane too").
+ *
+ * highlight: registration `highlights: true`. highlight(on) while the
+ * pointer is over the dataset's Outliner row (Kaveh 2026-11-26, "highlight
+ * the extents of a layer when I hover it in the Outliner, with pulsing
+ * shape's borders"): the layer shows where it has data (a terrain mosaic's
+ * source: its data footprint, FootprintOutline.js), inside the data viewport;
+ * select(on) while the dataset is selected, alone or in its group ("if the
+ * layer is selected, keep a red outline on it").
  */
 export const LAYER_CAPABILITIES = Object.freeze({
     timeline: { declaredBy: 'supportsTimeline', methods: ['setProgress'] },
@@ -94,6 +102,7 @@ export const LAYER_CAPABILITIES = Object.freeze({
     globeBox: { declaredBy: 'globeBox', methods: ['setGlobeBox'] },
     globeView: { declaredBy: 'globeView', methods: ['setGlobeView'] },
     planeView: { declaredBy: 'planeView', methods: ['setPlaneView'] },
+    highlight: { declaredBy: 'highlights', methods: ['highlight', 'select'] },
 });
 
 /**

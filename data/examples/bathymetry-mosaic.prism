@@ -3,7 +3,7 @@
   "version": "1.0.0",
   "metadata": {
     "name": "Multi-source Bathymetry Mosaic",
-    "description": "One seafloor drawn from several sources, the finest shown on top where it has data: GEBCO 2026 worldwide (15 arc-seconds), EMODnet's DTM 2024 over the European seas and the Caribbean (1/16 arc-minute), with NASA's Blue Marble draped on land and the OpenStreetMap HD coastlines. Each source's eye in the Outliner shows or hides it in the mosaic; hovering the terrain names the source under the pointer.",
+    "description": "One seafloor drawn from several sources, the finest shown on top where it has data: GEBCO 2026 worldwide (15 arc-seconds), EMODnet's DTM 2024 over the European seas and the Caribbean (1/16 arc-minute), fifteen survey grids from Ifremer's data catalogues (SEANOE, Sextant, EMODnet's high-resolution DTMs), 1 to 60 m: the canyons of the Gulf of Lion, the Var and Capbreton, the Rhône deep-sea fan, the Ligurian shelf, the floor of the Sea of Marmara, the bay of La Baule, the Bay of Biscay's Grande Vasière and the shelf edge off Cape Spartel; with NASA's Blue Marble draped on land and the OpenStreetMap HD coastlines. Each source's eye in the Outliner shows or hides it in the mosaic; hovering the terrain names the source under the pointer.",
     "author": "PRISM / CIESM"
   },
   "datasets": [],
@@ -29,6 +29,7 @@
     { "step": "bundle.gebco" },
     { "step": "bundle.blueMarble" },
     { "step": "bundle.emodnet" },
+    { "step": "bundle.ifremer" },
     { "step": "loading.hide" }
   ]
 }

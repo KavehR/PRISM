@@ -507,6 +507,24 @@ export function linkProject(app, { timeline, labelsChanged, mantle }) {
         }
     });
 
+    // The pointer over a dataset's Outliner row: its layer shows where it has data (Kaveh 2026-11-26, "highlight the
+    // extents of a layer when I hover it in the Outliner": capability `highlight`)
+    eventBus.on('dataset:outliner-hover', ({ datasetId, entering }) => {
+        app.layers.get(datasetId)?.highlight?.(entering);
+    });
+    // The selection (a dataset, or a group's children): their layers keep that outline, red (Kaveh 2026-11-26, "if the
+    // layer is selected, keep a red outline on it")
+    const showSelected = () => {
+        const chosen = new Set(
+            projectManager.activeDatasetId
+                ? [projectManager.activeDatasetId]
+                : (projectManager.activeGroupChildren ?? [])
+        );
+        for (const [id, layer] of app.layers.declaring('highlight')) layer.select(chosen.has(id));
+    };
+    eventBus.on(ProjectEvents.ACTIVE_DATASET_CHANGED, showSelected);
+    eventBus.on(ProjectEvents.ACTIVE_GROUP_CHANGED, showSelected);
+
     // The Outliner's order (drag and drop): top of the tree = highest
     // renderOrder (drawn on top); DEM layers keep drawing first, before the
     // depth clear.

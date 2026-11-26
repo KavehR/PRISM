@@ -1,0 +1,47 @@
+{
+    "name": "La Baule bay 4 m (topo-bathymetric LiDAR, 2017)",
+    "minX": -180.0,
+    "maxX": 180.0,
+    "minY": -90.0,
+    "maxY": 90.0,
+    "resX": 4.291534423828125e-05,
+    "resY": -4.291534423828125e-05,
+    "width": 8388608,
+    "height": 4194304,
+    "bounds": {
+        "west": -2.432443007989377,
+        "east": -2.330626236090146,
+        "south": 47.24411200188053,
+        "north": 47.28560326031826
+    },
+    "resolution": "4 m",
+    "Minimum": -9.986091613769531,
+    "Maximum": 27.40842056274414,
+    "maxZoom": 15,
+    "pyramid": {
+        "tileFolder": "Ifremer_LaBaule_2017_4m_tile",
+        "tileSize": 256,
+        "zoom": {
+            "min": 11,
+            "start": 11,
+            "max": 15
+        },
+        "formats": {
+            "bin": [
+                11,
+                15
+            ],
+            "lz4": null
+        },
+        "alignment": {
+            "x": 0,
+            "y": 0
+        },
+        "wrapLon": true,
+        "unit": "m",
+        "noData": "NaN"
+    },
+    "sources": [
+        "LaBaule_2017106-7_536nm_raytracing_FWF_4m_final_bathymetry"
+    ]
+}
