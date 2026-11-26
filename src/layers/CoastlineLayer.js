@@ -9,6 +9,7 @@
 import * as THREE from 'three';
 import { CoastlineRenderer } from '../rendering/renderers/CoastlineRenderer.js';
 import { CoastlineTileRenderer } from '../rendering/renderers/CoastlineTileRenderer.js';
+import { drawnParts } from '../rendering/renderers/GlobeQuadtree.js';
 import { GLOBE_R, STACK_OFFSET_M, metersToWorldY } from '../utils/CoordinateTransforms.js';
 import { dataUrl } from '../utils/appUrls.js';
 import { createLogger } from '../utils/Logger.js';
@@ -57,6 +58,13 @@ class CoastlineLayer {
             r.setCamera(host.camera?.());
             r.setPlanarYOffset(metersToWorldY(STACK_OFFSET_M.coastHD));
             r.setOpacity(this._opacity);
+            // On the globe each area's tiles at the level the terrain draws there (Kaveh 2026-11-26, coastline detail
+            // by distance), chosen again as it draws other levels
+            r.setGroundParts(() => this._groundParts());
+            this._offTerrain =
+                host.terrain?.onChange?.(() => {
+                    if (this._mode === 'spherical') this.renderer?.groundChanged();
+                }) ?? null;
             this.renderer = r;
             this._applyGrowth();
             // Drawn after the terrain (1) and its depth clear (2) until the Outliner orders it
@@ -88,6 +96,16 @@ class CoastlineLayer {
         if (this._view) this.setViewport(this._view);
         if (this._order !== null) this.setRenderOrder(this._order);
         return true;
+    }
+
+    /**
+     * @returns {{level: number, w: number, e: number, s: number, n: number}[]|null} Where the reference terrain draws
+     *   each level on the globe (its Quadtree's drawn parts, as the drape reads them), null where it draws none
+     */
+    _groundParts() {
+        if (this._mode !== 'spherical') return null;
+        const nodes = this.host.terrain?.layer?.()?.renderer?._globeQuadtree?.drapeNodes?.();
+        return nodes ? drawnParts(nodes.grid, nodes.leaves, nodes.plan) : null;
     }
 
     /** Prefetch the HD tiles around the view (pan direction dx, dy: -1, 0, 1). */
@@ -162,6 +180,7 @@ class CoastlineLayer {
 
     dispose() {
         this._disposed = true;
+        this._offTerrain?.();
         this.renderer?.dispose();
         this.renderer = null;
         this.host.scene.remove(this.root);

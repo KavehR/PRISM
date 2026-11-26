@@ -86,7 +86,7 @@ test.describe('Globe layers on the grown globe', () => {
         await page.evaluate(() => APP.setProjection('planar'));
     });
 
-    test("tracks, coastlines and the volume: lifts over k, the HD coastlines' tiles at the plane's level for the box, head markers only inside it, the volume's shell at the plane's depth when dug; nothing cut back on the plane", async ({
+    test("tracks, coastlines and the volume: lifts over k, the HD coastlines' tiles two levels under the terrain's (none inside another), head markers only inside it, the volume's shell at the plane's depth when dug; nothing cut back on the plane", async ({
         prismPage: page,
     }) => {
         const r = await page.evaluate(async () => {
@@ -113,8 +113,29 @@ test.describe('Globe layers on the grown globe', () => {
                 if (!G.inBox(box, ...G.lonLat(m.position.x, m.position.y, m.position.z))) outside++;
             }
             const cr = coast.layer.renderer;
-            await G.until(() => cr._currentZoom === 8);
+            // Each area's tiles two levels under the terrain's there (Kaveh 2026-11-26, coastline detail by distance):
+            // the finest drawn the terrain's finest less two, between z3 and z9
+            const { drawnParts } = await import('./src/rendering/renderers/GlobeQuadtree.js');
+            const coastFinest = () => {
+                const nodes = APP.terrainDem()._globeQuadtree?.drapeNodes?.();
+                if (!nodes) return -1;
+                const top = Math.max(...drawnParts(nodes.grid, nodes.leaves, nodes.plan).map((p) => p.level));
+                return Math.min(9, Math.max(3, top - 2));
+            };
+            await G.until(() => cr._sphereMeshes.size > 0 && cr._currentZoom === coastFinest());
             await G.until(() => !!cr.groupSpherical.children[0]?.geometry?.attributes?.position);
+            const drawn = [...cr._sphereMeshes.keys()];
+            const drawnSet = new Set(drawn);
+            let nested = 0;
+            for (const key of drawn) {
+                let [z, x, y] = key.split('/').map(Number);
+                while (z > 3) {
+                    z -= 1;
+                    x >>= 1;
+                    y >>= 1;
+                    if (drawnSet.has(`${z}/${x}/${y}`)) nested++;
+                }
+            }
             const u = volume.layer.slot.materialSpherical.uniforms;
             const { topM, bottomM } = volume.layer.alt;
             const exag = volume.layer._exag;
@@ -128,6 +149,9 @@ test.describe('Globe layers on the grown globe', () => {
                 },
                 coast: {
                     zoom: cr._currentZoom,
+                    finest: coastFinest(),
+                    coarsest: Math.min(...drawn.map((k) => Number(k.split('/')[0]))),
+                    nested,
                     scale: cr.groupSpherical.scale.x,
                     cut: coast.layer._clip.uniforms.globeBoxOn.value,
                     // Where its line is drawn and where the terrain draws its sea level, the globe grown
@@ -165,12 +189,17 @@ test.describe('Globe layers on the grown globe', () => {
         expect(r.tracks.shown).toBeGreaterThan(0);
         expect(r.tracks.outside).toBe(0);
         expect(r.coast).toEqual({
-            zoom: 8,
+            zoom: expect.any(Number),
+            finest: expect.any(Number),
+            coarsest: expect.any(Number),
+            nested: 0,
             scale: expect.any(Number),
             cut: 1,
             radius: expect.any(Number),
             seaLevel: expect.any(Number),
         });
+        expect(r.coast.zoom).toBe(r.coast.finest);
+        expect(r.coast.zoom).toBeGreaterThan(r.coast.coarsest);
         expect(r.coast.scale).toBeCloseTo((1 + (GLOBE_R.coast - 1) / k) / GLOBE_R.coast, 9);
         // On the terrain's sea level as the globe grows, its coast (2 m over k above it): no shift when tilted
         // (Kaveh 2026-11-26, "Coastlines only"; the shell at 1.01 sat ~40 px off at 360 km)

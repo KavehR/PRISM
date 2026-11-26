@@ -18,6 +18,7 @@ import * as THREE from 'three';
 import { createLogger } from '../../utils/Logger.js';
 import { GLOBE_R, LEGACY_PLANAR_Y, lonLatToSphere } from '../../utils/CoordinateTransforms.js';
 import { dataUrl } from '../../utils/appUrls.js';
+import { coastCover, coastShown, coastTileInBox, neededCoastTiles, parseCoastKey } from './coastTiles.js';
 
 const log = createLogger('CoastlineTileRenderer');
 
@@ -60,6 +61,8 @@ function tileKeys(z, columns, firstRow, lastRow) {
  */
 const SPHERE_RADIUS = GLOBE_R.coast; // on the terrain's sea level, as CoastlineRenderer
 const _xyz = [0, 0, 0]; // lonLatToSphere scratch
+// The globe's tiles' lines kept made (a tile drawn again costs nothing): about the tiles of a few views
+const SPHERE_GEOMS = 800;
 
 export class CoastlineTileRenderer {
     /**
@@ -100,6 +103,12 @@ export class CoastlineTileRenderer {
         this._loadedTileKeys = new Set(); // tiles currently rendered
         this._index = null; // promise of the tiles that exist (_tileIndex), read once
         this._currentZoom = 0;
+        // The globe: where the terrain draws each level (setGroundParts; null: one level for the box), the tiles
+        // that cover the world for it (coastCover), each shown tile its own line set, made once (coastTiles.js)
+        this._groundParts = null;
+        this._globePlan = null;
+        this._sphereMeshes = new Map(); // key -> LineSegments drawn
+        this._sphereGeoms = new Map(); // key -> BufferGeometry, oldest first (SPHERE_GEOMS)
         this._planarMaterial = null;
         this._sphericalMaterial = null;
         this._disposables = [];
@@ -167,6 +176,21 @@ export class CoastlineTileRenderer {
         this.camera = camera;
     }
 
+    /**
+     * Where the terrain draws each level on the globe (Kaveh 2026-11-26, coastline detail by distance): each area's
+     * tiles at its level, finer near the camera.
+     * @param {(() => ({level: number, w: number, e: number, s: number, n: number}[]|null))|null} fn - The terrain's
+     *   Quadtree's drawn parts (GlobeQuadtree drawnParts), null where it draws none (one level for the box)
+     */
+    setGroundParts(fn) {
+        this._groundParts = fn;
+    }
+
+    /** The terrain drew other levels (its 'nodes', 'tiles'): the globe's tiles chosen again */
+    groundChanged() {
+        if (this.visible && this.projection === 'spherical') this._throttledLoad();
+    }
+
     setVisible(visible) {
         this.visible = visible;
         this._updateVisibility();
@@ -200,7 +224,8 @@ export class CoastlineTileRenderer {
         let z;
         let neededKeys;
         if (this.projection === 'spherical') {
-            ({ z, keys: neededKeys } = this._globeTiles());
+            this._loadGlobe();
+            return;
         } else {
             const { lonMin, lonMax, latMin, latMax } = this.viewport;
             const lonRange = lonMax - lonMin;
@@ -252,9 +277,9 @@ export class CoastlineTileRenderer {
     }
 
     /**
-     * The globe's tiles: those under its data viewport box at the level the plane takes for a view that wide (the
-     * whole globe: z3, 32 tiles), its lines cut at the box's edges by the layer's GlobeBoxClip (Kaveh 2026-11-16,
-     * "Inside the box only").
+     * The globe's tiles without the terrain's drawn parts (no Quadtree): those under its data viewport box at the
+     * level the plane takes for a view that wide (the whole globe: z3, 32 tiles), its lines cut at the box's edges
+     * by the layer's GlobeBoxClip (Kaveh 2026-11-16, "Inside the box only").
      * @private
      * @returns {{z: number, keys: Set<string>}}
      */
@@ -348,7 +373,11 @@ export class CoastlineTileRenderer {
 
             this._tileCache.set(key, { lines: lines || [], fetching: false });
             this._loadedTileKeys.add(key);
-            if (key.startsWith(`${this._currentZoom}/`)) {
+            const wanted =
+                this.projection === 'spherical'
+                    ? !!this._globePlan?.cover.has(key)
+                    : key.startsWith(`${this._currentZoom}/`);
+            if (wanted) {
                 // Batch multiple tile arrivals into one rebuild (50ms window).
                 // At z3 full globe, 32 tiles arrive over ~200ms — without this,
                 // each triggers a full 6.7M-vertex rebuild (32× wasted work).
@@ -447,6 +476,11 @@ export class CoastlineTileRenderer {
     // ====================================================================
 
     _rebuildGeometry() {
+        // The globe: its tiles each their own lines, shown or taken off (no rebuild of the others)
+        if (this.projection === 'spherical') {
+            this._showGlobe();
+            return;
+        }
         // Skip rebuild if tile set + viewport haven't changed since last build.
         // Prevents redundant 6.7M-vertex rebuilds during rapid setViewport calls.
         const zoom = this._currentZoom;
@@ -457,11 +491,9 @@ export class CoastlineTileRenderer {
             const c = this._tileCache.get(key);
             if (c && c.lines && !c.fetching) tiles.push(key);
         }
-        // The projection too (the same tiles serve the plane's world view and the globe's); the plane's lines are
-        // baked in its view, the globe's in its tiles alone (the layer's GlobeBoxClip cuts them at the box: no
-        // rebuild while the box moves over the same tiles)
-        const where = this.projection === 'spherical' ? '' : `${vp.lonMin}|${vp.lonMax}|${vp.latMin}|${vp.latMax}`;
-        const buildKey = `${this.projection}|${zoom}|${tiles.sort().join(',')}|${where}`;
+        // The plane's lines are baked in its view
+        const where = `${vp.lonMin}|${vp.lonMax}|${vp.latMin}|${vp.latMax}`;
+        const buildKey = `${zoom}|${tiles.sort().join(',')}|${where}`;
         if (buildKey === this._lastBuildKey) return;
         this._lastBuildKey = buildKey;
 
@@ -472,11 +504,7 @@ export class CoastlineTileRenderer {
         this.groupPlanar.scale.set(1, 1, 1);
         if (!this.visible) return;
 
-        if (this.projection === 'spherical') {
-            this._rebuildSpherical();
-        } else {
-            this._rebuildPlanar();
-        }
+        this._rebuildPlanar();
     }
 
     _rebuildPlanar() {
@@ -557,7 +585,8 @@ export class CoastlineTileRenderer {
         if (segCount > 0) log.info(`HD planar: ${segCount} segments, 1 draw call (z${zoom})`);
     }
 
-    _rebuildSpherical() {
+    /** The globe's lines' material, made once (cut at the globe's box by the layer's GlobeBoxClip) */
+    _sphericalMat() {
         if (!this._sphericalMaterial) {
             // Note: cameraPosition is NOT declared as a custom uniform — Three.js
             // auto-injects it as a built-in and updates it every frame. The previous
@@ -596,62 +625,111 @@ export class CoastlineTileRenderer {
             // Only inside the globe's data viewport box (the layer's cut)
             this.globeClip?.patch(this._sphericalMaterial);
         }
+        return this._sphericalMaterial;
+    }
 
-        const zoom = this._currentZoom;
-
-        // Pre-count total segments for pre-allocated Float32Array
-        let totalSegments = 0;
-        for (const key of this._loadedTileKeys) {
-            if (!key.startsWith(`${zoom}/`)) continue;
-            const cached = this._tileCache.get(key);
-            if (!cached?.lines || cached.fetching) continue;
-            for (const ls of cached.lines) {
-                if (ls.length >= 2) totalSegments += ls.length - 1;
-            }
+    /**
+     * The globe's tiles (Kaveh 2026-11-26, coastline detail by distance): each area at the level the terrain draws
+     * there (its drawn parts), else the box's one level; the tiles covering the world for it, none inside another,
+     * those meeting the box asked for, then shown as they come (coastTiles.js).
+     * @private
+     */
+    _loadGlobe() {
+        const parts = this._groundParts?.() ?? null;
+        const needed = parts?.length ? neededCoastTiles(parts) : this._globeTiles().keys;
+        const plan = coastCover(needed);
+        let finest = 0;
+        for (const key of plan.cover) {
+            if (!coastTileInBox(key, this.globeBox)) continue;
+            finest = Math.max(finest, parseCoastKey(key).z);
+            if (!this._tileCache.has(key)) this._fetchTile(key);
         }
+        this._globePlan = plan;
+        this._currentZoom = finest;
+        this._showGlobe();
+    }
 
-        if (totalSegments === 0) return;
+    /**
+     * Show the globe's tiles that have come (coastShown: a split tile whole until its children have come), each its
+     * own line set; the others taken off (their lines kept made: SPHERE_GEOMS).
+     * @private
+     */
+    _showGlobe() {
+        if (!this._globePlan || this.projection !== 'spherical') return;
+        // A tile outside the box asks for nothing: as if come, drawing nothing
+        const ready = (key) => {
+            if (!coastTileInBox(key, this.globeBox)) return true;
+            const c = this._tileCache.get(key);
+            return !!c && !c.fetching && !!c.lines;
+        };
+        const shown = coastShown(this._globePlan, ready);
+        for (const [key, mesh] of this._sphereMeshes) {
+            if (shown.has(key)) continue;
+            this.groupSpherical.remove(mesh);
+            this._sphereMeshes.delete(key);
+        }
+        if (!this.visible) return;
+        for (const key of shown) {
+            if (this._sphereMeshes.has(key)) continue;
+            const geom = this._sphereGeom(key);
+            if (!geom) continue;
+            const mesh = new THREE.LineSegments(geom, this._sphericalMat());
+            mesh.name = key;
+            this.groupSpherical.add(mesh);
+            this._sphereMeshes.set(key, mesh);
+        }
+    }
 
-        // Pre-allocate: 2 vertices per segment × 3 components
-        const positions = new Float32Array(totalSegments * 6);
-        let offset = 0;
-
-        for (const key of this._loadedTileKeys) {
-            if (!key.startsWith(`${zoom}/`)) continue;
-            const cached = this._tileCache.get(key);
-            if (!cached?.lines || cached.fetching) continue;
-
-            for (const lineString of cached.lines) {
-                if (lineString.length < 2) continue;
-
-                let px, py, pz;
-                for (let i = 0; i < lineString.length; i++) {
-                    const [lon, lat] = lineString[i];
-                    lonLatToSphere(lon, lat, SPHERE_RADIUS, _xyz);
-                    const x = _xyz[0],
-                        y = _xyz[1],
-                        z = _xyz[2];
-
-                    if (i > 0) {
-                        positions[offset++] = px;
-                        positions[offset++] = py;
-                        positions[offset++] = pz;
-                        positions[offset++] = x;
-                        positions[offset++] = y;
-                        positions[offset++] = z;
-                    }
-                    px = x;
-                    py = y;
-                    pz = z;
+    /**
+     * A tile's lines on the globe (at its sea level: SPHERE_RADIUS), made once and kept (the oldest not drawn let go
+     * past SPHERE_GEOMS).
+     * @private
+     * @returns {THREE.BufferGeometry|null} Null for a tile without lines
+     */
+    _sphereGeom(key) {
+        let geom = this._sphereGeoms.get(key);
+        if (geom) {
+            this._sphereGeoms.delete(key);
+            this._sphereGeoms.set(key, geom);
+            return geom;
+        }
+        const lines = this._tileCache.get(key)?.lines;
+        if (!lines?.length) return null;
+        let segments = 0;
+        for (const ls of lines) if (ls.length >= 2) segments += ls.length - 1;
+        if (segments === 0) return null;
+        const positions = new Float32Array(segments * 6);
+        let o = 0;
+        for (const ls of lines) {
+            if (ls.length < 2) continue;
+            let px, py, pz;
+            for (let i = 0; i < ls.length; i++) {
+                lonLatToSphere(ls[i][0], ls[i][1], SPHERE_RADIUS, _xyz);
+                if (i > 0) {
+                    positions[o++] = px;
+                    positions[o++] = py;
+                    positions[o++] = pz;
+                    positions[o++] = _xyz[0];
+                    positions[o++] = _xyz[1];
+                    positions[o++] = _xyz[2];
                 }
+                px = _xyz[0];
+                py = _xyz[1];
+                pz = _xyz[2];
             }
         }
-
-        const geom = new THREE.BufferGeometry();
+        geom = new THREE.BufferGeometry();
         geom.setAttribute('position', new THREE.BufferAttribute(positions, 3));
-        this.groupSpherical.add(new THREE.LineSegments(geom, this._sphericalMaterial));
-
-        log.info(`HD spherical: ${totalSegments} segments, 1 draw call (z${zoom})`);
+        geom.computeBoundingSphere();
+        this._sphereGeoms.set(key, geom);
+        // The oldest not drawn let go
+        for (const [k, g] of this._sphereGeoms) {
+            if (this._sphereGeoms.size <= SPHERE_GEOMS) break;
+            if (this._sphereMeshes.has(k)) continue;
+            g.dispose();
+            this._sphereGeoms.delete(k);
+        }
+        return geom;
     }
 
     // ====================================================================
@@ -712,14 +790,23 @@ export class CoastlineTileRenderer {
         if (prefetched > 0) log.info(`Prefetched ${prefetched} surrounding HD tiles`);
     }
 
+    /** The plane's lines taken off and let go */
     _clearRendered() {
-        for (const grp of [this.groupPlanar, this.groupSpherical]) {
-            while (grp.children.length > 0) {
-                const child = grp.children[0];
-                child.geometry?.dispose();
-                grp.remove(child);
-            }
+        const grp = this.groupPlanar;
+        while (grp.children.length > 0) {
+            const child = grp.children[0];
+            child.geometry?.dispose();
+            grp.remove(child);
         }
+    }
+
+    /** The globe's tiles taken off (their lines kept made, unless `release`) */
+    _clearGlobe(release = false) {
+        for (const mesh of this._sphereMeshes.values()) this.groupSpherical.remove(mesh);
+        this._sphereMeshes.clear();
+        if (!release) return;
+        for (const geom of this._sphereGeoms.values()) geom.dispose();
+        this._sphereGeoms.clear();
     }
 
     // ====================================================================
@@ -731,6 +818,7 @@ export class CoastlineTileRenderer {
         this._disposed = true;
         clearTimeout(this._tileRebuildTimer);
         this._clearRendered();
+        this._clearGlobe(true);
         if (this._planarMaterial) {
             this._planarMaterial.dispose();
             this._planarMaterial = null;
