@@ -9,11 +9,10 @@
 
 import * as THREE from 'three';
 import { CSS2DObject } from 'three/addons/renderers/CSS2DRenderer.js';
-import { GLOBE_R, lonLatToSphere } from '../utils/CoordinateTransforms.js';
+import { GLOBE_LABEL_R, GLOBE_R, lonLatToSphere } from '../utils/CoordinateTransforms.js';
 
-// On the globe the labels stand this far from its centre: past the layers drawn above it (S-111 the outermost) and
-// the relief at the default exaggeration (Everest at 40× rises 0.03 above the DEM globe)
-const LABEL_R = GLOBE_R.s111 + 0.03;
+// On the globe the labels stand this far from its centre, at the tip of a leader from the ground (past the relief)
+const LABEL_R = GLOBE_LABEL_R;
 const _dir = new THREE.Vector3();
 const _p = new THREE.Vector3();
 const _toCam = new THREE.Vector3();

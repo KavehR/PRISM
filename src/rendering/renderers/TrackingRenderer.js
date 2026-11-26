@@ -30,7 +30,8 @@ const log = createLogger('TrackingRenderer');
 // Maximum points per trajectory line
 const MAX_TRAJECTORY_POINTS = FEATURE_CAPS.trackPoints;
 
-// Spherical surface radius — slightly above coastlines to avoid z-fighting
+// On the globe: the terrain's sea level + the plane's 3 m (drawn over the terrain without a depth test; a shell 64 km
+// above shifted the tracks off their place in a tilted view: Kaveh 2026-11-26, "Floating layers first")
 const SPHERICAL_TRACKING_RADIUS = GLOBE_R.tracking;
 const _xyz = [0, 0, 0]; // lonLatToSphere scratch
 

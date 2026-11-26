@@ -158,24 +158,33 @@ export const LEGACY_PLANAR_Y = Object.freeze({
 const GLOBE_SEA_R = 1.005;
 
 /**
- * Globe radii (unit sphere = sea level). Layers stack outward in this order
- * so each one draws over the layers below it. The coastlines are not stacked:
- * they lie on the terrain's sea level, its coast, as on the plane (their
- * STACK_OFFSET_M metres, drawn over the terrain without a depth test): a shell
- * above it shifted them off the drawn coast in a tilted view, ~40 px at 360 km
- * (Kaveh 2026-11-26, "Coastlines only").
+ * Globe radii (unit sphere = sea level). What marks a place on the ground lies
+ * on the terrain's sea level as on the plane (its STACK_OFFSET_M metres; drawn
+ * over the terrain without a depth test, or placed on its ground): a shell
+ * above it shifted it off its place in a tilted view (the coastlines' 1.01:
+ * ~40 px at 360 km; Kaveh 2026-11-26, "Coastlines only", then "Floating layers
+ * first": tracks, surface currents, stations, features). Features and stations
+ * start there and are placed on their ground (placement.js). A WMS picture
+ * drawn on its own sphere (no terrain under it) stays a shell above the DEM's.
  */
 export const GLOBE_R = Object.freeze({
     dem: GLOBE_SEA_R, // GEBCO/VGG globe
     field: GLOBE_SEA_R, // 2-D field surfaces, flush with the DEM globe
     coast: GLOBE_SEA_R + STACK_OFFSET_M.coastHD * GLOBE_Y_PER_METER,
     wms: 1.006,
-    wfs: 1.007,
-    sos: 1.009,
-    geotectonic: 1.012,
-    tracking: 1.015,
-    s111: 1.02,
+    wfs: GLOBE_SEA_R,
+    sos: GLOBE_SEA_R,
+    geotectonic: GLOBE_SEA_R,
+    tracking: GLOBE_SEA_R + STACK_OFFSET_M.tracking * GLOBE_Y_PER_METER,
+    s111: GLOBE_SEA_R + STACK_OFFSET_M.s111 * GLOBE_Y_PER_METER,
 });
+
+/**
+ * On the globe the view's centre and corner labels (CornerLabels) stand this far from its centre, at the tip of a
+ * leader from the ground: past the relief at the default exaggeration (Everest at 40× rises 0.03 above the terrain's
+ * sea level).
+ */
+export const GLOBE_LABEL_R = 1.05;
 
 const DEG2RAD = Math.PI / 180;
 

@@ -41,14 +41,15 @@ test('frame constants keep their values', () => {
     expect(frame.GLOBE_R).toEqual({
         dem: 1.005,
         field: 1.005,
-        // On the terrain's sea level, its coast, as on the plane: 2 m (Kaveh 2026-11-26, "Coastlines only")
+        // On the terrain's sea level, as on the plane: its STACK_OFFSET_M metres (Kaveh 2026-11-26, "Coastlines
+        // only", "Floating layers first"); features and stations placed on their ground from there
         coast: 1.005 + 2 * frame.GLOBE_Y_PER_METER,
         wms: 1.006,
-        wfs: 1.007,
-        sos: 1.009,
-        geotectonic: 1.012,
-        tracking: 1.015,
-        s111: 1.02,
+        wfs: 1.005,
+        sos: 1.005,
+        geotectonic: 1.005,
+        tracking: 1.005 + 3 * frame.GLOBE_Y_PER_METER,
+        s111: 1.005 + 2 * frame.GLOBE_Y_PER_METER,
     });
     expect(frame.WORLD_SIZE).toEqual({ x: 720, y: 360, z: 29 });
     // The grid's edges: its 0.5° cells' centres are UU-P07's ±179.75° / ±89.75° (Kaveh 2026-11-14, "Strike the frame")

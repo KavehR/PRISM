@@ -68,7 +68,9 @@ const PLANAR_Y_FILL = LEGACY_PLANAR_Y.geotectonicFill; // fills sit just below o
 const SPHERE_R = GLOBE_R.geotectonic;
 const PLANAR_LIFT = 0.0001; // placed lines and points sit just above the ground they follow
 const PLANAR_FILL_LIFT = -0.00005; // fills just below the outlines
-const GLOBE_LIFT = 0.002; // over the coarser globe relief
+// As on the plane: its Quadtree draws the plane's levels (was 0.002, over the coarser globe of the time: ~13 km, which
+// shifted placed lines and points off their place in a tilted view; Kaveh 2026-11-26, "Floating layers first")
+const GLOBE_LIFT = PLANAR_LIFT;
 const RAD2DEG = 180 / Math.PI;
 
 // depthToTexFrac imported from src/utils/depthMapping.js (single source of truth)

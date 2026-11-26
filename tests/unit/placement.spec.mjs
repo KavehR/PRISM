@@ -184,7 +184,7 @@ test.describe('placed layers', () => {
                 const all = (values, v) => values.length > 0 && values.every((x) => near(x, v));
                 const at = (layer, m, e) => {
                     const { ys, rs } = heights(layer);
-                    return all(ys, y(m, e) + 0.0001) && all(rs, radius(m, e) + 0.002);
+                    return all(ys, y(m, e) + 0.0001) && all(rs, radius(m, e) + 0.0001);
                 };
                 const e1 = { surface: 1, depth: 1 };
                 const a = await add(high);
@@ -243,7 +243,7 @@ test.describe('placed layers', () => {
                     const { ys, rs } = read();
                     return (
                         ys.every((v) => Math.abs(v - (y(2000, e1) + 0.0001)) < 1e-7) &&
-                        rs.every((v) => Math.abs(v - (radius(2000, e1) + 0.002)) < 1e-7)
+                        rs.every((v) => Math.abs(v - (radius(2000, e1) + 0.0001)) < 1e-7)
                     );
                 });
                 q.setPlacement('data');
@@ -282,7 +282,7 @@ test.describe('placed layers', () => {
                     return metres.every(
                         (m, k) =>
                             Math.abs(ys[k * 3 + 1] - (y(m, e1) + 0.0001)) < 1e-7 &&
-                            Math.abs(Math.hypot(s[k * 3], s[k * 3 + 1], s[k * 3 + 2]) - (radius(m, e1) + 0.002)) < 1e-7
+                            Math.abs(Math.hypot(s[k * 3], s[k * 3 + 1], s[k * 3 + 2]) - (radius(m, e1) + 0.0001)) < 1e-7
                     );
                 };
                 const out = { placement: [p._placement, q._placement] };
@@ -326,7 +326,7 @@ test.describe('placed layers', () => {
                     return (
                         ys.length > 0 &&
                         ys.every((v) => Math.abs(v - y(m, e1)) < 1e-7) &&
-                        rs.every((v) => Math.abs(v - (radius(m, e1) + 0.002)) < 1e-7)
+                        rs.every((v) => Math.abs(v - radius(m, e1)) < 1e-7)
                     );
                 };
                 const out = { surface: await until(() => at(2000)) };

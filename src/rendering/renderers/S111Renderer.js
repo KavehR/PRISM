@@ -234,8 +234,9 @@ export class S111Renderer {
     }
 
     /**
-     * Globe radius at `depthM` metres below sea level; the surface (0) sits on the stacking radius. Lift and depth
-     * over the globe's growth (Kaveh 2026-11-15, "Like the plane").
+     * Globe radius at `depthM` metres below sea level; the surface (0) on the terrain's sea level + the plane's 2 m
+     * (GLOBE_R.s111; Kaveh 2026-11-26, "Floating layers first"). Lift and depth over the globe's growth (Kaveh
+     * 2026-11-15, "Like the plane").
      */
     globeDepthR(depthM) {
         return grownRadius(depthM > 0 ? this._ctx.globeR(-depthM) : GLOBE_R.s111, this._ctx.growth?.() ?? 1);

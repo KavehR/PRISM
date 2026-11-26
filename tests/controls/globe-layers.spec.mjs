@@ -159,7 +159,8 @@ test.describe('Globe layers on the grown globe', () => {
         });
         const k = r.k;
         expect(k).toBeCloseTo(2 / ((8 * Math.PI) / 180), 6);
-        expect(r.tracks.scale).toBeCloseTo((1 + 0.015 / k) / 1.015, 9);
+        // On the terrain's sea level + the plane's 3 m, over k (Kaveh 2026-11-26, "Floating layers first")
+        expect(r.tracks.scale).toBeCloseTo((1 + (GLOBE_R.tracking - 1) / k) / GLOBE_R.tracking, 9);
         expect(r.tracks.cut).toBe(1);
         expect(r.tracks.shown).toBeGreaterThan(0);
         expect(r.tracks.outside).toBe(0);
@@ -330,8 +331,8 @@ test.describe('Globe layers on the grown globe', () => {
         });
         expect(r.placed).toBeGreaterThan(0);
         expect(r.outside).toBe(0);
-        // Sea level and the features' lift, over k
-        expect(r.lowest).toBeCloseTo(1 + 0.007 / r.k, 6);
+        // Sea level and the features' lift (the plane's 0.0001), over k
+        expect(r.lowest).toBeCloseTo(1 + (0.005 + 0.0001) / r.k, 6);
         expect(r.faultsCut).toBe(1);
         expect(r.waveScale).toBeLessThan(1 + 0.006 / r.k);
         expect(r.waveScale).toBeGreaterThan(1);
@@ -380,7 +381,7 @@ test.describe('Globe layers on the grown globe', () => {
         expect(r.outside).toBe(0);
         expect(r.lowest).toBeGreaterThan(1);
         expect(r.lowest).toBeLessThan(1 + 0.01 / r.k);
-        expect(r.currentsR).toBeCloseTo(1 + 0.02 / r.k, 9);
+        expect(r.currentsR).toBeCloseTo(1 + (GLOBE_R.s111 - 1) / r.k, 9);
         expect(r.currentsInFrame).toEqual([true, false]);
     });
 
@@ -424,7 +425,8 @@ test.describe('Globe layers on the grown globe', () => {
         expect(r.scale).toBeCloseTo((1 + 0.005 / k) / 1.005, 9);
         expect(r.down).toBeCloseTo((APP_WORLD_Y_PER_METER * r.exag.depth) / (k * r.scale), 15);
         expect(r.cut).toBe(1);
-        expect(r.arrowsR).toBeCloseTo(1 + 0.02 / k, 9);
+        // The surface arrows on the terrain's sea level + the plane's 2 m, over k
+        expect(r.arrowsR).toBeCloseTo(1 + (GLOBE_R.s111 - 1) / k, 9);
         expect(r.pickInside).toBe(true);
         expect(r.pickOutside).toBeNull();
     });

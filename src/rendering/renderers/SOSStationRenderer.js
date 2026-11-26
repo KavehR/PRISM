@@ -37,9 +37,9 @@ const log = createLogger('SOSStationRenderer');
 // drawing on top (depthTest off).
 const DEFAULT_Y_SLOT = 0;
 
-// Sphere radius — above WCS.
+// Sphere radius: the terrain's sea level (stations not placed on its ground); placed ones stand on their ground, as
+// on the plane (no lift: drawn on top; Kaveh 2026-11-26, "Floating layers first")
 const _SPHERE_R = GLOBE_R.sos;
-const GLOBE_LIFT = 0.002; // placed stations sit this far over the ground radius
 
 const DEFAULT_POINT_SIZE = 10;
 const IN_VIEW_EPS = 1e-4; // normalized viewport units, as WFS
@@ -348,7 +348,7 @@ export class SOSStationRenderer {
         const colors = new Float32Array(this._stationColors);
         for (let i = 0; i < n; i++) {
             const st = this._stations[i];
-            const r = this._altitudeAt ? placedR(this._altitudeAt(st.lon, st.lat, i), this._exag) + GLOBE_LIFT : _SPHERE_R;
+            const r = this._altitudeAt ? placedR(this._altitudeAt(st.lon, st.lat, i), this._exag) : _SPHERE_R;
             // Lift and height over the globe's growth
             lonLatToSphere(st.lon, st.lat, grownRadius(r, this._growth), positions, i * 3);
         }
