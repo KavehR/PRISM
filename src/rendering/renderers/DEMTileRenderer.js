@@ -36,12 +36,14 @@ import {
     drapeUniforms,
 } from './terrainShading.js';
 import { GlobeQuadtree } from './GlobeQuadtree.js';
-import { composeTile, readFrom, weightsOf } from './demMosaic.js';
+import { TILE, composeTile, neighboursRead, readFrom, weightsOf } from './demMosaic.js';
 
 const log = createLogger('DEMTileRenderer');
 
 // Default tile size
 const DEFAULT_TILE_SIZE = 256;
+// A mosaic source's tile without blend weights: every pixel with data drawn whole
+const FULL_WEIGHT = new Float32Array(TILE * TILE).fill(1);
 const DEFAULT_PLANE_SIZE = 2048;
 // Firefox caps drawElements at 30M indices (webgl.max-vert-ids-per-draw).
 // A 4095×4095 segment plane = ~100M indices, exceeding this limit.
@@ -5897,21 +5899,72 @@ ${TERRAIN_COLOUR_GLSL}
             this._failedTiles.add(key);
             return;
         }
+        // Read past their edges, the ancestors' neighbours (demMosaic.readFrom: no step where two meet; Kaveh
+        // 2026-11-26, "Fix before deploying"): the base's within its pyramid, a source's where it has a tile
+        const level = this._globeQuadtree?.grid?.levels?.[zb];
+        const inBase = (ax, ay) => !level || (ay >= level.ty0 && ay <= level.ty1 && ax >= level.tx0 && ax <= level.tx1);
+        const [baseAround, ...sourceAround] = await Promise.all([
+            this._aroundOf(zb, db, x, y, (ax, ay) => (inBase(ax, ay) ? this._baseHeights(zb, ax, ay) : null)),
+            ...sources.map((s, i) => {
+                const zs = Math.min(z, s.maxZoom);
+                if (!tiles[i]) return null;
+                return this._aroundOf(zs, z - zs, x, y, (ax, ay) =>
+                    s.has(zs, ax, ay) ? this._sourceTile(s, zs, ax, ay) : null
+                );
+            }),
+        ]);
+        if (this._disposed) return;
         const layers = [];
         for (let i = sources.length - 1; i >= 0; i--) {
             const t = tiles[i];
             if (!t) continue;
             const d = z - Math.min(z, sources[i].maxZoom);
+            const around = sourceAround[i];
+            const heightsAround = around && ((dx, dy) => around(dx, dy)?.floatData ?? null);
+            const weightsAround =
+                around &&
+                ((dx, dy) => {
+                    const beside = around(dx, dy);
+                    return beside ? (beside.weights ?? FULL_WEIGHT) : null;
+                });
             layers.push({
-                heights: readFrom(t.floatData, d, x, y),
-                weights: t.weights ? readFrom(t.weights, d, x, y) : null,
+                heights: readFrom(t.floatData, d, x, y, undefined, heightsAround),
+                weights: t.weights ? readFrom(t.weights, d, x, y, undefined, weightsAround) : null,
                 index: i + 1,
             });
         }
         const drawn = new Uint8Array(this.tileSize * this.tileSize);
-        const floatData = composeTile(readFrom(base, db, x, y), layers, undefined, drawn);
+        const floatData = composeTile(readFrom(base, db, x, y, undefined, baseAround), layers, undefined, drawn);
         this.tileCache.set(key, { floatData, drawn, sources });
         this._tileEpoch++;
+    }
+
+    /**
+     * The neighbours of tile (x, y)'s ancestor `up` levels above (at level `za`) that a read past its edges needs
+     * (demMosaic.neighboursRead), fetched: a lookup (dx, dy) → the tile beside, null where there is none; null when
+     * none is read
+     * @param {number} za - The ancestor's level
+     * @param {number} up
+     * @param {number} x - The tile's column at its own level
+     * @param {number} y - Its row
+     * @param {(ax: number, ay: number) => Promise<*>|null} get - A tile of the ancestor's level (columns round the world)
+     * @returns {Promise<((dx: number, dy: number) => *)|null>}
+     * @private
+     */
+    async _aroundOf(za, up, x, y, get) {
+        const pairs = neighboursRead(up, x, y);
+        if (!pairs.length) return null;
+        const n = 2 ** za;
+        const ax = x >> up;
+        const ay = y >> up;
+        const got = await Promise.all(
+            pairs.map(([dx, dy]) => {
+                const ny = ay + dy;
+                return ny < 0 || ny >= n ? null : get((((ax + dx) % n) + n) % n, ny);
+            })
+        );
+        const beside = new Map(pairs.map(([dx, dy], i) => [dx * 3 + dy, got[i] ?? null]));
+        return (dx, dy) => beside.get(dx * 3 + dy) ?? null;
     }
 
     /**

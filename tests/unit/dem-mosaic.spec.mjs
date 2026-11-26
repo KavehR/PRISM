@@ -67,6 +67,54 @@ test("a tile read from its parent as the shader reads it: its texels exactly at 
     expect(r.west[1]).toBeCloseTo(0.25, 4);
 });
 
+test('read past the parent\'s edges with the tiles beside it: no step where two parents meet (Kaveh 2026-11-26, "Fix before deploying"); only the neighbours a tile\'s edges need', async ({
+    page,
+}) => {
+    const r = await page.evaluate(async () => {
+        const m = await import('../../src/rendering/renderers/demMosaic.js');
+        // Three parents side by side, one ramp across them: each value its column in the whole row (0..767)
+        const tile = (first) => {
+            const t = new Float32Array(256 * 256);
+            for (let i = 0; i < 256 * 256; i++) t[i] = first + (i % 256);
+            return t;
+        };
+        const west = tile(0);
+        const middle = tile(256);
+        const east = tile(512);
+        const around = (dx, dy) => (dy !== 0 ? null : dx < 0 ? west : dx > 0 ? east : null);
+        // The middle parent's east and west halves one level down; its south-east sixteenth two levels down (nothing
+        // south of it: its own edge row kept)
+        const e = m.readFrom(middle, 1, 1, 0, undefined, around);
+        const w = m.readFrom(middle, 1, 0, 0, undefined, around);
+        const se = m.readFrom(middle, 2, 3, 3, undefined, around);
+        return {
+            e: [e[0], e[254], e[255]],
+            w: [w[0], w[1]],
+            se: [se[255], se[255 * 256 + 255]],
+            pairs: [m.neighboursRead(1, 1, 0), m.neighboursRead(2, 1, 2), m.neighboursRead(0, 5, 5)],
+        };
+    });
+    // Pixel c's centre at the parent's (offset × 256 + c + 0.5) / 2 in texel units, its texels' centres at j + 0.5:
+    // 256 + 127.75, 256 + 254.75, then past the edge 256 + 255.25 (clamped it was 511)
+    expect(r.e[0]).toBeCloseTo(383.75, 4);
+    expect(r.e[1]).toBeCloseTo(510.75, 4);
+    expect(r.e[2]).toBeCloseTo(511.25, 4);
+    // West of its first texel's centre: 256 - 0.25 (clamped it was 256)
+    expect(r.w[0]).toBeCloseTo(255.75, 4);
+    expect(r.w[1]).toBeCloseTo(256.25, 4);
+    // Two levels down at the east edge: (3 × 256 + 255.5) / 4 - 0.5 past 255, the south edge row clamped
+    expect(r.se[0]).toBeCloseTo(511.375, 4);
+    expect(r.se[1]).toBeCloseTo(511.375, 4);
+    // Its east edge and north edge, and the corner between; a tile inside its parent needs none; nor one at 0 up
+    expect(r.pairs[0]).toEqual([
+        [1, 0],
+        [0, -1],
+        [1, -1],
+    ]);
+    expect(r.pairs[1]).toEqual([]);
+    expect(r.pairs[2]).toEqual([]);
+});
+
 test('a mosaic tile: the base under each source, coarsest first, blended by its weights where it has data; per pixel the source drawn (over half its weight)', async ({
     page,
 }) => {

@@ -1025,8 +1025,17 @@ export function pageBands(grid, leaves, plan = {}) {
     };
     const r = grid.levels[grid.root];
     for (let y = r.ty0; y <= r.ty1; y++) for (let x = r.tx0; x <= r.tx1; x++) add(grid.root, x, y);
+    // A data tile and the ring round it (the points at its edges read past it); past the base's last level only the
+    // tiles a source has (Kaveh 2026-11-26, "Fix before deploying": a place without one reads its own finest level,
+    // qtPlaceLevel)
     const around = (D, x, y) => {
-        for (let dy = -1; dy <= 1; dy++) for (let dx = -1; dx <= 1; dx++) add(D, x + dx, y + dy);
+        const n = grid.levels[D].n;
+        for (let dy = -1; dy <= 1; dy++) {
+            for (let dx = -1; dx <= 1; dx++) {
+                if ((dx || dy) && D > grid.baseMax && !hasData(grid, D, (((x + dx) % n) + n) % n, y + dy)) continue;
+                add(D, x + dx, y + dy);
+            }
+        }
     };
     // A held pick's tiles, once each (their rings overlap)
     const heldTiles = new Set();
@@ -1455,6 +1464,30 @@ ${TILE_FADE_GLSL}
                 return sampleAtlasSlot(slot, uv);
             }
 
+            // The finest level from D down whose page table names data pixel q's tile (Kaveh 2026-11-26, "Fix before
+            // deploying"): past the base's last level a mosaic's levels are sparse, a place without D's tile is drawn
+            // from its finest level's own pixels, as the pyramid's past its last level; read between a parent's texels
+            // there (clamped to its tile), every tile edge showed as a dark line. Its tile while it loads: D (its
+            // parent read eased in). From the point's own place: every node sharing the point reads it alike
+            int qtPlaceLevel(int D, ivec2 q) {
+                int tx = q.x >> 8;
+                int ty = q.y >> 8;
+                int width = int(qtPagesWidth);
+                for (int up = 0; up < ${LEVELS}; up++) {
+                    int l = D - up;
+                    if (l < 0) break;
+                    vec4 band = qtBand[l];
+                    int cx = ((tx >> up) - int(band.x)) & ((1 << l) - 1);
+                    int cy = (ty >> up) - int(band.y);
+                    if (cx < int(band.z) && cy >= 0 && cy < int(band.w)) {
+                        int at = int(qtBandStart[l]) + cy * int(band.z) + cx;
+                        vec4 entry = texelFetch(qtPages, ivec2(at - (at / width) * width, at / width), 0);
+                        if (entry.r >= 0.0 || entry.g >= 0.0) return l;
+                    }
+                }
+                return D;
+            }
+
             // The height at data pixel q of level D (its texel exactly; a parent's read between its texels); a tile
             // just come eased in from the one it replaced (Kaveh 2026-11-23, "a cheap fade"), the mean where none
             float qtHeight(int D, ivec2 q) {
@@ -1510,6 +1543,7 @@ ${TILE_FADE_GLSL}
             QtPoint qtEval(int c, ivec2 P, float minZ, float maxZ) {
                 QtPoint pt;
                 int D = qtDataLevel(c, P);
+                D = qtPlaceLevel(D, qtPixel(c, D, P));
                 int world = 256 << D;
                 ivec2 q = qtPixel(c, D, P);
                 vec4 a = qtAffine[D];
