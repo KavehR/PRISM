@@ -74,10 +74,11 @@ const log = createLogger('GlobeQuadtree');
 export const ROOT_LEVEL = 3;
 /**
  * The finest mesh level: one segment of a node at 12 is one sample of GEBCO's level 9; a mosaic's finer sources
- * (Kaveh 2026-11-24, "One surface, finest wins") mesh three levels past theirs, to 18 (data to 15: a mesh pixel's
- * number 256 x 2^18 an int, a data pixel's 256 x 2^15 exact as a float)
+ * (Kaveh 2026-11-24, "One surface, finest wins") mesh three levels past theirs, to 20: La Baule's 1 m LiDAR (data L17)
+ * a vertex a data pixel (Kaveh 2026-11-27, "make the E2 and E3 changes permanent": 18 put one every 4, 3.2 x 4.8 m;
+ * a mesh pixel's number 256 x 2^20 still an int, the data pixels the shader places from as before)
  */
-export const MESH_MAX = 18;
+export const MESH_MAX = 20;
 /** Mesh levels past the pyramid's last (each a level of points between its samples, at most 8 a segment) */
 const PAST_DATA = 3;
 /** Segments of a node a side (33 × 33 points) */
@@ -133,9 +134,16 @@ export const REST_MS = 300;
 const UPLOADS_PER_COMMIT = 128;
 /** Page table texels a row */
 const PAGES_WIDTH = 256;
-/** A tile's relief bounds are kept down to this level; a finer node reads its ancestor's there */
+/**
+ * Tiles to this level bound their nodes' relief as soon as they come (the nodes chosen again at once); a finer node
+ * reads its own data tile's heights once it is held (Kaveh 2026-11-27, "make the E2 and E3 changes permanent": from a
+ * level-7 ancestor La Baule's nodes reached -2,375 m into the Bay of Biscay, the frustum let through every node within
+ * 1.6 km, 24 of 346 on screen), else its nearest ancestor's
+ */
 const BOUNDS_LEVEL = 7;
-/** Uniform arrays' length: levels 0..18 */
+/** Finer tiles' bounds choose the nodes again at most this often while they stream in */
+const FINE_BOUNDS_MS = 300;
+/** Uniform arrays' length: levels 0..MESH_MAX */
 const LEVELS = MESH_MAX + 1;
 /**
  * The drape's map (DrapeTiles' quadtree mode): its texels a row; a head texel per layer and level 0..12 before the bands
@@ -1962,9 +1970,11 @@ export class GlobeQuadtree {
         this._pages = null;
         this._pagesData = null;
         this._poles = null;
-        // Each tile's lowest and highest height (levels to BOUNDS_LEVEL): the nodes' relief for the culling
+        // Each tile's lowest and highest height, read once it is held: the nodes' relief for the culling
         this._bounds = new Map();
-        this._freshBounds = 0; // tiles of those levels arrived since the last selection
+        this._freshBounds = 0; // tiles to BOUNDS_LEVEL arrived since the last selection
+        this._freshFineBounds = 0; // finer tiles arrived since the last selection
+        this._boundsChosenAt = 0; // when the last selection read the bounds
         this._spp = SAMPLES_PER_PIXEL; // the samples a pixel the last selection took (update: the atlas's share)
         this._restTimer = null; // the choice afresh once the view rests (REST_MS)
         this._keptSplits = false; // the last selection started from the one before's splits (the hysteresis)
@@ -2438,12 +2448,13 @@ export class GlobeQuadtree {
     }
 
     /**
-     * A node's lowest and highest radius: its tile's heights (to BOUNDS_LEVEL), else its nearest ancestor's whose
-     * heights are known; null: none known (the globe's)
+     * A node's lowest and highest radius: its own data tile's heights once held (Kaveh 2026-11-27: close up a coarse
+     * ancestor's let the frustum keep nodes far off screen), else its nearest ancestor's whose heights are known; null:
+     * none known (the globe's)
      */
     _reliefOf(relief, z, x, y) {
         const grid = this.grid;
-        let l = Math.min(z, grid.maxZoom, BOUNDS_LEVEL);
+        let l = Math.min(z, grid.maxZoom);
         let tx = x >> (z - l);
         let ty = y >> (z - l);
         for (; l >= grid.root; l--, tx >>= 1, ty >>= 1) {
@@ -2518,6 +2529,8 @@ export class GlobeQuadtree {
         const limit = ATLAS_SHARE * capacity;
         const reliefOf = (z, x, y) => this._reliefOf(relief, z, x, y);
         this._freshBounds = 0;
+        this._freshFineBounds = 0;
+        this._boundsChosenAt = performance.now();
         // At most the share of them the frames allow (DEMEngine.detail: TerrainDetail.js)
         const most = SAMPLES_PER_PIXEL * this._detail();
         let spp = Math.min(most, this._spp);
@@ -2807,8 +2820,10 @@ export class GlobeQuadtree {
                     this._inFlight--;
                     this._asked.delete(key);
                     if (this._disposed) return;
-                    // A coarse tile's heights bound its nodes' relief: chosen again at the commit
+                    // A tile's heights bound its nodes' relief: chosen again at the commit (a finer tile's at most
+                    // every FINE_BOUNDS_MS)
                     if (t.z <= BOUNDS_LEVEL) this._freshBounds++;
+                    else this._freshFineBounds++;
                     this._pagesDirty = true;
                     this._scheduleCommit();
                     this._pump();
@@ -2833,8 +2848,10 @@ export class GlobeQuadtree {
         const dem = this.dem;
         const atlas = dem._tileAtlas;
         if (!this._active || this._disposed || !atlas || !this.material || !this.grid) return;
-        // Coarse tiles arrived: their relief known, the nodes chosen again (the selection commits)
-        if (this._freshBounds > 0 && this._camera && this._rows > 0) {
+        // Coarse tiles arrived (finer ones, at most every FINE_BOUNDS_MS): their relief known, the nodes chosen again
+        // (the selection commits)
+        const fine = this._freshFineBounds > 0 && performance.now() - this._boundsChosenAt >= FINE_BOUNDS_MS;
+        if ((this._freshBounds > 0 || fine) && this._camera && this._rows > 0) {
             this.update(true);
             return;
         }
