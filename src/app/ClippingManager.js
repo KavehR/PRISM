@@ -778,6 +778,16 @@ export class ClippingManager {
     }
 
     /**
+     * The box a dataset is clipped to: the shared one while it follows it, else its own; its depths its own (Kaveh
+     * 2026-11-27, Data Centre: what its pivot counts as shown)
+     * @param {Object} dataset
+     * @returns {{west:number,east:number,south:number,north:number,topDepth:number,bottomDepth:number}} Degrees, km down
+     */
+    boxOf(dataset) {
+        return this._bucketForDataset(dataset);
+    }
+
+    /**
      * Set the shared box (a saved view's): every clipping layer gets its box
      * again, the sliders show the selected dataset's.
      * @param {{west:number, east:number, south:number, north:number}} box - Degrees

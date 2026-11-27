@@ -336,6 +336,30 @@ export class ViewportManager {
     }
 
     /**
+     * The view `width` degrees wide (as planeView gives it: its continuous size, its height following as + and − keep
+     * it), centred at (lon, lat) as near as the plane allows (Kaveh 2026-11-27, Data Centre: a row's view flown back
+     * to, DataCentre.js); the layers, the labels and the listeners follow (setCentre)
+     * @param {number} lon - Degrees
+     * @param {number} lat - Degrees
+     * @param {number} width - Degrees, MIN_VIEWPORT_CELLS cells to the world's
+     */
+    setView(lon, lat, width) {
+        if (!Number.isFinite(width) || !(width > 0)) return;
+        const APP = this.APP;
+        const { x: W, y: H } = APP.WORLD_SIZE;
+        const dppLon = (APP.DATA_EXTENTS.lonMax - APP.DATA_EXTENTS.lonMin) / W || 1;
+        const dppLat = (APP.DATA_EXTENTS.latMax - APP.DATA_EXTENTS.latMin) / H || 1;
+        const contX = Math.max(MIN_VIEWPORT_CELLS, Math.min(W, width / dppLon));
+        const contY = Math.max(MIN_VIEWPORT_CELLS, Math.min(H, (contX * dppLon) / dppLat));
+        const sr = this.sourceRegion;
+        sr.sizeX = this.viewportSize.x = Math.max(MIN_VIEWPORT_CELLS, Math.min(W, Math.round(contX)));
+        sr.sizeY = this.viewportSize.y = Math.max(MIN_VIEWPORT_CELLS, Math.min(H, Math.round(contY)));
+        this._continuousSizeX = contX;
+        this._continuousSizeY = contY;
+        this.setCentre(lon, lat);
+    }
+
+    /**
      * Back on the plane (Kaveh 2026-11-14; 2026-11-23, "Frame it, globe stays whole"): its view takes what the globe
      * shows in the middle of the screen (GlobeCamera.middleArea; a box a state saved before narrowed: that box) when
      * the globe or its camera moved there (GlobeViewport.moved), shifted to fit (the plane cannot cross 180°); either

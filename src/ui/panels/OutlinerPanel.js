@@ -1123,6 +1123,8 @@ export class OutlinerPanel {
         // Re-render group + children to update eye icons
         node.render(true);
         node.visit((child) => child.render(true));
+        // The user's eye click (the Data Centre orbit glides its pivot: Kaveh 2026-11-27)
+        eventBus.emit('dataset:outliner-eye', { datasetIds: childIds, visible: newVisible });
 
         log.info(`Group visibility toggled: ${node.title} → ${newVisible} (${childIds.length} datasets)`);
     }
@@ -1490,6 +1492,8 @@ export class OutlinerPanel {
             } else {
                 this._refreshTree();
             }
+            // The user's eye click (the Data Centre orbit glides its pivot: Kaveh 2026-11-27)
+            eventBus.emit('dataset:outliner-eye', { datasetIds: [datasetId], visible: newVisible });
 
             log.info(`Dataset visibility toggled: ${dataset.name} -> ${newVisible}`);
         }

@@ -194,6 +194,9 @@ test("orbit modes: Standard is the stock orbit, the others Prism's with the page
         app.controls.target.set(1, 2, 3);
         app.controls.enableDamping = true;
         app.controls.dampingFactor = 0.2;
+        // Data Centre's pivot and kept views (DataCentre.js): told whether the mode is theirs
+        const told = [];
+        app.dataCentre = { setActive: (on) => told.push(on) };
         const pivot = { pivotOnGroundPlane: true, getRaycastTargets: () => [], findPivot: () => null };
         const state = (c) => ({
             kind: c.constructor === OrbitControls ? 'stock' : c instanceof PrismOrbitControls ? 'prism' : '?',
@@ -216,17 +219,27 @@ test("orbit modes: Standard is the stock orbit, the others Prism's with the page
         const prism = app.controls;
         setOrbitMode(app, 'Free', pivot);
         const free = { ...state(app.controls), same: app.controls === prism };
+        // Data Centre (Kaveh 2026-11-27): Prism's orbit about the pivot DataCentre.js keeps
+        setOrbitMode(app, 'Data Centre', pivot);
+        const dataCentre = { ...state(app.controls), same: app.controls === prism };
+        setOrbitMode(app, 'Standard', pivot);
+        setOrbitMode(app, 'Data Centre', pivot);
+        const fresh = state(app.controls);
         // Without a pivot: Prism's own defaults
         setOrbitMode(app, 'Standard');
         setOrbitMode(app, 'Auto-Center');
         const bare = { ...state(app.controls), finder: app.controls.findPivot };
-        return { ORBIT_MODES, start, standard, horizontal, free, bare };
+        return { ORBIT_MODES, start, standard, horizontal, free, dataCentre, fresh, bare, told };
     });
     const kept = { target: [1, 2, 3], damping: [true, 0.2] };
-    expect(r.ORBIT_MODES).toEqual(['Standard', 'Auto-Center', 'Horizontal', 'Free']);
+    expect(r.ORBIT_MODES).toEqual(['Standard', 'Auto-Center', 'Horizontal', 'Free', 'Data Centre']);
     expect(r.start).toEqual({ kind: 'prism', focus: 'auto-center', ...kept, pivot: true, same: true });
     expect(r.standard).toEqual({ kind: 'stock', focus: null, ...kept, pivot: false, panning: true });
     expect(r.horizontal).toEqual({ kind: 'prism', focus: 'auto-center-xz', ...kept, pivot: true });
     expect(r.free).toEqual({ kind: 'prism', focus: 'free', ...kept, pivot: true, same: true });
+    expect(r.dataCentre).toEqual({ kind: 'prism', focus: 'data-centre', ...kept, pivot: true, same: true });
+    expect(r.fresh).toEqual({ kind: 'prism', focus: 'data-centre', ...kept, pivot: true });
     expect(r.bare).toEqual({ kind: 'prism', focus: 'auto-center', ...kept, pivot: false, finder: null });
+    // On in Data Centre alone, each mode telling it
+    expect(r.told).toEqual([false, false, false, false, true, false, true, false, false]);
 });

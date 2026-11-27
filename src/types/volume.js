@@ -25,6 +25,8 @@ typeRegistry.register({
     grows: true,
     // Top / Bottom cut it (km down), not only West / East / South / North
     clipsDepth: true,
+    // A volume: the Data Centre orbit turns about the barycenter of the shown volumes and grids (Kaveh 2026-11-27)
+    dataCentre: true,
     supportsLasso: true,
     // Frames over a time span (streams, MEDSEA series)
     supportsTimeline: isTimed,

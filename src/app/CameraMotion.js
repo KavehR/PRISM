@@ -161,10 +161,11 @@ export function createCameraMotion(app, hooks = {}) {
     }
 
     /**
-     * Every frame: the camera along its move, else the user's orbit; the
-     * orbit target's debug crosshair (SceneFactory) follows.
+     * Every frame: the Data Centre orbit's pivot, glide or flight (DataCentre.js, where the page has it), the camera
+     * along its move, else the user's orbit; the orbit target's debug crosshair (SceneFactory) follows.
      */
     function update() {
+        app.dataCentre?.tick();
         tick();
         if (!move) app.controls.update();
         const marker = app._debugTargetMarker;
@@ -203,8 +204,15 @@ export function createCameraMotion(app, hooks = {}) {
         update,
         setOrthographic,
         orthoFrustum,
-        /** Whether a move is under way (the render loop draws its frames) */
+        /**
+         * Whether a move is under way, its own or the Data Centre orbit's flight back to a row's view (the render loop
+         * draws its frames; the terrain asks for no tiles until it lands)
+         */
         get busy() {
+            return !!move || !!app.dataCentre?.flying;
+        },
+        /** Whether a move of its own is under way (it ends the Data Centre orbit's glide or flight) */
+        get moving() {
             return !!move;
         },
     };

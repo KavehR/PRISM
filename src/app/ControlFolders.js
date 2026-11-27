@@ -21,16 +21,25 @@ import { eventBus } from '../utils/EventBus.js';
 import { createLogger } from '../utils/Logger.js';
 import { VIEWS } from './CameraMotion.js';
 import { CLIP_CONTROL_LABELS } from './ClippingManager.js';
+import { createDataCentre } from './DataCentre.js';
 import { FRONT_DISTANCE } from './GlobeCamera.js';
 import { PrismOrbitControls } from './PrismOrbitControls.js';
 
 const log = createLogger('ControlFolders');
 
-/** The View folder's orbit modes: the stock orbit, or Prism's with a focus mode */
-export const ORBIT_MODES = Object.freeze(['Standard', 'Auto-Center', 'Horizontal', 'Free']);
-/** The orbit every page and example starts with (Kaveh 2026-11-15) */
+/**
+ * The View folder's orbit modes: the stock orbit, or Prism's with a focus mode; Data Centre (Kaveh 2026-11-27) turns
+ * camera and gaze about the barycenter of the shown volumes and grids and keeps a view per Outliner row (DataCentre.js)
+ */
+export const ORBIT_MODES = Object.freeze(['Standard', 'Auto-Center', 'Horizontal', 'Free', 'Data Centre']);
+/** The orbit every page and example starts with (Kaveh 2026-11-15; Data Centre waits for his comparison) */
 export const DEFAULT_ORBIT_MODE = 'Auto-Center';
-const FOCUS_MODES = { 'Auto-Center': 'auto-center', Horizontal: 'auto-center-xz', Free: 'free' };
+const FOCUS_MODES = {
+    'Auto-Center': 'auto-center',
+    Horizontal: 'auto-center-xz',
+    Free: 'free',
+    'Data Centre': 'data-centre',
+};
 
 const PROJECTION_LABELS = { planar: 'Planar', spherical: 'Spherical' };
 const CLIPPING_FOLDER = 'Geographic Clipping';
@@ -76,6 +85,8 @@ export function setOrbitMode(app, mode, pivot = null) {
     if (focus && app.controls.focusMode !== undefined) {
         if (pivot) takePivot(app.controls, pivot);
         app.controls.focusMode = focus;
+        // Data Centre's pivot and kept views (DataCentre.js), on in that mode alone
+        app.dataCentre?.setActive(focus === 'data-centre');
         return;
     }
     const old = app.controls;
@@ -104,6 +115,7 @@ export function setOrbitMode(app, mode, pivot = null) {
     ctrl.update();
     // The tooltip's drag cooldown follows the new orbit
     app.tooltipDispatcher?.bindControls?.(ctrl);
+    app.dataCentre?.setActive(focus === 'data-centre');
 }
 
 /** A Prism orbit pivots where the page finds a pivot (Hover's: the volume under the pointer) */
@@ -383,6 +395,8 @@ export function createControlFolders(app, page) {
 function addViewFolder(app, page, panel) {
     const folder = panel.addFolder('View');
     folder.addDropdown('Camera', [...VIEWS], 'persp', (value) => page.motion.switchView(value));
+    // The Data Centre orbit's pivot and the views it keeps per Outliner row (Kaveh 2026-11-27), off until chosen
+    app.dataCentre = createDataCentre(app, { motion: page.motion });
     // The orbit as the dropdown shows it: Auto-Center from the start, on the plane and the globe alike (Kaveh
     // 2026-11-15: Blender's turntable, the camera's base parallel to the grid, over the poles)
     setOrbitMode(app, DEFAULT_ORBIT_MODE, page.pivot);

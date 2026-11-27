@@ -28,6 +28,8 @@ typeRegistry.register({
     globeView: true,
     // On the plane its quadtree's nodes by their distance from the plane's camera (Kaveh 2026-11-20, phase 5)
     planeView: true,
+    // A grid: the Data Centre orbit turns about the barycenter of the shown volumes and grids (Kaveh 2026-11-27)
+    dataCentre: true,
     controls: demControls,
     bridge: createDEMBridge,
     createLayer: createDemLayer,

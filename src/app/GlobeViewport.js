@@ -271,6 +271,17 @@ export class GlobeViewport {
     }
 
     /**
+     * The centre's frame as given (Kaveh 2026-11-27, Data Centre: a row's view flown back to, its centre and heading
+     * eased along the way: DataCentre.js)
+     * @param {THREE.Quaternion} q
+     */
+    setFrame(q) {
+        this.frame.copy(q).normalize();
+        this.version++;
+        this._moved = true;
+    }
+
+    /**
      * Go to a layer (Kaveh 2026-11-14, "Moves the viewport"; 2026-11-23, "Frame it, globe stays whole"): the centre
      * north up on the box's middle, the globe whole; `framed` its area with the plane's margin (navigateToGeoBounds:
      * half again each way, at least 10° by 6°), which the camera then frames.

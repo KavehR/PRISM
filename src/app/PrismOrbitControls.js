@@ -13,6 +13,12 @@
  * Drop-in replacement for Three.js OrbitControls — same public API
  * surface (target, enabled, enableRotate, enableDamping, update, etc.)
  *
+ * Data Centre (focusMode 'data-centre', Kaveh 2026-11-27, "Pivot locked,
+ * gaze free"): the orbit turns the camera and its gaze (`target`) together
+ * about `pivot`, set by the host (DataCentre.js), wherever the camera looks;
+ * a pan drag over nothing turns the camera's head where it stands ("Turn the
+ * head", the scene following the mouse).
+ *
  * @license MIT
  */
 
@@ -32,11 +38,18 @@ const _STATE = {
     TOUCH_PAN: 4,
     TOUCH_DOLLY_PAN: 5,
     TOUCH_DOLLY_ROTATE: 6,
+    // Data Centre: a pan drag pressed over nothing turns the camera's head (Kaveh 2026-11-27)
+    LOOK: 7,
 };
 
 // ── Zoom tuning ──────────────────────────────────────────────
 // 1.2× per scroll notch matches Blender/Maya feel (old was 1.05×).
 const _ZOOM_PER_NOTCH = 1.2;
+
+// The head turn's gaze stops this short of straight up or straight down (radians)
+const _LOOK_MARGIN = 1e-3;
+// The head turn's lens where the camera has none (an orthographic one): degrees of view a canvas height
+const _LOOK_FOV = 50;
 
 // ── Reusable temporaries (module-scoped, zero per-frame alloc) ───
 const _raycaster = new Raycaster();
@@ -46,6 +59,8 @@ const _hitPt = new Vector3();
 const _v = new Vector3();
 const _quatH = new Quaternion();
 const _quatV = new Quaternion();
+const _gaze = new Vector3();
+const _up = new Vector3();
 // stableLookAt temporaries
 const _lookZ = new Vector3();
 const _lookX = new Vector3();
@@ -161,10 +176,17 @@ class PrismOrbitControls extends EventDispatcher {
         this._convAngle = 0.5; // radians of rotation for full convergence
         this._convCamVoxelDist = 0; // locked camera-to-voxel distance
 
-        // Focus mode: 'auto-center' (XYZ) or 'auto-center-xz' (lock camera Y)
+        // Focus mode: 'auto-center' (XYZ), 'auto-center-xz' (lock camera Y), 'free' or 'data-centre' (about `pivot`)
         this.focusMode = 'auto-center';
         this._lockedCamY = null; // saved camera Y for drag-scope lock
         this._lockedTgtY = null; // saved target Y for drag-scope lock
+
+        // Data Centre (Kaveh 2026-11-27): the point the orbit turns camera and gaze about, apart from where the camera
+        // looks (`target`); the host keeps it (DataCentre.js). Null: about the target, as in the other modes
+        this.pivot = null;
+        // The head turn's gaze turns waiting for update (Data Centre: a pan drag pressed over nothing)
+        this._lookTheta = 0;
+        this._lookPhi = 0;
 
         // Change detection
         this._lastPosition = new Vector3();
@@ -244,6 +266,36 @@ class PrismOrbitControls extends EventDispatcher {
         this._stableLookAt();
     }
 
+    /**
+     * The camera to a pose (Kaveh 2026-11-27, Data Centre's views kept per Outliner row: DataCentre.js): its place, the
+     * point it looks at and its horizon, level (its right square to the world's vertical, on the side of `right`;
+     * looking straight up or down, `right` itself), the orbit idle there
+     * @param {Vector3} position
+     * @param {Vector3} target
+     * @param {Vector3} [right] - Its right as wanted (default: the one it has)
+     */
+    setPose(position, target, right = this._persistentRight) {
+        this.object.position.copy(position);
+        this.target.copy(target);
+        this._offset.subVectors(position, target);
+        if (!(this._offset.lengthSq() > 1e-60)) this._offset.set(0, 0, 1);
+        _v.set(0, 1, 0).cross(this._offset);
+        if (_v.lengthSq() > 1e-12 * this._offset.lengthSq()) {
+            _v.normalize();
+            if (_v.dot(right) < 0) _v.negate();
+            this._persistentRight.copy(_v);
+        } else if (right !== this._persistentRight) {
+            this._persistentRight.copy(right).normalize();
+        }
+        this._thetaDelta = 0;
+        this._phiDelta = 0;
+        this._lookTheta = 0;
+        this._lookPhi = 0;
+        this._scale = 1;
+        this._panOffset.set(0, 0, 0);
+        this._stableLookAt();
+    }
+
     saveState() {
         this.target0.copy(this.target);
         this.position0.copy(this.object.position);
@@ -315,6 +367,10 @@ class PrismOrbitControls extends EventDispatcher {
 
         if (Math.abs(dTheta) > EPS || Math.abs(dPhi) > EPS) {
             const radius = this._offset.length();
+            // Data Centre: the gaze turns with the camera about the pivot (Kaveh 2026-11-27, "Pivot locked, gaze
+            // free"): the whole camera turned rigidly, the pivot keeping its place on screen
+            const aboutPivot = this._aboutPivot();
+            if (aboutPivot) _gaze.subVectors(this.target, this.pivot);
 
             // ── Horizontal: turntable around world Y ─────────────
             // Also rotate the persistent right vector so it tracks
@@ -323,6 +379,7 @@ class PrismOrbitControls extends EventDispatcher {
                 _quatH.setFromAxisAngle(_v.set(0, 1, 0), dTheta);
                 this._offset.applyQuaternion(_quatH);
                 this._persistentRight.applyQuaternion(_quatH);
+                if (aboutPivot) _gaze.applyQuaternion(_quatH);
             }
 
             // ── Vertical: rotate around persistent right ─────────
@@ -332,11 +389,18 @@ class PrismOrbitControls extends EventDispatcher {
             if (Math.abs(dPhi) > EPS) {
                 _quatV.setFromAxisAngle(this._persistentRight, dPhi);
                 this._offset.applyQuaternion(_quatV);
+                if (aboutPivot) _gaze.applyQuaternion(_quatV);
             }
 
             // Preserve radius exactly
             this._offset.normalize().multiplyScalar(radius);
+            if (aboutPivot) this.target.addVectors(this.pivot, _gaze);
         }
+
+        // ── Head turn (Data Centre: a pan drag over nothing) ─────
+        const dLookTheta = this._lookTheta * damp;
+        const dLookPhi = this._lookPhi * damp;
+        if (Math.abs(dLookTheta) > EPS || Math.abs(dLookPhi) > EPS) this._turnHead(dLookTheta, dLookPhi);
 
         // ── Pan ──────────────────────────────────────────────────
         if (this.enableDamping) {
@@ -422,10 +486,14 @@ class PrismOrbitControls extends EventDispatcher {
         if (this.enableDamping) {
             this._thetaDelta *= 1 - this.dampingFactor;
             this._phiDelta *= 1 - this.dampingFactor;
+            this._lookTheta *= 1 - this.dampingFactor;
+            this._lookPhi *= 1 - this.dampingFactor;
             this._panOffset.multiplyScalar(1 - this.dampingFactor);
         } else {
             this._thetaDelta = 0;
             this._phiDelta = 0;
+            this._lookTheta = 0;
+            this._lookPhi = 0;
             this._panOffset.set(0, 0, 0);
         }
         this._scale = 1;
@@ -511,6 +579,8 @@ class PrismOrbitControls extends EventDispatcher {
         // Reset deltas
         this._thetaDelta = 0;
         this._phiDelta = 0;
+        this._lookTheta = 0;
+        this._lookPhi = 0;
         this._scale = 1;
         this._panOffset.set(0, 0, 0);
 
@@ -630,6 +700,68 @@ class PrismOrbitControls extends EventDispatcher {
     _startRotate() {
         _v.set(0, 1, 0).applyQuaternion(this.object.quaternion);
         this._reverse = _v.y < 0 ? -1 : 1;
+    }
+
+    /** @returns {boolean} Whether the orbit turns camera and gaze about the pivot (Data Centre) */
+    _aboutPivot() {
+        return this.focusMode === 'data-centre' && !!this.pivot;
+    }
+
+    /**
+     * A pan drag starts (the right button, or Ctrl / Shift with the left): pressed over the data, the host drags the
+     * data, the camera still (Kaveh 2026-11-27: panAt); pressed over nothing, the orbit pans the camera, or in Data
+     * Centre turns the camera's head where it stands (Kaveh 2026-11-27, "Turn the head")
+     */
+    _startPan(event) {
+        this._panStart.set(event.clientX, event.clientY);
+        this._dataPan = this.panAt?.(event) ?? null;
+        if (!this._dataPan && this.focusMode === 'data-centre') {
+            // Upside down, sideways drags turn the other way, as the orbit's
+            this._startRotate();
+            this._state = _STATE.LOOK;
+        } else {
+            this._state = _STATE.PAN;
+        }
+    }
+
+    /**
+     * @returns {number} The head turn's radians a pixel: the camera's view at the middle of the screen (the scene
+     *   follows the mouse there, as in Street View)
+     */
+    _lookPerPixel() {
+        const fov = this.object.isPerspectiveCamera ? this.object.fov : _LOOK_FOV;
+        const half = Math.atan(Math.tan(((fov / 2) * Math.PI) / 180) / (this.object.zoom || 1));
+        return (2 * half) / Math.max(1, this.domElement.clientHeight);
+    }
+
+    /**
+     * The camera's head turned where it stands (Kaveh 2026-11-27, Data Centre: a pan drag pressed over nothing, "Turn
+     * the head"): its gaze `dTheta` about the world's vertical, then `dPhi` about its right, towards its up (the
+     * horizon kept level), never past straight up or straight down; the camera and the pivot stay
+     */
+    _turnHead(dTheta, dPhi) {
+        _v.copy(this.target).add(this._offset);
+        if (Math.abs(dTheta) > 0) {
+            _quatH.setFromAxisAngle(_up.set(0, 1, 0), dTheta);
+            this._offset.applyQuaternion(_quatH);
+            this._persistentRight.applyQuaternion(_quatH);
+        }
+        if (Math.abs(dPhi) > 0) {
+            // The gaze's height above the horizon (radians); a turn tips it towards the camera's up: up the screen while
+            // the camera is upright, down the world's vertical once it is upside down
+            const r = this._offset.length();
+            const elevation = Math.asin(MathUtils.clamp(-this._offset.y / r, -1, 1));
+            _up.copy(this._offset).cross(this._persistentRight);
+            const sign = _up.y < 0 ? -1 : 1;
+            const limit = Math.PI / 2 - _LOOK_MARGIN;
+            const to = MathUtils.clamp(elevation + sign * dPhi, -limit, limit);
+            const turn = sign * (to - elevation);
+            if (Math.abs(turn) > 0) {
+                _quatV.setFromAxisAngle(this._persistentRight, turn);
+                this._offset.applyQuaternion(_quatV);
+            }
+        }
+        this.target.copy(_v).sub(this._offset);
     }
 
     _rotateLeft(angle) {
@@ -816,12 +948,12 @@ class PrismOrbitControls extends EventDispatcher {
             case MOUSE.ROTATE:
                 if (event.ctrlKey || event.metaKey || event.shiftKey) {
                     if (!this.enablePan) return;
-                    this._panStart.set(event.clientX, event.clientY);
-                    this._state = _STATE.PAN;
-                    this._dataPan = this.panAt?.(event) ?? null;
+                    this._startPan(event);
                 } else {
                     if (!this.enableRotate) return;
-                    this._pivotToSurface(event);
+                    // Data Centre turns about its pivot: nothing picked, the orbit's own pace
+                    if (this.focusMode === 'data-centre') this._arcballRadius = 0;
+                    else this._pivotToSurface(event);
                     this._startRotate();
                     this._rotateStart.set(event.clientX, event.clientY);
                     this._state = _STATE.ROTATE;
@@ -831,15 +963,14 @@ class PrismOrbitControls extends EventDispatcher {
             case MOUSE.PAN:
                 if (event.ctrlKey || event.metaKey || event.shiftKey) {
                     if (!this.enableRotate) return;
+                    if (this.focusMode === 'data-centre') this._arcballRadius = 0;
                     this._startRotate();
                     this._rotateStart.set(event.clientX, event.clientY);
                     this._state = _STATE.ROTATE;
                 } else {
                     if (!this.enablePan) return;
-                    this._panStart.set(event.clientX, event.clientY);
-                    this._state = _STATE.PAN;
                     // Pressed over the data: the host drags the data, the camera still (Kaveh 2026-11-27)
-                    this._dataPan = this.panAt?.(event) ?? null;
+                    this._startPan(event);
                 }
                 break;
 
@@ -896,6 +1027,20 @@ class PrismOrbitControls extends EventDispatcher {
                 this._panStart.copy(this._panEnd);
                 this.update();
                 break;
+
+            case _STATE.LOOK: {
+                if (!this.enablePan) return;
+                // The scene follows the mouse (Kaveh 2026-11-27, "Scene follows mouse"): right, the gaze turns left;
+                // down, it tips up
+                this._panEnd.set(event.clientX, event.clientY);
+                this._panDelta.subVectors(this._panEnd, this._panStart);
+                const perPixel = this._lookPerPixel();
+                this._lookTheta += this._panDelta.x * perPixel * this._reverse;
+                this._lookPhi += this._panDelta.y * perPixel;
+                this._panStart.copy(this._panEnd);
+                this.update();
+                break;
+            }
         }
     }
 
@@ -1007,7 +1152,8 @@ class PrismOrbitControls extends EventDispatcher {
                 switch (this.touches.ONE) {
                     case TOUCH.ROTATE:
                         if (!this.enableRotate) return;
-                        this._pivotToSurface(event);
+                        if (this.focusMode === 'data-centre') this._arcballRadius = 0;
+                        else this._pivotToSurface(event);
                         this._startRotate();
                         this._rotateStart.set(event.pageX, event.pageY);
                         this._state = _STATE.TOUCH_ROTATE;

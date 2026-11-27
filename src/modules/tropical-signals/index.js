@@ -56,6 +56,8 @@ typeRegistry.register({
     renderModes: INTERPOLATION,
     projections: PLANAR,
     supportsTimeline: true,
+    // A volume (its water column): the Data Centre orbit turns about the barycenter of the shown volumes and grids
+    dataCentre: true,
     controls: () => [
         ...elevationEntries(),
         {

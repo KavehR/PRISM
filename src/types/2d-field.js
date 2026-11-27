@@ -24,6 +24,8 @@ typeRegistry.register({
     // On the grown globe: its lift and relief over the growth, drawn only inside the data viewport box
     grows: true,
     globeBox: true,
+    // A grid: the Data Centre orbit turns about the barycenter of the shown volumes and grids (Kaveh 2026-11-27)
+    dataCentre: true,
     controls: fieldControls,
     bridge: createFieldBridge,
     createLayer: createFieldLayer,
