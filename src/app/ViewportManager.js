@@ -840,6 +840,11 @@ export class ViewportManager {
         document.addEventListener('keyup', (e) => {
             this.keys[e.key] = false;
         });
+        // Keys held when the window loses the focus never see their release (Kaveh 2026-11-27, "keep the mouse
+        // captive": Print Screen, Alt+Tab): all let go
+        window.addEventListener('blur', () => {
+            for (const key of Object.keys(this.keys)) this.keys[key] = false;
+        });
     }
 
     /**

@@ -193,6 +193,7 @@ export function createGlobeCamera(app) {
         controls.addEventListener?.('start', () => onGlobe() && globe.cameraMoved());
         controls.wheelDistance = (notches) => wheelStep(notches, controls.zoomSpeed);
         controls.wheelAt = (notches, event) => wheelAt(notches, event, controls.zoomSpeed);
+        controls.panAt = panAt;
         controls.autoNear = false;
     }
 
@@ -726,8 +727,9 @@ export function createGlobeCamera(app) {
      * plane's inside its data viewport, the globe's sphere). The user's frame.
      * @param {number} x - Client pixels
      * @param {number} y - Client pixels
-     * @returns {{point: THREE.Vector3, lon: number, lat: number, distance: number}|null} null over nothing (off the
-     *   view, past the plane's map, off the globe)
+     * @returns {{point: THREE.Vector3, local: THREE.Vector3, lon: number, lat: number, distance: number}|null} null
+     *   over nothing (off the view, past the plane's map, off the globe); `local` the point in its own frame (the globe's
+     *   on the globe)
      */
     function groundAt(x, y) {
         const cam = app.userCamera;
@@ -762,8 +764,98 @@ export function createGlobeCamera(app) {
         const point = from.clone().addScaledVector(dir, t);
         const place = onGround ? placeOf(ground, point.x, point.y, point.z) : seaPlace(point);
         if (!place) return null;
+        const local = point.clone();
         if (turned) point.applyMatrix4(toUserFrame);
-        return { point, lon: place.lon, lat: place.lat, distance: t * k };
+        return { point, local, lon: place.lon, lat: place.lat, distance: t * k };
+    }
+
+    /**
+     * The place under a point of the screen on the surface a pan drags (the plane's level `y`, the globe's sphere of
+     * radius `r` in its frame), the data as it is drawn now
+     * @returns {{lon: number, lat: number}|null} null where the pointer's ray misses it
+     */
+    function placeOnSurface(x, y, surface) {
+        const cam = app.userCamera;
+        const rect = app.renderer?.domElement?.getBoundingClientRect?.();
+        if (!cam || !rect || !(rect.width > 0 && rect.height > 0)) return null;
+        pointerNdc.set(((x - rect.left) / rect.width) * 2 - 1, 1 - ((y - rect.top) / rect.height) * 2);
+        cam.updateMatrixWorld();
+        pointerRay.setFromCamera(pointerNdc, cam);
+        const from = pointerFrom.copy(pointerRay.ray.origin);
+        const dir = pointerDir.copy(pointerRay.ray.direction);
+        if (surface.globe) {
+            globe.matrix(toUserFrame);
+            toGlobeFrame.copy(toUserFrame).invert();
+            from.applyMatrix4(toGlobeFrame);
+            dir.applyQuaternion(globe.rotation(aheadTurn).invert());
+            seaSphere.center.set(0, 0, 0);
+            seaSphere.radius = surface.r;
+            if (!pointerRay.ray.set(from, dir).intersectSphere(seaSphere, seaHit)) return null;
+            return {
+                lon: Math.atan2(seaHit.x, seaHit.z) / DEG,
+                lat: Math.asin(clamp(seaHit.y / seaHit.length(), -1, 1)) / DEG,
+            };
+        }
+        if (!(Math.abs(dir.y) > 1e-12)) return null;
+        const t = (surface.y - from.y) / dir.y;
+        const view = app.viewportManager?.getSubRectDims?.();
+        if (!(t > 0) || !view?.scaleX) return null;
+        const s = view.scaleX / view.lonRange;
+        return {
+            lon: (view.lonMin + view.lonMax) / 2 + (from.x + t * dir.x) / s,
+            lat: (view.latMin + view.latMax) / 2 - (from.z + t * dir.z) / s,
+        };
+    }
+
+    /**
+     * A pan drag by what the pointer is over (Kaveh 2026-11-27: "when panning with right mouse button hovering
+     * something, we should have the same behavior than for the mouse wheel ! In such case, you pan the data of the
+     * hovered data viewport. If right-click is pressed while hovering nothing, then the simple camera pan occur, but the
+     * data stays at the same position on the grid"): pressed over the data, its data viewport follows the pointer, the
+     * place grabbed staying under it along the surface it was grabbed on (the plane: its view's centre, as near as the
+     * world allows, the planar clipping following as the arrows leave it; the globe: turned, its heading kept, a few
+     * steps a move as its places do not shift alike), the camera still; pressed over nothing, the orbit pans the camera
+     * @param {{clientX: number, clientY: number}} event - The press
+     * @returns {{move: Function, end: Function}|null} null over nothing
+     */
+    function panAt(event) {
+        const grabbed = groundAt(event.clientX, event.clientY);
+        if (!grabbed) return null;
+        const vm = app.viewportManager;
+        const onSphere = onGlobe();
+        const surface = onSphere ? { globe: true, r: grabbed.local.length() } : { globe: false, y: grabbed.local.y };
+        const want = { lon: grabbed.lon, lat: grabbed.lat };
+        let moved = false;
+        return {
+            move(e) {
+                // The plane: one step lands it (its view is linear); the globe: a few, each nearer
+                for (let i = 0; i < (onSphere ? 3 : 1); i++) {
+                    const now = placeOnSurface(e.clientX, e.clientY, surface);
+                    if (!now) return;
+                    let dLon = want.lon - now.lon;
+                    if (onSphere) dLon = wrapLon(dLon);
+                    const dLat = want.lat - now.lat;
+                    if (!(Math.abs(dLon) > 1e-12 || Math.abs(dLat) > 1e-12)) break;
+                    if (onSphere) {
+                        const c = globe.centre();
+                        const turn = globe.moveTo(c.lon + dLon, clamp(c.lat + dLat, -90, 90));
+                        if (turn?.boxChanged) app.clippingManager?.setGlobeClippingToViewport(globe.box());
+                    } else {
+                        const c = vm.getStableGeoCenter();
+                        vm.setCentre(c.lon + dLon, c.lat + dLat);
+                        app.clippingManager?.setPlanarClippingToViewport?.();
+                    }
+                    moved = true;
+                }
+                if (onSphere) sync();
+                app.requestRender?.(2);
+            },
+            end() {
+                // The terrain asked for its tiles at once, as when the arrows are let go
+                if (moved && !onSphere) vm.onResetDEMThrottle?.();
+                app.requestRender?.(2);
+            },
+        };
     }
 
     /**
@@ -1057,6 +1149,7 @@ export function createGlobeCamera(app) {
         middleArea,
         groundAhead,
         groundAt,
+        panAt,
         /** @returns {number} The nearest drawn ground to the user's camera, its frame (Infinity: none drawn near) */
         groundNear: () => (app.userCamera ? groundNear(app.userCamera) : Infinity),
         wheelStep,

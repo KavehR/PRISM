@@ -115,6 +115,14 @@ export class CoastlineTileRenderer {
 
         // Debounce viewport updates
         this._updateTimer = null;
+        // The plane's lines: the view they are baked in, and the view's edges cutting them while it runs ahead
+        this._built = null;
+        this._planarClip = [
+            new THREE.Plane(new THREE.Vector3(1, 0, 0), 1),
+            new THREE.Plane(new THREE.Vector3(-1, 0, 0), 1),
+            new THREE.Plane(new THREE.Vector3(0, 0, 1), 1),
+            new THREE.Plane(new THREE.Vector3(0, 0, -1), 1),
+        ];
 
         log.info('CoastlineTileRenderer created');
     }
@@ -125,6 +133,7 @@ export class CoastlineTileRenderer {
 
     setViewport(lonMin, lonMax, latMin, latMax) {
         this.viewport = { lonMin, lonMax, latMin, latMax };
+        this._placePlanar();
         this._throttledLoad();
     }
 
@@ -151,14 +160,58 @@ export class CoastlineTileRenderer {
 
     setMeshScale(x, z) {
         this.meshScale = { x, z };
+        this._placePlanar();
+    }
 
-        // Scale the group transform instead of rebuilding all geometry.
-        // Vertices are baked with _builtScale at rebuild time; the group
-        // transform applies the ratio to the current meshScale.
-        // This prevents 60×/sec geometry destruction during held zoom keys.
-        if (this.groupPlanar.children.length > 0 && this._builtScale) {
-            this.groupPlanar.scale.set(x / this._builtScale.x, 1, z / this._builtScale.z);
+    /**
+     * The view as the plane draws it: its sides in world units (its longer one the mesh's), the units a degree, its
+     * centre
+     * @returns {{scaleX: number, scaleZ: number, k: number, lon: number, lat: number}|null}
+     */
+    _planarFit(vp = this.viewport) {
+        if (!vp || !this.meshScale) return null;
+        const lonRange = vp.lonMax - vp.lonMin;
+        const latRange = vp.latMax - vp.latMin;
+        if (!(lonRange > 0 && latRange > 0)) return null;
+        const geoAspect = lonRange / latRange;
+        let scaleX;
+        let scaleZ;
+        if (geoAspect > this.meshScale.x / this.meshScale.z) {
+            scaleX = this.meshScale.x;
+            scaleZ = scaleX / geoAspect;
+        } else {
+            scaleZ = this.meshScale.z;
+            scaleX = scaleZ * geoAspect;
         }
+        return {
+            scaleX,
+            scaleZ,
+            k: scaleX / lonRange,
+            lon: (vp.lonMin + vp.lonMax) / 2,
+            lat: (vp.latMin + vp.latMax) / 2,
+        };
+    }
+
+    /**
+     * The plane's lines, baked in the view of their last rebuild, carried to the view now (Kaveh 2026-11-27: "when
+     * dragging the inside the data viewport, the coastline is drifting a bit, before eventually joining the expected
+     * position": a rebuild comes at most every 100 ms and the lines stood where they were baked): the group scaled and
+     * shifted so each place's baked point lands where the view draws it now (a pan, a zoom), cut at the view's edges
+     * until the next rebuild trims them
+     */
+    _placePlanar() {
+        const built = this._built;
+        const now = this._planarFit();
+        if (!built || !now) return;
+        const s = now.k / built.k;
+        this.groupPlanar.scale.set(s, 1, s);
+        this.groupPlanar.position.x = (built.lon - now.lon) * now.k;
+        this.groupPlanar.position.z = (now.lat - built.lat) * now.k;
+        const [west, east, north, south] = this._planarClip;
+        west.constant = now.scaleX / 2;
+        east.constant = now.scaleX / 2;
+        north.constant = now.scaleZ / 2;
+        south.constant = now.scaleZ / 2;
     }
 
     setPlanarYOffset(offset) {
@@ -498,10 +551,11 @@ export class CoastlineTileRenderer {
         this._lastBuildKey = buildKey;
 
         this._clearRendered();
-        // Store the meshScale at which vertices are baked, and reset group
-        // transform. setMeshScale will apply ratios against _builtScale.
-        this._builtScale = { ...this.meshScale };
+        // The view the vertices are baked in: the group carries them to the view as it moves (_placePlanar)
+        this._built = this._planarFit();
         this.groupPlanar.scale.set(1, 1, 1);
+        this.groupPlanar.position.x = 0;
+        this.groupPlanar.position.z = 0;
         if (!this.visible) return;
 
         this._rebuildPlanar();
@@ -515,23 +569,17 @@ export class CoastlineTileRenderer {
                 opacity: this.opacity,
                 depthTest: false,
                 depthWrite: false,
+                // The view's edges while a moved view runs ahead of the lines baked (_placePlanar)
+                clippingPlanes: this._planarClip,
             });
         }
 
         const { lonMin, lonMax, latMin, latMax } = this.viewport;
         const lonRange = lonMax - lonMin;
         const latRange = latMax - latMin;
-        const geoAspect = lonRange / latRange;
-        const meshAspect = this.meshScale.x / this.meshScale.z;
-
-        let scaleX, scaleZ;
-        if (geoAspect > meshAspect) {
-            scaleX = this.meshScale.x;
-            scaleZ = scaleX / geoAspect;
-        } else {
-            scaleZ = this.meshScale.z;
-            scaleX = scaleZ * geoAspect;
-        }
+        const fit = this._planarFit();
+        if (!fit) return;
+        const { scaleX, scaleZ } = fit;
 
         const epsilon = 0.001;
         const zoom = this._currentZoom;

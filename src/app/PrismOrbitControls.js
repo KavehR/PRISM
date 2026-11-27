@@ -80,6 +80,10 @@ class PrismOrbitControls extends EventDispatcher {
         // The host's own wheel (Kaveh 2026-11-27, by what the pointer is over): (notches, the wheel's event) => true when
         // it moved the camera or the view itself; else the orbit's move above
         this.wheelAt = null;
+        // The host's own pan (Kaveh 2026-11-27, by what the pointer is over): (the press) => a drag of the data it takes
+        // ({move(event), end()}: the camera still), or null: the orbit pans the camera
+        this.panAt = null;
+        this._dataPan = null;
         // The perspective camera's near plane a thousandth of the orbit's radius; false: the host places it (GlobeCamera
         // placeNear: by the ground's distance, Kaveh 2026-11-26)
         this.autoNear = true;
@@ -191,6 +195,8 @@ class PrismOrbitControls extends EventDispatcher {
         this._onPointerDown = this._onPointerDown.bind(this);
         this._onPointerMove = this._onPointerMove.bind(this);
         this._onPointerUp = this._onPointerUp.bind(this);
+        this._onLostCapture = this._onLostCapture.bind(this);
+        this._onFocusLost = this._onFocusLost.bind(this);
         this._onMouseWheel = this._onMouseWheel.bind(this);
         this._onKeyDown = this._onKeyDown.bind(this);
         this._interceptCtrlDown = this._interceptCtrlDown.bind(this);
@@ -199,7 +205,11 @@ class PrismOrbitControls extends EventDispatcher {
         this.domElement.addEventListener('contextmenu', this._onContextMenu);
         this.domElement.addEventListener('pointerdown', this._onPointerDown);
         this.domElement.addEventListener('pointercancel', this._onPointerUp);
+        this.domElement.addEventListener('lostpointercapture', this._onLostCapture);
         this.domElement.addEventListener('wheel', this._onMouseWheel, { passive: false });
+        // A drag whose release goes elsewhere (the window loses the focus: Windows' capture tool, Alt+Tab) ends here
+        window.addEventListener('blur', this._onFocusLost);
+        document.addEventListener('visibilitychange', this._onFocusLost);
 
         const doc = this.domElement.getRootNode();
         doc.addEventListener('keydown', this._interceptCtrlDown, { passive: true, capture: true });
@@ -255,6 +265,9 @@ class PrismOrbitControls extends EventDispatcher {
         this.domElement.removeEventListener('contextmenu', this._onContextMenu);
         this.domElement.removeEventListener('pointerdown', this._onPointerDown);
         this.domElement.removeEventListener('pointercancel', this._onPointerUp);
+        this.domElement.removeEventListener('lostpointercapture', this._onLostCapture);
+        window.removeEventListener('blur', this._onFocusLost);
+        document.removeEventListener('visibilitychange', this._onFocusLost);
         this.domElement.removeEventListener('wheel', this._onMouseWheel);
         this.domElement.removeEventListener('pointermove', this._onPointerMove);
         this.domElement.removeEventListener('pointerup', this._onPointerUp);
@@ -686,6 +699,12 @@ class PrismOrbitControls extends EventDispatcher {
     _onPointerDown(event) {
         if (!this.enabled) return;
 
+        // A press while a drag still holds a pointer whose release never came (a mouse has one pointer: its other
+        // buttons come as moves; a finger the same id again): that drag ends first
+        if (this._pointers.length > 0 && (event.pointerType !== 'touch' || this._pointers.includes(event.pointerId))) {
+            this._endDrag();
+        }
+
         if (this._pointers.length === 0) {
             this.domElement.setPointerCapture(event.pointerId);
             this.domElement.addEventListener('pointermove', this._onPointerMove);
@@ -703,6 +722,11 @@ class PrismOrbitControls extends EventDispatcher {
 
     _onPointerMove(event) {
         if (!this.enabled) return;
+        // A mouse moving with no button held: its release went elsewhere, the drag is over
+        if (event.pointerType === 'mouse' && event.buttons === 0) {
+            this._endDrag();
+            return;
+        }
         if (event.pointerType === 'touch') {
             this._onTouchMove(event);
         } else {
@@ -712,21 +736,56 @@ class PrismOrbitControls extends EventDispatcher {
 
     _onPointerUp(event) {
         this._removePointer(event);
-
-        if (this._pointers.length === 0) {
-            this.domElement.releasePointerCapture(event.pointerId);
-            this.domElement.removeEventListener('pointermove', this._onPointerMove);
-            this.domElement.removeEventListener('pointerup', this._onPointerUp);
-            this.dispatchEvent(_endEvent);
-            this._state = _STATE.NONE;
-            this._convActive = false;
-            this._lockedCamY = null;
-            this._lockedTgtY = null;
-        } else if (this._pointers.length === 1) {
-            const id = this._pointers[0];
-            const pos = this._pointerPositions[id];
+        const id = this._pointers[0];
+        const pos = this._pointerPositions[id];
+        // A finger still down after another lifted: the touch goes on with it; anything else ends the drag (a pointer
+        // left over from a release that never came included: Kaveh 2026-11-27, "keep the mouse captive")
+        if (this._pointers.length === 1 && event.pointerType === 'touch' && pos) {
             this._onTouchStart({ pointerId: id, pageX: pos.x, pageY: pos.y });
+            return;
         }
+        this._endDrag(event.pointerId);
+    }
+
+    /** The pointer's capture went elsewhere mid-drag (a mouse's: a finger lifting off while another stays is a release) */
+    _onLostCapture(event) {
+        if (event.pointerType === 'mouse' && this._pointers.length > 0) this._endDrag();
+    }
+
+    /** The window lost the focus or the page was hidden: a release would go elsewhere, the drag ends now */
+    _onFocusLost(event) {
+        if (event?.type === 'visibilitychange' && document.visibilityState !== 'hidden') return;
+        if (this._pointers.length > 0 || this._state !== _STATE.NONE || this._dataPan) this._endDrag();
+    }
+
+    /**
+     * The drag over, whatever held it (Kaveh 2026-11-27: "the rotation and the panning behavior on the data viewport
+     * may in certain UI interaction situation, keep the mouse captive of this state ... when I interrupted the panning
+     * with a print scren push"): every pointer let go, the captures released, the move and release listeners off, the
+     * host's data drag ended, the orbit idle
+     * @param {number} [pointerId] - The one released now (its capture already let go by the browser)
+     */
+    _endDrag(pointerId = null) {
+        const held = this._pointers.length > 0 || this._state !== _STATE.NONE || !!this._dataPan;
+        for (const id of new Set([...this._pointers, pointerId])) {
+            if (id == null) continue;
+            try {
+                if (this.domElement.hasPointerCapture?.(id)) this.domElement.releasePointerCapture(id);
+            } catch {
+                // Released already
+            }
+        }
+        this._pointers.length = 0;
+        this._pointerPositions = {};
+        this.domElement.removeEventListener('pointermove', this._onPointerMove);
+        this.domElement.removeEventListener('pointerup', this._onPointerUp);
+        this._dataPan?.end();
+        this._dataPan = null;
+        this._state = _STATE.NONE;
+        this._convActive = false;
+        this._lockedCamY = null;
+        this._lockedTgtY = null;
+        if (held) this.dispatchEvent(_endEvent);
     }
 
     // ── Mouse ────────────────────────────────────────────────────
@@ -759,6 +818,7 @@ class PrismOrbitControls extends EventDispatcher {
                     if (!this.enablePan) return;
                     this._panStart.set(event.clientX, event.clientY);
                     this._state = _STATE.PAN;
+                    this._dataPan = this.panAt?.(event) ?? null;
                 } else {
                     if (!this.enableRotate) return;
                     this._pivotToSurface(event);
@@ -778,6 +838,8 @@ class PrismOrbitControls extends EventDispatcher {
                     if (!this.enablePan) return;
                     this._panStart.set(event.clientX, event.clientY);
                     this._state = _STATE.PAN;
+                    // Pressed over the data: the host drags the data, the camera still (Kaveh 2026-11-27)
+                    this._dataPan = this.panAt?.(event) ?? null;
                 }
                 break;
 
@@ -824,6 +886,10 @@ class PrismOrbitControls extends EventDispatcher {
 
             case _STATE.PAN:
                 if (!this.enablePan) return;
+                if (this._dataPan) {
+                    this._dataPan.move(event);
+                    break;
+                }
                 this._panEnd.set(event.clientX, event.clientY);
                 this._panDelta.subVectors(this._panEnd, this._panStart).multiplyScalar(this.panSpeed);
                 this._pan(this._panDelta.x, this._panDelta.y);

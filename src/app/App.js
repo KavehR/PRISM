@@ -432,6 +432,8 @@ export function linkViewport(app, { labels }) {
         btn.addEventListener('pointerup', stop);
         btn.addEventListener('pointerleave', stop);
         btn.addEventListener('pointercancel', stop);
+        // Its release lost with the window's focus (Kaveh 2026-11-27): let go
+        window.addEventListener('blur', stop);
     }
 
     /**
