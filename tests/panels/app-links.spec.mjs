@@ -41,7 +41,9 @@ test('a held arrow key pans the viewport; the status centre and the layers follo
         }
         return {
             lonMin: APP.viewportManager.getSubRectDims().lonMin,
-            status: document.getElementById('status-position').textContent,
+            status: [...document.querySelectorAll('#status-position .position-input')]
+                .map((input) => input.value)
+                .join(),
         };
     });
 
@@ -58,7 +60,9 @@ test('a held arrow key pans the viewport; the status centre and the layers follo
         const coast = [...APP.layers.values()].find((l) => typeof l.prefetch === 'function' && l._view);
         return {
             lonMin: APP.viewportManager.getSubRectDims().lonMin,
-            status: document.getElementById('status-position').textContent,
+            status: [...document.querySelectorAll('#status-position .position-input')]
+                .map((input) => input.value)
+                .join(),
             coastLonMin: coast._view.lonMin,
         };
     });

@@ -208,8 +208,6 @@ test('a viewport change moves the labels (lasso bounds, status centre), gives ev
                 calls.push('labels');
                 return { centerLon: 5, centerLat: 2.5 };
             },
-            _fmtLon: (v) => `${v}E`,
-            _fmtLat: (v) => `${v}N`,
         };
         let heard = 0;
         app.eventBus.on('viewport:changed', () => heard++);
@@ -221,7 +219,8 @@ test('a viewport change moves the labels (lasso bounds, status centre), gives ev
         return {
             changed,
             heard,
-            status: status.textContent,
+            // The status bar's Position: its two fields (PositionField.js)
+            status: [...status.querySelectorAll('input')].map((input) => input.value),
             keys: calls,
             hooks: [typeof app.viewportManager.onIdlePrefetch, typeof app.viewportManager.onResetDEMThrottle],
             updateLabels: typeof links.updateLabels,
@@ -229,7 +228,7 @@ test('a viewport change moves the labels (lasso bounds, status centre), gives ev
     });
     expect(r.changed).toEqual(['labels', ['lasso', 5], ['view', true]]);
     expect(r.heard).toBe(1);
-    expect(r.status).toBe('5E, 2.5N');
+    expect(r.status).toEqual(['5.00°E', '2.50°N']);
     // The keys move the viewport: the planar clipping, then the labels follow
     expect(r.keys).toEqual(['keys', 'clip', 'labels', ['lasso', 5]]);
     expect(r.hooks).toEqual(['function', 'function']);

@@ -65,12 +65,23 @@ const HELPERS = () => {
             await G.frames(3);
             return { near: APP.userCamera.near, ground: APP.globeCamera.groundNear() };
         },
-        /** Wheel notches over the 3-D view (negative: in), as the mouse sends them */
+        /**
+         * Wheel notches over the middle of the 3-D view (negative: in), as the mouse sends them, Shift held: the camera
+         * alone towards the ground there (Kaveh 2026-11-27: without it the plane's map zooms first)
+         */
         wheel(notches) {
             const canvas = APP.renderer.domElement;
+            const r = canvas.getBoundingClientRect();
             for (let i = 0; i < Math.abs(notches); i++) {
                 canvas.dispatchEvent(
-                    new WheelEvent('wheel', { deltaY: Math.sign(notches) * 100, bubbles: true, cancelable: true })
+                    new WheelEvent('wheel', {
+                        deltaY: Math.sign(notches) * 100,
+                        clientX: r.left + r.width / 2,
+                        clientY: r.top + r.height / 2,
+                        shiftKey: true,
+                        bubbles: true,
+                        cancelable: true,
+                    })
                 );
             }
         },

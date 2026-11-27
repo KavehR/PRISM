@@ -395,11 +395,10 @@ function addViewFolder(app, page, panel) {
     });
     const labels = page.labels;
     if (labels) {
+        // The label in the 3-D view; the status bar's Position stays (Kaveh 2026-11-27: it moves the centre)
         folder.addToggle('Data viewport center', true, (value) => {
             labels.centerVisible = value;
             labels.update();
-            const status = document.getElementById('status-position');
-            if (!value && status) status.textContent = '--';
             app.requestRender?.(2);
         });
         folder.addToggle('Data viewport corners', true, (value) => {

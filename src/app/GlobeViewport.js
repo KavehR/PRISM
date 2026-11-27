@@ -249,6 +249,22 @@ export class GlobeViewport {
         return { turn, boxChanged };
     }
 
+    /**
+     * The centre to (lon, lat), its heading kept (Kaveh 2026-11-27, the status bar's Position: typed or stepped): the
+     * globe turns under the camera as the arrows turn it.
+     * @param {number} lon - Degrees
+     * @param {number} lat - Degrees, at most 90 from the equator
+     * @returns {{boxChanged: boolean}|null} null for a place that is not one
+     */
+    moveTo(lon, lat) {
+        if (!Number.isFinite(lon) || !Number.isFinite(lat)) return null;
+        const boxBefore = this.box();
+        this.setCentre(wrapLon(lon), clamp(lat, -90, 90), this.heading());
+        this._moved = true;
+        const box = this.box();
+        return { boxChanged: !sameBox(box, boxBefore) };
+    }
+
     /** The camera moved on the globe (+ and −, the wheel, a drag): back on the plane, its view takes what it shows */
     cameraMoved() {
         this._moved = true;

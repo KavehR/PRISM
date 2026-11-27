@@ -382,7 +382,10 @@ test.describe('Globe detail by distance', () => {
             position: APP.userCamera.position.toArray(),
             ahead: APP.globeCamera.groundAhead()?.distance,
         }));
+        // Shift + wheel: the camera alone (Kaveh 2026-11-27: without it the plane's map zooms first)
+        await page.keyboard.down('Shift');
         await wheel(1, -100);
+        await page.keyboard.up('Shift');
         const after = await page.evaluate(() => APP.userCamera.position.toArray());
         r.planeStep = Math.hypot(...after.map((v, i) => v - before.position[i])) / before.ahead;
 

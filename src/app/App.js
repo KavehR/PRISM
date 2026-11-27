@@ -38,12 +38,24 @@ import { createLogger } from '../utils/Logger.js';
 import { controlExclusions } from './ControlFolders.js';
 import { DatasetEventRouter } from './DatasetEventRouter.js';
 import { createGlobeCamera } from './GlobeCamera.js';
+import { CELL_DEG } from './GlobeViewport.js';
 import { createMeasure } from './Measure.js';
+import { createPositionField, niceStep, STEP_SHARE } from './PositionField.js';
 
 const log = createLogger('App');
 
 /** The surface and depth exaggeration a page and every new project start with (Kaveh 2026-11-13) */
 export const DEFAULT_EXAGGERATION = 40;
+
+/**
+ * The held arrows' pace (Kaveh 2026-11-27: "too violent at high zoom levels, making the user easily lost"): the ground
+ * crosses this share of the 3-D view's width a second at every zoom, both projections, whatever the screen's rate (the
+ * status bar's Position steps a tenth: about three steps a second)
+ */
+export const ARROW_SHARE = 1 / 3;
+
+// Where the view's ground is not known (no camera or canvas yet): degrees a second, the old pace at 60 frames a second
+const ARROW_FALLBACK_DEG = 15;
 
 /**
  * The direction towards a light from the camera (Kaveh 2026-11-16, Lighting Mode "From Camera"), in the camera's
@@ -314,16 +326,77 @@ export function linkViewport(app, { labels }) {
     globeCamera.bindControls(app.controls);
     globeCamera.sync();
 
-    /** The corner labels; the lasso's geographic bounds (the plane's) and the status bar's centre position follow */
+    const onGlobe = () => app.currentProjection === 'spherical' && !!globe;
+
+    /**
+     * The data viewport's centre to (lon, lat) (Kaveh 2026-11-27, the status bar's Position, typed or stepped): on the
+     * plane its view, as near as the world allows, the planar clipping with it as the arrows move it, the terrain asked
+     * at once; on the globe the globe turns under the camera, its heading kept, the clipping following a box a saved
+     * state narrowed
+     */
+    function moveCentre(lon, lat) {
+        if (onGlobe()) {
+            const move = globe.moveTo(lon, lat);
+            if (!move) return;
+            if (move.boxChanged) app.clippingManager?.setGlobeClippingToViewport(globe.box());
+            globeCamera.sync();
+        } else {
+            vm.setCentre(lon, lat);
+            app.clippingManager?.setPlanarClippingToViewport();
+            vm.onResetDEMThrottle?.();
+        }
+        updateLabels();
+        app.requestRender?.(2);
+    }
+
+    // The status bar's Position (Kaveh 2026-11-27): the centre, editable, its steps a tenth of the ground in view
+    const position = createPositionField(document.getElementById('status-position'), {
+        step: () => niceStep(globeCamera.viewDegrees() * STEP_SHARE),
+        room: () => (onGlobe() ? null : (vm.centreRoom?.() ?? null)),
+        moveTo: moveCentre,
+        // A step button held (Kaveh 2026-11-27): its arrow key held, the centre moving on at the arrows' pace; on the
+        // globe upside down (past a pole) the keys turn it the other way round (GlobeViewport.turn): East stays east
+        hold: (axis, dir) => {
+            if (!vm.keys) return null;
+            const upright = !onGlobe() || globe.northUp();
+            const forward = upright ? dir > 0 : dir < 0;
+            const key = axis === 'lon' ? (forward ? 'ArrowRight' : 'ArrowLeft') : forward ? 'ArrowUp' : 'ArrowDown';
+            vm.keys[key] = true;
+            return () => {
+                vm.keys[key] = false;
+            };
+        },
+    });
+
+    /** The corner labels; the lasso's geographic bounds (the plane's) and the status bar's Position follow */
     function updateLabels() {
         const bounds = labels.update();
         if (bounds && app.lassoTool && !bounds.globe) {
             app.lassoTool.setGeoBounds(bounds);
         }
-        if (bounds && labels.centerVisible) {
-            const el = document.getElementById('status-position');
-            if (el) el.textContent = `${labels._fmtLon(bounds.centerLon)}, ${labels._fmtLat(bounds.centerLat)}`;
+        if (bounds) position?.show(bounds.centerLon, bounds.centerLat);
+    }
+
+    // The held arrows: the time of the frame before (null: none held)
+    let arrowsAt = null;
+
+    /**
+     * How far the held arrows move the centre this frame, in cells of the plane's grid (Kaveh 2026-11-27): ARROW_SHARE
+     * of the ground the view's width shows a second (GlobeCamera.viewDegrees), by the time since the frame before; a
+     * page's own fixed pace (`moveSpeed`, cells a frame; on the globe slowed by turnScale, as before)
+     * @returns {number} 0 when none is held
+     */
+    function arrowCells(now) {
+        const k = vm.keys ?? {};
+        if (!(k.ArrowLeft || k.ArrowRight || k.ArrowUp || k.ArrowDown)) {
+            arrowsAt = null;
+            return 0;
         }
+        if (vm.moveSpeed != null) return vm.moveSpeed * (onGlobe() ? globeCamera.turnScale() : 1);
+        const dt = arrowsAt === null ? 1 / 60 : Math.min(Math.max((now - arrowsAt) / 1000, 0), 0.1);
+        arrowsAt = now;
+        const seen = globeCamera.viewDegrees();
+        return ((seen > 0 ? seen * ARROW_SHARE : ARROW_FALLBACK_DEG) * dt) / CELL_DEG;
     }
 
     vm.onViewportChanged = () => {
@@ -363,14 +436,14 @@ export function linkViewport(app, { labels }) {
 
     /**
      * The held keys on the globe: + and − move the camera as the wheel does (Kaveh 2026-11-23, "Zoom like the wheel":
-     * GlobeCamera.keyZoom); the arrows turn the globe under it (Kaveh 2026-11-15, "Globe turns, camera stays"), slower
-     * as it closes in (turnScale); the clipping follows a box a saved state narrowed.
+     * GlobeCamera.keyZoom); the arrows turn the globe under it (Kaveh 2026-11-15, "Globe turns, camera stays"), the
+     * ground crossing the view at one pace at every height (arrowCells; Kaveh 2026-11-27); the clipping follows a box a
+     * saved state narrowed.
      */
-    function globeKeys() {
+    function globeKeys(now) {
         const zoomed = globeCamera.keyZoom(vm.keys);
-        const k = vm.keys;
-        const arrows = k.ArrowLeft || k.ArrowRight || k.ArrowUp || k.ArrowDown;
-        const move = arrows ? globe?.navigate(vm.keys, vm.moveSpeed * globeCamera.turnScale()) : null;
+        const cells = arrowCells(now);
+        const move = cells > 0 ? globe?.navigate(vm.keys, cells) : null;
         if (!move && !zoomed) return;
         if (move?.boxChanged) app.clippingManager?.setGlobeClippingToViewport(globe.box());
         // Drawn turned and grown from this frame on: the labels read it
@@ -425,10 +498,14 @@ export function linkViewport(app, { labels }) {
      * view + moves the camera on, − takes it back first (Kaveh 2026-11-26, "Camera goes on": GlobeCamera.planeKeyZoom)
      */
     function keyboard() {
-        if (app.currentProjection === 'spherical' && globe) globeKeys();
+        const now = performance.now();
+        if (onGlobe()) globeKeys(now);
         else {
             const camera = globeCamera.planeKeyZoom(vm.keys);
-            vm.processKeyboardInput(() => app.clippingManager.setPlanarClippingToViewport(), { zoom: !camera });
+            vm.processKeyboardInput(() => app.clippingManager.setPlanarClippingToViewport(), {
+                zoom: !camera,
+                pan: arrowCells(now),
+            });
         }
         updateLabels();
         updateSun();

@@ -107,8 +107,10 @@ export class ConsolePanel {
     _addStatusBarButton() {
         const button = document.createElement('div');
         button.textContent = 'Console';
+        // On the right (app.css: just after the Position, Kaveh 2026-11-27)
+        button.className = 'status-console';
         button.style.cssText =
-            'margin-left: auto; background: #4fc3f7; color: #000; padding: 2px 10px; border-radius: 3px; ' +
+            'background: #4fc3f7; color: #000; padding: 2px 10px; border-radius: 3px; ' +
             'font: bold 11px Play, sans-serif; cursor: pointer; line-height: 18px;';
         button.addEventListener('click', () => this.toggle());
         document.getElementById('status-bar')?.appendChild(button);

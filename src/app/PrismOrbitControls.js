@@ -77,6 +77,9 @@ class PrismOrbitControls extends EventDispatcher {
         // for the constant step: a share of the camera's distance to the ground ahead (GlobeCamera.bindControls; Kaveh
         // 2026-11-26, "By ground distance"; on the globe its height before, 2026-11-18)
         this.wheelDistance = null;
+        // The host's own wheel (Kaveh 2026-11-27, by what the pointer is over): (notches, the wheel's event) => true when
+        // it moved the camera or the view itself; else the orbit's move above
+        this.wheelAt = null;
         // The perspective camera's near plane a thousandth of the orbit's radius; false: the host places it (GlobeCamera
         // placeNear: by the ground's distance, Kaveh 2026-11-26)
         this.autoNear = true;
@@ -837,8 +840,9 @@ class PrismOrbitControls extends EventDispatcher {
         if (this._state !== _STATE.NONE && this._state !== _STATE.ROTATE) return;
         event.preventDefault();
 
-        // Normalize deltaY across deltaMode (pixel / line / page)
-        let dy = event.deltaY;
+        // Normalize deltaY across deltaMode (pixel / line / page); Shift turns a mouse wheel sideways in browsers (its
+        // turn then in deltaX): Shift + wheel is the camera alone (Kaveh 2026-11-27)
+        let dy = event.deltaY || (event.shiftKey ? event.deltaX : 0);
         if (event.deltaMode === 1) dy *= 16;
         else if (event.deltaMode === 2) dy *= 100;
 
@@ -846,6 +850,13 @@ class PrismOrbitControls extends EventDispatcher {
         if (event.ctrlKey && !this._controlActive) dy *= 10;
 
         this.dispatchEvent(_startEvent);
+
+        // The host's wheel by what the pointer is over (Kaveh 2026-11-27): it moves the camera or the plane's view itself
+        if (this.wheelAt?.(dy / 100, event)) {
+            this.update();
+            this.dispatchEvent(_endEvent);
+            return;
+        }
 
         if (this.object.isOrthographicCamera) {
             // Ortho: scale camera.zoom (translation has no visual effect)

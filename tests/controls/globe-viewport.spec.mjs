@@ -57,9 +57,11 @@ const HELPERS = () => {
             });
         },
         async turn(keys, turns, speed) {
+            // A fixed pace (cells a frame) while held; the zoom's own after (Kaveh 2026-11-27)
+            const pace = vm.moveSpeed;
             vm.moveSpeed = speed;
             await hold(keys, turns);
-            vm.moveSpeed = 0.5;
+            vm.moveSpeed = pace;
         },
         /**
          * Hold + or − until the camera stops (Kaveh 2026-11-23, "Zoom like the wheel": it closes in on the ground in
@@ -160,7 +162,10 @@ test.describe('Globe data viewport', () => {
                 // Drawn with the user's camera carried into the globe's frame
                 twin: APP.camera !== APP.userCamera,
                 label: label.textContent,
-                status: document.getElementById('status-position').textContent,
+                // The status bar's Position: its longitude and latitude fields
+                status: [...document.querySelectorAll('#status-position .position-input')]
+                    .map((input) => input.value)
+                    .join(', '),
                 demSun: dem.sphereMaterial.uniforms.uSunDirection.value.toArray(),
                 light: APP.sunLight.position.toArray(),
                 sun: sun.toArray(),

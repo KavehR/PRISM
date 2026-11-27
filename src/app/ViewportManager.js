@@ -40,7 +40,9 @@ export class ViewportManager {
         this.fractionalOffsetX = APP.fractionalOffsetX ?? 0.0;
         this.fractionalOffsetY = APP.fractionalOffsetY ?? 0.0;
         this.keys = APP.keys || {};
-        this.moveSpeed = APP.moveSpeed ?? 0.5;
+        // The arrows' pace when set: cells a frame (tests, a page's own); null: by the zoom, a share of the view's width
+        // a second (Kaveh 2026-11-27: App.js linkViewport hands it to processKeyboardInput)
+        this.moveSpeed = APP.moveSpeed ?? null;
         this._zoomCenter = APP._zoomCenter ?? null;
 
         // ── Volume world data of a spin-off page (normalized Float32Array) ──
@@ -289,6 +291,48 @@ export class ViewportManager {
             edges: { west: edges.lonMin, east: edges.lonMax, south: edges.latMin, north: edges.latMax },
             key: `${sr.offsetX},${sr.offsetY},${sr.sizeX},${sr.sizeY}`,
         };
+    }
+
+    /**
+     * How far the view's centre may go (degrees): the plane cannot pass 180° or a pole, so its centre stays half its
+     * size from the world's sides (the whole world's view cannot move)
+     * @returns {{west: number, east: number, south: number, north: number}}
+     */
+    centreRoom() {
+        const { lonMin, lonMax, latMin, latMax } = this.APP.DATA_EXTENTS;
+        const sr = this.sourceRegion;
+        const cellLon = (lonMax - lonMin) / this.APP.WORLD_SIZE.x;
+        const cellLat = (latMax - latMin) / this.APP.WORLD_SIZE.y;
+        return {
+            west: lonMin + (sr.sizeX / 2) * cellLon,
+            east: lonMax - (sr.sizeX / 2) * cellLon,
+            south: latMin + (sr.sizeY / 2) * cellLat,
+            north: latMax - (sr.sizeY / 2) * cellLat,
+        };
+    }
+
+    /**
+     * The view's centre at (lon, lat), its size kept (Kaveh 2026-11-27, the status bar's Position: typed or stepped),
+     * as near as the plane allows (centreRoom), past the cells by the pan's fraction as the arrows leave it; the layers,
+     * the labels and the listeners follow (recreateTexture).
+     * @param {number} lon - Degrees
+     * @param {number} lat - Degrees
+     */
+    setCentre(lon, lat) {
+        if (!Number.isFinite(lon) || !Number.isFinite(lat)) return;
+        const { x: W, y: H } = this.APP.WORLD_SIZE;
+        const { lonMin, lonMax, latMin, latMax } = this.APP.DATA_EXTENTS;
+        const sr = this.sourceRegion;
+        const halfX = sr.sizeX / 2;
+        const halfY = sr.sizeY / 2;
+        const cx = Math.max(halfX, Math.min(W - halfX, ((lon - lonMin) * W) / (lonMax - lonMin)));
+        const cy = Math.max(halfY, Math.min(H - halfY, ((latMax - lat) * H) / (latMax - latMin)));
+        sr.offsetX = Math.max(0, Math.min(W - sr.sizeX, Math.round(cx - halfX)));
+        sr.offsetY = Math.max(0, Math.min(H - sr.sizeY, Math.round(cy - halfY)));
+        this.fractionalOffsetX = cx - (sr.offsetX + halfX);
+        this.fractionalOffsetY = cy - (sr.offsetY + halfY);
+        this._zoomCenter = null;
+        this.recreateTexture();
     }
 
     /**
@@ -643,11 +687,13 @@ export class ViewportManager {
         const APP = this.APP;
 
         // Use stored zoom center if available (survives offset clamping),
-        // otherwise compute from current viewport. Panning resets this.
+        // otherwise the centre as drawn, its pan fraction too (a centre typed or
+        // panned past the cells keeps its place: no half-cell jump as + starts).
+        // Panning resets this.
         if (!this._zoomCenter) {
             this._zoomCenter = {
-                x: this.sourceRegion.offsetX + this.sourceRegion.sizeX / 2,
-                y: this.sourceRegion.offsetY + this.sourceRegion.sizeY / 2,
+                x: this.sourceRegion.offsetX + this.sourceRegion.sizeX / 2 + this.fractionalOffsetX,
+                y: this.sourceRegion.offsetY + this.sourceRegion.sizeY / 2 + this.fractionalOffsetY,
             };
         }
         const cx = this._zoomCenter.x;
@@ -704,8 +750,12 @@ export class ViewportManager {
         this.viewportSize.x = newSizeX;
         this.viewportSize.y = newSizeY;
 
-        this.fractionalOffsetX = 0;
-        this.fractionalOffsetY = 0;
+        // What the whole cells leave of the zoom centre (as getStableGeoCenter
+        // clamps it): the labels and the next pan start from the centre drawn
+        const halfX = newSizeX / 2;
+        const halfY = newSizeY / 2;
+        this.fractionalOffsetX = Math.max(halfX, Math.min(APP.WORLD_SIZE.x - halfX, cx)) - (newOffsetX + halfX);
+        this.fractionalOffsetY = Math.max(halfY, Math.min(APP.WORLD_SIZE.y - halfY, cy)) - (newOffsetY + halfY);
 
         log.info('Zoom applied:', { factor, size: [newSizeX, newSizeY] });
         return true;
@@ -718,6 +768,35 @@ export class ViewportManager {
      */
     atZoomMax() {
         return this._continuousSizeX <= MIN_VIEWPORT_CELLS * (1 + 1e-9);
+    }
+
+    /**
+     * Whether − can grow the view no further: every column of the world (past it the wheel backs the camera away:
+     * GlobeCamera.wheelAt, Kaveh 2026-11-27)
+     * @returns {boolean}
+     */
+    atZoomMin() {
+        return this._continuousSizeX >= this.APP.WORLD_SIZE.x * (1 - 1e-9);
+    }
+
+    /**
+     * The view zoomed by `factor` about a place, which stays where it is drawn (Kaveh 2026-11-27, the wheel over the
+     * map: "Towards the pointer"): its size as + and − change it (zoomViewport: MIN_VIEWPORT_CELLS a side at the
+     * least, the world at the most), its centre moved towards the place by what the size lost, as near as the world
+     * allows (setCentre); the layers and labels follow
+     * @param {number} lon - Degrees
+     * @param {number} lat - Degrees
+     * @param {number} factor - Under 1: in
+     * @returns {boolean} Whether its size changed
+     */
+    zoomAt(lon, lat, factor) {
+        const c = this.getStableGeoCenter();
+        const before = this._continuousSizeX;
+        this.zoomViewport(factor);
+        const kept = this._continuousSizeX / before;
+        if (!(Math.abs(kept - 1) > 1e-12)) return false;
+        this.setCentre(lon + (c.lon - lon) * kept, lat + (c.lat - lat) * kept);
+        return true;
     }
 
     // ====================================================================
@@ -776,10 +855,11 @@ export class ViewportManager {
      * the onIdlePrefetch callback (wired to coastline tile prefetch).
      *
      * @param {Function} [onNavUpdate] - Optional extra callback after navigation update
-     * @param {{zoom?: boolean}} [opts] - zoom false: + and − left alone this frame (the camera took them: past the
-     *   smallest view, GlobeCamera.planeKeyZoom)
+     * @param {{zoom?: boolean, pan?: number}} [opts] - zoom false: + and − left alone this frame (the camera took them:
+     *   past the smallest view, GlobeCamera.planeKeyZoom); pan: the held arrows' move this frame in cells (Kaveh
+     *   2026-11-27: by the zoom, App.js linkViewport), else `moveSpeed`
      */
-    processKeyboardInput(onNavUpdate, { zoom = true } = {}) {
+    processKeyboardInput(onNavUpdate, { zoom = true, pan } = {}) {
         const now = performance.now();
         const overBudget = this._prevFrameStart > 0 && now - this._prevFrameStart > 14;
         this._prevFrameStart = now;
@@ -792,29 +872,30 @@ export class ViewportManager {
         // keys were cleared after each read, limiting pan to OS key-repeat
         // rate (~30Hz). Now pans at full frame rate with sub-pixel smoothing
         // via fractional offset in getStableGeoCenter().
+        const pace = pan ?? this.moveSpeed ?? 0.5;
         let isPanning = false;
         let panDx = 0,
             panDy = 0;
         if (this.keys['ArrowRight']) {
-            this.fractionalOffsetX += this.moveSpeed;
+            this.fractionalOffsetX += pace;
             this._zoomCenter = null;
             isPanning = true;
             panDx = 1;
         }
         if (this.keys['ArrowLeft']) {
-            this.fractionalOffsetX -= this.moveSpeed;
+            this.fractionalOffsetX -= pace;
             this._zoomCenter = null;
             isPanning = true;
             panDx = -1;
         }
         if (this.keys['ArrowUp']) {
-            this.fractionalOffsetY -= this.moveSpeed;
+            this.fractionalOffsetY -= pace;
             this._zoomCenter = null;
             isPanning = true;
             panDy = 1;
         }
         if (this.keys['ArrowDown']) {
-            this.fractionalOffsetY += this.moveSpeed;
+            this.fractionalOffsetY += pace;
             this._zoomCenter = null;
             isPanning = true;
             panDy = -1;
@@ -842,6 +923,18 @@ export class ViewportManager {
             );
             this.fractionalOffsetY -= integerOffset;
             needsUpdate = true;
+        }
+
+        // At the world's sides the centre stops (centreRoom): no fraction past them (the labels and the status bar's
+        // Position read it)
+        if (isPanning) {
+            const sr = this.sourceRegion;
+            const fit = (offset, size, whole, fraction) => {
+                const half = size / 2;
+                return Math.max(half, Math.min(whole - half, offset + half + fraction)) - (offset + half);
+            };
+            this.fractionalOffsetX = fit(sr.offsetX, sr.sizeX, APP.WORLD_SIZE.x, this.fractionalOffsetX);
+            this.fractionalOffsetY = fit(sr.offsetY, sr.sizeY, APP.WORLD_SIZE.y, this.fractionalOffsetY);
         }
 
         // Continuous per-frame zoom using the shared ZOOM_RATE constant.
