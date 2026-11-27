@@ -101,6 +101,7 @@ PRISM.boot('#manifest', {
         draw(now) {
             panels.tick();
             hover.tick(now);
+            viewLinks.overlays();
         },
         after: countFps,
     },

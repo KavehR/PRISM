@@ -585,6 +585,9 @@
 
                         // Volume debug voxel, pinned voxels and voxel tooltip
                         hover.tick(now);
+
+                        // The scale ruler and the Measure tool in the view's corner
+                        viewLinks.overlays();
                     },
                     after: _updateStatusBar,
                 },

@@ -38,6 +38,7 @@ import { createLogger } from '../utils/Logger.js';
 import { controlExclusions } from './ControlFolders.js';
 import { DatasetEventRouter } from './DatasetEventRouter.js';
 import { createGlobeCamera } from './GlobeCamera.js';
+import { createMeasure } from './Measure.js';
 
 const log = createLogger('App');
 
@@ -433,7 +434,20 @@ export function linkViewport(app, { labels }) {
         updateSun();
     }
 
-    return { updateLabels, keyboard };
+    /**
+     * Each drawn frame, the camera placed: the scale ruler and the Measure tool in the view's corner (Kaveh 2026-11-27;
+     * Measure.js), made at the first frame (the page makes its renderer after this link), none without that corner
+     */
+    let measure;
+    function overlays() {
+        if (measure === undefined && app.renderer) {
+            measure = createMeasure(app);
+            app.measure = measure;
+        }
+        measure?.tick();
+    }
+
+    return { updateLabels, keyboard, overlays };
 }
 
 /**

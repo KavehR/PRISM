@@ -89,6 +89,80 @@
     border-color: #4fc3f7;
     color: #fff;
 }
+/* The scale ruler and the Measure button (Measure.js, Kaveh 2026-11-27): the ruler lets the view's pointer through */
+#nav-overlay .nav-measure {
+    display: flex;
+    align-items: flex-end;
+    gap: 6px;
+    pointer-events: none;
+}
+#nav-overlay .nav-measure-btn {
+    pointer-events: auto;
+}
+.scale-ruler {
+    /* Room for the end labels, centred on their ticks */
+    padding: 0 24px 0 6px;
+    margin-bottom: 1px;
+    pointer-events: none;
+    filter: drop-shadow(0 0 1px #000) drop-shadow(0 0 1px #000);
+}
+.scale-inner {
+    position: relative;
+    width: 120px;
+    height: 26px;
+}
+.scale-ruler-none {
+    visibility: hidden;
+}
+.scale-bar {
+    position: absolute;
+    left: 0;
+    right: 0;
+    bottom: 2px;
+    height: 7px;
+    border: 2px solid rgba(255, 255, 255, 0.9);
+    border-top: none;
+    box-sizing: border-box;
+}
+.scale-bar::after {
+    content: '';
+    position: absolute;
+    left: 50%;
+    bottom: 0;
+    height: 5px;
+    border-left: 2px solid rgba(255, 255, 255, 0.9);
+    transform: translateX(-1px);
+}
+.scale-label {
+    position: absolute;
+    top: 0;
+    transform: translateX(-50%);
+    font-size: 11px;
+    line-height: 13px;
+    color: rgba(255, 255, 255, 0.95);
+    white-space: nowrap;
+}
+.scale-label-0 {
+    left: 0;
+}
+.scale-label-1 {
+    left: 50%;
+}
+.scale-label-2 {
+    left: 100%;
+}
+.measure-label {
+    position: fixed;
+    z-index: 10002;
+    pointer-events: none;
+    background: rgba(10, 10, 21, 0.85);
+    border: 1px solid #4fc3f7;
+    border-radius: 3px;
+    padding: 2px 6px;
+    color: #fff;
+    font-size: 12px;
+    white-space: nowrap;
+}
 #status-bar {
     position: fixed;
     bottom: 0;
