@@ -66,7 +66,8 @@ test('the panel holds the folders kept, the dataset zone after View and Projecti
                 renderer: { domElement: document.createElement('canvas') },
                 controls: { target: new THREE.Vector3(), update() {}, dispose() {} },
                 clippingManager: { createFolder: (panel) => panel.addFolder('Geographic Clipping') },
-                layers: { setProjection() {} },
+                // Its layers as the app's (a LayerList: iterable): Data Centre, the start's orbit, reads them
+                layers: { setProjection() {}, *[Symbol.iterator]() {} },
                 currentProjection: 'planar',
             };
             const panel = createControlFolders(app, { motion: { switchView() {}, setOrthographic() {} } });

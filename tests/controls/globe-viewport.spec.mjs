@@ -10,7 +10,7 @@
  * was; back on the plane the view takes what the globe shows in the middle of the screen (a box a saved state
  * narrowed: that box, shifted to fit across 180°), and an untouched return to the globe brings its centre back; a
  * project file keeps it ("Save it"); Reset Clipping on the globe gives back the whole globe; mouse drags there are the
- * Orbit Mode's, Auto-Center from the start, about the vertical through the centre.
+ * Orbit Mode's, in Auto-Center about the vertical through the centre (Data Centre's own: data-centre.spec.mjs).
  */
 /* global G, bundledId */
 import { test, expect } from '../fixtures/prism-app.fixture.mjs';
@@ -599,11 +599,17 @@ test.describe('Globe data viewport', () => {
         close(r.clip, [e.lonMin, e.lonMax, e.latMin, e.latMax]);
     });
 
-    test("mouse drags on the globe: the Orbit Mode's, Auto-Center from the start (Kaveh 2026-11-15): sideways about the vertical through the orbit's target ('Globe turns, camera stays'), the camera's right level, reversed upside down as Blender; its pivot in the volume under the pointer, in the user's frame; back on the plane north up", async ({
+    test("mouse drags on the globe: the Orbit Mode's, in Auto-Center (Kaveh 2026-11-15): sideways about the vertical through the orbit's target ('Globe turns, camera stays'), the camera's right level, reversed upside down as Blender; its pivot in the volume under the pointer, in the user's frame; back on the plane north up", async ({
         prismPage: page,
     }) => {
         // The splash gone, a point of the 3-D view no panel covers
         await page.waitForFunction(() => !document.querySelector('.prism-splash'), null, { timeout: 120000 });
+        // Auto-Center picked in View > Orbit Mode (Data Centre from the start since 2026-11-28)
+        await page.evaluate(() => {
+            const select = APP.controlPanel.controls.get('Orbit Mode').element;
+            select.value = 'Auto-Center';
+            select.dispatchEvent(new Event('change'));
+        });
         const spot = await page.evaluate(() => {
             const canvas = APP.renderer.domElement;
             const rect = canvas.getBoundingClientRect();

@@ -4,9 +4,9 @@
  * depth, the cursor label, the disc on the surface, its Raw Data row — and
  * leaving the view clears them; on the globe (Kaveh 2026-11-14) the point
  * under the pointer on the raised sphere, its longitude and latitude, the disc
- * there; the orbit starts as Auto-Center with the hover's pivot (Kaveh
- * 2026-11-15) and an Orbit Mode change gives the new orbit the same (the DEM
- * plane among its targets).
+ * there; the orbit starts as Data Centre (Kaveh 2026-11-28; Auto-Center
+ * before) with the hover's pivot (Kaveh 2026-11-15) and an Orbit Mode change
+ * gives the new orbit the same (the DEM plane among its targets).
  */
 import { test, expect } from '@playwright/test';
 import { APP_BASE } from '../helpers/app-base.mjs';
@@ -205,7 +205,7 @@ test('on the globe the pointer over the selected DEM reads the point under it: i
     expect(r.facing).toBeGreaterThan(0.5);
 });
 
-test("the orbit starts as Auto-Center with the hover's pivot; an Orbit Mode change gives the new orbit the same", async ({
+test("the orbit starts as Data Centre with the hover's pivot; an Orbit Mode change gives the new orbit the same", async ({
     page,
 }) => {
     const r = await page.evaluate(async () => {
@@ -235,6 +235,7 @@ test("the orbit starts as Auto-Center with the hover's pivot; an Orbit Mode chan
         return { start, swapped: read() };
     });
     const auto = { focus: 'auto-center', groundPlane: true, dem: true, floor: true, pivot: null, converging: false };
-    expect(r.start).toEqual({ mode: 'Auto-Center', ...auto });
+    // Data Centre from the start (Kaveh 2026-11-28, "Every page"): the same Prism orbit, its own focus
+    expect(r.start).toEqual({ mode: 'Data Centre', ...auto, focus: 'data-centre' });
     expect(r.swapped).toEqual(auto);
 });

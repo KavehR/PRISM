@@ -566,6 +566,8 @@
                         );
                     },
                     async ready() {
+                        // Data Centre keeps no view of the rows the start selected as it loaded
+                        APP.dataCentre?.forget();
                         splash.setProgress(100, 'Ready!');
                         await sleep(300);
                         await splash.hide();
@@ -1475,6 +1477,8 @@
                 _selectBundled(jsonData.select);
                 // An example: File > Save writes it again as one (ExampleFile.js)
                 projectManager.example = { file: fileName, data: jsonData, baseline: exampleStates(projectManager) };
+                // Data Centre keeps no view of the rows it selected as it loaded
+                APP.dataCentre?.forget();
                 return;
             }
 
@@ -1486,6 +1490,7 @@
             }
             await _applyPostRecipeState(loaded);
             _selectBundled(loaded?.select);
+            APP.dataCentre?.forget();
         }
 
         async function handleOpenProject() {
@@ -1512,6 +1517,8 @@
                             await runExample(APP, data);
                         }
                         await _applyPostRecipeState(data);
+                        // Data Centre keeps no view of the rows it selected as it loaded
+                        APP.dataCentre?.forget();
                         log.info('Project loaded successfully');
                     } catch (error) {
                         log.error('Failed to load project:', error);

@@ -32,8 +32,12 @@ const log = createLogger('ControlFolders');
  * camera and gaze about the barycenter of the shown volumes and grids and keeps a view per Outliner row (DataCentre.js)
  */
 export const ORBIT_MODES = Object.freeze(['Standard', 'Auto-Center', 'Horizontal', 'Free', 'Data Centre']);
-/** The orbit every page and example starts with (Kaveh 2026-11-15; Data Centre waits for his comparison) */
-export const DEFAULT_ORBIT_MODE = 'Auto-Center';
+/**
+ * The orbit every page starts with, and every new project (each example opened, File > New Project): Data Centre
+ * (Kaveh 2026-11-28, "We also need all our examples Orbit Mode and first page load autoload, to be set by default on
+ * "Data Centre"", his choices "Every page", "Each example starts in it"; Auto-Center before)
+ */
+export const DEFAULT_ORBIT_MODE = 'Data Centre';
 const FOCUS_MODES = {
     'Auto-Center': 'auto-center',
     Horizontal: 'auto-center-xz',
@@ -211,7 +215,7 @@ export function controlExclusions(manifest) {
  * it. app.controlPanel, app.controlFactory (the dataset's controls) and
  * app.setProjection(mode) (the switch the Projection dropdown runs) come
  * with it; with a View folder the orbit starts as its Orbit Mode shows
- * (Auto-Center, DEFAULT_ORBIT_MODE).
+ * (Data Centre, DEFAULT_ORBIT_MODE).
  * @param {Object} app - camera, controls, renderer, scene, projectManager,
  *   layers, clippingManager, currentProjection, currentView, manifest;
  *   volumeRenderer, lassoTool, requestRender when the page has them
@@ -397,12 +401,19 @@ function addViewFolder(app, page, panel) {
     folder.addDropdown('Camera', [...VIEWS], 'persp', (value) => page.motion.switchView(value));
     // The Data Centre orbit's pivot and the views it keeps per Outliner row (Kaveh 2026-11-27), off until chosen
     app.dataCentre = createDataCentre(app, { motion: page.motion });
-    // The orbit as the dropdown shows it: Auto-Center from the start, on the plane and the globe alike (Kaveh
-    // 2026-11-15: Blender's turntable, the camera's base parallel to the grid, over the poles)
+    // The orbit as the dropdown shows it: Data Centre from the start (DEFAULT_ORBIT_MODE), on the plane and the globe
+    // alike (Kaveh 2026-11-15: Blender's turntable, the camera's base parallel to the grid, over the poles)
     setOrbitMode(app, DEFAULT_ORBIT_MODE, page.pivot);
     folder.addDropdown('Orbit Mode', [...ORBIT_MODES], DEFAULT_ORBIT_MODE, (value) =>
         setOrbitMode(app, value, page.pivot)
     );
+    // Every new project starts in it again (each example opened, File > New Project), as from the 40x exaggeration;
+    // the user's pick lasts until then
+    eventBus.on(ProjectEvents.NEW_PROJECT, () => {
+        if (app.controls.focusMode === FOCUS_MODES[DEFAULT_ORBIT_MODE]) return;
+        setOrbitMode(app, DEFAULT_ORBIT_MODE, page.pivot);
+        panel.setValue('Orbit Mode', DEFAULT_ORBIT_MODE);
+    });
     folder.addToggle('Orthographic', false, (value) => page.motion.setOrthographic(value));
     folder.addToggle('Camera Inertia', false, (value) => {
         app.controls.enableDamping = !!value;

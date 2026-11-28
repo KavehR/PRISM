@@ -91,6 +91,10 @@ PRISM.boot('#manifest', {
             app.applyExaggeration();
             document.getElementById('no-data-message')?.remove();
         },
+        // Its selection made: Data Centre keeps no view of the rows the start selected as it loaded
+        ready() {
+            app.dataCentre?.forget();
+        },
     },
     frame: {
         input() {

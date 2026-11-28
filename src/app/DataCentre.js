@@ -413,6 +413,15 @@ export function createDataCentre(app, { motion = null } = {}) {
         tick,
         barycentre,
         pivot,
+        /**
+         * A load ended (the page's start, an example, a project opened: Data Centre from the start since Kaveh
+         * 2026-11-28): the views kept for the rows it selected as it loaded are forgotten, the row shown now its own;
+         * a user's first visit to any row moves nothing ("The view stays")
+         */
+        forget() {
+            views.clear();
+            row = rowKey();
+        },
         /** Whether the Orbit Mode is Data Centre */
         get active() {
             return active;

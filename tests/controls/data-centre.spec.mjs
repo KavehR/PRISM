@@ -156,7 +156,9 @@ test("the Outliner: its eye glides the pivot 2 s, the camera carried; leaving a 
         APP.viewportManager.setViewportFromGeo(-10, 30, 20, 50);
         APP.viewportManager.recreateTexture();
     });
-    // UU-P07's row selected before the mode: no row left in it yet
+    // UU-P07's row selected in another mode (Data Centre from the start since 2026-11-28: Auto-Center picked first),
+    // then the mode: no row left in it yet
+    await orbitMode(page, 'Auto-Center');
     await select('uup07');
     await pose(page, [2, 1.5, 2], [0, 0, 0]);
     await orbitMode(page, 'Data Centre');

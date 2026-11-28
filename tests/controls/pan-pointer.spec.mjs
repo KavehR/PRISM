@@ -4,7 +4,8 @@
  * data viewport. If right-click is pressed while hovering nothing, then the simple camera pan occur, but the data stays
  * at the same position on the grid"). A right drag pressed over the data moves its data viewport, the place grabbed
  * staying under the pointer, the camera still (the plane: its view's centre, the planar clipping following; the globe:
- * turned, its heading kept, north at the bottom too); pressed over nothing, the camera pans and the data stays.
+ * turned, its heading kept, north at the bottom too); pressed over nothing, the camera pans and the data stays (in
+ * Auto-Center; Data Centre, the start mode since 2026-11-28, turns the head there: data-centre.spec.mjs).
  */
 import { test, expect } from '../fixtures/prism-app.fixture.mjs';
 import { startupOver } from '../helpers/app-helpers.mjs';
@@ -48,11 +49,20 @@ async function rightDrag(page, a, b, steps = 12) {
 
 const apart = (a, b) => Math.hypot(...a.map((v, i) => v - b[i]));
 
+/** View > Orbit Mode set to Auto-Center, as the user sets it */
+const autoCenter = (page) =>
+    page.evaluate(() => {
+        const select = APP.controlPanel.controls.get('Orbit Mode').element;
+        select.value = 'Auto-Center';
+        select.dispatchEvent(new Event('change', { bubbles: true }));
+    });
+
 test('the plane: a right drag over the map moves the data, the place grabbed under the pointer, the camera still; over nothing the camera pans, the data stays', async ({
     prismPage: page,
 }) => {
     // The start-up's own view applied first (Prism.js applyView), never over the test's
     await startupOver(page);
+    await autoCenter(page);
     await page.evaluate(async () => {
         const vm = APP.viewportManager;
         vm.setViewportFromGeo(-10, 30, 20, 50);
@@ -101,6 +111,7 @@ test('the globe: a right drag over the globe turns it, the place grabbed under t
     prismPage: page,
 }) => {
     await startupOver(page);
+    await autoCenter(page);
     await page.evaluate(async () => {
         APP.viewportManager.setViewportFromGeo(-180, 180, -90, 90);
         APP.viewportManager.recreateTexture();
