@@ -8,8 +8,9 @@
     /* Initial floating position set in JS; DockManager overrides when docked */
     min-width: 300px;
     min-height: 80px;
-    padding: 15px;
-    padding-bottom: 15px;
+    /* None at the top: the title bar spans the window's top edge, as every window's does (inside the
+       padding, the active window's highlight was a box around the title row: Kaveh 2026-11-28) */
+    padding: 0 15px 15px;
     background: rgba(20, 20, 35, 0.95);
     border: 1px solid #333355;
     border-radius: 5px;
@@ -21,11 +22,27 @@
 
 #gradient-editor-title {
     color: #4fc3f7;
-    margin-bottom: 10px;
+    /* Across the window's width, under its rounded corners, like the other windows' title bars */
+    margin: 0 -15px 10px;
+    padding: 6px 15px;
+    border-radius: 4px 4px 0 0;
     font-size: 12px;
     cursor: move;
     user-select: none;
     -webkit-user-select: none;
+    /* One line whatever the window's width: the title shrinks first (…, its whole text in its tooltip),
+       then the drop-down; the zoom and window buttons keep their size, inside the window */
+    white-space: nowrap;
+}
+
+#gradient-editor-title-text {
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+}
+
+.gradient-zoom {
+    flex: none;
 }
 
 /* The "Color Ramp" drop-down beside the title (its label drawn here: the title's text stays the layer's) */
@@ -33,17 +50,25 @@
     display: flex;
     align-items: center;
     gap: 6px;
+    flex: 0 1 auto;
+    min-width: 0;
     margin-left: 8px;
     cursor: default;
 }
 
 .gradient-ramp::before {
     content: 'Color Ramp';
+    flex: 0 1 auto;
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
     color: #9fb8c8;
     white-space: nowrap;
 }
 
 .gradient-ramp select {
+    flex: 0 1 150px;
+    min-width: 56px;
     max-width: 150px;
     padding: 1px 4px;
     background: #14142a;

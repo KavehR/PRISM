@@ -276,6 +276,7 @@ export class GradientManager {
         const volDecimals = Math.abs(fullRange) < 10 ? 2 : Math.abs(fullRange) < 100 ? 1 : 0;
         const fmt = (val) => (unit ? `${val.toFixed(volDecimals)} ${unit}` : val.toFixed(volDecimals));
         titleText.textContent = `${name} (${fmt(displayMin)} to ${fmt(displayMax)})`;
+        titleText.title = titleText.textContent; // whole, where the title bar shortens it
 
         const wrapper = document.querySelector('.grp-wrapper');
         if (!wrapper) return;
@@ -346,6 +347,7 @@ export class GradientManager {
             return unitBefore ? `${labelUnit}${v.toFixed(decimals)}` : `${v.toFixed(decimals)} ${labelUnit}`;
         };
         titleText.textContent = `${labelTitle} Color Gradient (${fmtVal(minZ)} to ${fmtVal(maxZ)})`;
+        titleText.title = titleText.textContent;
 
         const wrapper = document.querySelector('.grp-wrapper');
         if (!wrapper) return;
@@ -823,6 +825,7 @@ export class GradientManager {
 
         // Left group: zoom controls
         const zoomGroup = document.createElement('span');
+        zoomGroup.className = 'gradient-zoom';
         zoomGroup.style.cssText = 'display: flex; align-items: center; user-select: none;';
 
         const btnZoomOut = document.createElement('button');
