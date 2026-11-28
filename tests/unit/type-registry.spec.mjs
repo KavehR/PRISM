@@ -225,7 +225,8 @@ const CONTROL_IDS = {
     'vector-field': [...EXAG, 'color_ramp', 'opacity'],
     'vector-features': ['placement', 'layer_color'],
     '2d-field': [...EXAG, 'opacity', 'relief', 'color_ramp'],
-    wms: [...EXAG, 'opacity'],
+    // Its colours: the Gradient Editor (Kaveh 2026-11-28, "Server Bitmap")
+    wms: [...EXAG, 'opacity', 'color_ramp'],
     sos: [...EXAG, 'placement', 'opacity', 'sos_point_size'],
     'ts-water-column': [...EXAG, 'ts_render_mode', 'ts_opacity', 'ts_screen_size'],
     'geotraces-station': [
@@ -283,7 +284,7 @@ test('control schemas come from the registrations', async ({ page }) => {
             deepVolume: ids(deepVolume).slice(-1)[0],
             lonSamples: byId(deepVolume, 'resolution_lon').default,
             thresholdUnit: byId(deepVolume, 'threshold_min').options.unit,
-            wms: ids(wms).slice(3),
+            wms: ids(wms).slice(4),
             wmsElevation: byId(wms, 'wms_elevation').options.choices[0].label,
             // A server's long depths read rounded; the value sent stays exact
             wmsDepths: byId(

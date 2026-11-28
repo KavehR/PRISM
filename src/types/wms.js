@@ -1,5 +1,5 @@
 import { typeRegistry } from './TypeRegistry.js';
-import { PLANAR_SPHERICAL, elevationEntries, opacityControl, serviceEntry } from './common.js';
+import { PLANAR_SPHERICAL, colorRampControl, elevationEntries, opacityControl, serviceEntry } from './common.js';
 import { createWmsBridge } from '../ui/bridges/ControlBridges.js';
 import { createWmsLayer } from '../layers/WmsLayer.js';
 
@@ -24,6 +24,8 @@ const service = serviceEntry('wmsMetadata', [
     'tileGrid',
     // Drawn on its terrain's land only (Kaveh 2026-11-24, "On land only")
     'landOnly',
+    // The legend its data declares (PRISM's own tiles: Kaveh 2026-11-28, "Its own legend"): its Server Bitmap
+    'legend',
 ]);
 
 /** OGC WMS raster overlay (server-rendered map tiles; or a picture imported from a file). */
@@ -46,6 +48,15 @@ typeRegistry.register({
     restore: restoreWms,
     // Data Resolution also sets the WMS tile zoom.
     globalControls: ['Data Resolution'],
+    // Its colours in the Gradient Editor (Kaveh 2026-11-28, "Server Bitmap"): its server's, its legend's colours as
+    // stops (read now: the editor shows them once read), or recoloured on another ramp
+    loadGradient(app, ds) {
+        const ramp = app.layers?.get(ds.id)?.gradient;
+        if (!ramp || typeof app.loadGradientForDEM !== 'function') return false;
+        app.loadGradientForDEM(ramp, ds);
+        ramp.read?.();
+        return true;
+    },
     // A source may name its own icon (dataMetadata.icon: a picture's).
     outliner: { icon: (ds) => ds?.dataMetadata?.icon || WMS_ICON },
 });
@@ -95,7 +106,8 @@ function wmsControls(ds) {
         wm.activeTime && listed.length && !listed.includes(wm.activeTime) ? [...listed, wm.activeTime] : listed;
     const elevVals = wm.dimensions?.elevation?.values || [];
     const isDraped = !!wm.drapeOnTerrain;
-    const schema = [...elevationEntries(), opacityControl(1.0)];
+    // Appearance › Gradient Editor: its colours (Server Bitmap, or another ramp)
+    const schema = [...elevationEntries(), opacityControl(1.0), colorRampControl(null)];
     // Draped WMS overlays reuse the DEM mesh so the user can
     // control shading on the host surface.
     if (isDraped) {

@@ -61,6 +61,7 @@ import * as THREE from 'three';
 import { calculateValidTileBounds } from '../../utils/CoordinateTransforms.js';
 import { createLogger } from '../../utils/Logger.js';
 import { FADE_NONE, TILE_FADE_GLSL, TileFades, packBefore } from '../tileFade.js';
+import { pictureScaleUniforms } from '../pictureScale.js';
 import {
     ATLAS_SAMPLE_GLSL,
     ATLAS_UNIFORMS_GLSL,
@@ -1849,6 +1850,8 @@ ${TILE_FADE_GLSL}
                                 : qtDrapeRead(float(before.x), before.y, cell, inCell, k, gdx, gdy);
                             c = mix(was, c, t);
                         }
+                        // Its colours, or recoloured on another ramp (Kaveh 2026-11-28, "Server Bitmap")
+                        c = pictureRecolourPremultiplied(c, drapeRecolour[i]);
                         // Its opacity; a layer on land only (Kaveh 2026-11-24, "On land only"), none under sea level
                         float a = info.z * (info.w > 0.5 ? drapeLand : 1.0);
                         color = color * (1.0 - c.a * a) + c.rgb * a;
@@ -2188,6 +2191,11 @@ export class GlobeQuadtree {
             qtDrapeLayer: { value: Array.from({ length: 4 }, () => new THREE.Vector4(1, 1, 0, 0)) },
             qtDrapeShift: { value: 0 },
             qtDrapeWidth: { value: DRAPE_MAP_WIDTH },
+            // Pictures recoloured on another ramp (pictureScale.js): the shared textures (the same uniform objects,
+            // their textures made on first use), the draped layers' and the picture's (setOverlayRecolour)
+            ...pictureScaleUniforms(),
+            drapeRecolour: { value: Array.from({ length: 4 }, () => new THREE.Vector2()) },
+            overlayRecolour: { value: new THREE.Vector2(...(dem._overlayRecolour ?? [0, 0])) },
             qtBox: { value: new THREE.Vector4(-180, 180, -90, 90) },
             qtBoxOn: { value: 0 },
             qtClip: { value: new THREE.Vector4(-180, 180, -90, 90) },
@@ -2357,9 +2365,10 @@ export class GlobeQuadtree {
      * The draped layers read tile by tile (DrapeTiles' quadtree mode, DEMTileRenderer.setDrapeTiles), bottom to top;
      * null: none
      * @param {{atlas: THREE.Texture, map: THREE.Texture, width: number, shift: number, keepsGround: boolean,
-     *   layers: {min: number, max: number, opacity: number, landOnly?: boolean}[]}|null} state - The tiles' array
-     *   texture; the map (a head texel per layer and level, then the bands) and its texels a row; the levels every
-     *   point is lowered by; per layer its coarsest and finest level, its opacity and whether it shows on land only
+     *   layers: {min: number, max: number, opacity: number, landOnly?: boolean, recolour?: number[]}[]}|null} state -
+     *   The tiles' array texture; the map (a head texel per layer and level, then the bands) and its texels a row; the
+     *   levels every point is lowered by; per layer its coarsest and finest level, its opacity, whether it shows on
+     *   land only and its recolouring (pictureScale.js rc)
      */
     setDrape(state) {
         const u = this.material?.uniforms;
@@ -2375,6 +2384,7 @@ export class GlobeQuadtree {
         for (let i = 0; i < count; i++) {
             const l = layers[i];
             u.qtDrapeLayer.value[i].set(l.min, l.max, l.opacity, l.landOnly ? 1 : 0);
+            u.drapeRecolour.value[i].set(l.recolour?.[0] ?? 0, l.recolour?.[1] ?? 0);
         }
         u.drapeKeepsGround.value = state.keepsGround ? 1.0 : 0.0;
     }

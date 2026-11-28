@@ -19,7 +19,7 @@ import {
     gradientRanges,
     gradientTexture,
 } from '../utils/gradientRamp.js';
-import { CUSTOM, PRESET, RAMP_GROUPS, pickedStops, rampState, stopsToCss } from '../utils/colorRamps.js';
+import { CUSTOM, PRESET, RAMP_GROUPS, SERVER_BITMAP, pickedStops, rampState, stopsToCss } from '../utils/colorRamps.js';
 
 const log = createLogger('GradientManager');
 
@@ -64,8 +64,10 @@ export class GradientManager {
         this.grapick = null;
         this._datasetTextures = new WeakMap(); // dataset → ramp texture, on pages without layers
         // The "Color Ramp" drop-down: the dataset whose ramp the editor shows (null: the neutral
-        // ramp), its <select>, and a depth > 0 while code (not the user) sets the stops
+        // ramp), whether it is a picture's (its server's colours: Server Bitmap), its <select>, and
+        // a depth > 0 while code (not the user) sets the stops
         this._rampDataset = null;
+        this._rampPicture = false;
         this._rampSelect = null;
         this._rampOptions = null;
         this._programmatic = 0;
@@ -309,8 +311,14 @@ export class GradientManager {
         const pm = this.APP.projectManager;
         const children = pm?.activeGroupChildren ?? [];
         const id = pm?.activeDatasetId ?? (children.length === 1 ? children[0] : null);
-        if (id !== datasetId || this.APP.activeGradientMode !== 'dem' || !this.APP.activeDEMRenderer) return;
-        this.updateElevationLabels(this.APP.activeDEMRenderer);
+        const ramp = this.APP.activeDEMRenderer;
+        if (id !== datasetId || this.APP.activeGradientMode !== 'dem' || !ramp) return;
+        // A picture's legend read: under Server Bitmap, its colours are the stops
+        if (this._rampPicture && this._rampDataset?.colorRamp?.name === SERVER_BITMAP) {
+            this.loadGradientForDEM(ramp, this._rampDataset);
+            return;
+        }
+        this.updateElevationLabels(ramp);
     }
 
     updateElevationLabels(demRenderer) {
@@ -375,7 +383,7 @@ export class GradientManager {
 
     /**
      * Show a layer's ramp object (DEM, 2-D field, currents, features, particles: gradientStops,
-     * settings, setGradientStops) in the editor.
+     * settings, setGradientStops; a picture's also serverStops: its server's colours) in the editor.
      * @param {Object} demRenderer - The ramp object
      * @param {Object} [dataset] - Its dataset (else found by its layer's ramp)
      */
@@ -400,7 +408,7 @@ export class GradientManager {
         }
 
         this.updateElevationLabels(demRenderer);
-        this._showRamp(dataset ?? this._datasetOfGradient(demRenderer));
+        this._showRamp(dataset ?? this._datasetOfGradient(demRenderer), !!demRenderer.serverStops);
     }
 
     restoreVolumeGradient() {
@@ -531,21 +539,25 @@ export class GradientManager {
 
     /**
      * The drop-down follows the ramp shown: its dataset's choice (the library
-     * ramp its stops are, its Preset, custom), or nothing for the neutral ramp.
+     * ramp its stops are, its Preset, a picture's Server Bitmap, custom), or
+     * nothing for the neutral ramp.
      * @param {Object|null} dataset
+     * @param {boolean} [picture] - A picture layer's ramp (its server's colours: Server Bitmap)
      */
-    _showRamp(dataset) {
+    _showRamp(dataset, picture = false) {
         this._rampDataset = dataset ?? null;
-        if (dataset) rampState(dataset, this._currentStops());
+        this._rampPicture = !!dataset && picture;
+        if (dataset) rampState(dataset, this._currentStops(), this._rampPicture);
         this._syncRampSelect();
     }
 
-    /** The drop-down's options (the layer's own Preset and custom first) and its value */
+    /** The drop-down's options (the layer's own first: Preset or Server Bitmap, custom) and its value */
     _syncRampSelect() {
         const select = this._rampSelect;
         if (!select) return;
         const state = this._rampDataset?.colorRamp ?? null;
-        const own = [state?.preset && PRESET, state?.custom && CUSTOM].filter(Boolean);
+        const first = this._rampPicture ? SERVER_BITMAP : state?.preset && PRESET;
+        const own = [first, state?.custom && CUSTOM].filter(Boolean);
         const key = own.join('|');
         if (key !== this._rampOptions) {
             this._rampOptions = key;
@@ -564,18 +576,21 @@ export class GradientManager {
     /**
      * A ramp picked in the drop-down, applied to the layer at once: a library
      * ramp gives the layer's stops (how many, where) its colours there; Preset
-     * and custom bring their own stops back.
+     * and custom bring their own stops back; a picture's Server Bitmap, its
+     * server's colours (drawn as they are).
      * @param {string} name - The option's name
      */
     applyRamp(name) {
         const dataset = this._rampDataset;
         if (!dataset || !this.grapick) return;
         const current = this._currentStops();
-        const state = rampState(dataset, current);
-        const stops = pickedStops(state, name, current);
+        const state = rampState(dataset, current, this._rampPicture);
+        const server = this._rampPicture ? (this.APP.activeDEMRenderer?.serverStops ?? null) : null;
+        const stops = pickedStops(state, name, current, server);
         if (stops?.length) {
-            this._quietly(() => this.grapick.setValue(stopsToCss(stops)));
+            // Named first: a picture's ramp object reads it as the stops reach it (its server's, or recoloured)
             state.name = name;
+            this._quietly(() => this.grapick.setValue(stopsToCss(stops)));
             this.updateGradient();
         }
         this._syncRampSelect();
@@ -704,10 +719,11 @@ export class GradientManager {
             }
         }
 
-        // Bind events: an edit by the user (not code setting the stops) makes the layer's ramp "custom"
+        // Bind events: an edit by the user (not code setting the stops) makes the layer's ramp "custom",
+        // named before the stops reach the layer (a picture's ramp object reads its name)
         const onUpdate = () => {
-            this.updateGradient();
             if (!this._programmatic) this._edited();
+            this.updateGradient();
         };
         this.grapick.on('change', onUpdate);
         this.grapick.on('handler:add', onUpdate);

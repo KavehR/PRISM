@@ -643,6 +643,8 @@ test("per tile on the terrain: a coarse level whole first, then the view's from 
         scale: 1,
         opacity: 0.8,
         landOnly: false,
+        // Its colours as drawn (no ramp picked: Server Bitmap)
+        recolour: [0, 0],
         // Level 4 over the zoom-3 mosaic (2048 px, its rows from 512): two cells per terrain tile
         affine: [0, 1 / 128, -4, 1 / 128],
         keepsGround: true,
@@ -807,6 +809,7 @@ test("per tile on the globe: its whole box at the globe's level plus one, a coar
         scale: 1,
         opacity: 0.8,
         landOnly: false,
+        recolour: [0, 0],
         // Level 4 from longitude and latitude: 16 / 360 a degree, from 180°W and 90°N
         affine: [8, +(16 / 360).toFixed(9), 4, -(16 / 360).toFixed(9)],
         keepsGround: true,
@@ -824,6 +827,7 @@ test("per tile on the globe: its whole box at the globe's level plus one, a coar
         scale: 1,
         opacity: 0.8,
         landOnly: false,
+        recolour: [0, 0],
         affine: [0, 1 / 128, -4, 1 / 128],
         shown: 128,
         fetched: 0,

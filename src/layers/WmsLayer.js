@@ -18,13 +18,18 @@
  * servers) are read tile by tile in the terrain's shader instead of a picture
  * (DrapeTiles.js, Kaveh 2026-11-14 "per-tile drape"): on a plane drawn from
  * the terrain's GPU tile atlas, and on the globe ("Globe too, after the
- * plane").
+ * plane"). Its colours (Gradient Editor, Kaveh 2026-11-28 "Server Bitmap"):
+ * its server's, or recoloured on another ramp by its legend's scale wherever
+ * it is drawn (pictureColours.js: the shaders' rc; a stack's pictures each
+ * through a small WebGL canvas, pictureRecolourer.js).
  */
 import * as THREE from 'three';
 import { WMSOverlayRenderer } from '../rendering/renderers/WMSOverlayRenderer.js';
 import { readTileGrid } from '../rendering/renderers/tileGrid.js';
 import { drapeAtlasFor } from '../rendering/DrapeAtlas.js';
+import { recolourOnGpu } from '../rendering/pictureRecolourer.js';
 import { DrapeTiles, DRAPE_MAX_LAYERS } from './DrapeTiles.js';
+import { PictureColours } from './pictureColours.js';
 import { datasetBBox, datasetOpacity } from './common.js';
 import { GlobeBoxClip, grownRadius } from './grownGlobe.js';
 import { GLOBE_R } from '../utils/CoordinateTransforms.js';
@@ -106,6 +111,9 @@ function repaint(dem, mode) {
     const shown = stackOf(dem);
     const perTile = tiledStack(dem, shown, mode);
     for (const layer of draped) if (layer._dem === dem) layer.renderer.perTile = !!perTile?.includes(layer);
+    // The terrain's one picture recoloured in its shader when one layer alone paints it (tiles: per layer; a stack's
+    // image: each layer's as it goes in, DrapeStack)
+    dem.setOverlayRecolour?.(!perTile && shown.length === 1 ? shown[0].colours.recolour() : null);
     if (perTile) {
         let tiles = tiledOn.get(dem);
         if (!tiles) tiledOn.set(dem, (tiles = new DrapeTiles(dem, { reads: readsTiles, onLost: () => repaint(dem) })));
@@ -163,6 +171,7 @@ class DrapeStack {
                 box: l.renderer._compositeBounds,
                 opacity: l._drapeOpacity(),
                 clear: l.renderer.transparent,
+                recolour: l.colours.stacked,
             }))
         );
         if (out) this.dem.setOverlayTexture(out.texture, 1.0, out.box, out.keepGround);
@@ -176,6 +185,7 @@ class DrapeStack {
                 box: l.renderer._globeBox,
                 opacity: l._drapeOpacity(),
                 clear: l.renderer.transparent,
+                recolour: l.colours.stacked,
             }))
         );
         if (out) this.dem.setGlobeOverlay(out.texture, 1.0, out.box, out.keepGround);
@@ -198,8 +208,9 @@ class StackImage {
     }
 
     /**
-     * @param {{image: HTMLCanvasElement|undefined, box: Object|undefined, opacity: number, clear: boolean}[]} parts
-     *   The layers' images and boxes (degrees), bottom to top
+     * @param {{image: HTMLCanvasElement|undefined, box: Object|undefined, opacity: number, clear: boolean,
+     *   recolour: Object|null}[]} parts - The layers' images and boxes (degrees), bottom to top; a layer recoloured
+     *   on another ramp, its scale's lookup and ramp (PictureColours.cpu)
      * @returns {{texture: THREE.CanvasTexture, box: Object, keepGround: boolean}|null} Null while none has an image
      */
     draw(parts) {
@@ -237,11 +248,20 @@ class StackImage {
             ctx.globalAlpha = Math.min(1, p.opacity);
             const x = (p.box.west - frame.west) * sx;
             const y = this.southUp ? (p.box.south - frame.south) * sy : (frame.north - p.box.north) * sy;
-            ctx.drawImage(p.image, x, y, (p.box.east - p.box.west) * sx, (p.box.north - p.box.south) * sy);
+            const image = p.recolour ? this._recoloured(p.image, p.recolour) : p.image;
+            ctx.drawImage(image, x, y, (p.box.east - p.box.west) * sx, (p.box.north - p.box.south) * sy);
         }
         ctx.globalAlpha = 1;
         this.texture.needsUpdate = true;
         return { texture: this.texture, box: { ...frame }, keepGround };
+    }
+
+    /**
+     * A layer's image recoloured on its ramp (the stack is one picture to the terrain: each layer's goes in
+     * recoloured, on the GPU: pictureRecolourer.js); as drawn without WebGL2
+     */
+    _recoloured(image, recolour) {
+        return recolourOnGpu(image, recolour) ?? image;
     }
 
     dispose() {
@@ -318,6 +338,13 @@ class WmsLayer {
             maxZoom: wm.maxZoom,
             transparent: !!wm.transparent,
         });
+        this.host = host;
+        // Its colours in the Gradient Editor (Kaveh 2026-11-28, "Server Bitmap"): its server's, or recoloured on a ramp
+        // by its legend's scale (else its brightness) wherever it is drawn
+        this.colours = new PictureColours(dataset, {
+            style: () => this.renderer.activeStyle,
+            changed: (what) => this._coloursChanged(what),
+        });
         // Images arrive after the input that asked for them: the idle loop must draw them
         // Drawn: a redraw, frames for as long as its tiles still ease in (DrapeTiles, ms)
         this.renderer.onDrawn = (fading = 0) => host.requestRender?.(2, fading);
@@ -389,6 +416,48 @@ class WmsLayer {
     /** The terrain renderer this overlay is draped on, or null. */
     get drapeTerrain() {
         return this._dem;
+    }
+
+    /**
+     * The ramp the Gradient Editor drives (its server's colours, Server Bitmap, or another ramp: PictureColours), as
+     * a DEM's
+     */
+    get gradient() {
+        return this.colours;
+    }
+
+    /**
+     * Its recolouring changed: 'mode' (on, off, its slot), 'ramp' (its ramp's colours: the shared texture has them),
+     * 'stops' (its legend read: the editor's Server Bitmap stops). Drawn again where it is drawn: its own plane and
+     * sphere segment; draped, the terrain's tiles' or picture's uniforms, or the stack's image.
+     */
+    _coloursChanged(what) {
+        if (this._disposed) return;
+        if (what === 'stops') {
+            this.host.dataChanged?.(this.dataset.id);
+            return;
+        }
+        const rc = this.colours.recolour();
+        this.renderer.setRecolour(rc);
+        if (this.draped && this.paintsTerrain) {
+            const dem = this._dem;
+            const shown = stackOf(dem);
+            if (this.renderer.perTile) {
+                if (what === 'mode') tiledOn.get(dem)?.remap();
+            } else if (shown.length === 1) {
+                dem.setOverlayRecolour?.(rc);
+            } else {
+                const stack = stacks.get(dem);
+                stack?.drawPlane(shown);
+                stack?.drawGlobe(shown);
+            }
+        }
+        this.renderer.onDrawn?.();
+    }
+
+    /** The style drawn changed (Visualization Controls › Rendering › Style): its legend's scale read again */
+    styleChanged() {
+        this.colours.styleChanged();
     }
 
     /** The draped tiles its terrain reads it through (DrapeTiles: levels, atlas), or null. */
@@ -627,6 +696,7 @@ class WmsLayer {
 
     dispose() {
         this._disposed = true;
+        this.colours.dispose();
         this._offTerrain?.();
         draped.delete(this);
         repaint(this._dem);

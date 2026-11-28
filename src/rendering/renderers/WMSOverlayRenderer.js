@@ -40,6 +40,7 @@ import { NETWORK, CACHE_CAPS, MEMORY_CAPS } from '../../utils/EngineConfig.js';
 import { eventBus } from '../../utils/EventBus.js';
 import { credentialManager } from '../../utils/CredentialManager.js';
 import { PictureSource } from '../PictureSource.js';
+import { patchPictureMaterial } from '../pictureScale.js';
 import { gridPieces } from './tileGrid.js';
 
 const log = createLogger('WMSOverlayRenderer');
@@ -418,6 +419,19 @@ export class WMSOverlayRenderer {
         this.sphereMesh.frustumCulled = false;
         this.sphereMesh.name = `wms-overlay-sphere:${this.layerName}`;
         this.sphereMesh.visible = this.projection === 'spherical';
+
+        // Recoloured on another ramp (its layer's Gradient Editor, Kaveh 2026-11-28 "Server Bitmap":
+        // pictureScale.js), plane and sphere segment alike; each draw reads whether its map is decoded to linear
+        // (a fetched image, a picture) or taken as drawn (a tile composite)
+        this._recolours = [
+            [this.planarMesh, patchPictureMaterial(this.planarMaterial)],
+            [this.sphereMesh, patchPictureMaterial(this.sphereMaterial)],
+        ];
+        for (const [mesh, u] of this._recolours) {
+            mesh.onBeforeRender = () => {
+                u.pictureLinear.value = mesh.material.map?.colorSpace === THREE.SRGBColorSpace ? 1 : 0;
+            };
+        }
 
         this.scene.add(this.planarMesh);
         this.scene.add(this.sphereMesh);
@@ -2242,6 +2256,14 @@ export class WMSOverlayRenderer {
         this.opacity = Math.max(0, Math.min(1, Number(opacity) || 0));
         this.planarMaterial.opacity = this.opacity;
         this.sphereMaterial.opacity = this.opacity;
+    }
+
+    /**
+     * Its own plane and sphere segment recoloured on its layer's ramp (pictureScale.js)
+     * @param {number[]|null} rc - [its scale: 0 as drawn, 1 its legend's, 2 its brightness; its slot]
+     */
+    setRecolour(rc) {
+        for (const [, u] of this._recolours) u.pictureRc.value.set(rc?.[0] ?? 0, rc?.[1] ?? 0);
     }
 
     setStyle(styleName) {

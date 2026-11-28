@@ -271,8 +271,16 @@ export function createWmsBridge(app, datasetId) {
                 case 'land_only':
                     layer.setLandOnly?.(!!value);
                     break;
+                case 'color_ramp':
+                    if (layer.gradient && typeof app.loadGradientForDEM === 'function') {
+                        app.loadGradientForDEM(layer.gradient, app.projectManager?.getDataset(datasetId));
+                        layer.gradient.read?.();
+                    }
+                    break;
                 case 'wms_style':
                     layer.renderer.setStyle(value);
+                    // Its legend is the style's: its scale read again (recoloured on it, Server Bitmap's stops)
+                    layer.styleChanged?.();
                     break;
                 case 'wms_time':
                     layer.renderer.setTime(value);

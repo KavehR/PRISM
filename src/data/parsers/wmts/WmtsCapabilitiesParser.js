@@ -12,7 +12,8 @@
  *   matrices  — that set's matrix identifiers, coarsest first: overlay tile
  *               zoom z is matrix z − 1
  *   bbox      — its WGS84 box { west, south, east, north }, or null
- *   styles    — [{ name, title }], its default first
+ *   styles    — [{ name, title, legendUrl? }], its default first (legendUrl: its
+ *               LegendURL, when it has one)
  *   dimensions — { time?, elevation?, …: { name, units, default, raw, values } }
  *               as WMS layers have them (the Rendering menus): a time range
  *               listed by its newest steps, the default as listed; elevations
@@ -50,13 +51,31 @@ function onOverlayGrid(set) {
     );
 }
 
-/** A layer's styles, its default first */
+/** A WMTS style's legend image (LegendURL's xlink:href), or null */
+function legendOf(style) {
+    const legend = kids(style, 'LegendURL')[0];
+    return (
+        legend?.getAttributeNS?.('http://www.w3.org/1999/xlink', 'href') ||
+        legend?.getAttribute('xlink:href') ||
+        legend?.getAttribute('href') ||
+        null
+    );
+}
+
+/** A layer's styles, its default first, each with its legend (its colour bar: the Gradient Editor's Server Bitmap) */
 function layerStyles(layer) {
     const isDefault = (s) => s.getAttribute('isDefault') === 'true';
     return kids(layer, 'Style')
         .filter((s) => text(s, 'Identifier'))
         .sort((a, b) => isDefault(b) - isDefault(a))
-        .map((s) => ({ name: text(s, 'Identifier'), title: text(s, 'Title') || text(s, 'Identifier') }));
+        .map((s) => {
+            const legendUrl = legendOf(s);
+            return {
+                name: text(s, 'Identifier'),
+                title: text(s, 'Title') || text(s, 'Identifier'),
+                ...(legendUrl && { legendUrl }),
+            };
+        });
 }
 
 /** A layer's dimensions, by lower-case name */
@@ -83,7 +102,7 @@ function layerDimensions(layer) {
 /**
  * @param {string} xmlText
  * @param {string} variable
- * @returns {{endpoint: string, layer: string, title: string, format: string, matrixSet: string, matrices: string[], bbox: {west: number, south: number, east: number, north: number}|null, styles: {name: string, title: string}[], dimensions: Object}|null}
+ * @returns {{endpoint: string, layer: string, title: string, format: string, matrixSet: string, matrices: string[], bbox: {west: number, south: number, east: number, north: number}|null, styles: {name: string, title: string, legendUrl?: string}[], dimensions: Object}|null}
  */
 export function parseWmtsLayer(xmlText, variable) {
     if (typeof xmlText !== 'string' || !xmlText.trim() || !variable) return null;

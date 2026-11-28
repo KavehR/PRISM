@@ -25,6 +25,7 @@ import {
 } from '../../utils/CoordinateTransforms.js';
 import { TODAY_FORMATS, hasFormat } from '../../utils/demPyramid.js';
 import { ELEVATION_STOPS } from '../../utils/gradientRamp.js';
+import { PICTURE_SCALE_GLSL, pictureScaleUniforms } from '../pictureScale.js';
 import {
     ATLAS_SAMPLE_GLSL,
     ATLAS_UNIFORMS_GLSL,
@@ -426,6 +427,8 @@ export class DEMTileRenderer extends BaseRenderer {
         // The draped picture of each projection (setOverlayTexture, setGlobeOverlay): the patch shows the globe's
         this._planeOverlay = null;
         this._globeOverlay = null;
+        // The picture recoloured on another ramp (setOverlayRecolour, pictureScale.js): its scale, its slot
+        this._overlayRecolour = [0, 0];
 
         const pinnedSnapshot = options.snapshotSize;
         this._pinnedSnapshotSize =
@@ -2004,6 +2007,9 @@ export class DEMTileRenderer extends BaseRenderer {
                 overlayPanOffset: { value: new THREE.Vector2(0, 0) },
                 // 1: the terrain keeps its colours under the overlay's clear pixels (a picture)
                 overlayKeepsGround: { value: 0.0 },
+                // The picture recoloured on another ramp (setOverlayRecolour; pictureScale.js)
+                overlayRecolour: { value: new THREE.Vector2(...this._overlayRecolour) },
+                ...pictureScaleUniforms(),
             },
             vertexShader: this._getVertexShader(),
             fragmentShader: this._getFragmentShader(),
@@ -2127,6 +2133,8 @@ export class DEMTileRenderer extends BaseRenderer {
             transparent: true,
             depthWrite: true, // tiles must depth-test against each other at oblique angles
         });
+        // Its picture recoloured as the others (setOverlayRecolour before it was made)
+        this._atlasMaterial.uniforms.overlayRecolour.value.set(...this._overlayRecolour);
         this.trackDisposable(this._atlasMaterial);
     }
 
@@ -2442,6 +2450,8 @@ export class DEMTileRenderer extends BaseRenderer {
             // The Render Mode on the globe too (Kaveh 2026-11-16: "I need it to check the tessellation")
             wireframe: !!this.settings.wireframe,
         });
+        // Its picture recoloured as the others (setOverlayRecolour before it was made)
+        this.sphereMaterial.uniforms.overlayRecolour.value.set(...this._overlayRecolour);
         this.trackDisposable(this.sphereMaterial);
     }
 
@@ -2641,6 +2651,7 @@ export class DEMTileRenderer extends BaseRenderer {
             uniform float overlayOpacity;
             uniform vec4 overlayBounds;
             uniform float overlayKeepsGround;
+            uniform vec2 overlayRecolour; // recoloured on another ramp (pictureScale.js: its scale, its slot)
 
             // Draped layers read tile by tile (DrapeTiles.js), as on the plane
 ${DRAPE_UNIFORMS_GLSL}
@@ -2722,9 +2733,10 @@ ${DRAPE_TILES_GLSL}
                     if (overlayOpacity > 0.0 && overlayKeepsGround < 0.5) {
                         color.rgb = vec3(0.0);
                     }
+                    // Its colours, or recoloured on another ramp
                     if (overlayColor.a > 0.01) {
                         float oa = overlayColor.a * overlayOpacity;
-                        color = vec4(mix(color.rgb, overlayColor.rgb, oa), 1.0);
+                        color = vec4(mix(color.rgb, pictureRecolour(overlayColor.rgb, overlayRecolour), oa), 1.0);
                     }
                 }
 
@@ -2922,7 +2934,8 @@ ${DRAPE_TILES_GLSL}
             uniform vec4 meshGeoBounds;  // vec4(west, south, east, north) of DEM mesh coverage
             uniform vec2 overlayPanOffset; // mosaic drift since last composite
             uniform float overlayKeepsGround; // 1: the gradient stays under the overlay (a picture)
-
+            uniform vec2 overlayRecolour; // recoloured on another ramp (pictureScale.js: its scale, its slot)
+${PICTURE_SCALE_GLSL}
             // Per-fragment sampling uniforms (shared with vertex shader)
             uniform sampler2D displacementMap;
             uniform float mean;
@@ -3039,10 +3052,10 @@ ${PLANE_LIGHT_GLSL}
                 if (overlayOpacity > 0.0 && overlayKeepsGround < 0.5) {
                     color.rgb = vec3(0.0);
                 }
-                // Blend WMS overlay on top using overlayOpacity
+                // Blend WMS overlay on top using overlayOpacity (its colours, or recoloured on another ramp)
                 if (overlayColor.a > 0.01) {
                     float oa = overlayColor.a * overlayOpacity;
-                    color = vec4(mix(color.rgb, overlayColor.rgb, oa), 1.0);
+                    color = vec4(mix(color.rgb, pictureRecolour(overlayColor.rgb, overlayRecolour), oa), 1.0);
                 }
 
                 // Lighting — user-controlled. When WMS overlay is active with
@@ -3692,10 +3705,11 @@ ${TERRAIN_COLOUR_GLSL}
      * draped picture, if any, paints them as before).
      * @param {{globe?: boolean, quadtree?: boolean, atlas: THREE.Texture, map: THREE.Texture, affine: number[],
      *   keepsGround: boolean, layers: {x0: number, y0: number, cols: number, rows: number, row: number, scale: number,
-     *   opacity: number, landOnly?: boolean}[]}|null} state - For the globe or the plane; the tiles' array texture,
-     *   the layers' maps (one texture, a band of rows each), the overlay grid at the finest layer's level as an affine
-     *   (cx, sx, cy, sy) of the plane's mosaic pixel or of the globe's longitude and latitude, and per layer its
-     *   window, its first map row, its scale from the finest level, its opacity and whether it shows on land only. For the quadtree: GlobeQuadtree.setDrape's
+     *   opacity: number, landOnly?: boolean, recolour?: number[]}[]}|null} state - For the globe or the plane; the
+     *   tiles' array texture, the layers' maps (one texture, a band of rows each), the overlay grid at the finest
+     *   layer's level as an affine (cx, sx, cy, sy) of the plane's mosaic pixel or of the globe's longitude and
+     *   latitude, and per layer its window, its first map row, its scale from the finest level, its opacity, whether
+     *   it shows on land only and its recolouring (pictureScale.js rc). For the quadtree: GlobeQuadtree.setDrape's
      */
     setDrapeTiles(state) {
         const globe = !!state?.globe;
@@ -3719,8 +3733,22 @@ ${TERRAIN_COLOUR_GLSL}
             const l = layers[i];
             u.drapeBox.value[i].set(l.x0, l.y0, l.cols, l.rows);
             u.drapeLayer.value[i].set(l.row, l.scale, l.opacity, l.landOnly ? 1 : 0);
+            u.drapeRecolour.value[i].set(l.recolour?.[0] ?? 0, l.recolour?.[1] ?? 0);
         }
         u.drapeKeepsGround.value = state.keepsGround ? 1.0 : 0.0;
+    }
+
+    /**
+     * The draped picture (a layer alone painting the terrain, plane and globe) recoloured on its layer's ramp
+     * (Kaveh 2026-11-28, "Server Bitmap": pictureScale.js); null: as drawn (a stack's image comes recoloured)
+     * @param {number[]|null} rc - [its scale: 0 as drawn, 1 its legend's, 2 its brightness; its slot]
+     */
+    setOverlayRecolour(rc) {
+        this._overlayRecolour = [rc?.[0] ?? 0, rc?.[1] ?? 0];
+        const mats = [this.planeMaterial, this._cpuMaterial, this._atlasMaterial, this.sphereMaterial];
+        for (const mat of [...mats, this._globeQuadtree?.material]) {
+            mat?.uniforms?.overlayRecolour?.value.set(...this._overlayRecolour);
+        }
     }
 
     /**

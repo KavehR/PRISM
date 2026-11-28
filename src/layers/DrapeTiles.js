@@ -497,7 +497,7 @@ export class DrapeTiles {
         });
     }
 
-    /** A layer's opacity changed, or tiles were uploaded: the maps and the terrain's uniforms again. */
+    /** A layer's opacity or recolouring changed, or tiles were uploaded: the maps and the terrain's uniforms again. */
     remap() {
         if (this._remapTimer || this._disposed) return;
         this._remapTimer = setTimeout(() => {
@@ -944,6 +944,8 @@ export class DrapeTiles {
                 scale: 2 ** (level - plan.reference),
                 opacity: layer._drapeOpacity(),
                 landOnly: layer.landOnly === true,
+                // Its colours, or recoloured on another ramp (Kaveh 2026-11-28, "Server Bitmap")
+                recolour: layer.colours?.recolour() ?? null,
             });
             row += win.rows;
         }
@@ -1029,6 +1031,7 @@ export class DrapeTiles {
                 max: p.spec.max,
                 opacity: p.layer._drapeOpacity(),
                 landOnly: p.layer.landOnly === true,
+                recolour: p.layer.colours?.recolour() ?? null,
             })),
             keepsGround: keepsGround(this.layers[0]),
         });

@@ -13,8 +13,20 @@ import fs from 'node:fs';
 import path from 'node:path';
 import process from 'node:process';
 import { parseArgs } from 'node:util';
+import { RAMP } from './tiles.mjs';
 
 const doi = (d) => `https://doi.org/${d}`;
+
+/**
+ * The depth colours' legend, as the tiles draw them (tiles.mjs RAMP), in depth order: the Gradient Editor's Server
+ * Bitmap stops, the scale a picked ramp recolours them on (Kaveh 2026-11-28, "Its own legend")
+ */
+export const DEPTH_LEGEND = Object.freeze(
+    RAMP.map((mark) => ({
+        color: '#' + mark.rgb.map((v) => v.toString(16).padStart(2, '0')).join(''),
+        label: `${mark.depth} m`,
+    }))
+);
 
 /**
  * The land roughness's calibration: the area Tohoku 2011's run alone floods inside Miyagi's coast
@@ -408,6 +420,7 @@ function floodEntry(set, risk, { description, infoRows, references, withOutlines
                 transparent: true,
                 tileMode: true,
                 drapeOnTerrain: true,
+                legend: DEPTH_LEGEND,
             },
         },
         state: { visible: true, opacity: 1 },

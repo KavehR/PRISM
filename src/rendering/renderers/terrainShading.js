@@ -9,6 +9,7 @@
  * @license MIT
  */
 import * as THREE from 'three';
+import { PICTURE_SCALE_GLSL, pictureScaleUniforms } from '../pictureScale.js';
 
 /**
  * The GPU tile atlas's uniforms and its height lookup (sampleAtlas: tile map, packed slot, parent
@@ -152,10 +153,12 @@ export const DRAPE_UNIFORMS_GLSL = `
             uniform vec4 drapeAffine;    // the overlay grid at the finest layer's level: cx, sx, cy, sy (of the plane's mosaic pixel, of the globe's longitude and latitude)
             uniform vec4 drapeBox[4];    // per layer: its first column and row, its columns and rows (its level)
             uniform vec4 drapeLayer[4];  // per layer: its first row in the map, its scale from the finest level, opacity, on land only (1)
+            uniform vec2 drapeRecolour[4]; // per layer: recoloured on another ramp (pictureScale.js: its scale, its slot)
             uniform float drapeKeepsGround; // 1: a transparent bottom layer, the gradient stays under it
             // The fragment's ground for the layers drawn on land only (Kaveh 2026-11-24, "On land only": drapeLayer w,
             // the quadtree's qtDrapeLayer w): 1 at or above sea level, 0 under it; set before the drape is read
             float drapeLand = 1.0;
+${PICTURE_SCALE_GLSL}
 `;
 
 /**
@@ -190,7 +193,9 @@ export const DRAPE_TILES_GLSL = `
                         k /= float(s);
                         slot = entry.g;
                     }
-                    vec4 c = textureGrad(drapeAtlas, vec3(uv, slot), gdx * k, gdy * k);
+                    // Its colours, or recoloured on another ramp (Kaveh 2026-11-28, "Server Bitmap")
+                    vec4 c = pictureRecolourPremultiplied(
+                        textureGrad(drapeAtlas, vec3(uv, slot), gdx * k, gdy * k), drapeRecolour[i]);
                     // Its opacity; a layer on land only, none under sea level
                     float a = info.z * (info.w > 0.5 ? drapeLand : 1.0);
                     color = color * (1.0 - c.a * a) + c.rgb * a;
@@ -224,7 +229,10 @@ export const PLANE_LIGHT_GLSL = `
             }
 `;
 
-/** The draped tiles' uniforms (setDrapeTiles): the plane's atlas material's and the globe's, alike. */
+/**
+ * The draped tiles' uniforms (setDrapeTiles): the plane's atlas material's and the globe's, alike; with the pictures'
+ * recolouring (pictureScale.js: the shared textures, the tiles' layers' and the one picture's rc).
+ */
 export function drapeUniforms() {
     return {
         drapeAtlas: { value: null },
@@ -233,7 +241,10 @@ export function drapeUniforms() {
         drapeAffine: { value: new THREE.Vector4(0, 1, 0, 1) },
         drapeBox: { value: Array.from({ length: 4 }, () => new THREE.Vector4()) },
         drapeLayer: { value: Array.from({ length: 4 }, () => new THREE.Vector4()) },
+        drapeRecolour: { value: Array.from({ length: 4 }, () => new THREE.Vector2()) },
         drapeKeepsGround: { value: 0.0 },
+        overlayRecolour: { value: new THREE.Vector2() },
+        ...pictureScaleUniforms(),
     };
 }
 
@@ -274,6 +285,7 @@ export const TERRAIN_FRAGMENT_HEAD_GLSL = `
             uniform vec4 meshGeoBounds;  // vec4(west, south, east, north) of DEM mesh coverage
             uniform vec2 overlayPanOffset; // mosaic drift since last composite
             uniform float overlayKeepsGround; // 1: the gradient stays under the overlay (a picture)
+            uniform vec2 overlayRecolour; // the picture recoloured on another ramp (pictureScale.js: its scale, its slot)
 
             // Draped layers read tile by tile (DrapeTiles.js)
 ${DRAPE_UNIFORMS_GLSL}
@@ -459,10 +471,10 @@ export function terrainColourGlsl(drape) {
                     if (overlayOpacity > 0.0 && overlayKeepsGround < 0.5) {
                         color.rgb = vec3(0.0);
                     }
-                    // Blend WMS overlay on top using overlayOpacity
+                    // Blend WMS overlay on top using overlayOpacity (its colours, or recoloured on another ramp)
                     if (overlayColor.a > 0.01) {
                         float oa = overlayColor.a * overlayOpacity;
-                        color = vec4(mix(color.rgb, overlayColor.rgb, oa), 1.0);
+                        color = vec4(mix(color.rgb, pictureRecolour(overlayColor.rgb, overlayRecolour), oa), 1.0);
                     }
                 }
 

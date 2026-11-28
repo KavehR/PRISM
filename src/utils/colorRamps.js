@@ -22,6 +22,11 @@ export const RAINBOW_PRISM = 'Rainbow PRISM';
 export const PRESET = 'Preset';
 /** A ramp whose stops were edited by hand */
 export const CUSTOM = 'custom';
+/**
+ * A picture layer's own colours, as its server drew them (WMS, WMTS, tiled pictures: pass 2, src/rendering/
+ * pictureScale.js); its stops are its legend's colours (else its brightness, black to white)
+ */
+export const SERVER_BITMAP = 'Server Bitmap';
 
 /** How far (0..255, each channel) a layer's stop may be from a ramp's colour there and still be that ramp */
 const MATCH_TOLERANCE = 3;
@@ -123,31 +128,36 @@ export function libraryMatch(stops) {
 }
 
 /**
- * The dataset's ramp state, made the first time its ramp is shown: the
- * library ramp its stops are, else its "Preset" (those stops, kept).
+ * The dataset's ramp state, made the first time its ramp is shown: a picture
+ * layer's Server Bitmap; else the library ramp its stops are, else its
+ * "Preset" (those stops, kept).
  * @param {Object} dataset
  * @param {{position: number, color: string}[]} stops - Its stops now
+ * @param {boolean} [picture] - A picture layer (its server's colours: Server Bitmap)
  * @returns {{name: string, preset?: Object[], custom?: Object[]}}
  */
-export function rampState(dataset, stops) {
+export function rampState(dataset, stops, picture = false) {
     if (!dataset.colorRamp) {
-        const name = libraryMatch(stops);
+        const name = picture ? SERVER_BITMAP : libraryMatch(stops);
         dataset.colorRamp = name ? { name } : { name: PRESET, preset: copyStops(stops) };
     }
     return dataset.colorRamp;
 }
 
 /**
- * The stops a pick gives the layer: its Preset or custom stops as kept, else
- * the library ramp at the layer's own stops.
+ * The stops a pick gives the layer: its Preset or custom stops as kept, a
+ * picture's Server Bitmap stops (its legend's colours), else the library ramp
+ * at the layer's own stops.
  * @param {{name: string, preset?: Object[], custom?: Object[]}} state
  * @param {string} name - The option picked
  * @param {{position: number, color: string}[]} current - The layer's stops now
+ * @param {{position: number, color: string}[]|null} [server] - A picture layer's Server Bitmap stops
  * @returns {{position: number, color: string}[]|null} null for a name it has none for
  */
-export function pickedStops(state, name, current) {
+export function pickedStops(state, name, current, server = null) {
     if (name === PRESET) return state.preset ? copyStops(state.preset) : null;
     if (name === CUSTOM) return state.custom ? copyStops(state.custom) : null;
+    if (name === SERVER_BITMAP) return server?.length ? copyStops(server) : null;
     const ramp = libraryRamp(name);
     return ramp && current.length ? resampleStops(current, ramp.stops) : null;
 }

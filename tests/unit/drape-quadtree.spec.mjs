@@ -380,7 +380,8 @@ test("on the Quadtree in the app's flow: a coarse level first, then from the mid
         quadtree: true,
         width: 256,
         shift: 0,
-        layers: [{ min: 1, max: 6, opacity: 0.8, landOnly: false }],
+        // Its colours as drawn (no ramp picked: Server Bitmap)
+        layers: [{ min: 1, max: 6, opacity: 0.8, landOnly: false, recolour: [0, 0] }],
         keepsGround: true,
         atlas: true,
     });

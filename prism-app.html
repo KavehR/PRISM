@@ -1435,6 +1435,8 @@
                 // Dataset layers (e.g. tracks a recipe step recreated)
                 const layer = APP.layers.get(ds.id);
                 if (layer && viz.opacity != null) layer.setOpacity(viz.opacity);
+                // A picture's colours (Gradient Editor: its server's, or another ramp's)
+                layer?.colours?.restored?.();
             }
         }
 

@@ -236,7 +236,21 @@
           "maxZoom": 9,
           "transparent": true,
           "tileMode": true,
-          "drapeOnTerrain": true
+          "drapeOnTerrain": true,
+          "legend": [
+            {
+              "color": "#22a342",
+              "label": "0.3 m"
+            },
+            {
+              "color": "#f7d117",
+              "label": "1 m"
+            },
+            {
+              "color": "#d62020",
+              "label": "2 m"
+            }
+          ]
         }
       },
       "state": {
@@ -826,7 +840,21 @@
           "maxZoom": 9,
           "transparent": true,
           "tileMode": true,
-          "drapeOnTerrain": true
+          "drapeOnTerrain": true,
+          "legend": [
+            {
+              "color": "#22a342",
+              "label": "0.3 m"
+            },
+            {
+              "color": "#f7d117",
+              "label": "1 m"
+            },
+            {
+              "color": "#d62020",
+              "label": "2 m"
+            }
+          ]
         }
       },
       "state": {
