@@ -36,7 +36,7 @@ typeRegistry.register({
     loadGradient(app, ds) {
         const ramp = ds.dataMetadata?.colorQuantified && app.layers?.get(ds.id)?.gradient;
         if (!ramp || typeof app.loadGradientForDEM !== 'function') return false;
-        app.loadGradientForDEM(ramp);
+        app.loadGradientForDEM(ramp, ds);
         return true;
     },
     rawData: vectorFeaturesRawData,

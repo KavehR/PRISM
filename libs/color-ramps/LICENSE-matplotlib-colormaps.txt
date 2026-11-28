@@ -1,0 +1,6 @@
+matplotlib's Viridis, Magma, Inferno and Plasma colour maps (Nathaniel J. Smith, Stefan van der Walt,
+Eric Firing), four of PRISM's colour ramps (src/utils/colorRampLibrary.js, as QGIS's default style library
+has them).
+
+Released by their authors under the CC0 1.0 Universal public domain dedication
+(https://creativecommons.org/publicdomain/zero/1.0/); attribution requested.

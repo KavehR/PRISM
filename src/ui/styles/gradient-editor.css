@@ -28,6 +28,39 @@
     -webkit-user-select: none;
 }
 
+/* The "Color Ramp" drop-down beside the title (its label drawn here: the title's text stays the layer's) */
+.gradient-ramp {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    margin-left: 8px;
+    cursor: default;
+}
+
+.gradient-ramp::before {
+    content: 'Color Ramp';
+    color: #9fb8c8;
+    white-space: nowrap;
+}
+
+.gradient-ramp select {
+    max-width: 150px;
+    padding: 1px 4px;
+    background: #14142a;
+    color: #e0e0e0;
+    border: 1px solid #4fc3f7;
+    border-radius: 3px;
+    font-family: Play, sans-serif;
+    font-size: 12px;
+    cursor: pointer;
+}
+
+.gradient-ramp select:disabled {
+    border-color: #444466;
+    color: #777;
+    cursor: default;
+}
+
 #gradient-editor {
     width: calc(100% - 40px);
     margin: 0 20px;

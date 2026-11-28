@@ -342,6 +342,9 @@ export function reconcileVizState(projectManager, savedDatasets) {
             ds._gradientStopsCss = saved.gradientCss;
         }
 
+        // The Gradient Editor's "Color Ramp" choice and its Preset / custom stops
+        if (saved.colorRamp) ds.colorRamp = structuredClone(saved.colorRamp);
+
         // Clipping state
         if (saved.clipping) {
             ds.clipping = {

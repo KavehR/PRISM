@@ -35,7 +35,7 @@ typeRegistry.register({
     loadGradient(app, ds) {
         const layer = fieldLayerOf(app, ds.id);
         if (!layer || typeof app.loadGradientForDEM !== 'function') return false;
-        app.loadGradientForDEM(layer.gradient);
+        app.loadGradientForDEM(layer.gradient, ds);
         return true;
     },
     outliner: {

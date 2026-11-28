@@ -31,7 +31,7 @@ typeRegistry.register({
     loadGradient(app, ds) {
         const ramp = vectorFieldLayerOf(app, ds.id)?.gradient;
         if (!ramp || typeof app.loadGradientForDEM !== 'function') return false;
-        app.loadGradientForDEM(ramp);
+        app.loadGradientForDEM(ramp, ds);
         return true;
     },
     outliner: {

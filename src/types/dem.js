@@ -47,7 +47,7 @@ typeRegistry.register({
     loadGradient(app, ds) {
         const gradient = app.layers?.get(ds.id)?.gradient;
         if (!gradient || typeof app.loadGradientForDEM !== 'function') return false;
-        app.loadGradientForDEM(gradient);
+        app.loadGradientForDEM(gradient, ds);
         return true;
     },
     outliner: { order: 1, icon: { char: '☰', color: '#00d4ff' } },

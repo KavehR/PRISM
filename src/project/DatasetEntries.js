@@ -51,6 +51,8 @@ export function saveEntry(dataset, options = {}) {
     if (clipping) entry.clipping = clipping;
     const own = ownExaggeration(dataset);
     if (own) entry.elevation = { allSync: false, ...own };
+    // The Gradient Editor's "Color Ramp" choice and its Preset / custom stops
+    if (dataset.colorRamp) entry.colorRamp = structuredClone(dataset.colorRamp);
     if (Object.keys(assets).length > 0) entry.assets = assets;
     return entry;
 }
@@ -128,6 +130,7 @@ export function entryDataset(entry) {
         };
     }
     if (entry.elevation) dataset.elevation = elevationState(entry.elevation);
+    if (entry.colorRamp) dataset.colorRamp = structuredClone(entry.colorRamp);
     const state = entry.state || {};
     dataset.visualization.visible = state.visible !== false;
     for (const [id, path] of controlFields(type, dataset)) if (id in state) setField(dataset, path, state[id]);

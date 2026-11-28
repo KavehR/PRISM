@@ -32,4 +32,20 @@ given.
 
 h5wasm includes the HDF5 library (The HDF Group, BSD-style licence).
 
+## Colour ramps
+
+The Gradient Editor's "Color Ramp" drop-down offers QGIS's default ramps and cmocean's, their colours in
+`src/utils/colorRampLibrary.js` (written by `tools/color_ramps.mjs` from QGIS's files). Each keeps its own licence:
+
+| Ramps                                                                                                             | Year      | Licence                  | Licence text                                        |
+| ----------------------------------------------------------------------------------------------------------------- | --------- | ------------------------ | --------------------------------------------------- |
+| [ColorBrewer](https://colorbrewer2.org/): 27 (Cynthia Brewer, Mark Harrower, The Pennsylvania State University)   | 2002      | Apache-style licence 1.1 | `libs/color-ramps/LICENSE-ColorBrewer.txt`          |
+| [Turbo](https://research.google/blog/turbo-an-improved-rainbow-colormap-for-visualization/) (Google LLC)          | 2019      | Apache-2.0               | `libs/color-ramps/LICENSE-Turbo.txt`                |
+| [Cividis](https://github.com/pnnl/cmaputil) (Battelle Memorial Institute)                                         | 2017      | BSD-style                | `libs/color-ramps/LICENSE-Cividis.txt`              |
+| [seaborn](https://seaborn.pydata.org/)'s Rocket and Mako (Michael L. Waskom)                                      | 2012-2023 | BSD-3-Clause             | `libs/color-ramps/LICENSE-seaborn.txt`              |
+| [matplotlib](https://matplotlib.org/)'s Viridis, Magma, Inferno, Plasma (N. J. Smith, S. van der Walt, E. Firing) | 2015      | CC0 1.0                  | `libs/color-ramps/LICENSE-matplotlib-colormaps.txt` |
+| [cmocean](https://matplotlib.org/cmocean/): 22 (Kristen M. Thyng)                                                 | 2016      | MIT                      | `libs/color-ramps/LICENSE-cmocean.txt`              |
+
+This product includes color specifications and designs developed by Cynthia Brewer (http://colorbrewer.org/).
+
 The MIT License covers the software, not the data: see the README.

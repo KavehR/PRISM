@@ -19,6 +19,7 @@ import {
     gradientRanges,
     gradientTexture,
 } from '../utils/gradientRamp.js';
+import { CUSTOM, PRESET, RAMP_GROUPS, pickedStops, rampState, stopsToCss } from '../utils/colorRamps.js';
 
 const log = createLogger('GradientManager');
 
@@ -62,6 +63,12 @@ export class GradientManager {
         this.APP = APP;
         this.grapick = null;
         this._datasetTextures = new WeakMap(); // dataset → ramp texture, on pages without layers
+        // The "Color Ramp" drop-down: the dataset whose ramp the editor shows (null: the neutral
+        // ramp), its <select>, and a depth > 0 while code (not the user) sets the stops
+        this._rampDataset = null;
+        this._rampSelect = null;
+        this._rampOptions = null;
+        this._programmatic = 0;
 
         APP.activeGradientMode = 'volume';
         APP.activeDEMRenderer = null;
@@ -364,7 +371,13 @@ export class GradientManager {
     // MODE SWITCHING
     // ====================================================================
 
-    loadGradientForDEM(demRenderer) {
+    /**
+     * Show a layer's ramp object (DEM, 2-D field, currents, features, particles: gradientStops,
+     * settings, setGradientStops) in the editor.
+     * @param {Object} demRenderer - The ramp object
+     * @param {Object} [dataset] - Its dataset (else found by its layer's ramp)
+     */
+    loadGradientForDEM(demRenderer, dataset) {
         if (!demRenderer || !this.grapick) return;
 
         this.APP.activeGradientMode = 'dem';
@@ -381,10 +394,11 @@ export class GradientManager {
                     return `rgb(${r},${g},${b}) ${(s.position * 100).toFixed(1)}%`;
                 })
                 .join(', ');
-            this.grapick.setValue(`linear-gradient(90deg, ${cssStops})`);
+            this._quietly(() => this.grapick.setValue(`linear-gradient(90deg, ${cssStops})`));
         }
 
         this.updateElevationLabels(demRenderer);
+        this._showRamp(dataset ?? this._datasetOfGradient(demRenderer));
     }
 
     restoreVolumeGradient() {
@@ -393,8 +407,9 @@ export class GradientManager {
         this.APP.activeGradientMode = 'volume';
         this.APP.activeDEMRenderer = null;
 
-        this.grapick.setValue(this.APP.defaultVolumeGradient);
+        this._quietly(() => this.grapick.setValue(this.APP.defaultVolumeGradient));
         this.updateTemperatureLabels();
+        this._showRamp(null);
     }
 
     /**
@@ -459,7 +474,7 @@ export class GradientManager {
         // Load the dataset's saved stops (or default on first activation).
         const css = dataset.getGradientStopsCss?.() || APP.defaultVolumeGradient;
         if (css) {
-            this.grapick.setValue(css);
+            this._quietly(() => this.grapick.setValue(css));
         }
 
         // Rebuild the dataset's DataTexture pixels from the just-loaded
@@ -475,6 +490,118 @@ export class GradientManager {
         }
 
         this.updateTemperatureLabels();
+        this._showRamp(dataset);
+    }
+
+    // ====================================================================
+    // COLOR RAMP DROP-DOWN (Kaveh 2026-11-28)
+    // ====================================================================
+
+    /** The editor's stops, positions 0..1 and '#rrggbb', in order */
+    _currentStops() {
+        return (this.grapick?.getHandlers() ?? [])
+            .map((h) => ({
+                position: h.getPosition() / 100,
+                color: '#' + new THREE.Color(h.getColor()).getHexString(),
+            }))
+            .sort((a, b) => a.position - b.position);
+    }
+
+    /** Run code that sets the stops: no edit by the user */
+    _quietly(fn) {
+        this._programmatic++;
+        try {
+            fn();
+        } finally {
+            this._programmatic--;
+        }
+    }
+
+    /** The dataset whose layer owns this ramp object (the selected one first) */
+    _datasetOfGradient(gradient) {
+        const { layers, projectManager: pm } = this.APP;
+        if (!gradient || !pm || typeof layers?.get !== 'function') return null;
+        const owns = (ds) => !!ds && layers.get(ds.id)?.gradient === gradient;
+        const active = pm.activeDatasetId ? pm.getDataset?.(pm.activeDatasetId) : null;
+        if (owns(active)) return active;
+        return pm.getAllDatasets?.().find(owns) ?? null;
+    }
+
+    /**
+     * The drop-down follows the ramp shown: its dataset's choice (the library
+     * ramp its stops are, its Preset, custom), or nothing for the neutral ramp.
+     * @param {Object|null} dataset
+     */
+    _showRamp(dataset) {
+        this._rampDataset = dataset ?? null;
+        if (dataset) rampState(dataset, this._currentStops());
+        this._syncRampSelect();
+    }
+
+    /** The drop-down's options (the layer's own Preset and custom first) and its value */
+    _syncRampSelect() {
+        const select = this._rampSelect;
+        if (!select) return;
+        const state = this._rampDataset?.colorRamp ?? null;
+        const own = [state?.preset && PRESET, state?.custom && CUSTOM].filter(Boolean);
+        const key = own.join('|');
+        if (key !== this._rampOptions) {
+            this._rampOptions = key;
+            select.replaceChildren(...own.map((name) => new Option(name, name)));
+            for (const group of RAMP_GROUPS) {
+                const optgroup = document.createElement('optgroup');
+                optgroup.label = group.label;
+                for (const ramp of group.ramps) optgroup.appendChild(new Option(ramp.name, ramp.name));
+                select.appendChild(optgroup);
+            }
+        }
+        select.disabled = !state;
+        select.value = state?.name ?? '';
+    }
+
+    /**
+     * A ramp picked in the drop-down, applied to the layer at once: a library
+     * ramp gives the layer's stops (how many, where) its colours there; Preset
+     * and custom bring their own stops back.
+     * @param {string} name - The option's name
+     */
+    applyRamp(name) {
+        const dataset = this._rampDataset;
+        if (!dataset || !this.grapick) return;
+        const current = this._currentStops();
+        const state = rampState(dataset, current);
+        const stops = pickedStops(state, name, current);
+        if (stops?.length) {
+            this._quietly(() => this.grapick.setValue(stopsToCss(stops)));
+            state.name = name;
+            this.updateGradient();
+        }
+        this._syncRampSelect();
+    }
+
+    /** The user edited the stops: the layer's ramp is its custom one (kept, saved with the dataset) */
+    _edited() {
+        const state = this._rampDataset?.colorRamp;
+        if (!state) return;
+        state.custom = this._currentStops();
+        state.name = CUSTOM;
+        this._syncRampSelect();
+    }
+
+    /** The "Color Ramp" drop-down beside the title (its label drawn by CSS: the title's text stays the layer's) */
+    _makeRampSelect() {
+        const wrap = document.createElement('span');
+        wrap.className = 'gradient-ramp';
+        const select = document.createElement('select');
+        select.id = 'gradient-color-ramp';
+        select.title = 'Color Ramp';
+        select.setAttribute('aria-label', 'Color Ramp');
+        select.addEventListener('change', () => this.applyRamp(select.value));
+        wrap.appendChild(select);
+        this._rampSelect = select;
+        this._rampOptions = null;
+        this._syncRampSelect();
+        return wrap;
     }
 
     // ====================================================================
@@ -575,8 +702,11 @@ export class GradientManager {
             }
         }
 
-        // Bind events
-        const onUpdate = () => this.updateGradient();
+        // Bind events: an edit by the user (not code setting the stops) makes the layer's ramp "custom"
+        const onUpdate = () => {
+            this.updateGradient();
+            if (!this._programmatic) this._edited();
+        };
         this.grapick.on('change', onUpdate);
         this.grapick.on('handler:add', onUpdate);
         this.grapick.on('handler:remove', onUpdate);
@@ -614,9 +744,9 @@ export class GradientManager {
         container.style.width = '60vw';
 
         // Expose toggle functions for ControlBridges
-        APP.loadGradientForDEM = (dem) => {
+        APP.loadGradientForDEM = (dem, dataset) => {
             this.show();
-            this.loadGradientForDEM(dem);
+            this.loadGradientForDEM(dem, dataset);
             APP.dockManager?.recalculateLayout();
         };
         // Window-menu toggle: a minimized or covered editor comes forward;
@@ -747,6 +877,7 @@ export class GradientManager {
 
         titleEl.appendChild(zoomGroup);
         titleEl.appendChild(titleTextSpan);
+        titleEl.appendChild(this._makeRampSelect());
         titleEl.appendChild(panelBtnGroup);
 
         this._panelBtnGroup = panelBtnGroup;

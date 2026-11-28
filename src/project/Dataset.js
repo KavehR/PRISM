@@ -323,6 +323,10 @@ export class Dataset {
         // Gradient editor stops of a volume (grapick CSS), restored when it is selected again
         this._gradientStopsCss = options.gradientCss ?? null;
 
+        // The Gradient Editor's "Color Ramp" choice (src/utils/colorRamps.js): {name, preset?, custom?},
+        // made the first time its ramp is shown; saved with it
+        this.colorRamp = options.colorRamp ? structuredClone(options.colorRamp) : null;
+
         log.info(`Dataset created: ${this.name} (${this.id})`);
     }
 
@@ -570,6 +574,7 @@ export class Dataset {
             dataMetadata: { ...this.dataMetadata },
             visualization: { ...this.visualization },
             gradientCss: this._gradientStopsCss || null,
+            colorRamp: this.colorRamp ? structuredClone(this.colorRamp) : null,
             clipping: {
                 geo: { ...this.clipping.geo },
                 depth: { ...this.clipping.depth },
@@ -645,6 +650,7 @@ export class Dataset {
             comparison: data.comparison,
             // Gradient CSS stops (persisted since prism-project/v1)
             gradientCss: data.gradientCss || null,
+            colorRamp: data.colorRamp || null,
         });
 
         // Older files: a volume's values embedded in the dataset record
@@ -685,6 +691,7 @@ export class Dataset {
         // Copy runtime data reference (not cloned)
         cloned._localData = this._localData;
         cloned._gradientStopsCss = this._gradientStopsCss;
+        cloned.colorRamp = this.colorRamp ? structuredClone(this.colorRamp) : null;
 
         return cloned;
     }
