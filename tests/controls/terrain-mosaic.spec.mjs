@@ -206,19 +206,38 @@ test("the mosaic: EMODnet over GEBCO 2026 where it has data, at its level 11, na
         (name) => APP.projectManager.getAllDatasets().find((d) => d.name === name).id,
         varName
     );
-    // Ifremer's surveys in their own sub-folder of "Bathymetry sources", closed at first (Kaveh 2026-11-26, "IFREMER
-    // samples"): opened, its rows shown
-    const ifremerRows = await page.evaluate(async () => {
-        let folder = null;
+    // The surveys in a sub-folder of "Bathymetry sources" per owner, closed at first (Kaveh 2026-11-26, "IFREMER
+    // samples"; 2026-11-28, the other owners' in their own): opened, their rows shown
+    const ownerRows = await page.evaluate(async () => {
+        const folders = [];
         APP.outlinerPanel.fancytree.visit((n) => {
-            if (n.title === 'IFREMER samples' && n.parent?.title === 'Bathymetry sources') folder = n;
+            if (n.data?.isSubgroup && n.parent?.title === 'Bathymetry sources') folders.push(n);
         });
-        // Opened at once: while its rows slide open the pointer would land on the row above
-        await folder?.setExpanded(true, { noAnimation: true });
-        return folder ? folder.children.map((c) => c.title) : null;
+        const rows = {};
+        for (const folder of folders) {
+            // Opened at once: while its rows slide open the pointer would land on the row above
+            await folder.setExpanded(true, { noAnimation: true });
+            rows[folder.title] = folder.children.map((c) => c.title).sort();
+        }
+        return rows;
     });
-    expect(ifremerRows).toContain(varName);
-    expect(ifremerRows).toHaveLength(15);
+    expect(Object.keys(ownerRows).sort()).toEqual([
+        'Géoazur samples',
+        'IFREMER samples',
+        'SHOM samples',
+        'Université de Nantes samples',
+    ]);
+    expect(ownerRows['IFREMER samples']).toContain(varName);
+    expect(ownerRows['IFREMER samples']).toHaveLength(10);
+    expect(ownerRows['Géoazur samples']).toEqual([
+        'Ligurian shelf 10 m (ROV3G, 2021)',
+        'Ligurian shelf 5 m (ROV3G, 2021)',
+    ]);
+    expect(ownerRows['Université de Nantes samples']).toEqual([
+        'La Baule bay 1 m (topo-bathymetric LiDAR, 2018)',
+        'La Baule bay 4 m (topo-bathymetric LiDAR, 2017)',
+    ]);
+    expect(ownerRows['SHOM samples']).toEqual(['Spartel shelf edge 15 m (SHOM NOMADS09, 2009)']);
     await page.locator('#outliner-panel .fancytree-title', { hasText: varName }).hover();
     await page.waitForFunction((id) => APP.layers.get(id).outline?.shown === true, varId, { timeout: 30000 });
     const outline = await page.evaluate(async (id) => {

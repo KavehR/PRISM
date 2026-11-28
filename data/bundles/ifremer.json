@@ -43,7 +43,7 @@
           "description": "The continental shelf offshore Santo Stefano al Mare and San Lorenzo al Mare (Liguria, Italy), 27 to 582 m deep, surveyed in October 2021 by the ME70 multibeam echosounder of R/V Europe during the ROV3G cruise (Géoazur, Université Côte d'Azur, with Ifremer), gridded at 10 m with Ifremer's GLOBE software: ridges that may be paleo-shorelines over the Flysch. Drawn over EMODnet and GEBCO, blended into them at its edges. Not for navigation.",
           "group": "Bathymetry sources",
           "groupIcon": "globe",
-          "subgroup": "IFREMER samples",
+          "subgroup": "Géoazur samples",
           "references": [
             {
               "text": "Leclerc F., Soubigou O., Dano A., Corradi N., Clodic G., Larroque C., Migeon S., Morelli D., Ratzov G., Boughanemi A., Bramardi G., Gouet M., Llorens F., Palagonia S., Papin L. (2021). ROV3G 2021 database: geophysical data on the continental shelf offshore Santo Stefano al Mare and San Lorenzo al mare, Liguria, Italy. SEANOE.",
@@ -72,7 +72,7 @@
           "description": "The shallowest part of the same Ligurian shelf survey (ROV3G 2021, R/V Europe's ME70 echosounder, Géoazur with Ifremer), gridded at 5 m with Ifremer's GLOBE software. Drawn over the 10 m grid, EMODnet and GEBCO where it has data, blended into them at its edges. Not for navigation.",
           "group": "Bathymetry sources",
           "groupIcon": "globe",
-          "subgroup": "IFREMER samples",
+          "subgroup": "Géoazur samples",
           "references": [
             {
               "text": "Leclerc F., Soubigou O., Dano A., Corradi N., Clodic G., Larroque C., Migeon S., Morelli D., Ratzov G., Boughanemi A., Bramardi G., Gouet M., Llorens F., Palagonia S., Papin L. (2021). ROV3G 2021 database: geophysical data on the continental shelf offshore Santo Stefano al Mare and San Lorenzo al mare, Liguria, Italy. SEANOE.",
@@ -101,7 +101,7 @@
           "description": "The bay of La Baule (Loire-Atlantique, France) and its beach, from 10 m deep to the dunes 27 m high, by the airborne topo-bathymetric LiDAR (Titan DW 600) of the Nantes-Rennes platform in August 2018: full-waveform green returns processed by ray tracing to 1 m (heights above the NGF datum, about mean sea level). Drawn over EMODnet and GEBCO, the land too, blended into them where the laser found no bottom. Not for navigation.",
           "group": "Bathymetry sources",
           "groupIcon": "globe",
-          "subgroup": "IFREMER samples",
+          "subgroup": "Université de Nantes samples",
           "references": [
             {
               "text": "Launeau P., Giraud M., Robin M., Baltzer A. (2019). Full-waveform LiDAR bathymetry of the La Baule bay. SEANOE.",
@@ -130,7 +130,7 @@
           "description": "The same bay of La Baule surveyed in October 2017 by the same airborne LiDAR, gridded at 4 m: under the 2018 survey where it has data, its own elsewhere. Not for navigation.",
           "group": "Bathymetry sources",
           "groupIcon": "globe",
-          "subgroup": "IFREMER samples",
+          "subgroup": "Université de Nantes samples",
           "references": [
             {
               "text": "Launeau P., Giraud M., Robin M., Baltzer A. (2019). Full-waveform LiDAR bathymetry of the La Baule bay. SEANOE.",
@@ -188,7 +188,7 @@
           "description": "The shelf edge and upper slope of the Moroccan margin off Cape Spartel, at the Atlantic entrance of the Strait of Gibraltar, 45 to 449 m deep: a field of north-south ridges more than 20 m high, surveyed in 2009 by SHOM's NOMADS09 cruise with a Kongsberg EM1002 multibeam echosounder and published as a 15 m DTM (its points gridded here at 15 m, each cell their median; the file's corrupt lines left out). Drawn over EMODnet and GEBCO where it has data, blended into them at its edges. Not for navigation.",
           "group": "Bathymetry sources",
           "groupIcon": "globe",
-          "subgroup": "IFREMER samples",
+          "subgroup": "SHOM samples",
           "references": [
             {
               "text": "Le Roy P., Virat L., Sahabi M., Franzetti M., Garlan T., Lobo F. (2025). DTM resolution 15m, Continental shelf edge of the Moroccan Atlantic margin offshore Spartel Headland (Gibraltar Strait). SEANOE.",
