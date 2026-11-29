@@ -19,6 +19,9 @@ yarn-error.log*
 libs/**/package-lock.json
 yarn.lock
 
+# PRISM's version, written by git (tools/version.mjs: hooks here, post-receive on the server)
+/src/version.json
+
 # ============================================================================
 # IDE & Editor files
 # ============================================================================

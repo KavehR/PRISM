@@ -19,6 +19,7 @@ import { readManifest } from './Manifest.js';
 import { completeProfile, NEUTRAL_PROFILE, spinoffTitle } from './profile.js';
 import { createShaderWarmup } from './ShaderWarmup.js';
 import { createTerrainDetail } from './TerrainDetail.js';
+import { loadVersion, versionLine } from './version.js';
 
 const log = createLogger('PRISM');
 
@@ -92,8 +93,10 @@ async function boot(manifest, page) {
 
     try {
         await steps.begin?.();
-        // The manifest's bundles (read first), its own entries, view and selection
-        const mode = await readBoot(app, manifest);
+        // The manifest's bundles (read first), its own entries, view and selection; the code's version
+        const [mode] = await Promise.all([readBoot(app, manifest), loadVersion()]);
+        // The version in the page's console (the logger may show warnings only)
+        console.info(`PRISM ${versionLine()}`);
         app.manifest = mode;
         // The manifest's profile signs the page (every field); a spin-off's tab shows its title
         if (mode.profile) app.profile = completeProfile(mode.profile);

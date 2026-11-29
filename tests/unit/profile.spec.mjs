@@ -4,7 +4,8 @@
  * spin-off is titled by its own title, else the profile's spin-off default;
  * its About box reads its title, its credits (else the name and version with
  * the expansion), the signing, the copyright and what powers it — as old
- * spin-offs' About box did.
+ * spin-offs' About box did. The version is the code's (src/app/version.js),
+ * never the profile's.
  */
 import { test, expect } from '@playwright/test';
 import { APP_BASE } from '../helpers/app-base.mjs';
@@ -52,13 +53,13 @@ test("a spin-off's title and About box: its own, else the profile's", async ({ p
             titled: spinoffTitle(signed, { title: 'My page' }),
             untitled: spinoffTitle(signed, { title: '' }),
             credited: spinoffAboutParagraphs(signed, { title: 'My page', credits: 'By the team' }),
-            uncredited: spinoffAboutParagraphs(signed, { title: 'My page', credits: '' }),
-            neutral: spinoffAboutParagraphs(completeProfile(undefined), { title: 'My page' }),
+            uncredited: spinoffAboutParagraphs(signed, { title: 'My page', credits: '' }, { version: '1.0.1335' }),
+            neutral: spinoffAboutParagraphs(completeProfile(undefined), { title: 'My page' }, { version: '1.0' }),
         };
     });
     expect(r.titled).toBe('My page');
     expect(r.untitled).toBe('Default page');
     expect(r.credited).toEqual([['My page'], ['By the team'], ['Made by A', 'for B'], ['© C'], ['Powered by PRISM']]);
-    expect(r.uncredited[1]).toEqual(['PRISM v1.0.0 — Platform for X']);
-    expect(r.neutral).toEqual([['My page'], ['PRISM']]);
+    expect(r.uncredited[1]).toEqual(['PRISM v1.0.1335 — Platform for X']);
+    expect(r.neutral).toEqual([['My page'], ['PRISM v1.0']]);
 });

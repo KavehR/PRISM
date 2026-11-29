@@ -1,14 +1,16 @@
 /**
  * profile.js - The deployment profile (data/profile.json): what this PRISM
- * calls itself and how it signs — name, organisation, version, the
- * expansion of its name, signing, copyright, logos, the link of its About
- * box — and the spin-off defaults (title, credits, publish folder). Read
- * once; a deployment without the file shows the name alone.
+ * calls itself and how it signs — name, organisation, the expansion of its
+ * name, signing, copyright, logos, the link of its About box — and the
+ * spin-off defaults (title, credits, publish folder). Read once; a
+ * deployment without the file shows the name alone. The version beside the
+ * name is the code's (src/app/version.js), never the profile's.
  *
  * @license MIT
  */
 import { dataUrl } from '../utils/appUrls.js';
 import { createLogger } from '../utils/Logger.js';
+import { currentVersion } from './version.js';
 
 const log = createLogger('Profile');
 
@@ -19,7 +21,6 @@ const PROFILE_FILE = 'data/profile.json';
 export const NEUTRAL_PROFILE = Object.freeze({
     name: 'PRISM',
     organisation: '',
-    version: '',
     expansion: Object.freeze([]),
     signing: Object.freeze([]),
     copyright: '',
@@ -63,9 +64,14 @@ export function completeProfile(profile) {
     };
 }
 
-/** "PRISM v1.0.0" (no version: the name alone) */
-export function nameAndVersion(profile) {
-    return profile.version ? `${profile.name} v${profile.version}` : profile.name;
+/** "PRISM v1.0.1335": the name and the code's version */
+export function nameAndVersion(profile, version = currentVersion()) {
+    return `${profile.name} v${version.version}`;
+}
+
+/** "Commit 3588537a · 2026-11-28" (nothing when git wrote no version file) */
+export function commitLine(version = currentVersion()) {
+    return version.commit ? [`Commit ${version.commit}`, version.date].filter(Boolean).join(' · ') : '';
 }
 
 /** The tab title: the name and its expansion. */
@@ -73,11 +79,14 @@ export function tabTitle(profile) {
     return [profile.name, profile.expansion.join(' ')].filter(Boolean).join(' - ');
 }
 
-/** The About box: paragraphs of lines — name and version, expansion, signing, copyright (a line or lines). */
-export function aboutParagraphs(profile) {
-    return [[nameAndVersion(profile)], profile.expansion, profile.signing, [profile.copyright].flat()].filter((lines) =>
-        lines.some(Boolean)
-    );
+/** The About box: paragraphs of lines — name and version (its commit), expansion, signing, copyright (a line or lines). */
+export function aboutParagraphs(profile, version = currentVersion()) {
+    return [
+        [nameAndVersion(profile, version), commitLine(version)].filter(Boolean),
+        profile.expansion,
+        profile.signing,
+        [profile.copyright].flat(),
+    ].filter((lines) => lines.some(Boolean));
 }
 
 /** A spin-off's title: its own (Create Spin-off's About title), else the profile's spin-off default. */
@@ -89,8 +98,8 @@ export function spinoffTitle(profile, about) {
  * A spin-off's About box: paragraphs of lines — its title, its credits (else
  * the name and version with the expansion), signing, copyright, what powers it.
  */
-export function spinoffAboutParagraphs(profile, about) {
-    const signed = [nameAndVersion(profile), profile.expansion.join(' ')].filter(Boolean).join(' — ');
+export function spinoffAboutParagraphs(profile, about, version = currentVersion()) {
+    const signed = [nameAndVersion(profile, version), profile.expansion.join(' ')].filter(Boolean).join(' — ');
     const link = profile.poweredBy;
     return [
         [spinoffTitle(profile, about)],

@@ -2,11 +2,15 @@
  * Deployment profile (H11): data/profile.json names and signs this PRISM —
  * tab title, splash, menu logo, About box — with the official expansion of
  * its name, and gives the spin-off defaults (title, credits, publish folder)
- * and the spin-off About box.
+ * and the spin-off About box; beside the name, the code's version (git's,
+ * src/version.json: tests/unit/version.spec.mjs).
  */
+import fs from 'node:fs';
 import { test, expect } from '@playwright/test';
 import { APP_BASE } from '../helpers/app-base.mjs';
 import { importsFor } from '../../tools/import-map.mjs';
+import { PRISM_VERSION } from '../../src/app/version.js';
+import { VERSION_FILE } from '../../tools/version.mjs';
 
 const HARNESS_URL = `${APP_BASE}/tests/unit/__profile-harness.html`;
 const IMPORTS = importsFor('../../');
@@ -20,6 +24,9 @@ const COPYRIGHT = [
     'Copyright (c) 2006-2026 Mediterranean Science Commission (CIESM). Author: Kaveh Rassoulzadegan.',
     'Released under the MIT License.',
 ];
+/** The version the pages read: git's, else MAJOR.MINOR alone */
+const VERSION = fs.existsSync(VERSION_FILE) ? JSON.parse(fs.readFileSync(VERSION_FILE, 'utf8')) : null;
+const NAMED = `PRISM v${VERSION?.version ?? PRISM_VERSION}`;
 
 test('the app names and signs itself from the profile', async ({ page }) => {
     test.setTimeout(120000);
@@ -55,7 +62,7 @@ test('the app names and signs itself from the profile', async ({ page }) => {
     });
     expect(alerts[0]).toBe(
         [
-            'PRISM v1.0.0',
+            VERSION ? `${NAMED}\nCommit ${VERSION.commit} · ${VERSION.date}` : NAMED,
             'Platform for Real-Time Interactive\nMultidisciplinary Scientific Visualization',
             SIGNING.join('\n'),
             COPYRIGHT.join('\n'),
@@ -73,13 +80,15 @@ test('a spin-off signs its About box from the profile', async ({ page }) => {
     await page.goto(HARNESS_URL);
     const r = await page.evaluate(async () => {
         const { loadProfile, NEUTRAL_PROFILE, spinoffAboutParagraphs } = await import('../../src/app/profile.js');
+        // A spin-off page reads its code's version at its start (Prism.js)
+        await (await import('../../src/app/version.js')).loadVersion();
         // The box's text, line after line (Panels.js shows it)
         const about = (profile) => spinoffAboutParagraphs(profile, { title: 'My page', credits: '' }).flat().join(' ');
         return { signed: about(await loadProfile()), neutral: about(NEUTRAL_PROFILE) };
     });
     expect(r.signed).toBe(
-        `My page PRISM v1.0.0 — Platform for Real-Time Interactive Multidisciplinary Scientific Visualization ` +
+        `My page ${NAMED} — Platform for Real-Time Interactive Multidisciplinary Scientific Visualization ` +
             `${SIGNING.join(' ')} ${COPYRIGHT.join(' ')} Powered by PRISM`
     );
-    expect(r.neutral).toBe('My page PRISM');
+    expect(r.neutral).toBe(`My page ${NAMED}`);
 });

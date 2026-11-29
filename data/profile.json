@@ -2,7 +2,6 @@
   "format": "prism-profile/v1",
   "name": "PRISM",
   "organisation": "CIESM",
-  "version": "1.0.0",
   "expansion": ["Platform for Real-Time Interactive", "Multidisciplinary Scientific Visualization"],
   "signing": [
     "Developed by Kaveh Rassoulzadegan for CIESM, and dedicated to the memory of his father,",

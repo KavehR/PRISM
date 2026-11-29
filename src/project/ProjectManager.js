@@ -12,6 +12,7 @@ import { DatasetHistoryManager } from './DatasetHistoryManager.js';
 import { createLogger } from '../utils/Logger.js';
 import { serializeRecipes, classifyOrigin } from './RecipeSerializer.js';
 import { packEntries, saveEntry, unpackEntries } from './DatasetEntries.js';
+import { PRISM_VERSION, currentVersion } from '../app/version.js';
 // ZipContainer (bare 'fflate') is imported on demand in save/load/merge:
 // spin-off import maps do not map fflate, and they never save or open projects.
 
@@ -34,8 +35,9 @@ export const ProjectEvents = {
  */
 const PROJECT_VERSION_V1 = '1.0.0';
 const PROJECT_VERSION_V2 = '2.0.0';
-/** PRISM's version: names its release (releases/<version>/, tools/make-release.mjs) */
-export const PRISM_VERSION = '1.0.0';
+// PRISM's version, MAJOR.MINOR: names its release (releases/<version>/, tools/make-release.mjs); a saved
+// file records the whole version, MAJOR.MINOR.BUILD (src/app/version.js)
+export { PRISM_VERSION };
 const PROJECT_FORMAT_V1 = 'prism-project/v1';
 const PROJECT_FORMAT_V2 = 'prism-project/v2';
 
@@ -423,7 +425,7 @@ class ProjectManager {
         const manifest = {
             format: PROJECT_FORMAT_V2,
             version: PROJECT_VERSION_V2,
-            prismVersion: PRISM_VERSION,
+            prismVersion: currentVersion().version,
             metadata: { ...this.metadata },
             recipes,
             entries,
@@ -774,7 +776,7 @@ class ProjectManager {
         const data = {
             format: PROJECT_FORMAT,
             version: PROJECT_VERSION,
-            prismVersion: PRISM_VERSION,
+            prismVersion: currentVersion().version,
             metadata: { ...this.metadata },
             datasets: this.getAllDatasets().map((ds) => ds.serialize(options)),
             view: viewToSave,

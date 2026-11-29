@@ -2,7 +2,7 @@
 /**
  * make-release.mjs — A release of PRISM's code: releases/<version>/, the
  * code published spin-off pages are pinned to (SpinoffGenerator). The
- * version is PRISM_VERSION (src/project/ProjectManager.js). A release is
+ * version is PRISM_VERSION, MAJOR.MINOR (src/app/version.js). A release is
  * made once and never changes: when its folder exists the script stops —
  * bump the version first. It copies the working tree as it is: src/ and the
  * vendor files pages load (RELEASE_FILES). Data (data/) and endpoints
@@ -39,11 +39,11 @@ export const RELEASE_FILES = Object.freeze([
     'libs/fzstd',
 ]);
 
-/** @returns {string} PRISM_VERSION as ProjectManager.js declares it */
+/** @returns {string} PRISM_VERSION (MAJOR.MINOR) as src/app/version.js declares it */
 export function prismVersion() {
-    const src = fs.readFileSync(path.join(ROOT, 'src/project/ProjectManager.js'), 'utf8');
+    const src = fs.readFileSync(path.join(ROOT, 'src/app/version.js'), 'utf8');
     const m = src.match(/export const PRISM_VERSION = '([^']+)'/);
-    if (!m) throw new Error('PRISM_VERSION not found in src/project/ProjectManager.js');
+    if (!m) throw new Error('PRISM_VERSION not found in src/app/version.js');
     return m[1];
 }
 
