@@ -1093,6 +1093,14 @@ test('a spin-off of volumes: the new page draws UU-P07, the MEDSEA series and a 
         null,
         { timeout: 120000 }
     );
+    // Orbit Mode Auto-Center, as the user picks it: UU-P07 selected again below moves no view (Data Centre, the start
+    // mode since 2026-11-28, flies back to the view UU-P07 had before the stream: the app's view would change between
+    // what this test reads and the spin-off it makes)
+    await page.evaluate(() => {
+        const select = APP.controlPanel.controls.get('Orbit Mode').element;
+        select.value = 'Auto-Center';
+        select.dispatchEvent(new Event('change', { bubbles: true }));
+    });
     await streamVolume(page);
     // In the app the stream's row offers its query
     expect(await menuLabels(page, STREAM)).toContain('View remote query...');
