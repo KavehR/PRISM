@@ -18,8 +18,19 @@ import {
     gradientPixels,
     gradientRanges,
     gradientTexture,
+    parseGradientCss,
 } from '../utils/gradientRamp.js';
-import { CUSTOM, PRESET, RAMP_GROUPS, SERVER_BITMAP, pickedStops, rampState, stopsToCss } from '../utils/colorRamps.js';
+import {
+    CUSTOM,
+    PRESET,
+    RAMP_GROUPS,
+    SERVER_BITMAP,
+    cssToStops,
+    pickedStops,
+    rampState,
+    stopsToCss,
+} from '../utils/colorRamps.js';
+import { projectHistory, rowOf } from '../history/ProjectHistory.js';
 
 const log = createLogger('GradientManager');
 
@@ -548,6 +559,73 @@ export class GradientManager {
         this._rampDataset = dataset ?? null;
         this._rampPicture = !!dataset && picture;
         if (dataset) rampState(dataset, this._currentStops(), this._rampPicture);
+        // What a step of the history starts from (not while the user's gesture on this ramp goes on: a reload meanwhile)
+        if (!this._editing || this._committedRamp?.datasetId !== (dataset?.id ?? null)) {
+            this._editing = false;
+            this._committedRamp = this._rampSnapshot();
+        }
+        this._syncRampSelect();
+    }
+
+    /** The ramp shown, as a step of the history keeps it: its stops (CSS) and its Color Ramp state */
+    _rampSnapshot() {
+        const ds = this._rampDataset;
+        if (!ds || !this.grapick) return null;
+        return {
+            datasetId: ds.id,
+            css: this.grapick.getValue(),
+            colorRamp: ds.colorRamp ? structuredClone(ds.colorRamp) : null,
+        };
+    }
+
+    /**
+     * A user's change of the ramp shown, ended: one step of the project's
+     * history (Kaveh 2026-11-29, "All but the camera"; kind 'gradient').
+     * @param {Object|null} before - The ramp's snapshot before it
+     * @param {string} what - "Gradient stops", "Color Ramp Viridis"
+     */
+    _recordRamp(before, what) {
+        const ds = this._rampDataset;
+        const after = this._rampSnapshot();
+        this._committedRamp = after;
+        if (!ds || !before || !after || before.datasetId !== ds.id) return;
+        projectHistory.record({
+            kind: 'gradient',
+            label: `${what} (${ds.name})`,
+            rows: [rowOf(ds)],
+            before: { css: before.css, colorRamp: before.colorRamp },
+            after: { css: after.css, colorRamp: after.colorRamp },
+        });
+    }
+
+    /**
+     * Puts a layer's ramp back as a step of the history kept it (an undo or
+     * redo): its Color Ramp state, its stops on its layer, the editor
+     * following when it shows that layer.
+     * @param {Object} dataset
+     * @param {{css: string, colorRamp: Object|null}} ramp
+     */
+    restoreRamp(dataset, { css, colorRamp }) {
+        const APP = this.APP;
+        if (colorRamp) dataset.colorRamp = structuredClone(colorRamp);
+        else delete dataset.colorRamp;
+        const gradient = APP.layers?.get?.(dataset.id)?.gradient;
+        if (gradient?.setGradientStops) {
+            gradient.setGradientStops(cssToStops(css));
+            if (APP.activeDEMRenderer === gradient) this.loadGradientForDEM(gradient, dataset);
+        } else {
+            dataset.setGradientStopsCss?.(css);
+            if (APP.activeGradientMode === 'volume' && APP._activeVolumeDataset === dataset) {
+                this.loadGradientForVolume(dataset);
+            } else {
+                // Not shown: its own texture, as the volume layer writes it
+                const tex = APP.layers?.get?.(dataset.id)?.gradientTexture;
+                if (tex?.image?.data) {
+                    tex.image.data.set(gradientPixels(parseGradientCss(css), gradientRanges(dataset)));
+                    tex.needsUpdate = true;
+                }
+            }
+        }
         this._syncRampSelect();
     }
 
@@ -583,6 +661,7 @@ export class GradientManager {
     applyRamp(name) {
         const dataset = this._rampDataset;
         if (!dataset || !this.grapick) return;
+        const before = this._rampSnapshot();
         const current = this._currentStops();
         const state = rampState(dataset, current, this._rampPicture);
         const server = this._rampPicture ? (this.APP.activeDEMRenderer?.serverStops ?? null) : null;
@@ -592,6 +671,7 @@ export class GradientManager {
             state.name = name;
             this._quietly(() => this.grapick.setValue(stopsToCss(stops)));
             this.updateGradient();
+            this._recordRamp(before, `Color Ramp ${name}`);
         }
         this._syncRampSelect();
     }
@@ -729,6 +809,17 @@ export class GradientManager {
         this.grapick.on('handler:add', onUpdate);
         this.grapick.on('handler:remove', onUpdate);
         this.grapick.on('handler:drag:end', onUpdate);
+        // A user's gesture on the stops (a drag, a colour picked, a stop added or removed) ends with a complete
+        // change (grapick's change(1); its moves are change(0)): one step of the project's history
+        this.grapick.on('change', (complete) => {
+            if (this._programmatic) return;
+            if (!complete) {
+                this._editing = true;
+                return;
+            }
+            this._editing = false;
+            this._recordRamp(this._committedRamp, 'Gradient stops');
+        });
 
         this.updateTemperatureLabels();
 

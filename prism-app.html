@@ -199,8 +199,8 @@
         import { MantleDynamics } from './src/simulation/MantleDynamics.js';
         import { CornerLabels } from './src/app/CornerLabels.js';
 
-        // PRISM History (Undo/Redo)
-        import { historyManager } from './src/history/HistoryManager.js';
+        // PRISM History (Undo/Redo): the project's one history
+        import { projectHistory } from './src/history/ProjectHistory.js';
 
         // PRISM Project System
         import { projectManager, ProjectEvents } from './src/project/ProjectManager.js';
@@ -1447,7 +1447,11 @@
         //
         // v1 JSON: recipes run directly on current state (no newProject).
         // v2 ZIP:  loadProject → newProject → recipes → reconcile.
-        async function _fetchAndRunExample(url, fileName) {
+        /** An example's own opening is no step of the project's history */
+        function _fetchAndRunExample(url, fileName) {
+            return projectHistory.quietly(() => _fetchAndRunExampleNow(url, fileName));
+        }
+        async function _fetchAndRunExampleNow(url, fileName) {
             // Cache-bust so browser always fetches the latest .prism file
             const bustUrl = url + (url.includes('?') ? '&' : '?') + '_t=' + Date.now();
             const res = await fetch(bustUrl);
@@ -1511,6 +1515,8 @@
             input.onchange = async (e) => {
                 const file = e.target.files[0];
                 if (file) {
+                    // A project's own opening is no step of the history (it brings its saved one)
+                    const recording = projectHistory.hold();
                     try {
                         const data = await projectManager.loadProject(file);
                         if (Array.isArray(data?.recipes) && data.recipes.length > 0) {
@@ -1527,6 +1533,8 @@
                             message: error.message || String(error),
                             buttons: [{ label: 'OK', value: null, primary: true }],
                         });
+                    } finally {
+                        recording();
                     }
                 }
             };
@@ -1540,6 +1548,7 @@
             input.onchange = async (e) => {
                 const file = e.target.files[0];
                 if (file) {
+                    const recording = projectHistory.hold();
                     try {
                         const { merged, entries } = await projectManager.mergeProject(file);
                         await _restoreEntries({ entries }, file.name);
@@ -1551,6 +1560,8 @@
                             message: error.message || String(error),
                             buttons: [{ label: 'OK', value: null, primary: true }],
                         });
+                    } finally {
+                        recording();
                     }
                 }
             };

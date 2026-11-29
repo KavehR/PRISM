@@ -13,6 +13,7 @@
 import { createLogger } from '../utils/Logger.js';
 import { PrismDialog } from '../ui/components/PrismDialog.js';
 import { DEPTH_BOUNDS_KM } from '../utils/CoordinateTransforms.js';
+import { findRow, projectHistory, rowOf } from '../history/ProjectHistory.js';
 
 const log = createLogger('ClippingManager');
 
@@ -629,6 +630,17 @@ export class ClippingManager {
      *
      * @param {string|Object} datasetOrId
      */
+    /**
+     * Puts a clipping value back where a step of the project's history moved
+     * it (kind 'clip': the shared box, a row's own, a row's depths), the
+     * sliders following the selection (createFolder makes it).
+     * @param {{field: string, userField?: string, bucket: string, rows: Object[]}} step
+     * @param {number} value
+     */
+    restoreClip(step, value) {
+        this._restoreClip?.(step, value);
+    }
+
     syncSlidersForDataset(datasetOrId) {
         const cp = this.APP.controlPanel;
         if (!cp) return;
@@ -1051,15 +1063,98 @@ export class ClippingManager {
             };
         }
 
+        // A slider's gesture end: a step of the project's history on the box it moved, as sliderCb routes it
+        // (Kaveh 2026-11-29, "All but the camera"): the shared box, a row's own, or a row's depths; none in curtain
+        // mode (its pair of rows moves together)
+        const bucketOf = (field, dataset) =>
+            DEPTH_FIELDS[field] ? 'depth' : !dataset || dataset.clipping?.allSync !== false ? 'shared' : 'own';
+        const clipCommit = (field, userField) => ({
+            onCommit: (before, after, shown) => {
+                if (self.curtain.active) return;
+                const pm = APP.projectManager;
+                const dataset = pm?.activeDatasetId ? pm.getDataset?.(pm.activeDatasetId) : null;
+                const bucket = bucketOf(field, dataset);
+                if (bucket !== 'shared' && !dataset) return;
+                const rows = bucket === 'shared' ? [] : [rowOf(dataset)];
+                projectHistory.record({
+                    kind: 'clip',
+                    field,
+                    userField,
+                    bucket,
+                    rows,
+                    label: `Clipping ${FIELD_UI_LABEL[field]}: ${shown(before)} → ${shown(after)}${rows.length ? ` (${dataset.name})` : ''}`,
+                    before,
+                    after,
+                    merge: `clip:${bucket}:${rows[0]?.id ?? ''}:${field}`,
+                });
+            },
+        });
+        // An undo or redo puts a value back in the box it moved (restoreClip); the sliders show the selection's box
+        this._restoreClip = (step, value) => {
+            const pm = APP.projectManager;
+            if (step.bucket === 'shared') {
+                clip[step.field] = value;
+                if (step.userField) clip[step.userField] = value;
+                self.updateFromGeo();
+            } else {
+                const dataset = step.rows?.[0] ? findRow(pm, step.rows[0]) : null;
+                if (!dataset) return;
+                self._ensureBucketInitialized(dataset);
+                if (step.bucket === 'depth') dataset.clipping.depth[DEPTH_FIELDS[step.field]] = value;
+                else dataset.clipping.geo[step.field] = value;
+                self.updateUniforms();
+            }
+            if (pm?.activeDatasetId) self.syncSlidersForDataset(pm.activeDatasetId);
+            else if (step.bucket === 'shared') controlPanel.setValue(FIELD_UI_LABEL[step.field], value);
+        };
+
         const iw = opts.initialWest ?? clip.west;
         const ie = opts.initialEast ?? clip.east;
         const is_ = opts.initialSouth ?? clip.south;
         const in_ = opts.initialNorth ?? clip.north;
 
-        folder.addSlider('West (°)', -180, 180, 0.1, iw, sliderCb('west', 'userWest'), (v) => v.toFixed(2) + '°');
-        folder.addSlider('East (°)', -180, 180, 0.1, ie, sliderCb('east', 'userEast'), (v) => v.toFixed(2) + '°');
-        folder.addSlider('South (°)', -90, 90, 0.1, is_, sliderCb('south', 'userSouth'), (v) => v.toFixed(2) + '°');
-        folder.addSlider('North (°)', -90, 90, 0.1, in_, sliderCb('north', 'userNorth'), (v) => v.toFixed(2) + '°');
+        const degrees = (v) => v.toFixed(2) + '°';
+        const km = (v) => v.toFixed(0) + ' km';
+        folder.addSlider(
+            'West (°)',
+            -180,
+            180,
+            0.1,
+            iw,
+            sliderCb('west', 'userWest'),
+            degrees,
+            clipCommit('west', 'userWest')
+        );
+        folder.addSlider(
+            'East (°)',
+            -180,
+            180,
+            0.1,
+            ie,
+            sliderCb('east', 'userEast'),
+            degrees,
+            clipCommit('east', 'userEast')
+        );
+        folder.addSlider(
+            'South (°)',
+            -90,
+            90,
+            0.1,
+            is_,
+            sliderCb('south', 'userSouth'),
+            degrees,
+            clipCommit('south', 'userSouth')
+        );
+        folder.addSlider(
+            'North (°)',
+            -90,
+            90,
+            0.1,
+            in_,
+            sliderCb('north', 'userNorth'),
+            degrees,
+            clipCommit('north', 'userNorth')
+        );
         folder.addSlider(
             'Top Depth (km)',
             DEPTH_MIN,
@@ -1067,7 +1162,8 @@ export class ClippingManager {
             10,
             DEPTH_MIN,
             sliderCb('topDepth', null),
-            (v) => v.toFixed(0) + ' km'
+            km,
+            clipCommit('topDepth', null)
         );
         folder.addSlider(
             'Bottom Depth (km)',
@@ -1076,7 +1172,8 @@ export class ClippingManager {
             10,
             DEPTH_MAX,
             sliderCb('bottomDepth', null),
-            (v) => v.toFixed(0) + ' km'
+            km,
+            clipCommit('bottomDepth', null)
         );
 
         folder.addButton('Reset Clipping', () => {

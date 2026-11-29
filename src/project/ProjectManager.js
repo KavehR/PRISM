@@ -2,13 +2,12 @@
  * ProjectManager.js - Core project state management singleton
  *
  * Manages project lifecycle: New, Load, Save
- * Handles multiple datasets with per-dataset history
+ * Handles multiple datasets (their undo / redo: the project's one history, src/history/ProjectHistory.js)
  * Emits events for UI synchronization
  */
 
 import { eventBus } from '../utils/EventBus.js';
 import { Dataset, DataSpec } from './Dataset.js';
-import { DatasetHistoryManager } from './DatasetHistoryManager.js';
 import { createLogger } from '../utils/Logger.js';
 import { serializeRecipes, classifyOrigin } from './RecipeSerializer.js';
 import { packEntries, saveEntry, unpackEntries } from './DatasetEntries.js';
@@ -213,17 +212,6 @@ class ProjectManager {
      */
     addDataset(datasetOrOptions) {
         const dataset = datasetOrOptions instanceof Dataset ? datasetOrOptions : new Dataset(datasetOrOptions);
-
-        // Attach history manager if not present
-        if (!dataset.historyManager) {
-            dataset.historyManager = new DatasetHistoryManager(dataset.id);
-        }
-
-        // Restore serialized history if present
-        if (dataset._serializedHistory) {
-            dataset.historyManager.deserialize(dataset._serializedHistory);
-            delete dataset._serializedHistory;
-        }
 
         this.datasets.set(dataset.id, dataset);
 
@@ -891,35 +879,6 @@ class ProjectManager {
     updateView(viewSettings) {
         Object.assign(this.view, viewSettings);
         this._markDirty();
-    }
-
-    /**
-     * Get the active dataset's history manager
-     * @returns {DatasetHistoryManager|null}
-     */
-    getActiveHistoryManager() {
-        const dataset = this.getActiveDataset();
-        return dataset ? dataset.historyManager : null;
-    }
-
-    /**
-     * Undo on the active dataset
-     */
-    undo() {
-        const historyManager = this.getActiveHistoryManager();
-        if (historyManager) {
-            historyManager.undo();
-        }
-    }
-
-    /**
-     * Redo on the active dataset
-     */
-    redo() {
-        const historyManager = this.getActiveHistoryManager();
-        if (historyManager) {
-            historyManager.redo();
-        }
     }
 
     /**

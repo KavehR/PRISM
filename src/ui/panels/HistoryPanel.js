@@ -1,47 +1,32 @@
 /**
- * History Panel - Visual representation of undo/redo history
- *
- * Provides a floating panel showing all commands in history with:
- * - Current position highlighting
- * - Click to jump to any point
- * - Delete key to remove commands
- * - Branch indicators for branching history
- * - Per-dataset history support (shows active dataset's history)
+ * History Panel - The project's one history (src/history/ProjectHistory.js;
+ * Kaveh 2026-11-29, "One for the project"): every step the user made, oldest
+ * first, each naming its row and what changed; the last step done
+ * highlighted, the steps undone dimmed. A click goes back (or forward) to a
+ * step; Delete forgets the selected one (undone first). A step a saved
+ * project could not keep (a removed row's data) shows as such: the history
+ * stops there.
  *
  * @license MIT
  */
 
 import { eventBus } from '../../utils/EventBus.js';
-import { historyManager, HistoryEvents } from '../../history/HistoryManager.js';
-import { projectManager, ProjectEvents } from '../../project/ProjectManager.js';
-import { DatasetHistoryEvents } from '../../project/DatasetHistoryManager.js';
-import { createLogger } from '../../utils/Logger.js';
-
-const log = createLogger('HistoryPanel');
+import { projectHistory, HistoryEvents } from '../../history/ProjectHistory.js';
 
 export class HistoryPanel {
     /**
      * @param {HTMLElement} container - Container to append panel to
+     * @param {Object} [history] - The history shown (default: the page's)
      */
-    constructor(container) {
+    constructor(container, history = projectHistory) {
         this.container = container;
+        this.history = history;
         this.visible = false;
-        this.selectedCommandId = null;
-
-        /**
-         * Current dataset ID (null = use global historyManager)
-         * @type {string|null}
-         */
-        this.currentDatasetId = null;
-
-        /**
-         * Reference to title element for dynamic updates
-         * @type {HTMLElement|null}
-         */
-        this.titleElement = null;
+        this.selectedStepId = null;
 
         // Dockable panel interface (panelElement and headerElement made below)
         this.panelId = 'history-panel';
+        this.windowTitle = 'History';
         this.dockWidth = 260;
         this.dockHeight = 300;
         this.minWidth = 200;
@@ -49,40 +34,6 @@ export class HistoryPanel {
 
         this._createPanel();
         this._bindEvents();
-    }
-
-    /**
-     * Get the current history manager (per-dataset or global)
-     * @returns {Object} The history manager to use
-     * @private
-     */
-    _getHistoryManager() {
-        if (this.currentDatasetId) {
-            const dataset = projectManager.getDataset(this.currentDatasetId);
-            if (dataset && dataset.historyManager) {
-                return dataset.historyManager;
-            }
-        }
-        return historyManager;
-    }
-
-    /**
-     * Set the active dataset for this panel
-     * @param {string|null} datasetId - Dataset ID or null for global history
-     */
-    setDataset(datasetId) {
-        this.currentDatasetId = datasetId;
-
-        // Update title
-        this._updateTitle();
-
-        // Refresh display
-        if (this.visible) {
-            const hm = this._getHistoryManager();
-            this._updateList(hm.getState());
-        }
-
-        log.info(`HistoryPanel now showing: ${datasetId || 'global'}`);
     }
 
     /**
@@ -146,7 +97,7 @@ export class HistoryPanel {
         this.panelElement = this.panel;
         this.headerElement = header;
 
-        // Command list container: the window's height minus its header and footer
+        // Step list: the window's height minus its header and footer
         this.listContainer = document.createElement('div');
         this.listContainer.className = 'history-list-container';
         this.listContainer.style.cssText = `
@@ -159,6 +110,7 @@ export class HistoryPanel {
 
         // Empty state
         this.emptyState = document.createElement('div');
+        this.emptyState.className = 'history-empty';
         this.emptyState.style.cssText = `
             padding: 20px;
             text-align: center;
@@ -193,288 +145,150 @@ export class HistoryPanel {
      * @private
      */
     _bindEvents() {
-        // Store unsubscribe handles for cleanup in dispose()
-        this._unsubs = [];
-
-        // Update list when global history changes (fallback)
-        this._unsubs.push(
-            eventBus.on(HistoryEvents.CHANGED, (state) => {
-                // Only update if we're showing global history
-                if (!this.currentDatasetId) {
-                    this._updateList(state);
+        this._unsubs = [
+            eventBus.on(HistoryEvents.CHANGED, ({ state }) => {
+                if (this.selectedStepId && !state.steps.some((s) => s.id === this.selectedStepId)) {
+                    this.selectedStepId = null;
                 }
-            })
-        );
+                if (this.visible) this._updateList(state);
+            }),
+        ];
 
-        // Update list when dataset history changes
-        this._unsubs.push(
-            eventBus.on(DatasetHistoryEvents.CHANGED, ({ datasetId, state }) => {
-                // Only update if we're showing this dataset's history
-                if (this.currentDatasetId === datasetId) {
-                    this._updateList(state);
-                }
-            })
-        );
-
-        // Switch to new dataset's history when active dataset changes
-        this._unsubs.push(
-            eventBus.on(ProjectEvents.ACTIVE_DATASET_CHANGED, ({ datasetId }) => {
-                this.setDataset(datasetId);
-            })
-        );
-
-        // Clear history when new project is created
-        this._unsubs.push(
-            eventBus.on(ProjectEvents.NEW_PROJECT, () => {
-                this.currentDatasetId = null;
-                this._updateTitle();
-                this._updateList({ commands: [], currentIndex: -1, canUndo: false, canRedo: false, branches: [] });
-            })
-        );
-
-        // Delete key handling (with focus guard — skip when typing in form fields)
-        document.addEventListener('keydown', (e) => {
-            if (e.key === 'Delete' && this.visible && this.selectedCommandId) {
-                const tag = document.activeElement?.tagName;
-                if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT') return;
-                e.preventDefault();
-                this._confirmDelete(this.selectedCommandId);
-            }
-        });
+        // Delete forgets the selected step (not while typing in a field)
+        this._onKey = (e) => {
+            if (e.key !== 'Delete' || !this.visible || !this.selectedStepId) return;
+            const tag = document.activeElement?.tagName;
+            if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT') return;
+            e.preventDefault();
+            this._confirmDelete(this.selectedStepId);
+        };
+        document.addEventListener('keydown', this._onKey);
 
         // Click outside to deselect
         this.listContainer.addEventListener('click', (e) => {
-            if (e.target === this.listContainer) {
-                this._clearSelection();
-            }
+            if (e.target === this.listContainer) this._select(null);
         });
     }
 
     /**
-     * Update the panel title to reflect current dataset
-     * @private
-     */
-    _updateTitle() {
-        if (!this.titleElement) return;
-
-        if (this.currentDatasetId) {
-            const dataset = projectManager.getDataset(this.currentDatasetId);
-            if (dataset) {
-                this.titleElement.textContent = `History: ${dataset.name}`;
-            } else {
-                this.titleElement.textContent = 'History';
-            }
-        } else {
-            this.titleElement.textContent = 'History';
-        }
-    }
-
-    /**
-     * Update the command list
-     * @param {Object} state - History state
+     * Update the step list
+     * @param {Object} state - The history's state
      * @private
      */
     _updateList(state) {
         this.listContainer.innerHTML = '';
-
-        if (state.commands.length === 0) {
+        if (state.steps.length === 0) {
             this.listContainer.appendChild(this.emptyState);
             return;
         }
-
-        // Build command items
-        state.commands.forEach((cmd, index) => {
-            const item = this._createCommandItem(cmd, index, state);
-            this.listContainer.appendChild(item);
-        });
-
-        // Scroll to current position
-        const currentItem = this.listContainer.querySelector('.history-item.current');
-        if (currentItem) {
-            currentItem.scrollIntoView({ block: 'nearest' });
-        }
+        state.steps.forEach((step, i) => this.listContainer.appendChild(this._createStepItem(step, i, state)));
+        this.listContainer.querySelector('.history-item.current')?.scrollIntoView({ block: 'nearest' });
     }
 
     /**
-     * Create a command list item
-     * @param {Command} cmd - The command
-     * @param {number} index - Index in history
-     * @param {Object} state - Full history state
+     * A step's row
+     * @param {Object} step - The step
+     * @param {number} i - Its place in the history
+     * @param {Object} state - The history's state
      * @returns {HTMLElement}
      * @private
      */
-    _createCommandItem(cmd, index, state) {
-        const isCurrent = index === state.currentIndex;
-        const isPast = index < state.currentIndex;
-        const isSelected = cmd.id === this.selectedCommandId;
-
-        // Check if this command has a branch
-        const hasBranch = state.branches.some((b) => b.parentId === cmd.id);
+    _createStepItem(step, i, state) {
+        const current = i === state.index;
+        const undone = i > state.index;
+        const selected = step.id === this.selectedStepId;
 
         const item = document.createElement('div');
-        item.className = `history-item ${isCurrent ? 'current' : ''} ${isPast ? 'past' : 'future'} ${isSelected ? 'selected' : ''}`;
-        item.dataset.commandId = cmd.id;
+        item.className = ['history-item', current && 'current', undone ? 'future' : 'past', selected && 'selected']
+            .filter(Boolean)
+            .join(' ');
+        item.dataset.stepId = step.id;
         item.style.cssText = `
             display: flex;
             align-items: center;
             padding: 6px 10px;
             margin: 2px 0;
             border-radius: 3px;
-            cursor: pointer;
+            cursor: ${step.stub ? 'default' : 'pointer'};
             transition: background 0.15s;
-            background: ${isCurrent ? 'rgba(79, 195, 247, 0.2)' : isSelected ? 'rgba(100, 100, 150, 0.3)' : 'transparent'};
-            border-left: 3px solid ${isCurrent ? '#4fc3f7' : 'transparent'};
-            opacity: ${isPast ? '0.6' : '1'};
+            border-left: 3px solid ${current ? '#4fc3f7' : 'transparent'};
+            opacity: ${undone ? '0.45' : '1'};
+            font-style: ${undone || step.stub ? 'italic' : 'normal'};
         `;
+        this._paint(item);
 
-        // Index number
-        const indexSpan = document.createElement('span');
-        indexSpan.style.cssText = `
-            width: 20px;
-            color: #666;
-            font-size: 10px;
-            flex-shrink: 0;
-        `;
-        indexSpan.textContent = (index + 1).toString();
-        item.appendChild(indexSpan);
+        const number = document.createElement('span');
+        number.style.cssText = 'width: 20px; color: #666; font-size: 10px; flex-shrink: 0;';
+        number.textContent = String(i + 1);
+        item.appendChild(number);
 
-        // Command name
-        const nameSpan = document.createElement('span');
-        nameSpan.style.cssText = `
+        const name = document.createElement('span');
+        name.className = 'history-item-label';
+        name.style.cssText = `
             flex: 1;
             overflow: hidden;
             text-overflow: ellipsis;
             white-space: nowrap;
-            color: ${isCurrent ? '#4fc3f7' : '#b0b0c0'};
+            color: ${current ? '#4fc3f7' : '#b0b0c0'};
         `;
-        nameSpan.textContent = cmd.name;
-        nameSpan.title = cmd.name; // Full text on hover
-        item.appendChild(nameSpan);
+        name.textContent = step.stub ? `${step.label} (not kept in the file)` : step.label;
+        name.title = name.textContent;
+        item.appendChild(name);
 
-        // Branch indicator
-        if (hasBranch) {
-            const branchIcon = document.createElement('span');
-            branchIcon.style.cssText = `
-                margin-left: 6px;
-                color: #888;
-                font-size: 10px;
-            `;
-            branchIcon.textContent = '\u2387'; // Branch symbol
-            branchIcon.title = 'Has branching history';
-            item.appendChild(branchIcon);
-        }
+        const time = document.createElement('span');
+        time.style.cssText = 'margin-left: 8px; color: #555; font-size: 10px; flex-shrink: 0;';
+        time.textContent = new Date(step.time).toLocaleTimeString([], {
+            hour: '2-digit',
+            minute: '2-digit',
+            second: '2-digit',
+        });
+        item.appendChild(time);
 
-        // Timestamp
-        const timeSpan = document.createElement('span');
-        timeSpan.style.cssText = `
-            margin-left: 8px;
-            color: #555;
-            font-size: 10px;
-            flex-shrink: 0;
-        `;
-        timeSpan.textContent = this._formatTime(cmd.timestamp);
-        item.appendChild(timeSpan);
-
-        // Click to jump
+        // A click goes to the step (undoing or redoing what lies between)
         item.addEventListener('click', (e) => {
             e.stopPropagation();
-            this._selectItem(cmd.id);
-
-            // Double-click to jump
-            if (e.detail === 2) {
-                this._jumpToCommand(cmd.id);
-            }
+            this._select(step.id);
+            if (!step.stub) this.history.jumpTo(step.id);
         });
-
-        // Hover effects
         item.addEventListener('mouseenter', () => {
-            if (!isCurrent && !isSelected) {
+            if (!item.classList.contains('current') && !item.classList.contains('selected')) {
                 item.style.background = 'rgba(60, 60, 90, 0.3)';
             }
         });
-        item.addEventListener('mouseleave', () => {
-            if (!isCurrent && cmd.id !== this.selectedCommandId) {
-                item.style.background = 'transparent';
-            }
-        });
-
+        item.addEventListener('mouseleave', () => this._paint(item));
         return item;
     }
 
-    /**
-     * Select an item
-     * @param {string} commandId
-     * @private
-     */
-    _selectItem(commandId) {
-        // Clear previous selection
-        this.listContainer.querySelectorAll('.history-item.selected').forEach((el) => {
-            el.classList.remove('selected');
-            el.style.background = el.classList.contains('current') ? 'rgba(79, 195, 247, 0.2)' : 'transparent';
-        });
+    /** A row's background: current, selected, else none */
+    _paint(item) {
+        item.style.background = item.classList.contains('current')
+            ? 'rgba(79, 195, 247, 0.2)'
+            : item.classList.contains('selected')
+              ? 'rgba(100, 100, 150, 0.3)'
+              : 'transparent';
+    }
 
-        // Select new item
-        this.selectedCommandId = commandId;
-        const item = this.listContainer.querySelector(`[data-command-id="${commandId}"]`);
-        if (item) {
-            item.classList.add('selected');
-            if (!item.classList.contains('current')) {
-                item.style.background = 'rgba(100, 100, 150, 0.3)';
-            }
+    /** Selects a step's row (null: none) */
+    _select(stepId) {
+        this.selectedStepId = stepId;
+        for (const el of this.listContainer.querySelectorAll('.history-item')) {
+            el.classList.toggle('selected', el.dataset.stepId === stepId);
+            this._paint(el);
         }
     }
 
     /**
-     * Clear selection
+     * Confirm and forget a step
+     * @param {string} stepId
      * @private
      */
-    _clearSelection() {
-        this.selectedCommandId = null;
-        this.listContainer.querySelectorAll('.history-item.selected').forEach((el) => {
-            el.classList.remove('selected');
-            if (!el.classList.contains('current')) {
-                el.style.background = 'transparent';
-            }
-        });
-    }
-
-    /**
-     * Jump to a command in history
-     * @param {string} commandId
-     * @private
-     */
-    _jumpToCommand(commandId) {
-        const hm = this._getHistoryManager();
-        hm.jumpTo(commandId);
-    }
-
-    /**
-     * Confirm and delete a command
-     * @param {string} commandId
-     * @private
-     */
-    _confirmDelete(commandId) {
-        const hm = this._getHistoryManager();
-        const cmd = hm.commands.get(commandId);
-        if (!cmd) return;
-
-        if (confirm(`Delete "${cmd.name}" from history?\n\nThis cannot be undone.`)) {
-            hm.deleteCommand(commandId);
-            this.selectedCommandId = null;
+    _confirmDelete(stepId) {
+        const step = this.history.state().steps.find((s) => s.id === stepId);
+        if (!step) return;
+        if (confirm(`Remove "${step.label}" from the history?\n\nIt is undone first, with the steps after it.`)) {
+            this.history.remove(stepId);
+            this.selectedStepId = null;
         }
-    }
-
-    /**
-     * Format timestamp for display
-     * @param {Date} date
-     * @returns {string}
-     * @private
-     */
-    _formatTime(date) {
-        if (!(date instanceof Date)) {
-            date = new Date(date);
-        }
-        return date.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', second: '2-digit' });
     }
 
     /**
@@ -483,9 +297,7 @@ export class HistoryPanel {
     show() {
         this.panel.style.display = 'flex';
         this.visible = true;
-        this._updateTitle();
-        const hm = this._getHistoryManager();
-        this._updateList(hm.getState());
+        this._updateList(this.history.state());
     }
 
     /**
@@ -494,7 +306,7 @@ export class HistoryPanel {
     hide() {
         this.panel.style.display = 'none';
         this.visible = false;
-        this._clearSelection();
+        this._select(null);
     }
 
     /**
@@ -522,14 +334,9 @@ export class HistoryPanel {
      * Dispose of resources
      */
     dispose() {
-        // Unsubscribe all EventBus listeners
-        if (this._unsubs) {
-            this._unsubs.forEach((unsub) => unsub());
-            this._unsubs = null;
-        }
-
-        if (this.panel && this.panel.parentNode) {
-            this.panel.parentNode.removeChild(this.panel);
-        }
+        this._unsubs?.forEach((unsub) => unsub());
+        this._unsubs = null;
+        document.removeEventListener('keydown', this._onKey);
+        this.panel?.parentNode?.removeChild(this.panel);
     }
 }

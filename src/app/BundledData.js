@@ -59,6 +59,14 @@ export function isBundled(dataset, key) {
 }
 
 /**
+ * @param {Object} dataset
+ * @returns {string|null} The BUNDLED key of the source it is read from, null for none
+ */
+export function bundleKeyOf(dataset) {
+    return Object.keys(BUNDLED).find((key) => isBundled(dataset, key)) ?? null;
+}
+
+/**
  * @param {Object} projectManager
  * @param {string} key - A BUNDLED key
  * @returns {Object|null} The project's dataset read from that bundled source

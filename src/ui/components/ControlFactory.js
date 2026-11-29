@@ -9,11 +9,26 @@
  * @license MIT
  */
 
+import { projectHistory, rowOf, rowsLabel } from '../../history/ProjectHistory.js';
 import { typeRegistry } from '../../types/TypeRegistry.js';
 import { createLogger } from '../../utils/Logger.js';
 import { FORMATTERS, resolveFormatter, resolveDisplayParser } from '../Formatters.js';
 
 const log = createLogger('ControlFactory');
+
+/** A schema colour (THREE-style 0x number) as the colour widget takes it ('#ffd95a') */
+const toHexString = (v) => {
+    if (typeof v === 'string') return v.startsWith('#') ? v : `#${v}`;
+    const n = Number(v);
+    if (!Number.isFinite(n)) return '#ffffff';
+    return '#' + (n & 0xffffff).toString(16).padStart(6, '0');
+};
+
+/** The widget's colour as the bridge takes it (a number) */
+const colorValue = (hex) => {
+    const n = parseInt(String(hex).replace('#', ''), 16);
+    return Number.isFinite(n) ? n : hex;
+};
 
 export class ControlFactory {
     /**
@@ -36,9 +51,11 @@ export class ControlFactory {
      * @param {Array<Object>} schema - From Dataset.getControlSchema()
      * @param {Object} dataset - The Dataset instance (for reading initial values)
      * @param {Object} bridge - { applyValue(controlId, value) }
+     * @param {Object[]} [rows] - The datasets its controls set (a group's children; default the dataset): a user's
+     *   change of one is a step of the project's history on them (ProjectHistory.js, kind 'control')
      * @returns {Map<string, any>} controlId → widget map
      */
-    buildFromSchema(schema, dataset, bridge) {
+    buildFromSchema(schema, dataset, bridge, rows = [dataset]) {
         if (!schema || schema.length === 0) return this._schemaControls;
 
         // R5: skip entries routed to other panels (e.g., 'analysis' → DataAnalysisPanel).
@@ -66,7 +83,7 @@ export class ControlFactory {
             this._schemaFolders.add(groupName);
 
             for (const entry of entries) {
-                this._buildControl(folder, entry, dataset, bridge);
+                this._buildControl(folder, entry, dataset, bridge, rows);
             }
         }
 
@@ -174,8 +191,9 @@ export class ControlFactory {
      * Build a single control into a folder.
      * @private
      */
-    _buildControl(folder, entry, dataset, bridge) {
+    _buildControl(folder, entry, dataset, bridge, rows = [dataset]) {
         const { id, label, type, options = {} } = entry;
+        const stepRows = rows.filter(Boolean).map(rowOf);
 
         // Read initial value: bridge live state → dataset dot-path → schema default.
         // bridge.getInitialValue lets the bridge pull live renderer state (e.g.
@@ -199,32 +217,49 @@ export class ControlFactory {
             }
             this._updateDependentVisibility(id, value);
         };
+        // A user's change, at its gesture's end: a step of the project's history on these rows
+        const onCommit = (before, after, shown = String) => {
+            if (!stepRows.length) return;
+            projectHistory.record({
+                kind: 'control',
+                control: id,
+                label: `${label || id}: ${shown(before)} → ${shown(after)} (${rowsLabel(stepRows)})`,
+                rows: stepRows,
+                before,
+                after,
+                merge: `control:${stepRows.map((r) => r.id).join(',')}:${id}`,
+            });
+        };
 
         switch (type) {
             case 'slider':
-                this._buildSlider(folder, id, label, options, initialValue, onChange, formatter);
+                this._buildSlider(folder, id, label, options, initialValue, onChange, formatter, onCommit);
                 break;
             case 'checkbox':
-                this._buildCheckbox(folder, id, label, initialValue, onChange);
+                this._buildCheckbox(folder, id, label, initialValue, onChange, onCommit);
                 break;
             case 'dropdown':
-                this._buildDropdown(folder, id, label, options, initialValue, onChange);
+                this._buildDropdown(folder, id, label, options, initialValue, onChange, onCommit);
                 break;
             case 'colorRamp':
                 this._buildColorRamp(folder, id, label, onChange);
                 break;
             case 'dateRange':
-                this._buildDateRange(folder, id, label, options, initialValue, onChange);
+                this._buildDateRange(folder, id, label, options, initialValue, onChange, onCommit);
                 break;
             case 'vec2Slider':
-                this._buildVec2Slider(folder, id, label, options, initialValue, onChange, formatter);
+                this._buildVec2Slider(folder, id, label, options, initialValue, onChange, formatter, onCommit);
                 break;
             case 'color':
-                this._buildColor(folder, id, label, initialValue, onChange);
+                this._buildColor(folder, id, label, initialValue, onChange, onCommit);
                 break;
             default:
                 log.warn(`Unknown control type: ${type} for ${id}`);
         }
+
+        // Which rows its widget shows (showValue)
+        const built = this._schemaControls.get(id);
+        if (built) built.rows = stepRows.map((r) => r.id);
 
         // Register visibility rule if this entry has visibleWhen
         if (entry.visibleWhen) {
@@ -238,12 +273,12 @@ export class ControlFactory {
     /**
      * @private
      */
-    _buildSlider(folder, id, label, options, initialValue, onChange, formatter) {
+    _buildSlider(folder, id, label, options, initialValue, onChange, formatter, onCommit) {
         const { min = 0, max = 1, step = 0.01 } = options;
         // Use label for display, register under both label and id
         const displayParser = resolveDisplayParser(options.unit, options.valueRange);
         folder.addSlider(label, min, max, step, initialValue, onChange, formatter, {
-            skipHistory: true,
+            onCommit,
             displayParser,
         });
         this._schemaControls.set(id, { type: 'slider', folderId: folder.title, label });
@@ -252,18 +287,18 @@ export class ControlFactory {
     /**
      * @private
      */
-    _buildCheckbox(folder, id, label, initialValue, onChange) {
-        folder.addToggle(label, !!initialValue, onChange, { skipHistory: true });
+    _buildCheckbox(folder, id, label, initialValue, onChange, onCommit) {
+        folder.addToggle(label, !!initialValue, onChange, { onCommit });
         this._schemaControls.set(id, { type: 'checkbox', folderId: folder.title, label });
     }
 
     /**
      * @private
      */
-    _buildDropdown(folder, id, label, options, initialValue, onChange) {
+    _buildDropdown(folder, id, label, options, initialValue, onChange, onCommit) {
         const choices = options.choices || [];
         const dropdownOptions = choices.map((c) => (typeof c === 'object' ? c : { value: c, label: c }));
-        folder.addDropdown(label, dropdownOptions, initialValue, onChange, { skipHistory: true });
+        folder.addDropdown(label, dropdownOptions, initialValue, onChange, { onCommit });
         this._schemaControls.set(id, { type: 'dropdown', folderId: folder.title, label });
     }
 
@@ -280,7 +315,7 @@ export class ControlFactory {
     /**
      * @private
      */
-    _buildDateRange(folder, id, label, options, initialValue, onChange) {
+    _buildDateRange(folder, id, label, options, initialValue, onChange, onCommit) {
         const { min = 0, max = Date.now() } = options;
         const vals = Array.isArray(initialValue) ? initialValue : [min, max];
 
@@ -299,7 +334,7 @@ export class ControlFactory {
             (values) => {
                 onChange(values);
             },
-            { formatter: dateFormatter, labels: ['Start', 'End'] }
+            { formatter: dateFormatter, labels: ['Start', 'End'], onCommit }
         );
 
         this._schemaControls.set(id, { type: 'dateRange', folderId: folder.title, label });
@@ -308,23 +343,17 @@ export class ControlFactory {
     /**
      * @private
      */
-    _buildColor(folder, id, label, initialValue, onChange) {
+    _buildColor(folder, id, label, initialValue, onChange, onCommit) {
         // addColor expects a CSS hex string (e.g. '#ffd95a'). Schemas
         // store numeric THREE-style 0x hex — convert both directions.
-        const toHexString = (v) => {
-            if (typeof v === 'string') return v.startsWith('#') ? v : `#${v}`;
-            const n = Number(v);
-            if (!Number.isFinite(n)) return '#ffffff';
-            return '#' + (n & 0xffffff).toString(16).padStart(6, '0');
-        };
-        folder.addColor(label, toHexString(initialValue), (hex) => {
-            const asNum = parseInt(hex.replace('#', ''), 16);
-            onChange(Number.isFinite(asNum) ? asNum : hex);
+        folder.addColor(label, toHexString(initialValue), (hex) => onChange(colorValue(hex)), {
+            // The step keeps what the bridge takes (a number), shown as the widget shows it
+            onCommit: (before, after) => onCommit(colorValue(before), colorValue(after), toHexString),
         });
         this._schemaControls.set(id, { type: 'color', folderId: folder.title, label });
     }
 
-    _buildVec2Slider(folder, id, label, options, initialValue, onChange, formatter) {
+    _buildVec2Slider(folder, id, label, options, initialValue, onChange, formatter, onCommit) {
         const { min = -180, max = 180, step = 0.1 } = options;
         const vals = Array.isArray(initialValue) ? initialValue : [min, max];
 
@@ -338,10 +367,31 @@ export class ControlFactory {
             (values) => {
                 onChange(values);
             },
-            { formatter }
+            { formatter, onCommit }
         );
 
         this._schemaControls.set(id, { type: 'vec2Slider', folderId: folder.title, label });
+    }
+
+    /**
+     * Shows a value code set on rows (an undo or redo: ProjectHistory.js kind
+     * 'control') in its widget, when the panel shows those rows' controls;
+     * else they show it when built again (their value kept on the dataset).
+     * @param {string} id - The control's id
+     * @param {*} value - As the bridge takes it
+     * @param {string[]} rowIds - The rows set
+     */
+    showValue(id, value, rowIds) {
+        const built = this._schemaControls.get(id);
+        if (!built || !built.rows || built.rows.join() !== rowIds.join()) return;
+        if (built.type === 'vec2Slider' || built.type === 'dateRange') {
+            [].concat(value).forEach((v, i) => this.panel.setValue(`${id}_${i}`, v));
+        } else if (built.type === 'color') {
+            this.panel.setValue(built.label, toHexString(value));
+        } else if (built.type !== 'colorRamp') {
+            this.panel.setValue(built.label, value);
+        }
+        this._updateDependentVisibility(id, value);
     }
 
     /**

@@ -14,6 +14,8 @@
 import { eventBus } from '../../utils/EventBus.js';
 import { projectManager, ProjectEvents } from '../../project/ProjectManager.js';
 import { DatasetEvents } from '../../project/Dataset.js';
+import { saveEntry } from '../../project/DatasetEntries.js';
+import { projectHistory, rowOf, rowsLabel } from '../../history/ProjectHistory.js';
 import { typeRegistry } from '../../types/TypeRegistry.js';
 import { outlinerIcon } from '../../types/common.js';
 import { createLogger } from '../../utils/Logger.js';
@@ -1112,13 +1114,28 @@ export class OutlinerPanel {
 
         // Tri-state: mixed/all-off → all ON, all ON → all OFF
         const newVisible = !this._getGroupVisibility(node);
+        const rows = [];
+        const before = {};
+        const after = {};
 
         for (const id of childIds) {
             const ds = projectManager.getDataset(id);
-            if (ds && ds.visualization.visible !== newVisible) {
+            if (!ds) continue;
+            rows.push(rowOf(ds));
+            before[id] = ds.visualization.visible !== false;
+            after[id] = newVisible;
+            if (ds.visualization.visible !== newVisible) {
                 ds.setVisible(newVisible);
             }
         }
+        // One step of the project's history; its rows come back as they were, a mixed group too
+        projectHistory.record({
+            kind: 'eye',
+            label: `${newVisible ? 'Show' : 'Hide'} ${node.title} (${rowsLabel(rows)})`,
+            rows,
+            before,
+            after,
+        });
 
         // Re-render group + children to update eye icons
         node.render(true);
@@ -1474,6 +1491,13 @@ export class OutlinerPanel {
         if (dataset) {
             const newVisible = !dataset.visualization.visible;
             dataset.setVisible(newVisible);
+            projectHistory.record({
+                kind: 'eye',
+                label: `${newVisible ? 'Show' : 'Hide'} ${dataset.name}`,
+                rows: [rowOf(dataset)],
+                before: { [datasetId]: !newVisible },
+                after: { [datasetId]: newVisible },
+            });
 
             // Update UI
             if (this.fancytree) {
@@ -1500,6 +1524,26 @@ export class OutlinerPanel {
     }
 
     /**
+     * Shows rows' eyes as code set them (an undo or redo): their rows and every
+     * folder above them (groups, sub-folders, countries: their tri-state eyes).
+     * @param {string[]} datasetIds
+     */
+    showVisibility(datasetIds) {
+        if (!this.fancytree) {
+            this._refreshTree();
+            return;
+        }
+        const seen = new Set();
+        for (const id of datasetIds) {
+            for (let node = this.fancytree.getNodeByKey(id); node && !node.isRootNode(); node = node.parent) {
+                if (seen.has(node)) break;
+                seen.add(node);
+                node.render(true);
+            }
+        }
+    }
+
+    /**
      * Remove a dataset from the project after confirmation
      * @param {string} datasetId
      * @private
@@ -1511,11 +1555,24 @@ export class OutlinerPanel {
         const confirmed = confirm(`Remove dataset "${dataset.name}" from the project?`);
         if (!confirmed) return;
 
+        // What brings it back (Edit > Undo), taken before it is hidden: its entry as a portable save writes it
+        const entry = saveEntry(dataset, { portable: true });
+        const selected = projectManager.activeDatasetId === datasetId;
+
         // Hide the dataset first
         dataset.setVisible(false);
 
         // Remove from ProjectManager (the host disposes its layer)
         projectManager.removeDataset(datasetId);
+        if (entry) {
+            projectHistory.record({
+                kind: 'remove',
+                label: `Remove ${dataset.name}`,
+                rows: [rowOf(dataset)],
+                before: { entry, selected },
+                after: null,
+            });
+        }
 
         log.info(`Dataset removed: ${dataset.name} (${datasetId})`);
     }

@@ -25,11 +25,8 @@
 
 import { eventBus } from '../../utils/EventBus.js';
 import { createLogger } from '../../utils/Logger.js';
-import { historyManager } from '../../history/HistoryManager.js';
-import { SliderCommand } from '../../history/commands/SliderCommand.js';
-import { ToggleCommand } from '../../history/commands/ToggleCommand.js';
+import { projectHistory } from '../../history/ProjectHistory.js';
 import { stripFormattedDisplay } from '../Formatters.js';
-import { DropdownCommand } from '../../history/commands/DropdownCommand.js';
 
 const log = createLogger('ControlPanel');
 
@@ -726,6 +723,45 @@ export class ControlFolder {
     }
 
     /**
+     * A gesture's end on a control (a drag let go, a key's step, a value
+     * typed, a pick, a click): one step of the project's history
+     * (ProjectHistory.js) — the caller's (options.onCommit(before, after,
+     * shown): a row's control, ControlFactory), else the control's own, by
+     * its name (kind 'panel': the View, Projection, Lasso, Clipping folders).
+     * None with options.skipHistory, or for no change.
+     * @private
+     */
+    _commit(name, before, after, options = {}, shown = String) {
+        if (options.skipHistory || before === after) return;
+        if (options.onCommit) {
+            options.onCommit(before, after, shown);
+            return;
+        }
+        projectHistory.record({
+            kind: 'panel',
+            control: name,
+            label: `${name}: ${shown(before)} → ${shown(after)}`,
+            before,
+            after,
+            merge: `panel:${name}`,
+        });
+    }
+
+    /**
+     * How code sets a control as the user would (an undo): its widget, then
+     * what a change of it does.
+     * @private
+     */
+    _applier(name, update, onChange) {
+        return (value) => {
+            update(value);
+            this.panel.values[name] = value;
+            onChange?.(value);
+            eventBus.emit(ControlPanelEvents.VALUE_CHANGE, { name, value });
+        };
+    }
+
+    /**
      * Add a slider control with history tracking
      */
     addSlider(name, min, max, step, initialValue, onChange, formatter = null, options = {}) {
@@ -791,7 +827,9 @@ export class ControlFolder {
                 valueDisplay.style.display = '';
                 if (input.parentNode) input.parentNode.removeChild(input);
                 this.panel.values[name] = v;
+                started();
                 if (onChange) onChange(v);
+                committed(v);
             };
 
             input.addEventListener('keydown', (e) => {
@@ -805,85 +843,45 @@ export class ControlFolder {
             input.addEventListener('blur', applyEdit);
         });
 
-        // History tracking state
+        // The value shown (update: code's too), and the one when the gesture started: a step of the history from it
+        // (_commit), whatever a change handler syncing this slider sets meanwhile
         let previousValue = initialValue;
-        let dragStartValue = initialValue;
-        let isDragging = false;
-
-        // Skip history for certain controls (opt-out)
-        const skipHistory = options.skipHistory === true;
-
-        slider.addEventListener('mousedown', () => {
-            isDragging = true;
-            dragStartValue = parseFloat(slider.value);
-            if (!skipHistory) {
-                historyManager.beginGroup(name);
-            }
-        });
+        let gestureBefore = null;
+        const started = () => {
+            if (gestureBefore === null) gestureBefore = previousValue;
+        };
+        const committed = (value) => {
+            this._commit(name, gestureBefore ?? previousValue, value, options, formatFn);
+            gestureBefore = null;
+            previousValue = value;
+        };
 
         slider.addEventListener('input', () => {
+            started();
             const value = parseFloat(slider.value);
             valueDisplay.textContent = formatFn(value);
             this.panel.values[name] = value;
-
-            // During drag, create individual commands that will be grouped
-            if (!skipHistory && isDragging && value !== previousValue) {
-                const oldVal = previousValue;
-                const newVal = value;
-                const cmd = new SliderCommand(
-                    `${name}: ${formatFn(oldVal)} -> ${formatFn(newVal)}`,
-                    oldVal,
-                    newVal,
-                    (v) => {
-                        slider.value = v;
-                        valueDisplay.textContent = formatFn(v);
-                        this.panel.values[name] = v;
-                        if (onChange) onChange(v);
-                    }
-                );
-                historyManager.execute(cmd);
-            } else {
-                if (onChange) onChange(value);
-            }
-
-            previousValue = value;
+            if (onChange) onChange(value);
             eventBus.emit(ControlPanelEvents.VALUE_CHANGE, { name, value });
         });
-
-        slider.addEventListener('mouseup', () => {
-            if (isDragging && !skipHistory) {
-                historyManager.endGroup();
-            }
-            isDragging = false;
-        });
-
-        // Handle case where mouse leaves slider while dragging
-        slider.addEventListener('mouseleave', (e) => {
-            if (e.buttons === 1 && isDragging) {
-                const handleGlobalMouseUp = () => {
-                    if (!skipHistory) {
-                        historyManager.endGroup();
-                    }
-                    isDragging = false;
-                    document.removeEventListener('mouseup', handleGlobalMouseUp);
-                };
-                document.addEventListener('mouseup', handleGlobalMouseUp);
-            }
-        });
+        // A drag let go, a key's step: the gesture's end
+        slider.addEventListener('change', () => committed(parseFloat(slider.value)));
 
         widget.appendChild(slider);
         widget.appendChild(valueDisplay);
         this.contentElement.appendChild(row);
 
         this.panel.values[name] = initialValue;
+        const update = (v) => {
+            slider.value = v;
+            valueDisplay.textContent = formatFn(v);
+            previousValue = v;
+        };
         this.panel.controls.set(name, {
             type: 'slider',
             element: slider,
-            update: (v) => {
-                slider.value = v;
-                valueDisplay.textContent = formatFn(v);
-                previousValue = v; // Update tracking
-            },
+            update,
+            apply: this._applier(name, update, onChange),
         });
 
         return this;
@@ -926,12 +924,21 @@ export class ControlFolder {
         numberInput.style.cssText =
             'width: 32px; text-align: center; padding: 1px 2px; flex-shrink: 0; font-size: 10px;';
 
-        // History tracking state
+        // The value shown (update: code's too), and the one when the gesture started: a step of the history from it
+        // (_commit), whatever a change handler syncing this slider sets meanwhile
         let previousValue = initialValue;
+        let gestureBefore = null;
         let isDragging = false;
-        const skipHistory = options.skipHistory === true;
+        const started = () => {
+            if (gestureBefore === null) gestureBefore = previousValue;
+        };
+        const committed = (value) => {
+            this._commit(name, gestureBefore ?? previousValue, value, options);
+            gestureBefore = null;
+            previousValue = value;
+        };
 
-        const updateValue = (value, fromSlider = false) => {
+        const updateValue = (value) => {
             const parsed = parseFloat(value);
             const safe = isNaN(parsed) ? previousValue : parsed;
             value = Math.max(min, Math.min(max, safe));
@@ -940,81 +947,37 @@ export class ControlFolder {
             this.panel.values[name] = value;
             if (onChange) onChange(value);
             eventBus.emit(ControlPanelEvents.VALUE_CHANGE, { name, value });
+            return value;
         };
 
-        // Slider mousedown - start grouping
+        // A drag's start and end for the caller (released anywhere)
         slider.addEventListener('mousedown', () => {
             isDragging = true;
-            if (!skipHistory) {
-                historyManager.beginGroup(name);
-            }
             if (options.onDragStart) options.onDragStart();
+            const released = () => {
+                document.removeEventListener('mouseup', released);
+                if (!isDragging) return;
+                isDragging = false;
+                if (options.onDragEnd) options.onDragEnd();
+            };
+            document.addEventListener('mouseup', released);
         });
 
         slider.addEventListener('input', () => {
+            started();
             const value = parseFloat(slider.value);
             numberInput.value = value;
             this.panel.values[name] = value;
-
-            // Create command during drag (will be grouped)
-            if (!skipHistory && isDragging && value !== previousValue) {
-                const oldVal = previousValue;
-                const newVal = value;
-                const cmd = new SliderCommand(`${name}: ${oldVal} -> ${newVal}`, oldVal, newVal, (v) => {
-                    slider.value = v;
-                    numberInput.value = v;
-                    this.panel.values[name] = v;
-                    if (onChange) onChange(v);
-                });
-                historyManager.execute(cmd);
-            } else {
-                if (onChange) onChange(value);
-            }
-
-            previousValue = value;
+            if (onChange) onChange(value);
             eventBus.emit(ControlPanelEvents.VALUE_CHANGE, { name, value });
         });
+        // A drag let go, a key's step: the gesture's end
+        slider.addEventListener('change', () => committed(parseFloat(slider.value)));
 
-        slider.addEventListener('mouseup', () => {
-            if (isDragging) {
-                if (!skipHistory) historyManager.endGroup();
-                if (options.onDragEnd) options.onDragEnd();
-            }
-            isDragging = false;
-        });
-
-        // Handle mouse leaving slider while dragging
-        slider.addEventListener('mouseleave', (e) => {
-            if (e.buttons === 1 && isDragging) {
-                const handleGlobalMouseUp = () => {
-                    if (!skipHistory) historyManager.endGroup();
-                    if (options.onDragEnd) options.onDragEnd();
-                    isDragging = false;
-                    document.removeEventListener('mouseup', handleGlobalMouseUp);
-                };
-                document.addEventListener('mouseup', handleGlobalMouseUp);
-            }
-        });
-
-        // Number input change - single command (no grouping)
+        // A number typed: one step
         numberInput.addEventListener('change', () => {
-            const parsed = parseFloat(numberInput.value);
-            const safe = isNaN(parsed) ? previousValue : parsed;
-            const value = Math.max(min, Math.min(max, safe));
-            if (!skipHistory && value !== previousValue) {
-                const oldVal = previousValue;
-                const cmd = new SliderCommand(`${name}: ${oldVal} -> ${value}`, oldVal, value, (v) => {
-                    slider.value = v;
-                    numberInput.value = v;
-                    this.panel.values[name] = v;
-                    if (onChange) onChange(v);
-                });
-                historyManager.execute(cmd);
-                previousValue = value;
-            } else {
-                updateValue(value);
-                previousValue = value;
-            }
+            started();
+            committed(updateValue(numberInput.value));
         });
 
         numberInput.addEventListener('keydown', (e) => {
@@ -1029,14 +992,16 @@ export class ControlFolder {
         this.contentElement.appendChild(row);
 
         this.panel.values[name] = initialValue;
+        const update = (v) => {
+            slider.value = v;
+            numberInput.value = v;
+            previousValue = v;
+        };
         this.panel.controls.set(name, {
             type: 'editableSlider',
             element: slider,
-            update: (v) => {
-                slider.value = v;
-                numberInput.value = v;
-                previousValue = v;
-            },
+            update,
+            apply: this._applier(name, update, onChange),
         });
 
         return this;
@@ -1073,26 +1038,16 @@ export class ControlFolder {
             select.appendChild(option);
         });
 
-        // History tracking
+        // The value picked before: a step of the history from it (_commit); its shown name in the step
         let previousValue = initialValue;
-        const skipHistory = opts.skipHistory === true;
+        const shown = (v) => [...select.options].find((o) => o.value === String(v))?.textContent ?? String(v);
 
         select.addEventListener('change', () => {
+            const before = previousValue;
             const value = select.value;
             this.panel.values[name] = value;
-
-            if (!skipHistory && value !== previousValue) {
-                const oldVal = previousValue;
-                const cmd = new DropdownCommand(`${name}: ${oldVal} -> ${value}`, oldVal, value, (v) => {
-                    select.value = v;
-                    this.panel.values[name] = v;
-                    if (onChange) onChange(v);
-                });
-                historyManager.execute(cmd);
-            } else {
-                if (onChange) onChange(value);
-            }
-
+            if (onChange) onChange(value);
+            this._commit(name, before, value, opts, shown);
             previousValue = value;
             eventBus.emit(ControlPanelEvents.VALUE_CHANGE, { name, value });
         });
@@ -1101,13 +1056,15 @@ export class ControlFolder {
         this.contentElement.appendChild(row);
 
         this.panel.values[name] = initialValue;
+        const update = (v) => {
+            select.value = v;
+            previousValue = v;
+        };
         this.panel.controls.set(name, {
             type: 'dropdown',
             element: select,
-            update: (v) => {
-                select.value = v;
-                previousValue = v;
-            },
+            update,
+            apply: this._applier(name, update, onChange),
         });
 
         return this;
@@ -1129,26 +1086,15 @@ export class ControlFolder {
         toggle.className = `prism-toggle ${initialValue ? 'active' : ''}`;
         toggle.innerHTML = '<div class="prism-toggle-knob"></div>';
 
-        // History tracking
+        // The state before the click: a step of the history from it (_commit)
         let previousValue = initialValue;
-        const skipHistory = opts.skipHistory === true;
 
         toggle.addEventListener('click', () => {
+            const before = previousValue;
             const active = toggle.classList.toggle('active');
             this.panel.values[name] = active;
-
-            if (!skipHistory) {
-                const oldVal = previousValue;
-                const cmd = new ToggleCommand(`${name}: ${active ? 'ON' : 'OFF'}`, oldVal, active, (v) => {
-                    toggle.classList.toggle('active', v);
-                    this.panel.values[name] = v;
-                    if (onChange) onChange(v);
-                });
-                historyManager.execute(cmd);
-            } else {
-                if (onChange) onChange(active);
-            }
-
+            if (onChange) onChange(active);
+            this._commit(name, before, active, opts, (v) => (v ? 'on' : 'off'));
             previousValue = active;
             eventBus.emit(ControlPanelEvents.VALUE_CHANGE, { name, value: active });
         });
@@ -1165,13 +1111,15 @@ export class ControlFolder {
         this.contentElement.appendChild(row);
 
         this.panel.values[name] = initialValue;
+        const update = (v) => {
+            toggle.classList.toggle('active', !!v);
+            previousValue = !!v;
+        };
         this.panel.controls.set(name, {
             type: 'toggle',
             element: toggle,
-            update: (v) => {
-                toggle.classList.toggle('active', v);
-                previousValue = v;
-            },
+            update,
+            apply: this._applier(name, update, onChange),
         });
 
         return this;
@@ -1199,7 +1147,7 @@ export class ControlFolder {
     /**
      * Add a color picker
      */
-    addColor(name, initialValue, onChange) {
+    addColor(name, initialValue, onChange, opts = {}) {
         const row = this._createRow(name);
         const widget = row.querySelector('.prism-control-widget');
 
@@ -1207,24 +1155,36 @@ export class ControlFolder {
         input.type = 'color';
         input.className = 'prism-color-input';
         input.value = initialValue;
+        // The colour shown (update: code's too), and the one when the picking started: a step of the history from it
+        let previousValue = input.value;
+        let gestureBefore = null;
 
         input.addEventListener('input', () => {
+            if (gestureBefore === null) gestureBefore = previousValue;
             const value = input.value;
             this.panel.values[name] = value;
             if (onChange) onChange(value);
             eventBus.emit(ControlPanelEvents.VALUE_CHANGE, { name, value });
+        });
+        input.addEventListener('change', () => {
+            this._commit(name, gestureBefore ?? previousValue, input.value, opts);
+            gestureBefore = null;
+            previousValue = input.value;
         });
 
         widget.appendChild(input);
         this.contentElement.appendChild(row);
 
         this.panel.values[name] = initialValue;
+        const update = (v) => {
+            input.value = v;
+            previousValue = input.value;
+        };
         this.panel.controls.set(name, {
             type: 'color',
             element: input,
-            update: (v) => {
-                input.value = v;
-            },
+            update,
+            apply: this._applier(name, update, onChange),
         });
 
         return this;
@@ -1233,7 +1193,7 @@ export class ControlFolder {
     /**
      * Add a number input
      */
-    addNumber(name, min, max, step, initialValue, onChange) {
+    addNumber(name, min, max, step, initialValue, onChange, opts = {}) {
         const row = this._createRow(name);
         const widget = row.querySelector('.prism-control-widget');
 
@@ -1244,13 +1204,17 @@ export class ControlFolder {
         input.max = max;
         input.step = step;
         input.value = initialValue;
+        let previousValue = initialValue;
 
         input.addEventListener('change', () => {
+            const before = previousValue;
             let value = parseFloat(input.value);
             value = Math.max(min, Math.min(max, value));
             input.value = value;
             this.panel.values[name] = value;
             if (onChange) onChange(value);
+            this._commit(name, before, value, opts);
+            previousValue = value;
             eventBus.emit(ControlPanelEvents.VALUE_CHANGE, { name, value });
         });
 
@@ -1258,12 +1222,15 @@ export class ControlFolder {
         this.contentElement.appendChild(row);
 
         this.panel.values[name] = initialValue;
+        const update = (v) => {
+            input.value = v;
+            previousValue = v;
+        };
         this.panel.controls.set(name, {
             type: 'number',
             element: input,
-            update: (v) => {
-                input.value = v;
-            },
+            update,
+            apply: this._applier(name, update, onChange),
         });
 
         return this;
@@ -1285,6 +1252,16 @@ export class ControlFolder {
         const formatFn = opts.formatter || ((v) => this._formatValue(v, step));
         const labels = opts.labels || ['Min', 'Max'];
         const values = [...initialValues];
+        // The pair at the last gesture's end: a step of the history from it, the caller's (opts.onCommit) alone
+        let previousValues = [...values];
+        let gestureBefore = null;
+        const pairShown = (pair) => pair.map(formatFn).join(' – ');
+        const committed = () => {
+            const own = { ...opts, skipHistory: opts.skipHistory || !opts.onCommit };
+            this._commit(name, gestureBefore ?? previousValues, [...values], own, pairShown);
+            gestureBefore = null;
+            previousValues = [...values];
+        };
 
         // Create a sub-label row
         const headerRow = document.createElement('div');
@@ -1316,11 +1293,13 @@ export class ControlFolder {
             valueDisplay.textContent = formatFn(values[idx]);
 
             slider.addEventListener('input', () => {
+                if (gestureBefore === null) gestureBefore = [...previousValues];
                 values[idx] = parseFloat(slider.value);
                 valueDisplay.textContent = formatFn(values[idx]);
                 this.panel.values[`${name}_${idx}`] = values[idx];
                 if (onChange) onChange([...values]);
             });
+            slider.addEventListener('change', committed);
 
             widget.appendChild(slider);
             widget.appendChild(valueDisplay);
@@ -1333,6 +1312,7 @@ export class ControlFolder {
                 update: (v) => {
                     slider.value = v;
                     values[idx] = v;
+                    previousValues[idx] = v;
                     valueDisplay.textContent = formatFn(v);
                 },
             });

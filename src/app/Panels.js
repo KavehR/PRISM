@@ -12,12 +12,15 @@ import * as THREE from 'three';
 import { demLayers } from '../layers/DemLayer.js';
 import { fieldLayers } from '../layers/FieldLayer.js';
 import { volumeLayers } from '../layers/VolumeLayer.js';
+import { linkProjectHistory } from '../history/historyKinds.js';
+import { HistoryEvents, projectHistory } from '../history/ProjectHistory.js';
 import { DEFAULT_MENUS, MenuBar } from '../ui/components/MenuBar.js';
 import { PerformanceMonitor } from '../ui/components/PerformanceMonitor.js';
 import { DataAnalysisPanel } from '../ui/panels/DataAnalysisPanel.js';
 import { HistoryPanel } from '../ui/panels/HistoryPanel.js';
 import { LegendPanel } from '../ui/panels/LegendPanel.js';
 import { RawDataPanel } from '../ui/panels/RawDataPanel.js';
+import { eventBus } from '../utils/EventBus.js';
 import { createLogger } from '../utils/Logger.js';
 import { aboutParagraphs, spinoffAboutParagraphs, spinoffTitle } from './profile.js';
 import { toggleTimeline } from './Timeline.js';
@@ -100,8 +103,8 @@ export function createPanels(app, page = {}) {
 
     // What any page can do (the gradient editor where the page has one), then the page's own
     const actions = {
-        'edit:undo': () => app.projectManager.undo(),
-        'edit:redo': () => app.projectManager.redo(),
+        'edit:undo': () => projectHistory.undo(),
+        'edit:redo': () => projectHistory.redo(),
         'window:outliner': () => app.outlinerPanel?.toggle(),
         'window:controls': () => app.controlPanel?.toggle(),
         'window:timeline': () => toggleTimeline(app),
@@ -137,6 +140,7 @@ export function createPanels(app, page = {}) {
             else log.debug('Unhandled action:', action);
         });
     }
+    linkHistory(app);
 
     if (has.perfMonitor) {
         app.perfMonitor = new PerformanceMonitor({ position: 'top-right', mode: 'all' });
@@ -154,6 +158,45 @@ export function createPanels(app, page = {}) {
         /** A rendered frame: the Data Analysis sting gizmo keeps its size on screen */
         tick: () => app.dataAnalysisPanel?.updateGizmoScale(),
     };
+}
+
+/** The longest step name an Edit menu item shows */
+const MENU_LABEL_MAX = 48;
+
+/** Whether an element takes typed text (its own undo there) */
+const TEXT_INPUTS = new Set(['text', 'number', 'search', 'email', 'url', 'password', 'tel', 'date', 'time']);
+const typesText = (el) =>
+    !!el && (el.isContentEditable || el.tagName === 'TEXTAREA' || (el.tagName === 'INPUT' && TEXT_INPUTS.has(el.type)));
+
+/**
+ * Edit > Undo / Redo follow the project's one history (Kaveh 2026-11-29, "One
+ * for the project"): lit while it has a step to undo or redo, named after it
+ * ("Undo Opacity 1 → 0.6 (GEBCO 2026)"); Ctrl+Z undoes, Ctrl+Y or
+ * Ctrl+Shift+Z redoes (Cmd on a Mac), anywhere but in a text field, which
+ * keeps its own undo (a slider just dragged keeps the focus: it undoes).
+ */
+function linkHistory(app, history = projectHistory) {
+    linkProjectHistory(app, history);
+    const short = (text) => (text.length > MENU_LABEL_MAX ? `${text.slice(0, MENU_LABEL_MAX - 1)}…` : text);
+    const show = (state) => {
+        const bar = app.menuBar;
+        if (!bar) return;
+        bar.setItemEnabled('edit:undo', state.canUndo);
+        bar.setItemEnabled('edit:redo', state.canRedo);
+        bar.setItemLabel('edit:undo', state.canUndo ? `Undo ${short(state.undoLabel)}` : 'Undo');
+        bar.setItemLabel('edit:redo', state.canRedo ? `Redo ${short(state.redoLabel)}` : 'Redo');
+    };
+    eventBus.on(HistoryEvents.CHANGED, ({ state }) => show(state));
+    show(history.state());
+    const mac = navigator.platform.indexOf('Mac') !== -1;
+    document.addEventListener('keydown', (e) => {
+        if (!(mac ? e.metaKey : e.ctrlKey) || e.altKey) return;
+        const key = e.key.toLowerCase();
+        if ((key !== 'z' && key !== 'y') || typesText(document.activeElement)) return;
+        e.preventDefault();
+        if (key === 'y' || e.shiftKey) history.redo();
+        else history.undo();
+    });
 }
 
 /** Full screen, or back */

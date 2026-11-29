@@ -312,9 +312,6 @@ export class Dataset {
             ...options.comparison,
         };
 
-        // Per-dataset history manager (will be set by ProjectManager)
-        this.historyManager = null;
-
         // Runtime data (not serialized to project file)
         // Data of a local import or stream, read by the dataset's layer and
         // embedded by its type when the project is saved (DatasetEntries.js).
@@ -593,7 +590,6 @@ export class Dataset {
             sosMetadata: { ...this.sosMetadata },
             particleMetadata: { ...this.particleMetadata },
             comparison: { ...this.comparison },
-            history: this.historyManager ? this.historyManager.serialize() : null,
         };
 
         return out;
@@ -663,8 +659,7 @@ export class Dataset {
             if (ed.timeRange) dataset.dataMetadata.timeRange = { ...ed.timeRange };
         }
 
-        // History will be restored by ProjectManager after DatasetHistoryManager is attached
-        dataset._serializedHistory = data.history;
+        // (An older file's per-dataset history log, data.history, is not read: the project keeps one history)
 
         return dataset;
     }

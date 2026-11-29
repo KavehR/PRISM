@@ -44,6 +44,10 @@
  *   bundle.<name>                                            — load data/bundles/<name>.json, or an older step name (Bundles.js OLDER_STEPS); adds only what is not loaded, with the example's settings
  *   dataset.setVisibility { bundle | id | name, visible }    — a bundled dataset by its bundle key (BundledData), else by id or name
  *   dataset.setOpacity { bundle | id | name, value }         — same lookup; its layer's opacity
+ *   dataset.setControl { bundle | id | name, control, value } — same lookup; a Visualization Controls value by its
+ *                                                              control id, as the user sets it (its bridge, its widget
+ *                                                              when shown): what a step of the project's history
+ *                                                              replays (src/history/ProjectHistory.js, kind 'control')
  *   gebco.setOpacity   { value }                             — older form of dataset.setOpacity on the bundled GEBCO
  *   viewport.setGeo    { lat:{min,max}, lon:{min,max} }      — set viewport geographic bounds
  *   timeline.setProgress { value }                           — the timeline's playhead (0..1); the layers on it follow
@@ -64,6 +68,7 @@ import { Dataset, DataSpec } from '../../project/Dataset.js';
 import { createLogger } from '../../utils/Logger.js';
 import { dataUrl } from '../../utils/appUrls.js';
 import { bundledDataset } from '../../app/BundledData.js';
+import { createBridgeForDataset } from '../bridges/ControlBridges.js';
 
 const log = createLogger('RecipeRunner');
 
@@ -187,6 +192,8 @@ async function dispatchStep(APP, step, settings = null) {
             return datasetSetOpacity(APP, step);
         case 'dataset.setVisibility':
             return datasetSetVisibility(APP, step);
+        case 'dataset.setControl':
+            return datasetSetControl(APP, step);
         case 'viewport.setGeo':
             return viewportSetGeo(APP, step);
         case 'timeline.setProgress':
@@ -422,6 +429,16 @@ function datasetSetVisibility(APP, step) {
         return;
     }
     ds.setVisible(step.visible !== false);
+}
+
+function datasetSetControl(APP, step) {
+    const ds = stepDataset(APP, step);
+    if (!ds || !step.control) {
+        log.warn(`dataset.setControl: no dataset "${step.bundle || step.id || step.name}" or control, skipping`);
+        return;
+    }
+    createBridgeForDataset(APP, ds).applyValue(step.control, step.value);
+    APP.controlFactory?.showValue(step.control, step.value, [ds.id]);
 }
 
 function datasetSetOpacity(APP, step) {

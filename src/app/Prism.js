@@ -20,6 +20,7 @@ import { completeProfile, NEUTRAL_PROFILE, spinoffTitle } from './profile.js';
 import { createShaderWarmup } from './ShaderWarmup.js';
 import { createTerrainDetail } from './TerrainDetail.js';
 import { loadVersion, versionLine } from './version.js';
+import { projectHistory } from '../history/ProjectHistory.js';
 
 const log = createLogger('PRISM');
 
@@ -65,6 +66,8 @@ async function boot(manifest, page) {
     const app = page.app;
     const steps = page.steps ?? {};
     const progress = page.progress ?? (() => {});
+    // The start is no step of the project's history (an example it runs neither)
+    const recording = projectHistory.hold();
 
     // Dataset layers (src/layers): one per dataset whose type registers createLayer
     app.layers = new LayerList(createHost(app));
@@ -137,6 +140,8 @@ async function boot(manifest, page) {
     } catch (error) {
         log.error('Initialization failed:', error);
         page.failed?.(error);
+    } finally {
+        recording();
     }
     return app;
 }

@@ -428,7 +428,7 @@ export class DatasetEventRouter {
             const firstChild = childDatasets[0];
             const schema = this._schema(this._mergeGroupSchemas(childDatasets), childDatasets);
             const mergedBridge = this._createMergedBridge(APP, childDatasets);
-            APP.controlFactory.buildFromSchema(schema, firstChild, mergedBridge);
+            APP.controlFactory.buildFromSchema(schema, firstChild, mergedBridge, childDatasets);
             APP.navigationHelpers?.attachElevationSyncCheckbox();
             APP.navigationHelpers?.showGroupHeader(groupKey, childDatasets.length);
             this._showSections(childDatasets);

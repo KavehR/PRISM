@@ -35,8 +35,7 @@ import { CSS2DObject } from 'three/addons/renderers/CSS2DRenderer.js';
 import { eventBus } from '../../utils/EventBus.js';
 import { createLogger } from '../../utils/Logger.js';
 import { sphericalToCartesian } from '../../utils/CoordinateTransforms.js';
-import { historyManager } from '../../history/HistoryManager.js';
-import { LassoCommand } from '../../history/commands/LassoCommand.js';
+import { projectHistory } from '../../history/ProjectHistory.js';
 
 const log = createLogger('LassoTool');
 
@@ -911,8 +910,7 @@ export class LassoTool {
 
         // Create history command for validation
         const afterState = this.captureState();
-        const command = new LassoCommand('Validate lasso', this, beforeState, afterState);
-        historyManager.execute(command);
+        this._record('Validate lasso', beforeState, afterState);
 
         // Call validated callback (e.g., to re-enable orbit controls)
         if (this.onValidated) {
@@ -1045,6 +1043,19 @@ export class LassoTool {
     }
 
     /**
+     * A change of the lasso: one step of the project's history (kind
+     * 'lasso', put back by restoreState; not kept in a saved file), its state
+     * after it shown as the old history's commands did.
+     * @param {string} name - "Add vertex", "Move vertex"
+     * @param {Object} beforeState - captureState() before it
+     * @param {Object} afterState - captureState() after it
+     */
+    _record(name, beforeState, afterState) {
+        this.restoreState(afterState);
+        projectHistory.record({ kind: 'lasso', label: `Lasso: ${name}`, before: beforeState, after: afterState });
+    }
+
+    /**
      * Execute an action with history tracking
      * @param {string} actionName - Name for the history entry
      * @param {Function} action - Function that performs the action
@@ -1063,8 +1074,7 @@ export class LassoTool {
                 JSON.stringify(afterState.vertices.map((v) => [v.worldPos.x, v.worldPos.y, v.worldPos.z]));
 
         if (changed) {
-            const command = new LassoCommand(actionName, this, beforeState, afterState);
-            historyManager.execute(command);
+            this._record(actionName, beforeState, afterState);
         }
     }
 
@@ -1222,8 +1232,7 @@ export class LassoTool {
             // Create history command for vertex drag
             if (this.dragBeforeState) {
                 const afterState = this.captureState();
-                const command = new LassoCommand('Move vertex', this, this.dragBeforeState, afterState);
-                historyManager.execute(command);
+                this._record('Move vertex', this.dragBeforeState, afterState);
                 this.dragBeforeState = null;
             }
             this.draggingVertexIndex = null;
@@ -1235,8 +1244,7 @@ export class LassoTool {
             // Create history command for segment drag
             if (this.dragBeforeState) {
                 const afterState = this.captureState();
-                const command = new LassoCommand('Move segment', this, this.dragBeforeState, afterState);
-                historyManager.execute(command);
+                this._record('Move segment', this.dragBeforeState, afterState);
                 this.dragBeforeState = null;
             }
             this.draggingSegmentIndex = null;
@@ -1335,8 +1343,7 @@ export class LassoTool {
         // Add to history
         const afterState = this.captureState();
         if (afterState.vertices.length > 0) {
-            const command = new LassoCommand('Draw freehand shape', this, beforeState, afterState);
-            historyManager.execute(command);
+            this._record('Draw freehand shape', beforeState, afterState);
         }
 
         eventBus.emit(LassoEvents.PATH_UPDATED, { pointCount: this.vertices.length });
@@ -2714,8 +2721,7 @@ export class LassoTool {
             // Create history command for vertex drag
             if (this.dragBeforeState) {
                 const afterState = this.captureState();
-                const command = new LassoCommand('Move vertex', this, this.dragBeforeState, afterState);
-                historyManager.execute(command);
+                this._record('Move vertex', this.dragBeforeState, afterState);
                 this.dragBeforeState = null;
             }
             this.draggingVertexIndex = null;
@@ -2727,8 +2733,7 @@ export class LassoTool {
             // Create history command for segment drag
             if (this.dragBeforeState) {
                 const afterState = this.captureState();
-                const command = new LassoCommand('Move segment', this, this.dragBeforeState, afterState);
-                historyManager.execute(command);
+                this._record('Move segment', this.dragBeforeState, afterState);
                 this.dragBeforeState = null;
             }
             this.draggingSegmentIndex = null;
