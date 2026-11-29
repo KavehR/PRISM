@@ -331,6 +331,11 @@ class DemLayer {
         r.onQuadtreeCommit = (dem, heights) => this._quadtreeRendered(heights, dem._globeQuadtree?.fadeLeft?.() ?? 0);
         // Made on the first switch to it: cut at the clipping box from the start
         r.onQuadtreeMade = (q) => q.setClip(this._clip);
+        // The camera landed: the globe's patch chooses its box afresh for the pose it landed on, as the quadtree its
+        // nodes (a box kept from mid-flight, the switch's from the plane, held the window off the view: 2026-11-29)
+        r.onFlightEnded = () => {
+            if (r._patch && r.projection === 'spherical') this._repatch(true);
+        };
         r.onRenderComplete = () => {
             host.terrain?.rendered(this);
             // Tiles land after the input that asked for them: the idle loop must draw them

@@ -5095,9 +5095,13 @@ ${TERRAIN_COLOUR_GLSL}
         this._globeQuadtree?.detailChanged();
     }
 
-    /** Its engine's camera landed (DEMEngine.setFlying; Kaveh 2026-11-23, "No tiles while flying") */
+    /**
+     * Its engine's camera landed (DEMEngine.setFlying; Kaveh 2026-11-23, "No tiles while flying"): the quadtree's nodes
+     * chosen afresh, the globe's patch its box (its host: onFlightEnded)
+     */
     flightEnded() {
         this._globeQuadtree?.flightEnded();
+        this.onFlightEnded?.();
     }
 
     /** @returns {boolean} Whether it draws its quadtree now (on, shown, its roots in) */
