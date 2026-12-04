@@ -63,7 +63,19 @@
         }
       ]
     },
-    { "id": "examples-c4", "label": "Marine Microbiology & Biotechnology (C4)", "hint": "Available soon" },
+    {
+      "id": "examples-c4",
+      "label": "Marine Microbiology & Biotechnology (C4)",
+      "items": [
+        {
+          "id": "examples-c4-metagenomic",
+          "label": "Metagenomic samples",
+          "plugin": "metacube",
+          "menu": "mc-examples",
+          "hint": "MetaCube plugin off (logo > Plugin Manager…)"
+        }
+      ]
+    },
     {
       "id": "examples-c5",
       "label": "Living Resources & Marine Ecosystems (C5)",

@@ -52,6 +52,16 @@ const itemsOf = (page, menuId, path) =>
         { menuId, path }
     );
 
+const C4 = 'Marine Microbiology & Biotechnology (C4)';
+/** Whether an entry of the Examples menu is greyed */
+const greyed = (page, label) =>
+    page.evaluate((label) => {
+        const items = window.APP.menuBar.element.querySelectorAll(
+            '[data-menu-id="examples"] .prism-menu-dropdown-item'
+        );
+        return [...items].find((c) => c.firstChild?.textContent === label)?.classList.contains('disabled') ?? null;
+    }, label);
+
 test('the git copy: MetaCube’s menu before About, its flyouts nested; Hello world, kept off, loads nothing', async ({
     page,
 }) => {
@@ -67,6 +77,24 @@ test('the git copy: MetaCube’s menu before About, its flyouts nested; Hello wo
     ]);
     expect(await itemsOf(page, 'metacube', ['Project'])).toContain('---');
     expect(await itemsOf(page, 'metacube', ['Examples', 'KEGG Reference Maps'])).toHaveLength(11);
+    // Examples > C4 > Metagenomic samples: MetaCube's Examples (Kaveh 2026-12-04, "Pas grave si c'est un doublon"),
+    // a click there going to MetaCube's own action with its item
+    expect(await itemsOf(page, 'examples', [C4])).toEqual(['Metagenomic samples']);
+    expect(await itemsOf(page, 'examples', [C4, 'Metagenomic samples'])).toEqual(
+        await itemsOf(page, 'metacube', ['Examples'])
+    );
+    const asked = await page.evaluate((c4) => {
+        const seen = [];
+        window.APP.menuActions['mc:example:load'] = (item) => seen.push(item.asset);
+        const menu = window.APP.menuBar.element.querySelector('[data-menu-id="examples"] > .prism-menu-dropdown');
+        const folder = [...menu.children].find((c) => c.firstChild?.textContent === c4);
+        const entry = [...folder.querySelectorAll('.prism-menu-dropdown-item')].find((c) =>
+            c.firstChild?.textContent.startsWith('Legionella')
+        );
+        entry.click();
+        return seen;
+    }, C4);
+    expect(asked).toEqual(['data/legionella_venn.json']);
     // Only MetaCube's light entry loads at start
     expect(requested).toEqual(['metacube/index.js']);
     expect(filterKnownErrors(errors)).toEqual([]);
@@ -89,6 +117,8 @@ test('logo > Plugin Manager… lists MetaCube: unticked, it stays off after a re
     await box.uncheck();
     await expect(box).toBeEnabled();
     expect(await menusOf(page)).toEqual(without);
+    // Examples > C4: its MetaCube entry greyed
+    expect(await greyed(page, 'Metagenomic samples')).toBe(true);
 
     // This browser keeps the choice: after a reload nothing of it loads (the
     // first start-up over first: a reload during it cuts its data loads short)
@@ -105,6 +135,10 @@ test('logo > Plugin Manager… lists MetaCube: unticked, it stays off after a re
     await box.check();
     await expect(box).toBeEnabled();
     expect(await menusOf(page)).toEqual(['logo', 'file', 'edit', 'create', 'windows', 'examples', 'metacube', 'about']);
+    expect(await greyed(page, 'Metagenomic samples')).toBe(false);
+    expect(await itemsOf(page, 'examples', [C4, 'Metagenomic samples'])).toEqual(
+        await itemsOf(page, 'metacube', ['Examples'])
+    );
     expect(requested).toEqual(['metacube/plugin.json', 'metacube/index.js']);
     expect(filterKnownErrors(errors)).toEqual([]);
 });

@@ -9,7 +9,9 @@
  * that menu's actions, and unload(app) (it is switched off in the page: it
  * undoes there what it did; false keeps it on), after which PRISM closes its
  * scope. PRISM's core never imports a plugin; only prism-app loads them
- * (spin-offs and the other pages do not).
+ * (spin-offs and the other pages do not). An entry of the Examples index may
+ * name one of a plugin's submenus (MenuBar.js examplesMenu: C4's Metagenomic
+ * samples, MetaCube's Examples): shown there while the plugin is on.
  */
 import { PrismDialog } from '../ui/components/PrismDialog.js';
 import { createLogger } from '../utils/Logger.js';
@@ -192,6 +194,8 @@ export async function switchPlugin(app, id, on) {
         if (plugin.menu) app.menuBar.removeMenu(plugin.menu.id);
         for (const action of Object.keys(pluginActions([plugin], app))) delete app.menuActions[action];
     }
+    // The page's menus naming a plugin's submenu follow it (prism-app: the Examples menu, MetaCube's examples in C4)
+    app.pluginsChanged?.();
     setPluginChoice(id, on);
     return true;
 }

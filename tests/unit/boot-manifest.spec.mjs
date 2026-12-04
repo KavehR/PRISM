@@ -50,7 +50,6 @@ test('the examples index is the Examples menu', () => {
     expect(all.filter((f) => !files(index.items).includes(f)).sort()).toEqual(['hycom-uv3z.prism', 'malo-gsa.prism']);
 
     const leaf = (id, label, file) => ({ id, label, action: 'examples:load', file: `data/examples/${file}` });
-    const soon = (id, label) => ({ id, label, disabled: true, hint: 'Available soon' });
     expect(examplesMenu(index, 'data/examples/')).toEqual({
         id: 'examples',
         label: 'Examples',
@@ -96,7 +95,20 @@ test('the examples index is the Examples menu', () => {
                     leaf('examples-c3-litter', 'Marine Litter Drift 2025', 'marine-litter.prism'),
                 ],
             },
-            soon('examples-c4', 'Marine Microbiology & Biotechnology (C4)'),
+            {
+                id: 'examples-c4',
+                label: 'Marine Microbiology & Biotechnology (C4)',
+                hasSubmenu: true,
+                // MetaCube's Examples while the plugin is on (below); here no plugin is on
+                items: [
+                    {
+                        id: 'examples-c4-metagenomic',
+                        label: 'Metagenomic samples',
+                        disabled: true,
+                        hint: 'MetaCube plugin off (logo > Plugin Manager…)',
+                    },
+                ],
+            },
             {
                 id: 'examples-c5',
                 label: 'Living Resources & Marine Ecosystems (C5)',
@@ -118,4 +130,38 @@ test('the examples index is the Examples menu', () => {
             },
         ],
     });
+});
+
+// Kaveh 2026-12-04: "dégrise C4 dans les examples et mets le menu "Examples" de MetaCube dedans. Pas grave si c'est un
+// doublon. Renome le "Metagenomic samples""
+test('C4 holds a plugin’s submenu while the plugin is on: Metagenomic samples, MetaCube’s Examples as its menu has them', () => {
+    const index = read('data/examples/index.json');
+    const examples = [
+        { id: 'mc-example-0', label: 'Legionella', action: 'mc:example:load', type: 'venn' },
+        {
+            id: 'mc-kegg',
+            label: 'KEGG Reference Maps',
+            hasSubmenu: true,
+            items: [{ id: 'k', label: 'Carbon', action: 'mc:example:load' }],
+        },
+    ];
+    const metacube = {
+        id: 'metacube',
+        menu: {
+            id: 'metacube',
+            label: 'MetaCube',
+            items: [
+                { id: 'mc-project', label: 'Project', hasSubmenu: true, items: [] },
+                { id: 'mc-examples', label: 'Examples', hasSubmenu: true, items: examples },
+            ],
+        },
+    };
+    const c4 = (plugins) => examplesMenu(index, 'data/examples/', plugins).items.find((e) => e.id === 'examples-c4');
+    expect(c4([metacube]).items).toEqual([
+        { id: 'examples-c4-metagenomic', label: 'Metagenomic samples', hasSubmenu: true, items: examples },
+    ]);
+    // The very items of the plugin's menu: their actions go to the plugin
+    expect(c4([metacube]).items[0].items).toBe(examples);
+    // Another plugin on, MetaCube off: greyed with its hint
+    expect(c4([{ id: 'hello-world', menu: { id: 'hello', items: [] } }]).items[0]).toMatchObject({ disabled: true });
 });

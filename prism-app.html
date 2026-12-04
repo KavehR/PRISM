@@ -1300,9 +1300,9 @@
         /** The optional panels and the menu bar, with the menu actions only this page has */
         function initPanels(examples) {
             panels = createPanels(APP, {
-                // The app's Examples and the plugins' menus (before About)
+                // The app's Examples (with the plugins' submenus they name) and the plugins' menus (before About)
                 menus: {
-                    ...(examples && { examples: examplesMenu(examples, EXAMPLES_PATH) }),
+                    ...(examples && { examples: examplesMenu(examples, EXAMPLES_PATH, APP.plugins) }),
                     ...pluginMenus(APP.plugins),
                 },
                 actions: {
@@ -1337,6 +1337,10 @@
             });
             // Logo > Plugin Manager…: this page has plugins (greyed elsewhere)
             APP.menuBar?.setItemEnabled('plugin-manager', true);
+            // A plugin switched on or off (Plugins.js switchPlugin): the Examples entries naming its menu follow
+            APP.pluginsChanged = () => {
+                if (examples) APP.menuBar?.replaceMenu(examplesMenu(examples, EXAMPLES_PATH, APP.plugins));
+            };
         }
 
         // ====================================================================

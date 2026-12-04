@@ -151,19 +151,42 @@ export const DEFAULT_MENUS = {
 /**
  * The Examples menu from its index (data/examples/index.json): an entry with
  * a file loads that example (`examples:load`), one with items opens a
- * submenu, any other shows its hint, disabled.
+ * submenu, one naming a plugin's submenu (`plugin`: its id, `menu`: the
+ * submenu's id in its menu) holds that submenu's items as the plugin's own
+ * menu has them, their actions going to the plugin (Kaveh 2026-12-04, C4's
+ * "Metagenomic samples": MetaCube's Examples; "Pas grave si c'est un
+ * doublon"), greyed with its hint while the plugin is off; any other shows
+ * its hint, disabled.
  * @param {{items?: Object[]}} index
  * @param {string} folder - Where the example files are
+ * @param {Array<{id: string, menu?: Object}>} [plugins] - The plugins on in the page (Plugins.js)
  * @returns {Object} The menu
  */
-export function examplesMenu(index, folder) {
+export function examplesMenu(index, folder, plugins = []) {
     const item = (e) => {
         if (e.separator) return { type: 'separator' };
         if (e.file) return { id: e.id, label: e.label, action: 'examples:load', file: folder + e.file };
         if (e.items) return { id: e.id, label: e.label, hasSubmenu: true, items: e.items.map(item) };
+        if (e.plugin) {
+            const items = pluginSubmenu(plugins, e.plugin, e.menu);
+            if (items) return { id: e.id, label: e.label, hasSubmenu: true, items };
+        }
         return { id: e.id, label: e.label, disabled: true, hint: e.hint };
     };
     return { id: 'examples', label: 'Examples', items: (index?.items || []).map(item) };
+}
+
+/** @returns {Object[]|null} The items of a plugin's submenu (by its id, at any depth of its menu), null when off */
+export function pluginSubmenu(plugins, pluginId, menuId) {
+    const find = (items = []) => {
+        for (const it of items) {
+            if (it.id === menuId && it.items) return it.items;
+            const inner = it.items && find(it.items);
+            if (inner) return inner;
+        }
+        return null;
+    };
+    return find(plugins.find((p) => p.id === pluginId)?.menu?.items);
 }
 
 // ============================================================================
@@ -536,6 +559,19 @@ export class MenuBar {
         this.options.menus[menu.id] = menu;
         const about = this.element.querySelector(':scope > [data-menu-id="about"]');
         this.element.insertBefore(this._createMenuItem(menu), about);
+    }
+
+    /**
+     * A top-level menu drawn again in its place, with its new items (the Examples menu as a plugin is switched on or
+     * off); a menu not there yet is added as addMenu adds one
+     * @param {Object} menu - Menu descriptor {id, label, items}
+     */
+    replaceMenu(menu) {
+        const old = this.element.querySelector(`:scope > [data-menu-id="${menu.id}"]`);
+        if (!old) return this.addMenu(menu);
+        if (this.openMenuId === menu.id) this._closeAllMenus();
+        this.options.menus[menu.id] = menu;
+        old.replaceWith(this._createMenuItem(menu));
     }
 
     /**
