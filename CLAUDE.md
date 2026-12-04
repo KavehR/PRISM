@@ -26,6 +26,9 @@ intent, and making Kaveh re-type is a real burden. See
 
 Do not introduce a fourth source (session journals, running logs, narrative prompt archives). They go stale, compete with git/memory for authority, and prime future sessions on outdated plans.
 
+## Writing in the repository
+The repository is public. Commit messages, code comments and this file say what changed and why, in technical terms. They never quote the project's author nor attribute decisions to him with a date: his words and decisions are kept outside git.
+
 ## Session Splitting
 When a task is too large for one session, split it and prepare a self-contained restart prompt for the next session. Include: (1) what was done (cite commits), (2) what remains, (3) which files/lines to touch, (4) any gotchas discovered. Start the next session with `/effort max` and paste the prompt.
 
