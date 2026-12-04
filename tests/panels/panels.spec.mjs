@@ -10,6 +10,7 @@
 import fs from 'node:fs';
 import { test, expect } from '@playwright/test';
 import { APP_BASE } from '../helpers/app-base.mjs';
+import { aboutSplash } from '../helpers/app-helpers.mjs';
 
 test.setTimeout(180000);
 
@@ -151,9 +152,11 @@ test("a spin-off's tab shows its title; its About item and box its title and cre
         item.click();
         return { title: document.title, label };
     });
-    await expect.poll(() => alerts.length).toBe(1);
+    // In the start's splash with the animated logo, no alert
+    const about = await aboutSplash(page);
+    expect(alerts).toEqual([]);
     expect(r).toEqual({ title: 'Probe page', label: 'About Probe page' });
-    expect(alerts[0]).toBe(
+    expect(about.text).toBe(
         [
             'Probe page',
             'By the probe',

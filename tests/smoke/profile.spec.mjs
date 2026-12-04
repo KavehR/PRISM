@@ -8,6 +8,7 @@
 import fs from 'node:fs';
 import { test, expect } from '@playwright/test';
 import { APP_BASE } from '../helpers/app-base.mjs';
+import { aboutSplash } from '../helpers/app-helpers.mjs';
 import { importsFor } from '../../tools/import-map.mjs';
 import { PRISM_VERSION } from '../../src/app/version.js';
 import { VERSION_FILE } from '../../tools/version.mjs';
@@ -50,9 +51,11 @@ test('the app names and signs itself from the profile', async ({ page }) => {
         menuLogo: document.querySelector('.prism-menubar-logo')?.getAttribute('src'),
         spinoff: { ...APP.spinoffPanel._selections.about },
     }));
-    // The About box, from the logo menu
+    // The About box, from the logo menu: the start's splash with its animated logo, no alert
     await page.evaluate(() => document.querySelector('[data-action="about:prism"]').click());
-    await expect.poll(() => alerts.length).toBe(1);
+    const about = await aboutSplash(page);
+    expect(about.logo).toMatch(/logo\/prism_logo_animated\.mp4$/);
+    expect(alerts).toEqual([]);
 
     expect(splash).toEqual({ title: 'CIESM PRISM', subtitle: EXPANSION });
     expect(r).toEqual({
@@ -60,7 +63,7 @@ test('the app names and signs itself from the profile', async ({ page }) => {
         menuLogo: 'logo/prism_logo_64x64.png',
         spinoff: { title: 'CIESM Prism 3D data visualization', credits: '' },
     });
-    expect(alerts[0]).toBe(
+    expect(about.text).toBe(
         [
             VERSION ? `${NAMED}\nCommit ${VERSION.commit} · ${VERSION.date}` : NAMED,
             'Platform for Real-Time Interactive\nMultidisciplinary Scientific Visualization',

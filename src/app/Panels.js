@@ -14,6 +14,7 @@ import { fieldLayers } from '../layers/FieldLayer.js';
 import { volumeLayers } from '../layers/VolumeLayer.js';
 import { linkProjectHistory } from '../history/historyKinds.js';
 import { HistoryEvents, projectHistory } from '../history/ProjectHistory.js';
+import { showAboutSplash } from '../ui/components/AboutSplash.js';
 import { DEFAULT_MENUS, MenuBar } from '../ui/components/MenuBar.js';
 import { PerformanceMonitor } from '../ui/components/PerformanceMonitor.js';
 import { DataAnalysisPanel } from '../ui/panels/DataAnalysisPanel.js';
@@ -208,11 +209,15 @@ function toggleFullscreen() {
     }
 }
 
-/** About: the deployment profile's paragraphs; a spin-off's title and credits first (profile.js) */
+/**
+ * About: the deployment profile's paragraphs, a spin-off's title and credits first (profile.js), in the start's splash
+ * with its animated logo (AboutSplash.js; Kaveh 2026-12-04, "Ajoute le logo animé de PRISM dans les About PRISM
+ * splashes")
+ */
 function showAbout(app) {
     const spinoff = app.manifest?.spinoff;
     const paragraphs = spinoff ? spinoffAboutParagraphs(app.profile, spinoff.about) : aboutParagraphs(app.profile);
-    alert(paragraphs.map((lines) => lines.join('\n')).join('\n\n'));
+    showAboutSplash(app.profile, paragraphs);
 }
 
 /**

@@ -7,6 +7,7 @@
  */
 import { test, expect } from '@playwright/test';
 import { APP_BASE } from '../helpers/app-base.mjs';
+import { aboutSplash } from '../helpers/app-helpers.mjs';
 import { filterKnownErrors } from '../helpers/known-errors.mjs';
 
 const PAGE_URL = `${APP_BASE}/programs/HMS/Yelkouan_Shearwater/Yelkouan_Tracking.html`;
@@ -76,10 +77,11 @@ test('Yelkouan spin-off loads without errors', async ({ page }) => {
     expect(state.about).toBe(`About ${TITLE}`);
     expect(state.title).toBe(TITLE);
 
-    // About: its title, then its credits (the plain box)
+    // About: its title, then its credits, in the start's splash with the animated logo (no alert)
     await page.evaluate(() => document.querySelector('.prism-menubar [data-action="about:dialog"]').click());
-    await expect.poll(() => alerts.length).toBe(1);
-    expect(alerts[0].split('\n\n').slice(0, 2)).toEqual([TITLE, CREDITS]);
+    const about = await aboutSplash(page);
+    expect(about.text.split('\n\n').slice(0, 2)).toEqual([TITLE, CREDITS]);
+    expect(alerts).toEqual([]);
 
     expect(filterKnownErrors(errors)).toEqual([]);
     // H01: data comes from this checkout's data root, whatever its path.

@@ -281,8 +281,42 @@ video.prism-splash-logo {
     color: #aaaaff;
 }
 
+/* The About box as the start's splash (AboutSplash.js): over the page, the logo playing, closed by a click or Escape */
+.prism-about-splash {
+    position: fixed;
+    inset: 0;
+    background: var(--prism-bg-tertiary);
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    z-index: 10001;
+    opacity: 0;
+    transition: opacity 0.3s ease;
+    cursor: pointer;
+}
+
+.prism-about-splash.visible {
+    opacity: 1;
+}
+
+.prism-about-splash .prism-about-lines {
+    font-size: 14px;
+    color: #aaaaff;
+    margin: 0 0 12px 0;
+    padding: 0;
+    text-align: left;
+    line-height: 1.5;
+    max-width: 460px;
+}
+
+.prism-about-splash .prism-about-lines:last-child {
+    margin-bottom: 0;
+}
+
 .prism-splash .prism-splash-title,
-.prism-splash h1.prism-splash-title {
+.prism-splash h1.prism-splash-title,
+.prism-about-splash .prism-splash-title {
     font-size: 36px;
     font-weight: normal;
     color: #aaaaff !important;

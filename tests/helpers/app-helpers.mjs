@@ -3,6 +3,21 @@
  */
 
 /**
+ * The About box shown (AboutSplash.js, the start's splash over the page): its lines as the old alert gave them (a
+ * paragraph's lines one per line, paragraphs a blank line apart) and its logo's source.
+ */
+export async function aboutSplash(page) {
+    await page.waitForSelector('.prism-about-splash.visible', { timeout: 10000 });
+    return page.evaluate(() => {
+        const el = document.querySelector('.prism-about-splash');
+        return {
+            text: [...el.querySelectorAll('.prism-about-lines')].map((p) => p.innerText).join('\n\n'),
+            logo: el.querySelector('.prism-splash-logo')?.getAttribute('src') ?? null,
+        };
+    });
+}
+
+/**
  * Start-up over (APP.booted): its final selection made. prismPage hands a
  * test over once the bundled datasets are in, while start-up still runs; a
  * test that selects something and checks later waits for this first, else
