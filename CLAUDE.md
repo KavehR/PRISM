@@ -3,16 +3,6 @@
 ## Project Overview
 PRISM (Platform for Real-time Interactive Scientific Multi-dimensional visualization) is a WebGL-based 3D volumetric data visualization application built with Three.js.
 
-## Accessibility — Persist Kaveh's Ideas Immediately (VERY IMPORTANT)
-
-Typing is costly for Kaveh. The moment I understand a new idea, spec, or
-TODO from him, I write it down immediately **in the same turn** — to
-`roadmap.md` for feature TODOs, a memory file for cross-session context, or
-both. Never defer, never paraphrase a detailed spec down to a one-liner,
-never rely on conversation memory. A session crash / drop loses verbatim
-intent, and making Kaveh re-type is a real burden. See
-`memory/feedback_capture_ideas.md` for the full rule.
-
 ## Browser & test policy
 - **Tests:** Chrome only, via `npm run test:*`.
 - **Firefox:** visual verification only, opt-in via
