@@ -4,7 +4,7 @@
   "description": "Platform for Real-Time Interactive Multidisciplinary Scientific Visualization",
   "type": "module",
   "bin": {
-    "prism-ciesm": "bin/prism.mjs"
+    "ciesm-prism": "bin/prism.mjs"
   },
   "scripts": {
     "dev": "http-server -p 8080 -c-1",

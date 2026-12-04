@@ -3,8 +3,8 @@
  * bin/prism.mjs - PRISM's command (the npm package's, run by npx): serves this copy of PRISM on the computer, or
  * copies it into a folder for a web server. Node's own modules only.
  *
- *   npx prism-ciesm [serve] [--port 8080] [--host localhost] [--open]
- *   npx prism-ciesm copy <folder>
+ *   npx ciesm-prism [serve] [--port 8080] [--host localhost] [--open]
+ *   npx ciesm-prism copy <folder>
  *
  * The server answers as the install's .htaccess rules do (no-cache, ETag, byte ranges, the data's cross-origin
  * header); it runs no PHP: the optional api/ scripts need a web server with PHP (Apache, or the Docker image).
@@ -70,14 +70,14 @@ export function version() {
 const HELP = `PRISM ${version()}: ocean and Earth data in one interactive 3-D view
 
 Usage:
-  prism-ciesm [serve] [--port <n>] [--host <name>] [--open]
+  ciesm-prism [serve] [--port <n>] [--host <name>] [--open]
       Serves PRISM on this computer (http://localhost:8080/ by default).
       --port  the port (8080 by default; the next free one when it is taken)
       --host  the address to listen on (localhost by default; 0.0.0.0 for the local network)
       --open  opens PRISM in the default browser
-  prism-ciesm copy <folder>
+  ciesm-prism copy <folder>
       Copies PRISM into a new or empty <folder>, for Apache, nginx, IIS or another web server.
-  prism-ciesm --version | --help
+  ciesm-prism --version | --help
 
 The heavy data (terrain tiles, volumes, tracks) streams from prism.ciesm.org: an internet connection is needed.
 The optional scripts in api/ need a web server with PHP.`;
@@ -246,13 +246,13 @@ function main(argv) {
     if (args.includes('--version') || args.includes('-v')) return console.log(version());
     const command = args[0] && !args[0].startsWith('-') ? args.shift() : 'serve';
     if (command === 'copy') {
-        if (!args[0]) throw new Error('copy needs a folder: prism-ciesm copy <folder>');
+        if (!args[0]) throw new Error('copy needs a folder: ciesm-prism copy <folder>');
         const target = copy(args[0]);
         console.log(`PRISM ${version()} copied to ${target}`);
         console.log('Serve that folder with any web server and open prism-app.html.');
         return;
     }
-    if (command !== 'serve') throw new Error(`unknown command "${command}": see prism-ciesm --help`);
+    if (command !== 'serve') throw new Error(`unknown command "${command}": see ciesm-prism --help`);
     const value = (name) => {
         const i = args.indexOf(name);
         return i >= 0 ? args[i + 1] : undefined;

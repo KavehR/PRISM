@@ -1,9 +1,9 @@
 #!/usr/bin/env node
 /**
- * tools/release-package.mjs - PRISM's release copy, made from the last commit: the npm package (npx prism-ciesm)
+ * tools/release-package.mjs - PRISM's release copy, made from the last commit: the npm package (npx ciesm-prism)
  * and the Docker image's build folder.
  *
- *   node tools/release-package.mjs [--out dist] [--name prism-ciesm] [--no-pack]
+ *   node tools/release-package.mjs [--out dist] [--name ciesm-prism] [--no-pack]
  *
  * The copy comes from `git archive HEAD`: no untracked, ignored or uncommitted file can enter it. It leaves out
  * what only development needs (tests, tools, docs, the agents' and linters' settings), carries src/version.json
@@ -57,7 +57,7 @@ function filesIn(dir, base = dir, out = []) {
 
 function main() {
     const out = path.resolve(ROOT, arg('--out', 'dist'));
-    const name = arg('--name', 'prism-ciesm');
+    const name = arg('--name', 'ciesm-prism');
     const dir = path.join(out, 'prism');
     const version = versionOf();
     fs.rmSync(dir, { recursive: true, force: true });
