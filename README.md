@@ -90,7 +90,7 @@ PRISM is developed in collaboration with **CIESM** (Mediterranean Science Commis
 
 ```bash
 # Clone the repository (once public)
-git clone https://github.com/YOUR-USERNAME/prism.git
+git clone https://github.com/KavehR/prism.git
 cd prism
 
 # Install dependencies (future - when package.json is complete)
@@ -294,8 +294,8 @@ The MIT License covers the software, not the data: the datasets PRISM shows or s
 ## 📧 Contact
 
 - **Project Lead**: *(Your contact info)*
-- **Issues**: [GitHub Issues](https://github.com/YOUR-USERNAME/prism/issues) *(once public)*
-- **Discussions**: [GitHub Discussions](https://github.com/YOUR-USERNAME/prism/discussions) *(once public)*
+- **Issues**: [GitHub Issues](https://github.com/KavehR/prism/issues) *(once public)*
+- **Discussions**: [GitHub Discussions](https://github.com/KavehR/prism/discussions) *(once public)*
 
 ---
 
