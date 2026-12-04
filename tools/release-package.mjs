@@ -113,10 +113,10 @@ function main() {
     );
     if (process.argv.includes('--no-pack')) return;
 
-    // npm pack (npm is a .cmd on Windows: through the shell)
-    const packed = spawnSync('npm', ['pack', '--json', '--pack-destination', out], {
+    // npm pack (npm is a .cmd on Windows: one command line through the shell, the folder quoted)
+    const packed = spawnSync(`npm pack --json --pack-destination "${out}"`, {
         cwd: dir,
-        shell: process.platform === 'win32',
+        shell: true,
         encoding: 'utf8',
         maxBuffer: 1 << 28,
     });
