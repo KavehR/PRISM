@@ -183,7 +183,10 @@ PRISM is developed by Kaveh Rassoulzadegan for the Mediterranean Science Commiss
 memory of his father, Professor of Microbiology Fereidoun Rassoulzadegan (1944–2026).
 
 <img src="docs/images/claude.svg" width="16" height="16" alt="Claude logo"> Written with Claude Code, Anthropic’s
-coding agent, co-author of 1,327 of its commits.
+coding agent, co-author of 1,328 of its commits.
+
+<img src="docs/images/openai.svg" width="16" height="16" alt="OpenAI logo"> OpenAI’s Codex and GPT models contributed
+to some of the foundations and planning of the early versions.
 
 Founded in 1910, the Mediterranean Science Commission coordinates marine research across the Mediterranean and Black
 Seas through six committees: Marine Geosciences; Physics and Climate of the Ocean; Marine Biogeochemistry; Marine
