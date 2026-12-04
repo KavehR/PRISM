@@ -48,4 +48,10 @@ The Gradient Editor's "Color Ramp" drop-down offers QGIS's default ramps and cmo
 
 This product includes color specifications and designs developed by Cynthia Brewer (http://colorbrewer.org/).
 
+## README icon
+
+The Claude icon in the README (`docs/images/claude.svg`) comes from
+[@lobehub/icons-static-svg](https://github.com/lobehub/lobe-icons) 1.107.0 (LobeHub, MIT), its licence text in
+`docs/images/LICENSE-lobe-icons.txt`. The Claude logo is a trademark of Anthropic.
+
 The MIT License covers the software, not the data: see the README.

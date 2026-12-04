@@ -1,308 +1,197 @@
-# PRISM
-
-**P**latform for **R**eal-time **I**nteractive **S**cientific **M**ulti-dimensional visualization
-
-> Web-based 3D/4D rendering of scientific datasets for oceanographic and genomic research
-
-[![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](LICENSE)
-![Status](https://img.shields.io/badge/Status-In%20Development-yellow)
-![Version](https://img.shields.io/badge/Version-v1.0--alpha-orange)
-
----
-
-## 🌊 Overview
-
-PRISM is an open-source platform designed for researchers to visualize and analyze complex multi-dimensional scientific data in real-time within a web browser. The platform seamlessly integrates:
-
-- **Geospatial Data** - DEM elevation, volumetric oceanographic data (temperature, salinity, etc.)
-- **Genomic Data** - Pathway-reaction networks, metabolic processes, taxonomies
-- **Time Series** - 4D animations of evolving datasets
-- **Live Streaming** - Real-time data from ERDDAP, KEGG, NCBI endpoints
-
-### Key Features
-
-🗺️ **Dual Visualization Modes**
-- **Geo Mode** - Geographic/volumetric data with planar and spherical projections
-- **Bio Mode** - Genomic pathway networks and hierarchical biological data
-- **Seamless Switching** - Automatically map bio entities to geo-coordinates when available
-
-🚀 **High-Performance Rendering**
-- GPU-accelerated volume raycasting
-- Tile-based progressive loading
-- SDF-based polygon clipping
-- WebGL2-powered 3D graphics
-
-📊 **Advanced Analysis Tools**
-- Lasso selection for data carving
-- Multi-dataset comparison (curtain views)
-- Time series animation
-- Interactive gradient editing
-
-🌐 **Live Data Integration**
-- ERDDAP endpoints (NOAA, EMODNET)
-- KEGG pathway database
-- NCBI genomic databases
-- NetCDF, CSV, GeoJSON local files
-
----
-
-## 🎯 Target Audience
-
-- **Oceanographers** - Marine data visualization and analysis
-- **Bioinformaticians** - Genomic pathway exploration
-- **Geoscientists** - Volumetric geospatial data analysis
-- **Multi-disciplinary Researchers** - Integrated bio-geo studies
-
-PRISM is developed in collaboration with **CIESM** (Mediterranean Science Commission) scientific committees.
-
----
-
-## 🛠️ Technology Stack
-
-### Core
-- **[Three.js](https://threejs.org/)** - 3D graphics engine
-- **WebGL2** - GPU-accelerated rendering
-- **ES6 Modules** - Modern JavaScript architecture
-
-### UI Components
-- **[lil-gui](https://lil-gui.georgealways.com/)** - Menu system
-- **[jQuery UI](https://jqueryui.com/)** - Resizable dialogs
-- **[Fancytree](https://github.com/mar10/fancytree)** - Hierarchical data browsers
-
-### Data Processing
-- **[LZ4](https://github.com/pierrec/node-lz4)** - Fast decompression
-- **[JSZip](https://stuk.github.io/jszip/)** - Archive handling
-- **Fetch API** - Modern data loading
-
-### Build Tools (Future)
-- **Webpack** or **Rollup** - Production bundling
-- **WebAssembly** - Performance-critical operations
-
----
-
-## 📦 Installation
-
-### Prerequisites
-- Modern web browser with WebGL2 support (Chrome, Firefox, Edge)
-- Local web server (Node.js `http-server`, Python `http.server`, or XAMPP)
-
-### Quick Start
-
-```bash
-# Clone the repository (once public)
-git clone https://github.com/KavehR/prism.git
-cd prism
-
-# Install dependencies (future - when package.json is complete)
-npm install
-
-# Start development server
-npx http-server -p 8080
-
-# Open in browser
-# http://localhost:8080
-```
-
-### Current Development Setup
-
-```bash
-# Navigate to project directory
-cd C:\xampp\htdocs\prism
-
-# Serve via XAMPP (already configured)
-# Access: http://localhost/prism/
-
-# Or use Node.js
-npx http-server -p 8080
-```
-
----
-
-## 🗂️ Project Structure
-
-```
-prism/
-├── src/                    # Source code (development)
-│   ├── core/              # Application controllers
-│   │   ├── PrismApp.js    # Main app controller
-│   │   ├── ModeManager.js # Bio/Geo mode switching
-│   │   └── SceneManager.js # Three.js scene setup
-│   ├── data/              # Data loading & models
-│   │   ├── loaders/       # ERDDAP, KEGG, NCBI, NetCDF, CSV
-│   │   ├── models/        # Bio/Geo data models
-│   │   ├── processors/    # LZ4, normalization
-│   │   └── cache/         # Client-side caching
-│   ├── rendering/         # 3D rendering
-│   │   ├── renderers/     # Volume, DEM, Network renderers
-│   │   ├── shaders/       # GLSL shaders
-│   │   ├── materials/     # Three.js materials
-│   │   └── controllers/   # Time series, camera
-│   ├── ui/                # User interface
-│   │   ├── menus/         # Top menu system
-│   │   ├── panels/        # Sidebar panels
-│   │   ├── dialogs/       # Floating dialogs
-│   │   ├── tools/         # Lasso, curtain, measure
-│   │   └── widgets/       # Minimap, legend, tree
-│   ├── utils/             # Utilities
-│   │   ├── CoordinateTransforms.js
-│   │   └── EventBus.js
-│   └── config/            # Configuration
-│       ├── endpoints.js   # API URLs
-│       ├── defaults.js    # Default settings
-│       └── projections.js # Map projections
-├── lib/                   # Third-party libraries
-│   ├── three.js-master/   # Three.js
-│   ├── lil-gui/           # GUI library
-│   ├── fancytree-master/  # Tree component
-│   └── grapick-master/    # Gradient editor
-├── assets/                # Static resources
-│   ├── data/              # Sample datasets
-│   ├── styles/            # CSS
-│   ├── textures/          # Textures
-│   └── coastlines/        # GeoJSON coastlines
-├── dist/                  # Production builds (future)
-├── docs/                  # Documentation
-├── tests/                 # Unit tests (future)
-├── .gitignore
-├── LICENSE                # MIT License
-├── package.json           # NPM configuration
-└── README.md              # This file
-```
-
----
-
-## 🚀 Features in Detail
-
-### 1. Volumetric Rendering
-- **3D Scalar Fields** - Temperature, salinity, seismic velocity
-- **Dual Projections** - Planar (box) and spherical (shell) modes
-- **GPU Raycasting** - Real-time volume sampling
-- **SDF Clipping** - Resolution-independent polygon carving
-
-### 2. DEM Visualization
-- **Tile Streaming** - Progressive loading of elevation data
-- **LZ4 Compression** - Efficient data transfer
-- **Multi-Dataset** - Compare multiple DEMs side-by-side
-- **Curtain Views** - Cross-sectional comparisons
-
-### 3. Genomic Networks
-- **Pathway Graphs** - KEGG pathway visualization
-- **Hierarchical Data** - Organism → Metabolism → Pathway → Reaction
-- **3D Layouts** - Force-directed network graphs
-- **Interactive** - Click to explore relationships
-
-### 4. Time Series (4D)
-- **Animation Controls** - Play, pause, scrub timeline
-- **Variable Speed** - Adjustable FPS
-- **Loop Mode** - Continuous playback
-- **Frame Export** - Save snapshots
-
-### 5. Live Data Queries
-- **ERDDAP** - Ocean data (NOAA, EMODNET)
-- **KEGG** - Metabolic pathways
-- **NCBI** - Genomic sequences
-- **Flexible** - Extendable to other endpoints
-
----
-
-## 📖 Documentation
-
-### User Guides
-- [Getting Started](docs/USER_GUIDE.md) *(coming soon)*
-- [Bio Mode Tutorial](docs/BIO_MODE.md) *(coming soon)*
-- [Geo Mode Tutorial](docs/GEO_MODE.md) *(coming soon)*
-
-### Developer Guides
-- [Architecture (handover notes)](docs/handover/02-architecture.md)
-- [Contributing Guide](docs/CONTRIBUTING.md) *(coming soon)*
-- [API Reference](docs/API.md) *(coming soon)*
-
-### Scientific Background
-- [Volumetric Raycasting](docs/VOLUMETRIC_RENDERING.md) *(coming soon)*
-- [SDF Clipping Explained](docs/SDF_CLIPPING.md) *(coming soon)*
-- [Data Sources](docs/DATA_SOURCES.md) *(coming soon)*
-
----
-
-## 🧪 Current Status
-
-**Phase 0: Foundation** ✅ (In Progress)
-- [x] Project structure created
-- [x] `.gitignore`, `LICENSE`, `README.md`
-- [ ] Base utilities (CoordinateTransforms, EventBus)
-- [ ] Base classes (DataLoader, BaseRenderer)
-- [ ] Git repository initialized
-
-**Phase 1: Volume Renderer** 🔄 (Next)
-- [ ] Extract shaders from world_temp
-- [ ] VolumeRenderer.js
-- [ ] Standalone test
-
-*(This checklist dates from January 2026 and is out of date; a README rewrite is pending for v1.0.)*
-
----
-
-## 🤝 Contributing
-
-PRISM is developed for the research community. Contributions are welcome!
-
-### How to Contribute
-1. Fork the repository *(once public)*
-2. Create a feature branch (`git checkout -b feature/amazing-feature`)
-3. Commit your changes (`git commit -m 'Add amazing feature'`)
-4. Push to the branch (`git push origin feature/amazing-feature`)
-5. Open a Pull Request
-
-### Code Style
-- ES6 modules
-- JSDoc comments
-- Descriptive variable names
-- Single responsibility functions
-- DRY principle
-
-### Areas Needing Help
-- 🐛 Bug fixes
-- 📊 New data loaders (other endpoints)
-- 🎨 UI/UX improvements
-- 📝 Documentation
-- 🧪 Testing
-- 🚀 Performance optimization
-
----
-
-## 📄 License
-
-Copyright (c) 2006-2026 Mediterranean Science Commission (CIESM). Author: Kaveh Rassoulzadegan.
-
-PRISM and its MetaCube plugin (`plugins/metacube/`) are released under the **MIT License**: see [LICENSE](LICENSE).
-
-The libraries and fonts they ship keep their own licences (MIT, Apache-2.0 and other permissive licences): see [THIRD-PARTY-NOTICES.md](THIRD-PARTY-NOTICES.md).
-
-The MIT License covers the software, not the data: the datasets PRISM shows or ships (GEBCO, Copernicus Marine, KEGG, the researchers' own data, …) keep their providers' terms.
-
----
-
-## 🙏 Acknowledgments
-
-- **CIESM** - Mediterranean Science Commission
-- **Three.js** - Amazing 3D graphics library
-- **Open Data Community** - NOAA, EMODNET, KEGG, NCBI
-- **Research Community** - For feedback and validation
-
----
-
-## 📧 Contact
-
-- **Project Lead**: *(Your contact info)*
-- **Issues**: [GitHub Issues](https://github.com/KavehR/prism/issues) *(once public)*
-- **Discussions**: [GitHub Discussions](https://github.com/KavehR/prism/discussions) *(once public)*
-
----
-
-## 🌟 Star this project!
-
-If PRISM helps your research, please consider starring the repository to help others discover it.
-
----
-
-**Built with ❤️ for the scientific community**
+<p align="center">
+  <img src="logo/prism_logo_640x640.png" width="140" alt="PRISM logo">
+</p>
+
+<h1 align="center">PRISM</h1>
+
+<p align="center">
+  <b>Platform for Real-Time Interactive Multidisciplinary Scientific Visualization</b><br>
+  Ocean and Earth sciences, multidisciplinary data visualization
+</p>
+
+PRISM brings seafloor relief, ocean models, observations at sea and biological networks together on an interactive
+map or globe, in 3-D and 4-D, from the Earth’s mantle to the microbe. It reads the formats and services scientists
+already use, for analyses as well as simulations, and runs in a web browser with no third-party component to install.
+
+PRISM is developed for the Mediterranean Science Commission (CIESM).
+
+**Use it online: [prism.ciesm.org/app](https://prism.ciesm.org/app/)**
+
+<p align="center">
+  <a href="docs/images/hero-c6-tsunami-med.webp"><img src="docs/images/hero-c6-tsunami-med.webp" width="32%" alt="PRISM showing the World Tsunami Risk example over the Mediterranean and the Black Sea: fault lines, tsunami waves and coastal flood depth on the GEBCO 2026 relief"></a>
+  <a href="docs/images/hero-c2-temperature.webp"><img src="docs/images/hero-c2-temperature.webp" width="32%" alt="PRISM showing the MEDSEA Temperature example: the sea's temperature as a volume east of Sardinia, cut open to show its depths, over the GEBCO 2026 seafloor and NASA's Blue Marble"></a>
+  <a href="docs/images/hero-c1-earthquakes.webp"><img src="docs/images/hero-c1-earthquakes.webp" width="32%" alt="PRISM showing the Earthquakes vs UU-P07 example: earthquakes among the mantle's temperature anomalies under Italy and the central Mediterranean, seen from below the surface"></a>
+</p>
+
+- *World Tsunami Risk (Examples › C6).* Mediterranean and Black Sea. Coastal flooding modelled from 104 earthquake
+  scenarios worldwide, recorded and potential. Their faults and tsunami waves.
+- *MEDSEA Temperature (Examples › C2).* Copernicus Marine Mediterranean reanalysis, one day. Ray-marched 3-D volume,
+  cut open to show its depths. Seafloor: rasterized polygons, displaced by bathymetric values.
+- *Earthquakes vs UU-P07 (Examples › C1).* Italy and the central Mediterranean. USGS earthquakes: M5+ since 2000, M4+
+  deeper than 70 km since 1970. UU-P07 mantle temperature anomalies, from P-wave tomography (Utrecht University).
+
+## What PRISM does
+
+One platform for data that usually live apart.
+
+- **Standard data in.** ERDDAP, OPeNDAP, THREDDS, OGC WMS / WMTS, WFS, WCS and SOS, Copernicus Marine and REST APIs.
+  NetCDF, GeoTIFF, Zarr, Shapefile, GeoPackage, GeoJSON, CSV and Excel files. GeoTIFF, Shapefile and GeoPackage files
+  in other coordinate systems are reprojected to WGS 84 on import. Further file formats can be added quickly through
+  the PRISM API.
+- **From the planet to the finest detail.** Any resolution: the GEBCO 2026 grid for the whole Earth, with finer
+  surveys merged in where available, down to 1 m. Out-of-core acceleration structures stream new detail seamlessly
+  wherever the view goes, on a map or a globe, switched on the fly.
+- **Space and time together.** Volumes, relief, tracks, currents, particles, stations and geohazard events share one
+  view, one vertical scale synchronized across layers (or a layer’s own), and a timeline for playing time-series
+  datasets.
+- **Runs where a browser runs.** Drawn on consumer or workstation GPUs through the browser’s WebGL 2 drivers.
+  Tablets, smartphones and VR headsets can also be targeted. Detail adapts to the GPU. Local files are read in the
+  browser’s memory, and heavy data can be served from their own web servers to share results with colleagues.
+- **Simple R&D and deployment.** Static files on any web server, every library included, no build step. The heavy
+  data streams from remote data sources or prism.ciesm.org. PRISM was designed to be portable and lightweight, with an
+  architecture made specifically friendly to AI coding agents (e.g. Anthropic’s Claude, OpenAI’s GPT or Alibaba’s
+  open Qwen models).
+- **Reproducible and extensible.** Project files keep the data sources, view, settings and undo history. The
+  extension system adds data types and tools through a documented API covering PRISM’s core functions and plugin
+  development.
+
+## Examples
+
+The Mediterranean Science Commission (CIESM) is devoted to the marine sciences of the Mediterranean and Black Seas,
+through six scientific committees. Beyond these two seas, PRISM works with the world’s scientific data standards, for
+general or specialized dataset analysis. Each example opens from PRISM’s Examples menu with its data, view and
+settings.
+
+- **Marine Geosciences (C1): multi-source bathymetry.** GEBCO 2026, EMODnet DTM 2024 and surveys from Ifremer, SHOM,
+  Université de Nantes and Géoazur merged into one seafloor, down to 1 m. The committee also has geo-tectonic layers
+  and USGS earthquakes set against the UU-P07 mantle model.
+  [Open in PRISM](https://prism.ciesm.org/app/prism-app.html?example=bathymetry-mosaic)
+- **Physics & Climate of the Ocean (C2): Mediterranean temperature, 1987–2026.** Temperature and salinity of the
+  Mediterranean from the Copernicus Marine reanalysis, frame by frame on the timeline. Also IHO S-111 surface currents
+  and the Tropical Signals stations.
+  [Open in PRISM](https://prism.ciesm.org/app/prism-app.html?example=medsea-temperature)
+- **Marine Biogeochemistry (C3): marine litter drift, 2025.** Floating plastic from 1,246 river outlets around the
+  Mediterranean, drifting on the 2025 surface currents: where it strands along the coasts and where it lingers at sea.
+  The committee also has the GEOTRACES GA04N section, from Lisbon to the Black Sea.
+  [Open in PRISM](https://prism.ciesm.org/app/prism-app.html?example=marine-litter)
+- **Marine Microbiology & Biotechnology (C4): MetaCube, metabolism in 3-D.** A PRISM plugin: metabolic networks from
+  KEGG, Reactome and STRING compared across samples, and organisms from NCBI, OBIS and GBIF placed on the map where
+  they were found. [Open MetaCube](https://prism.ciesm.org/app/plugins/metacube/)
+- **Living Resources & Marine Ecosystems (C5): jellyfish drift and seabird tracks.** Drift simulations of the
+  jellyfish *Pelagia noctiluca* over the currents that carried them, and the tracks of Yelkouan shearwaters (CIESM
+  HMS). [Open in PRISM](https://prism.ciesm.org/app/prism-app.html?example=jellywatch-simulation)
+- **Coastal Systems & Marine Policies (C6): World Tsunami Risk.** 104 earthquake scenarios, recorded and potential,
+  modelled from the fault to the shore: flood depth along the world’s coasts and the people living in the flood zones.
+  [Open in PRISM](https://prism.ciesm.org/app/prism-app.html?example=tsunami-world)
+
+The examples use data from GEBCO, EMODnet, Ifremer, SHOM, Université de Nantes, Géoazur, NASA, the Copernicus Marine
+Service, GEOTRACES, NOAA, USGS and Natural Earth, and from the scientists of CIESM’s programmes. In PRISM, each layer’s
+Data Info names its source and references.
+
+## Use PRISM
+
+### Online
+
+PRISM opens at [prism.ciesm.org/app](https://prism.ciesm.org/app/) with the coastlines and the GEBCO terrain. Every
+example in the Examples menu streams its data from the same server. No account, nothing to install.
+
+### Your own copy, in three steps
+
+1. **Get the code:** `git clone https://github.com/KavehR/PRISM.git`, or Code › Download ZIP on this page.
+2. **Serve the folder** with any web server: Apache, nginx, IIS or another. To try it on your own computer, run
+   `npx http-server -p 8080` or `python -m http.server 8080` in the folder.
+3. **Open `prism-app.html`** through that server (for example http://localhost:8080/prism-app.html). There is no
+   build step and no package to install: every library the pages load ships in `libs/`.
+
+### How a copy finds its data
+
+- The heavy data (about 100 GB of terrain tiles, volumes, tracks and imagery) stays on prism.ciesm.org.
+  `data/home.json` points your copy there, so the copy itself is about 80 MB.
+- An install that keeps its own copy of the data reads it from its own disk instead.
+- Local files opened with File › Import Data are read in the browser and never leave the computer.
+
+### Optional server scripts
+
+- `api/cors-proxy.php` reaches data servers that do not send cross-origin headers, for the hosts you list in
+  `data/servers.json`.
+- `api/publish-spinoff.php` publishes the spin-off pages made in the app.
+- Both need PHP. Everything else works on a plain static server.
+
+### Requirements
+
+- **Browser:** a desktop browser with WebGL 2. PRISM is developed and tested in Chrome and checked in Firefox.
+- **Graphics:** any WebGL 2 graphics card. The terrain lowers its detail when frames get slow; a dedicated GPU shows
+  the finest relief.
+- **Network:** tiles stream as the view moves; only what the view needs is fetched.
+- **Hosting:** any web server for static files; PHP only for the two optional scripts.
+
+## For developers
+
+- The code is plain JavaScript modules on WebGL 2 and the Three.js library, loaded through one import map: no
+  bundler, no build.
+- `npm install` adds the test tools only: over 1,500 automated tests (Playwright), the browser tests in Chrome. They
+  expect the folder served at `http://localhost/prism/`; `npm test` runs them all.
+- `programs/hello-world/` builds a scene in four steps, and `plugins/hello-world/` is the smallest plugin. Plugins
+  live in their own folders under `plugins/` and are listed in `data/plugins.json`.
+- [`CLAUDE.md`](CLAUDE.md), the guide coding agents read first, describes the architecture and the project’s
+  conventions.
+
+Where things are:
+
+- `prism-app.html`: the application’s page
+- `src/app/`: start-up, the data viewport and the globe, camera, clipping, colour ramps
+- `src/layers/`, `src/rendering/`: the layers and their renderers (volumes, terrain, coastlines, particles…)
+- `src/types/`: the data types, one registration each, with their controls
+- `src/data/`: loaders, decoders, importers and the remote protocols’ adapters
+- `src/modules/`: domain modules (IHO S-100, seismology, tsunami, GEOTRACES, Tropical Signals, names)
+- `src/project/`, `src/history/`: datasets, project files and the undo history
+- `src/ui/`: panels, menus and controls
+- `plugins/`: MetaCube and Hello world
+- `programs/`: pages of their own (Bathymetric Flight, Hello world, the website’s globe, spin-offs)
+- `tools/`: offline converters and data builders (Python and Node)
+- `tests/`: the Playwright tests
+- `libs/`: every library the pages load
+- `data/`: settings, bundles and examples; the heavy data lives on the data home
+
+## Versions
+
+PRISM numbers its versions MAJOR.MINOR.BUILD. MAJOR.MINOR mark releases; BUILD counts the commits since the first, so
+each number names one exact state of the code. The About box and every saved project record it.
+
+## History
+
+- April 2006: first real-time 3-D bathymetric map
+- June 2012: back on the map, six years later
+- February 2016: an application, four years later
+- November 2018: scaling to the world
+- June 2020: sharper basemaps
+- April 2022: a new interface for six committees
+- May 2023: volumes and genetics
+- January 2024: 4-D volumes and MetaCube booleans
+- December 2025: first interoperability and IHO S-100 tests
+- January 2026: the current code base
+- March 2026: IHO S-100 and spin-off pages
+- April 2026: Remote Data Stream
+- July – November 2026: MetaCube as a plugin
+- October 2026: open formats and plugins
+- November 2026: terrain and globe
+- November 2026: version 1.0
+
+## Credits
+
+PRISM is developed by Kaveh Rassoulzadegan for the Mediterranean Science Commission (CIESM), and dedicated to the
+memory of his father, Professor of Microbiology Fereidoun Rassoulzadegan (1944–2026).
+
+<img src="docs/images/claude.svg" width="16" height="16" alt="Claude logo"> Written with Claude Code, Anthropic’s
+coding agent, co-author of 1,327 of its commits.
+
+Founded in 1910, the Mediterranean Science Commission coordinates marine research across the Mediterranean and Black
+Seas through six committees: Marine Geosciences; Physics and Climate of the Ocean; Marine Biogeochemistry; Marine
+Microbiology and Biotechnology; Living Resources and Marine Ecosystems; Coastal Systems and Marine Policies.
+[www.ciesm.org](https://www.ciesm.org)
+
+The libraries and fonts PRISM ships keep their own licences ([THIRD-PARTY-NOTICES.md](THIRD-PARTY-NOTICES.md)); the
+datasets it shows keep their providers’ terms.
+
+Copyright (c) 2006-2026 Mediterranean Science Commission (CIESM). Author: Kaveh Rassoulzadegan.<br>
+Released under the MIT License: see [LICENSE](LICENSE).
