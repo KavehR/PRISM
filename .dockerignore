@@ -1,0 +1,23 @@
+# Not part of the image: development files, the npm command, git
+.git
+node_modules
+dist
+tests
+tools
+docs
+.claude
+CLAUDE.md
+CONTRIBUTING.md
+.eslintrc.json
+.prettierrc.json
+.prettierignore
+.mcp.json
+playwright.config.mjs
+playwright.stress.config.mjs
+package-lock.json
+bake_world_data.cjs
+bin
+package.json
+.npmignore
+Dockerfile
+.dockerignore
