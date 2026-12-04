@@ -21,6 +21,7 @@ import {
 } from './common.js';
 import {
     DEFAULT_DEAD_PX,
+    DEFAULT_DENSITY_OPACITY,
     DEFAULT_POINT_PX,
     DEFAULT_TRAIL_HOURS,
     DEFAULT_TRAIL_WIDTH,
@@ -157,6 +158,30 @@ function particleControls(ds) {
                   },
               ]
             : []),
+        // The accumulation map (particleMetadata.density): shown or not, its own opacity
+        ...(pm.density
+            ? [
+                  {
+                      id: 'density',
+                      label: `${pm.density.label || 'Accumulation'} map`,
+                      type: 'checkbox',
+                      group: 'Rendering',
+                      valueKey: 'visualization.density',
+                      lockable: false,
+                      default: true,
+                  },
+                  {
+                      id: 'density_opacity',
+                      label: 'Map opacity',
+                      type: 'slider',
+                      group: 'Rendering',
+                      valueKey: 'visualization.densityOpacity',
+                      options: { min: 0, max: 1, step: 0.01, unit: '%' },
+                      lockable: false,
+                      default: DEFAULT_DENSITY_OPACITY,
+                  },
+              ]
+            : []),
         ...(pm.colorBy ? [colorRampControl(null)] : []),
     ];
 }
@@ -194,6 +219,12 @@ function createParticleBridge(app, datasetId) {
                     break;
                 case 'currents_opacity':
                     layer.setCurrentsOpacity(value);
+                    break;
+                case 'density':
+                    layer.setDensityVisible(value);
+                    break;
+                case 'density_opacity':
+                    layer.setDensityOpacity(value);
                     break;
                 case 'opacity':
                     layer.setOpacity(value);
@@ -266,7 +297,7 @@ function particleRows(ds) {
     const pm = ds.particleMetadata || {};
     const rows = [];
     if (pm.count) rows.push(['Particles', pm.count]);
-    if (pm.count && Number.isFinite(pm.died)) rows.push(['Died', pm.died]);
+    if (pm.count && Number.isFinite(pm.died)) rows.push([pm.deadLabel || 'Died', pm.died]);
     return rows;
 }
 
@@ -277,6 +308,11 @@ function particleInfo(ds) {
     if (range) {
         const day = (ms) => new Date(ms).toISOString().slice(0, 10);
         rows.push(['Period', `${day(range.min)} → ${day(range.max)}`]);
+    }
+    const d = pm.density;
+    if (d?.max > 0) {
+        const min = d.min > 0 ? d.min : d.max / 1000;
+        rows.push([`${d.label || 'Accumulation'} map`, `${min} to ${d.max} ${d.unit || 'per km²'}, log scale`]);
     }
     if (ds.dataMetadata?.credits) rows.push(['Credits', ds.dataMetadata.credits]);
     return rows;
@@ -297,8 +333,10 @@ function saveParticles(ds, embed) {
             'variables',
             'fields',
             'currents',
+            'density',
             'colorBy',
             'deadWhen',
+            'deadLabel',
             'gradientStops',
             'release',
             'groupBy',

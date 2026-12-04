@@ -1,0 +1,71 @@
+{
+  "format": "prism-project/v1",
+  "version": "1.0.0",
+  "metadata": {
+    "name": "Marine Litter Drift 2025",
+    "description": "Floating plastic litter from the Mediterranean's 1,246 river outlets (Meijer et al. 2021), released through 2025 and drifting on the year's daily surface currents (Copernicus Mediterranean reanalysis), beaching as Kaandorp et al. (2020) model it. Opens at the year's end: the accumulation map shows where the litter gathered, on the coasts and at sea; Play starts the year over, the map building up. An eye per country of origin in the Outliner.",
+    "author": "PRISM / CIESM"
+  },
+  "datasets": [],
+  "view": {
+    "viewport": {
+      "lonMin": -7.0,
+      "lonMax": 37.0,
+      "latMin": 29.0,
+      "latMax": 47.0
+    },
+    "camera": {
+      "position": [
+        0,
+        1.32,
+        0.52
+      ],
+      "target": [
+        0,
+        0,
+        0.04
+      ],
+      "up": [
+        0,
+        1,
+        0
+      ]
+    }
+  },
+  "select": "litter",
+  "recipes": [
+    {
+      "step": "loading.show",
+      "message": "Loading the marine litter drift..."
+    },
+    {
+      "step": "bundle.coastlinesGebco"
+    },
+    {
+      "step": "bundle.litter"
+    },
+    {
+      "step": "timeline.setProgress",
+      "value": 1
+    },
+    {
+      "step": "loading.hide"
+    }
+  ],
+  "settings": {
+    "gebco": {
+      "GEBCO_2026": {
+        "opacity": 0.35
+      }
+    },
+    "litter": {
+      "Floating litter, 2025": {
+        "point_size": 4,
+        "dead_size": 1,
+        "trail_hours": 48,
+        "trail_width": 1.5,
+        "density_opacity": 0.95
+      }
+    }
+  }
+}

@@ -55,6 +55,11 @@
           "id": "examples-c3-geotraces",
           "label": "GEOTRACES GA04N - MedBlack 2013 (Dr. M. Rijkenberg)",
           "file": "geotraces-ga04n.prism"
+        },
+        {
+          "id": "examples-c3-litter",
+          "label": "Marine Litter Drift 2025",
+          "file": "marine-litter.prism"
         }
       ]
     },

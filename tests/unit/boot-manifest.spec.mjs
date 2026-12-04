@@ -93,6 +93,7 @@ test('the examples index is the Examples menu', () => {
                         'GEOTRACES GA04N - MedBlack 2013 (Dr. M. Rijkenberg)',
                         'geotraces-ga04n.prism'
                     ),
+                    leaf('examples-c3-litter', 'Marine Litter Drift 2025', 'marine-litter.prism'),
                 ],
             },
             soon('examples-c4', 'Marine Microbiology & Biotechnology (C4)'),

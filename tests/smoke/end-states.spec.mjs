@@ -72,6 +72,15 @@ const END = {
         exag: [40, 40],
     },
     'tsunami-world': { selected: 'Coastlines', project: UNTITLED, cells: WORLD, ...START, exag: [40, 40] },
+    // Examples > C3 (Kaveh 2026-12-03): its saved range −7°…37° × 29°…47° on the grid's true 0.5° cells
+    'marine-litter': {
+        selected: 'Floating litter, 2025',
+        project: UNTITLED,
+        cells: [346, 86, 89, 37],
+        position: [0, 1.32, 0.52],
+        target: [0, 0, 0.04],
+        exag: [40, 40],
+    },
     'geotraces-ga04n': {
         selected: 'Station 01 · 64PE370',
         project: UNTITLED,

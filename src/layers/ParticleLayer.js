@@ -12,7 +12,11 @@
  * Outliner, and tells the tooltip where each one came from. The currents
  * that moved them (particleMetadata.currents: a PRISM currents grid file per
  * run, daily fields) show as arrows when asked (visualization.currents),
- * blended between days at the time shown.
+ * blended between days at the time shown. A run with particleMetadata.density
+ * has its accumulation map (particleDensity.js; Kaveh 2026-12-03, "Density map
+ * building up"): the mass of the particles shown per km² at the time shown,
+ * afloat where they are, dead where they died, under the dots
+ * (visualization.density, densityOpacity); hovered, its value there.
  */
 import { httpZarrStore } from '../data/decoders/ZarrReader.js';
 import { readReleaseTable, readTrajectories } from '../data/loaders/TrajectoryLoader.js';
@@ -22,6 +26,7 @@ import { SPEED_STOPS, VIRIDIS_STOPS, rampLUT } from '../utils/gradientRamp.js';
 import { createLogger } from '../utils/Logger.js';
 import { datasetBBox, datasetOpacity, followTerrain, parseTime, shownDate } from './common.js';
 import { GlobeBoxClip, throttled } from './grownGlobe.js';
+import { accumulate, densityAt, densityGrid, densityScale, densityTexels } from './particleDensity.js';
 
 const log = createLogger('ParticleLayer');
 
@@ -34,6 +39,18 @@ export const DEFAULT_TRAIL_WIDTH = 1; // px
 // The currents' arrows: the speed ramp of PRISM's currents (blue → red, red from their scale), under the trails and dots
 const CURRENT_ARROW_SCALE = 1.2; // × 15 px from the scale up
 const CURRENT_RENDER_ORDER = 9; // trails 10, dots 11 (ParticleRenderer)
+// The accumulation map without its own settings (particleMetadata.density): cells, the spread of a particle, its
+// most opaque, its colours (pale yellow where little has gathered, deep magenta where most has)
+export const DEFAULT_DENSITY_OPACITY = 0.85;
+const DEFAULT_DENSITY_CELL = 1 / 12; // degrees
+const DEFAULT_DENSITY_SIGMA_KM = 6;
+const DEFAULT_DENSITY_ALPHA = 0.9;
+const DENSITY_STOPS = Object.freeze([
+    { position: 0, color: '#ffe066' },
+    { position: 0.35, color: '#ffa21f' },
+    { position: 0.65, color: '#e8352b' },
+    { position: 1, color: '#8b0a5e' },
+]);
 
 /**
  * @param {Object} dataset
@@ -138,6 +155,11 @@ class ParticleLayer {
         this._currentsRead = null; // {path, promise} of the currents read last
         this._currentsAbort = null;
         this._arrows = null; // S111Renderer of the currents, made when first shown
+        this._densityOn = dataset.visualization?.density ?? true;
+        this._densityOpacity = dataset.visualization?.densityOpacity ?? DEFAULT_DENSITY_OPACITY;
+        this._density = null; // ParticleDensityRenderer (particleMetadata.density), made by _start
+        this._densityMap = null; // {grid, values, texels, lut, scale, key} of the run drawn
+        this._shownVersion = 0; // the particles counted change with their groups' eyes
         this._follow = followTerrain(
             host.terrain,
             () => {
@@ -168,6 +190,12 @@ class ParticleLayer {
         this._resolution();
         if (this._order !== null) r.setRenderOrder(this._order);
         this.host.scene.add(r.root);
+        if (this.dataset.particleMetadata?.density) {
+            const { ParticleDensityRenderer } = await import('../rendering/renderers/ParticleDensityRenderer.js');
+            if (this._disposed) return false;
+            this._density = new ParticleDensityRenderer(this.host.scene, this._clip);
+            this._density.setOpacity(this._densityOpacity);
+        }
         return this._loadRun();
     }
 
@@ -210,6 +238,7 @@ class ParticleLayer {
         const r = this.renderer;
         r.setRun(run);
         this._applyGroups();
+        this._densityFor(run, bounds);
         r.setStops(this.gradient?.gradientStops ?? null);
         const values = pm.colorBy && run.fields[pm.colorBy.name];
         r.colour = values ? { values, min: pm.colorBy.min ?? 0, max: pm.colorBy.max ?? 1 } : null;
@@ -271,6 +300,76 @@ class ParticleLayer {
             const g = this._groupOf[p];
             r.shown[p] = g < 0 || !hidden.has(groups[g].key) ? 1 : 0;
         }
+        this._shownVersion++;
+    }
+
+    /**
+     * The run's accumulation map (particleMetadata.density): its grid over its box (the run's own extent without
+     * one), its colour scale (the density's min / max, else from the run's end: densityScale).
+     */
+    _densityFor(run, bounds) {
+        const d = this.dataset.particleMetadata?.density;
+        this._densityMap = null;
+        if (!d || !this._density) return;
+        const box =
+            d.box ??
+            (bounds && { west: bounds.lon[0], east: bounds.lon[1], south: bounds.lat[0], north: bounds.lat[1] });
+        if (!box) return;
+        const grid = densityGrid(box, d.cellDeg ?? DEFAULT_DENSITY_CELL);
+        const values = new Float32Array(grid.nLon * grid.nLat);
+        const kg = d.kgPerParticle ?? 1;
+        const sigma = d.sigmaKm ?? DEFAULT_DENSITY_SIGMA_KM;
+        const scale =
+            d.max > 0
+                ? { min: d.min > 0 ? d.min : d.max / 1000, max: d.max }
+                : densityScale(accumulate(grid, run, run.timeRange?.max ?? 0, null, kg, sigma, values));
+        this._densityMap = {
+            grid,
+            values,
+            texels: new Uint8Array(grid.nLon * grid.nLat * 4),
+            lut: rampLUT(d.stops?.length ? d.stops : DENSITY_STOPS),
+            scale,
+            kg,
+            sigma,
+            key: null,
+        };
+        this._density.setGrid(grid);
+    }
+
+    /** The accumulation map placed as the particles are; its values again when the time or the particles counted change */
+    _drawDensity() {
+        const map = this._densityMap;
+        const dens = this._density;
+        if (!map || !dens || !this._run) return;
+        const on = this._visible && this._densityOn;
+        dens.setVisible(on);
+        dens.place({
+            mode: this._mode,
+            view: this._view,
+            exaggeration: this._exag ?? this.host.exaggeration(),
+            growth: this._mode === 'spherical' ? this._growth : 1,
+        });
+        if (!on || !Number.isFinite(this._time)) return;
+        const key = `${this._time}|${this._shownVersion}`;
+        if (map.key === key) return;
+        map.key = key;
+        const alpha = this.dataset.particleMetadata.density?.alpha ?? DEFAULT_DENSITY_ALPHA;
+        accumulate(map.grid, this._run, this._time, this.renderer?.shown ?? null, map.kg, map.sigma, map.values);
+        dens.setTexels(densityTexels(map.values, map.scale, map.lut, alpha, map.texels));
+    }
+
+    /** Show or hide the accumulation map (Visualization Controls > Rendering) */
+    setDensityVisible(visible) {
+        this._densityOn = !!visible;
+        this._drawDensity();
+        this.host.requestRender?.(2);
+    }
+
+    /** The accumulation map's opacity, apart from the particles' */
+    setDensityOpacity(opacity) {
+        this._densityOpacity = opacity;
+        this._density?.setOpacity(opacity);
+        this.host.requestRender?.(2);
     }
 
     /** @returns {boolean} Whether that group of particles shows */
@@ -328,6 +427,7 @@ class ParticleLayer {
         r.exaggeration = this._exag ?? this.host.exaggeration();
         r.terrain = this.host.terrain ?? null;
         r.update();
+        this._drawDensity();
         this._showCurrents();
         this.host.requestRender?.(2);
     }
@@ -474,12 +574,21 @@ class ParticleLayer {
         return { html: this._tooltip(hit.particle), distance: hit.distance };
     }
 
+    // Hover on the accumulation map (the particles, picked on screen, are asked first)
     hoverTargets() {
-        return [];
+        const mesh = this._densityMap && this._density?.hoverTarget();
+        return mesh ? [mesh] : [];
     }
 
-    hoverInfo() {
-        return null;
+    /** The accumulation map's value under the pointer, where it shows (not over land, not under its floor) */
+    hoverInfo(hit) {
+        const map = this._densityMap;
+        const at = map && this._density?.lonLatOf(hit.point, this.host.camera?.());
+        if (!at) return null;
+        const value = densityAt(map.grid, map.values, at[0], at[1]);
+        if (!(value > map.scale.min)) return null;
+        if (this.host.terrain?.elevationAt?.(at[0], at[1]) > 1) return null;
+        return this._densityTooltip(at, value);
     }
 
     hoverRefresh() {
@@ -525,10 +634,29 @@ class ParticleLayer {
             if (Number.isFinite(v))
                 html += row(f.label || f.name, `${(v * (f.scale ?? 1)).toFixed(f.digits ?? 2)} ${f.unit ?? ''}`);
         }
-        if (died >= 0 && now >= died) html += row('Died', `after ${days(died)} days`);
+        // A particle's end, in its run's words (particleMetadata.deadLabel: litter is beached)
+        if (died >= 0 && now >= died) html += row(pm.deadLabel || 'Died', `after ${days(died)} days`);
         html += `</table>`;
         const credits = ds.dataMetadata?.credits;
         if (credits) html += `<div style="color:#777;font-size:10px;margin-top:4px;">${esc(credits)}</div>`;
+        return html + `</div>`;
+    }
+
+    /** The accumulation map's tooltip: its value at the place, the time shown */
+    _densityTooltip([lon, lat], value) {
+        const d = this.dataset.particleMetadata.density;
+        const row = (label, text) =>
+            `<tr><td style="color:#888;padding:1px 6px 1px 0;white-space:nowrap;">${esc(label)}</td>` +
+            `<td style="color:#ddd;">${esc(text)}</td></tr>`;
+        const digits = value >= 100 ? 0 : value >= 10 ? 1 : 2;
+        let html = `<div style="font-size:12px;max-width:300px;">`;
+        html += `<div style="font-weight:bold;color:#ffa21f;margin-bottom:3px;">${esc(d.label || 'Accumulation')}</div>`;
+        html += `<div style="color:#aaa;font-size:11px;">${lat.toFixed(3)}°N, ${lon.toFixed(3)}°E</div>`;
+        html += `<table style="margin-top:4px;border-collapse:collapse;font-size:11px;">`;
+        html += row('Here', `${value.toFixed(digits)} ${d.unit || 'per km²'}`);
+        html += row('Date', utcText(this._time));
+        html += `</table>`;
+        if (d.note) html += `<div style="color:#777;font-size:10px;margin-top:4px;">${esc(d.note)}</div>`;
         return html + `</div>`;
     }
 
@@ -536,6 +664,7 @@ class ParticleLayer {
         this._visible = !!visible;
         if (this.renderer) this.renderer.root.visible = this._visible;
         if (this._visible) this._follow.show();
+        this._drawDensity();
     }
 
     setProjection(mode) {
@@ -591,6 +720,9 @@ class ParticleLayer {
         this._arrows?.clearLayers();
         this._arrows = null;
         this._currents = null;
+        this._density?.dispose();
+        this._density = null;
+        this._densityMap = null;
         this.renderer?.dispose();
         this.renderer = null;
         this._run = null;

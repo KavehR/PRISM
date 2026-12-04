@@ -30,4 +30,9 @@
     <If "%{REQUEST_URI} =~ m#/sat_world\.bin$#">
         SetOutputFilter DEFLATE
     </If>
+    # The marine litter drift's currents' arrows and release table (Examples > C3;
+    # its trajectories are zlib chunks already): 17.5 -> 6.4 MB, 0.6 -> 0.15 MB
+    <If "%{REQUEST_URI} =~ m#/Litter/.+\.(bin|csv)$#">
+        SetOutputFilter DEFLATE
+    </If>
 </IfModule>

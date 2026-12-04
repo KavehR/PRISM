@@ -1,0 +1,116 @@
+{
+ "format": "prism-bundle/v1",
+ "label": "Marine litter: floating litter from the Mediterranean's river outlets, drifting through 2025",
+ "entries": [
+  {
+   "type": "particles",
+   "name": "Floating litter, 2025",
+   "source": {
+    "dataSource": {
+     "type": "zarr",
+     "zarrFormat": 2,
+     "path": "data/Litter/run/litter_2025.zarr"
+    },
+    "dataMetadata": {
+     "group": "Marine litter",
+     "groupIcon": "stream",
+     "description": "Floating plastic litter released through 2025 from the 1,246 river outlets on the Mediterranean that Meijer et al. (2021) model, each as much as its modelled emission of floating plastic: 17,783 tonnes a year in all, 10,000 particles of 1.8 t each, released at midnight through the year. They drift on the daily surface currents of the Copernicus Mediterranean reanalysis (1/24°, 1 m), moved as Kaandorp et al. (2020) move theirs: just below the surface (no wind drag), Runge-Kutta 4 every 15 minutes, a random walk of diffusivity 10 m²/s, and in the sea cells next to land a constant chance to beach, 24 days on average (their best fit), for good. Sinking is left out: litter afloat stays afloat. Estimates of the plastic entering the Mediterranean differ up to 14 times between studies (Kaandorp et al. 2020 find 2,100–3,400 t of floating input in 2015): the masses are Meijer et al.'s mid-point scenario. Not counted: the Sea of Marmara's outlets (Istanbul's among them), outside the currents' grid. The accumulation map: the litter per km² at the time shown, afloat where it drifts, beached where it stranded.",
+     "credits": "Emissions: Meijer et al. 2021, Science Advances (data CC BY 4.0). Currents: E.U. Copernicus Marine Service, MEDSEA_MULTIYEAR_PHY_006_004. Drift after Kaandorp et al. 2020, Environmental Science & Technology. Run: PRISM (tools/litter).",
+     "references": [
+      {
+       "text": "Meijer, L. J. J., van Emmerik, T., van der Ent, R., Schmidt, C., Lebreton, L. (2021). More than 1000 rivers account for 80% of global riverine plastic emissions into the ocean. Science Advances 7(18), eaaz5803.",
+       "url": "https://doi.org/10.1126/sciadv.aaz5803",
+       "note": "The outlets and their emissions: dataset doi:10.6084/m9.figshare.14515590.v1 (CC BY 4.0), mid-point scenario."
+      },
+      {
+       "text": "Kaandorp, M. L. A., Dijkstra, H. A., van Sebille, E. (2020). Closing the Mediterranean marine floating plastic mass budget: inverse modeling of sources and sinks. Environmental Science & Technology 54(19), 11980–11989.",
+       "url": "https://doi.org/10.1021/acs.est.0c01984",
+       "note": "The drift: diffusivity 10 m²/s, beaching in the coastal cells, 24 days."
+      },
+      {
+       "text": "E.U. Copernicus Marine Service. Mediterranean Sea Physics Reanalysis, MEDSEA_MULTIYEAR_PHY_006_004, version 202511.",
+       "url": "https://doi.org/10.48670/mds-00375",
+       "note": "Daily mean surface currents of 2025 at 1/24° (1.02 m)."
+      },
+      {
+       "text": "CIESM (2014). Marine litter in the Mediterranean and Black Seas. CIESM Workshop Monograph 46, 180 p. CIESM Publisher, Monaco.",
+       "url": "https://ciesm.org/wp-content/uploads/2024/12/CIESM-WM-46.pdf",
+       "note": "No lasting accumulation area of floating litter at sea, aside from meso-scale structures over months; land-based sources first."
+      },
+      {
+       "text": "Baudena, A., Ser-Giacomi, E., Jalón-Rojas, I., Galgani, F., Pedrotti, M. L. (2022). The streaming of plastic in the Mediterranean Sea. Nature Communications 13, 2981.",
+       "url": "https://doi.org/10.1038/s41467-022-30572-5",
+       "note": "Beaching highest along Egypt and central Algeria, then Cilicia, the Syrian coast and the Po delta."
+      }
+     ]
+    },
+    "particleMetadata": {
+     "species": "Floating litter",
+     "individual": "parcel",
+     "colorBy": {
+      "name": "age",
+      "label": "Days adrift",
+      "unit": "days",
+      "min": 0,
+      "max": 120
+     },
+     "gradientStops": [
+      {
+       "position": 0,
+       "color": "#a5f0ff"
+      },
+      {
+       "position": 0.4,
+       "color": "#29b6f6"
+      },
+      {
+       "position": 1,
+       "color": "#1446a0"
+      }
+     ],
+     "release": "data/Litter/run/release_2025.csv",
+     "groupBy": "country",
+     "releaseFields": [
+      {
+       "label": "From",
+       "text": "the outlet near {town}, {country}"
+      },
+      {
+       "label": "Outlet",
+       "text": "{tonnes} t of floating plastic a year"
+      }
+     ],
+     "deadWhen": {
+      "name": "alive",
+      "equals": 0
+     },
+     "deadLabel": "Beached",
+     "currents": {
+      "path": "data/Litter/currents/currents_2025.json",
+      "label": "Currents (1 m)",
+      "title": "The daily surface currents (1 m) that moved the litter, blended hour by hour as the run read them: Copernicus Mediterranean reanalysis MEDSEA_MULTIYEAR_PHY_006_004, version 202511, averaged to 1/3°"
+     },
+     "density": {
+      "label": "Litter",
+      "unit": "kg per km²",
+      "box": {
+       "west": -6,
+       "east": 36.291668,
+       "south": 30.1875,
+       "north": 45.979168
+      },
+      "cellDeg": 0.0833333333,
+      "sigmaKm": 10,
+      "kgPerParticle": 1778.3,
+      "min": 5,
+      "max": 200,
+      "note": "Each particle's 1.8 t spread over about 10 km: afloat where it drifts, beached where it stranded. Clear where less than two particles gather."
+     }
+    }
+   },
+   "state": {
+    "visible": true
+   }
+  }
+ ]
+}

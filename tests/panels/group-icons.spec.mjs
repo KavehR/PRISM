@@ -54,6 +54,8 @@ const ICON_BEFORE = {
     'Potential tsunamis': 'stream',
     // The Multi-source Bathymetry Mosaic's sources (2026-11-24)
     'Bathymetry sources': 'globe',
+    // Examples > C3, Marine Litter Drift 2025 (2026-12-03)
+    'Marine litter': 'stream',
 };
 const FOLDED_BEFORE = ['IHO S-111', 'IHO S-102', 'IHO S-104'];
 

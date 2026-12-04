@@ -128,6 +128,8 @@ data/Mascle/
 data/Malo_Rio/
 # JellyWatch simulation runs (C. Barrier, SPE UMR 6134), as delivered
 data/JellyWatch/
+# Marine litter drift (Examples > C3): the outlets, the run, its currents' arrows (tools/litter/)
+data/Litter/
 # World Tsunami Risk (Examples > C6): the risk map's tiles, people counted (tools/tsunami/)
 data/Tsunami/
 # NASA Blue Marble, PRISM's own copy of GIBS's tiles (tools/bluemarble.mjs)

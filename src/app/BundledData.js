@@ -28,6 +28,8 @@ export const BUNDLED = Object.freeze({
     blueMarble: by('wmsMetadata', 'layerName', 'BlueMarble_ShadedRelief_Bathymetry'),
     // The first station of GEOTRACES GA04N (the others: by their own source)
     geotraces: by('dataSource', 'station', '64PE370-01'),
+    // Examples > C3, Marine Litter Drift 2025 (Kaveh 2026-12-03): the run tools/litter writes
+    litter: by('dataSource', 'path', 'data/Litter/run/litter_2025.zarr'),
     jellywatch: Object.freeze({
         particleMetadata: Object.freeze({
             runs: Object.freeze({
