@@ -3,10 +3,15 @@
   "version": "1.0.0",
   "metadata": {
     "name": "MEDSEA Temperature",
-    "description": "CMEMS Mediterranean Sea multiyear physics reanalysis — monthly (1987-2026) + daily (2024-2025) sea water potential temperature, 256x96x32 3D volumes with Coastlines + GEBCO.",
+    "description": "CMEMS Mediterranean Sea multiyear physics reanalysis — monthly (1987-2026) + daily (2024-2025) sea water potential temperature, 256x96x32 3D volumes with Coastlines + GEBCO, NASA's Blue Marble draped on land.",
     "author": "PRISM"
   },
   "datasets": [],
+  "settings": {
+    "blueMarble": {
+      "NASA BlueMarble Shaded Relief + Bathymetry": { "land_only": true }
+    }
+  },
   "view": {
     "viewport": {"lonMin": -6.241319444444457, "lonMax": 36.19965277777777, "latMin": 30.165972222222223, "latMax": 46.12152777777778}
   },
@@ -16,6 +21,7 @@
     { "step": "bundle.medsea" },
     { "step": "bundle.medseaDaily" },
     { "step": "bundle.coastlinesGebco" },
+    { "step": "bundle.blueMarble" },
     { "step": "loading.hide" }
   ]
 }
