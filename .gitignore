@@ -134,6 +134,8 @@ data/Litter/
 data/Tsunami/
 # NASA Blue Marble, PRISM's own copy of GIBS's tiles (tools/bluemarble.mjs)
 data/BlueMarble/
+# The website globe's light copies (programs/web-globe; tools/web_globe_data.mjs)
+data/WebGlobe/
 data/coastlines.json
 data/sat_world.bin
 data/all-datasets-yelkouans_latest.csv

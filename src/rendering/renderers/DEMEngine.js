@@ -32,12 +32,15 @@ function initialCacheSize(tileSize) {
 
 export class DEMEngine {
     /**
-     * @param {{renderer?: THREE.WebGLRenderer, tileSize?: number}} [options] - The
-     *   renderer the atlas lives in (none: renderers assemble on the CPU)
+     * @param {{renderer?: THREE.WebGLRenderer, tileSize?: number, slots?: number}} [options] - The
+     *   renderer the atlas lives in (none: renderers assemble on the CPU); the tiles its atlas holds,
+     *   when the page sets them (a page drawing little: the website's globe, programs/web-globe; its
+     *   quadtree draws within them), else at least ATLAS_SLOTS and what its renderers' windows need
      */
-    constructor({ renderer = null, tileSize = 256 } = {}) {
+    constructor({ renderer = null, tileSize = 256, slots = null } = {}) {
         this.webgl = renderer;
         this.tileSize = tileSize;
+        this.slots = slots;
         this._maxTiles = initialCacheSize(tileSize);
         this.tileCache = new LRUCache(this._maxTiles, {
             onEvict: (key, tile) => {
@@ -113,7 +116,10 @@ export class DEMEngine {
     atlasFor(renderer, requiredSlots) {
         if (this.atlas || !renderer || !supportsAtlas(renderer)) return this.atlas;
         try {
-            this.atlas = new TileAtlas(renderer, this.tileSize, ATLAS_LAYERS, Math.max(requiredSlots, ATLAS_SLOTS));
+            // A page's own budget: that many tiles, one a layer; else the app's
+            this.atlas = this.slots
+                ? new TileAtlas(renderer, this.tileSize, this.slots, this.slots)
+                : new TileAtlas(renderer, this.tileSize, ATLAS_LAYERS, Math.max(requiredSlots, ATLAS_SLOTS));
             this.atlas.initGL();
             // Made again, empty, after a WebGL context loss: every renderer draws again
             this.atlas.onRestored = () => {
