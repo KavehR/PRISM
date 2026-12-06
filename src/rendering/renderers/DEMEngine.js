@@ -32,15 +32,17 @@ function initialCacheSize(tileSize) {
 
 export class DEMEngine {
     /**
-     * @param {{renderer?: THREE.WebGLRenderer, tileSize?: number, slots?: number}} [options] - The
-     *   renderer the atlas lives in (none: renderers assemble on the CPU); the tiles its atlas holds,
-     *   when the page sets them (a page drawing little: the website's globe, programs/web-globe; its
-     *   quadtree draws within them), else at least ATLAS_SLOTS and what its renderers' windows need
+     * @param {{renderer?: THREE.WebGLRenderer, tileSize?: number, slots?: number, chooseEveryMs?: number}} [options] -
+     *   The renderer the atlas lives in (none: renderers assemble on the CPU); the tiles its atlas holds, when the page
+     *   sets them (a page drawing little: the website's globe, programs/web-globe; its quadtree draws within them),
+     *   else at least ATLAS_SLOTS and what its renderers' windows need; how often (ms) its quadtrees may choose their
+     *   nodes while their view keeps moving (0: at each move; the website's globe, which never rests, 250)
      */
-    constructor({ renderer = null, tileSize = 256, slots = null } = {}) {
+    constructor({ renderer = null, tileSize = 256, slots = null, chooseEveryMs = 0 } = {}) {
         this.webgl = renderer;
         this.tileSize = tileSize;
         this.slots = slots;
+        this.chooseEveryMs = chooseEveryMs > 0 ? chooseEveryMs : 0;
         this._maxTiles = initialCacheSize(tileSize);
         this.tileCache = new LRUCache(this._maxTiles, {
             onEvict: (key, tile) => {

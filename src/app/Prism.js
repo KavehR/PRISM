@@ -309,6 +309,10 @@ function renderLoop(app, frame) {
     let lastActivity = performance.now();
     let budget = 0; // frames requested
     let until = 0; // rendering asked for until then (performance.now())
+    // A page drawing in the background (the website's globe) draws at most frame.maxFps frames a second, its animations
+    // too (a 300 Hz screen asked it 300): their schedule, a frame drawn at each point reached
+    const gap = frame.maxFps > 0 ? 1000 / frame.maxFps : 0;
+    let drawnAt = -Infinity;
 
     const active = () => {
         lastActivity = performance.now();
@@ -347,12 +351,17 @@ function renderLoop(app, frame) {
         detail.fly(!!frame.busy?.());
         // The camera drawn with, from the user's camera and the globe's turn and growth (GlobeCamera.js)
         app.syncCamera?.();
-        const render =
+        let render =
             now - lastActivity < IDLE_TIMEOUT ||
             budget > 0 ||
             now < until ||
             !!frame.busy?.() ||
             app.timelineAnimator?.isPlaying;
+        if (render && gap) {
+            // Too soon: the next animation frame (its input ran: the animations go on by the clock)
+            if (now - drawnAt < gap - 1) render = false;
+            else drawnAt = now - drawnAt < 2 * gap ? drawnAt + gap : now;
+        }
         if (render) {
             if (budget > 0) budget--;
             // Per-frame layer work (screen-space arrows, particle and smoke flow)

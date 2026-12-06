@@ -2488,6 +2488,19 @@ export class GlobeQuadtree {
      */
     update(force = false) {
         if (!this._active || this._disposed || !this._build()) return;
+        // A page whose globe never rests (the website's, programs/web-globe) has its nodes chosen at most every
+        // engine.chooseEveryMs: each frame's choice took a third of its thread; the last move's comes at the end
+        const every = this.dem._engine?.chooseEveryMs ?? 0;
+        if (!force && every > 0) {
+            const wait = (this._chosenAt ?? -Infinity) + every - performance.now();
+            if (wait > 0) {
+                this._chooseTimer ??= setTimeout(() => {
+                    this._chooseTimer = null;
+                    this.update();
+                }, wait);
+                return;
+            }
+        }
         const camera = this._camera;
         if (!camera || !(this._rows > 0)) return;
         // On the plane: nothing before its frame (the data viewport's centre and scale)
@@ -2513,6 +2526,8 @@ export class GlobeQuadtree {
             pick ?? 'auto',
         ].join(' ');
         if (!force && signature === this._signature) return;
+        // A choice made (the interval above counts from it)
+        this._chosenAt = performance.now();
         // The view moved: once it rests, the nodes chosen afresh (no split kept by the hysteresis)
         if (signature !== this._signature) this._restLater();
         this._signature = signature;
@@ -3093,6 +3108,7 @@ export class GlobeQuadtree {
         this._disposed = true;
         clearTimeout(this._commitTimer);
         clearTimeout(this._restTimer);
+        clearTimeout(this._chooseTimer);
         this.dem._tileAtlas?.unpin(this);
         for (const mesh of this.meshes) mesh.geometry.dispose();
         this.group.parent?.remove(this.group);

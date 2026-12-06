@@ -458,6 +458,49 @@ test('a picked level: the last level drawn, the mesh three past it; held round t
     expect(r.none).toEqual({ room: null, fine: null });
 });
 
+test("a page whose globe never rests (its engine's chooseEveryMs): nodes chosen at most that often, the last view's at the end; a forced choice at once", async ({
+    page,
+}) => {
+    const r = await page.evaluate(async (gebco) => {
+        const THREE = await import('three');
+        const { DEMTileRenderer } = await import('../../src/rendering/renderers/DEMTileRenderer.js');
+        const { GlobeQuadtree } = await import('../../src/rendering/renderers/GlobeQuadtree.js');
+        const { camera, sph } = window.Q;
+        const dem = new DEMTileRenderer(new THREE.Scene(), { globePatch: true });
+        dem.metadata = gebco;
+        dem.maxZoom = 9;
+        dem.alignmentOffset = { x: -1, y: -1 };
+        dem._createAtlasMaterial();
+        dem._tileAtlas = { capacity: 2000, tileToLayer: new Map(), pin() {}, unpin() {} };
+        // The website's globe (programs/web-globe): its engine lets its quadtrees choose 4 times a second
+        dem._engine = { chooseEveryMs: 250 };
+        const q = new GlobeQuadtree(dem);
+        q.setActive(true);
+        const nodes = () => q.leaves.map((l) => `${l.z}/${l.x}/${l.y}`).join(' ');
+        const front = (lon) => camera(sph(lon, 0, Math.hypot(2, 1.5, 2)), new THREE.Vector3());
+        q.setView(front(0), 859);
+        const first = nodes();
+        // Turned at once: the nodes of before still
+        q.setView(front(25), 859);
+        const soon = nodes();
+        // The interval over: the last view's nodes
+        await new Promise((done) => setTimeout(done, 400));
+        const later = nodes();
+        q.setView(front(50), 859);
+        const held = nodes();
+        // Forced (a new box, the relief changed): at once
+        q.update(true);
+        const forced = nodes();
+        q.setActive(false);
+        return { first, soon, later, held, forced };
+    }, GEBCO);
+    expect(r.first.length).toBeGreaterThan(0);
+    expect(r.soon).toBe(r.first);
+    expect(r.later).not.toBe(r.first);
+    expect(r.held).toBe(r.later);
+    expect(r.forced).not.toBe(r.later);
+});
+
 test('the held pick in the quadtree: its tiles and ancestors within three quarters of the atlas, kept while the middle stays in it', async ({
     page,
 }) => {

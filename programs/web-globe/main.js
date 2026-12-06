@@ -15,7 +15,10 @@
  *   It turns on itself from the start; a drag turns it under the camera, its own turn held until 2 s after; no zoom
  *   (his "Forget the zoom for now"): the wheel stays the page's.
  *   Always moving (its turn, its band of mesh, its relief's pulse, its coastline's colours): drawn 30 times a second,
- *   not at the screen's rate; the pointer passing over it does not wake PRISM's render loop.
+ *   not at the screen's rate, its animations (a card's turn, the fades, a drag's spin) 60 at most; its terrain's
+ *   nodes chosen 4 times a second (each frame's choice took a third of the site's thread: the frame is the site's
+ *   origin, one thread); no multisampling (faint behind the site: 2 ms a frame saved); the pointer passing over it
+ *   does not wake PRISM's render loop.
  * The site's messages (same origin):
  *   {prismGlobe: 'show', key, card}  a card's layers ('c1' ... 'c6'), the globe turning to their region (a card
  *                               without layers: the relief, held still); null: the relief, turning on its own 2 s
@@ -95,6 +98,10 @@ const CYCLE_MS = 15000;
 // Everything that moves on its own steps 30 times a second (the screen's rate would be up to 300 frames on a fast
 // screen), for everyone (his choice "Cycle for everyone")
 const AMBIENT_FPS = 30;
+// Its animations' frames at most (a card's turn, the fades, a drag's spin), whatever the screen's rate
+const MAX_FPS = 60;
+// Its terrain's nodes chosen at most this often (ms) while it turns: 1.5° of its turn, the limbs whole
+const CHOOSE_MS = 250;
 // The globe turning on itself (Kaveh 2026-11-30, "The globe should rotate on itself at page load. When the user grab
 // it, it stops rotating and follow user rotations, but when the user releases it, the globe start rotating again after
 // 2 secondes without any mouse button pressed"): about its axis, eastward as the Earth; held while grabbed or while a
@@ -376,14 +383,14 @@ const CARDS = {
 await readDataHome();
 const app = createApp();
 const vm = new ViewportManager(app);
-createScene(app, 'canvas-container', { skipGrid: true, fov: FOV, cameraPosition: [0, 0, DISTANCE] });
+createScene(app, 'canvas-container', { skipGrid: true, fov: FOV, cameraPosition: [0, 0, DISTANCE], antialias: false });
 // Transparent: the site's background around the globe
 app.scene.background = null;
 if (app._debugTargetMarker) app._debugTargetMarker.visible = false;
 // The camera stays where it is: a drag turns the globe under it (below)
 app.controls.enabled = false;
 // Small GPU atlases, made before any layer asks for the app's (Host.js makes the terrain's engine when none is set)
-app.demEngine = new DEMEngine({ renderer: app.renderer, slots: TERRAIN_SLOTS });
+app.demEngine = new DEMEngine({ renderer: app.renderer, slots: TERRAIN_SLOTS, chooseEveryMs: CHOOSE_MS });
 drapeAtlasFor(app.renderer, DRAPE_SLOTS);
 // No corner labels on this page
 linkViewport(app, { labels: { update: () => null } });
@@ -1826,6 +1833,7 @@ PRISM.boot(
             // C4's flower into its render target, its window and dialog placed, before the frame is drawn
             draw: drawPelagia,
             busy: () => turn.active || !!spin || fades.length > 0,
+            maxFps: MAX_FPS,
         },
         failed: (error) => console.error('The web globe did not start:', error),
     }

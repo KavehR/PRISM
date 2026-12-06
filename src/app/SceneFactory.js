@@ -33,6 +33,8 @@ const DEFAULTS = {
     gridColor1: 0x333355,
     gridColor2: 0x222244,
     dampingFactor: 0.05,
+    // Multisampling: off for a page drawn faintly in the background (the website's globe: 2 ms a frame)
+    antialias: true,
 };
 
 /**
@@ -82,7 +84,7 @@ export function createScene(APP, containerId = 'canvas-container', opts = {}) {
     APP.scene.add(APP.userRoot);
 
     // ── WebGL Renderer ───────────────────────────────────────────────
-    APP.renderer = new THREE.WebGLRenderer({ antialias: true, alpha: true });
+    APP.renderer = new THREE.WebGLRenderer({ antialias: cfg.antialias !== false, alpha: true });
     APP.renderer.setPixelRatio(window.devicePixelRatio);
     APP.renderer.setSize(container.clientWidth, container.clientHeight);
     APP.renderer.localClippingEnabled = true;
