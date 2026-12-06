@@ -41,4 +41,9 @@
     <If "%{REQUEST_URI} =~ m#/Litter/.+\.(bin|csv)$#">
         SetOutputFilter DEFLATE
     </If>
+    # The HD coastlines' tiles (raw float32, read whole): the website globe's
+    # world at z3, 37 -> about 8 MB; the app's Coastlines HD layer alike
+    <If "%{REQUEST_URI} =~ m#/CoastlinesHD/[^/]+/[0-9]+/[0-9]+/[0-9]+\.bin$#">
+        SetOutputFilter DEFLATE
+    </If>
 </IfModule>
