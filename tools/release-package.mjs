@@ -95,7 +95,8 @@ function main() {
         homepage: 'https://prism.ciesm.org/app/',
         repository: { type: 'git', url: 'git+https://github.com/KavehR/PRISM.git' },
         license: repo.license || 'MIT',
-        author: 'Kaveh Rassoulzadegan (Mediterranean Science Commission, CIESM)',
+        // An object: npm would read a string's parentheses as the author's web address
+        author: { name: 'Kaveh Rassoulzadegan, Mediterranean Science Commission (CIESM Monaco - Paris)' },
         type: 'module',
         bin: { [name]: 'bin/prism.mjs' },
         engines: { node: '>=18' },

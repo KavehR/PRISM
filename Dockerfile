@@ -11,7 +11,9 @@ LABEL org.opencontainers.image.title="PRISM" \
       org.opencontainers.image.description="Ocean and Earth data in one interactive 3-D view, in the web browser" \
       org.opencontainers.image.source="https://github.com/KavehR/PRISM" \
       org.opencontainers.image.url="https://prism.ciesm.org/app/" \
-      org.opencontainers.image.licenses="MIT"
+      org.opencontainers.image.licenses="MIT" \
+      org.opencontainers.image.vendor="Mediterranean Science Commission (CIESM Monaco - Paris)" \
+      org.opencontainers.image.authors="Kaveh Rassoulzadegan"
 
 # .htaccess rules on, prism-app.html as the folder's page. api/publish-spinoff.php writes pages into programs/:
 # closed here, as it would let anyone reaching the container write them; to open it, protect it with a password

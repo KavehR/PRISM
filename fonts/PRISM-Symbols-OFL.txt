@@ -1,4 +1,4 @@
-Copyright (c) 2006-2026 Mediterranean Science Commission (CIESM). Author: Kaveh Rassoulzadegan.
+Copyright ©2006-2026 Mediterranean Science Commission (CIESM Monaco - Paris). Author: Kaveh Rassoulzadegan.
 
 Some glyphs of PRISM Symbols reuse outlines of Play:
 Copyright (c) 2011, Jonas Hecksher, Playtypes, e-types AS (lasse@e-types.com), with Reserved Font Name 'Play', 'Playtype', 'Playtype Sans'.

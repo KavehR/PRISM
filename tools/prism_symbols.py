@@ -30,7 +30,7 @@ from pathops import LineCap, LineJoin, Path, PathOp, op
 
 ROOT = os.path.join(os.path.dirname(os.path.abspath(__file__)), '..')
 COPYRIGHT = (
-    'Copyright (c) 2006-2026 Mediterranean Science Commission (CIESM). Author: Kaveh Rassoulzadegan. '
+    'Copyright ©2006-2026 Mediterranean Science Commission (CIESM Monaco - Paris). Author: Kaveh Rassoulzadegan. '
     'Some glyphs reuse outlines of Play: Copyright (c) 2011, Jonas Hecksher, Playtypes, e-types AS '
     "(lasse@e-types.com), with Reserved Font Name 'Play', 'Playtype', 'Playtype Sans'."
 )

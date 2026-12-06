@@ -205,5 +205,5 @@ Microbiology and Biotechnology; Living Resources and Marine Ecosystems; Coastal 
 The libraries and fonts PRISM ships keep their own licences ([THIRD-PARTY-NOTICES.md](THIRD-PARTY-NOTICES.md)); the
 datasets it shows keep their providers’ terms.
 
-Copyright (c) 2006-2026 Mediterranean Science Commission (CIESM). Author: Kaveh Rassoulzadegan.<br>
+Copyright ©2006-2026 Mediterranean Science Commission (CIESM Monaco - Paris). Author: Kaveh Rassoulzadegan.<br>
 Released under the MIT License: see [LICENSE](LICENSE).
