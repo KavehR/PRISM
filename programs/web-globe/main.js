@@ -26,6 +26,13 @@
  *                               beside it
  *   {prismGlobe: 'look', look}  'dimmed' | 'lines' | 'both' (the prototype's three looks)
  * Its own: {prismGlobe: 'ready'} once the terrain is in.
+ * On a touch screen the site asks ?light (phones and tablets: weaker GPUs, slower starts and networks): the same look,
+ * lighter: level-3 heights held (the terrain's 32 roots, ~3.5 MB compressed, not level 4's 16 MB; on Auto a phone's
+ * small globe fetched level 5-6 tiles near its middle, ~29 MB, its seafloor grainy: Auto's mesh point-samples its
+ * data), a band of mesh at a phone's pixels, the light coastlines (data/CoastlinesHD/light, tools/coastline_light.mjs:
+ * the z3 world simplified for a small globe, 0.45 MB compressed, not 9), at most 1.5 pixels a page pixel, 20 frames a
+ * second on its own, 30 at most, its nodes chosen twice a second; no card layers (a finger hovers nothing). ?dpr= and
+ * ?level= try others.
  *
  * @license MIT
  */
@@ -57,7 +64,10 @@ const DISTANCE = 1 / Math.sin(Math.atan(GLOBE_SHARE * Math.tan((FOV / 2) * DEG))
 // GEBCO's last level drawn, never finer (Kaveh 2026-11-30, the relief sharper: "increase just the displacement
 // sharpness"; his choice "Finer heights, NASA kept": was 3, the mesh already a point per level-3 height there; the
 // prototype reads ?level=)
-const TERRAIN_LEVEL = Number(new URLSearchParams(location.search).get('level') ?? 4);
+const PARAMS = new URLSearchParams(location.search);
+// A touch screen's lighter globe (the site's ?light; the header)
+const LIGHT = PARAMS.has('light');
+const TERRAIN_LEVEL = Number(PARAMS.get('level') ?? (LIGHT ? 3 : 4));
 // The GPU atlases this page needs: a few tiles, not the app's 1.6 GB of heights and 512 MB of draped tiles. The
 // terrain's room (64 MB): its 32 level-3 roots, the level-4 tiles of the face in view and their order's margin (it
 // asks for three quarters at most: with 64 or 160 the quadtree lowered its samples a pixel to fit, its mesh and the
@@ -97,11 +107,11 @@ const RAINBOW = parseGradientCss(DEFAULT_VOLUME_GRADIENT).map((s) => ({
 const CYCLE_MS = 15000;
 // Everything that moves on its own steps 30 times a second (the screen's rate would be up to 300 frames on a fast
 // screen), for everyone (his choice "Cycle for everyone")
-const AMBIENT_FPS = 30;
+const AMBIENT_FPS = LIGHT ? 20 : 30;
 // Its animations' frames at most (a card's turn, the fades, a drag's spin), whatever the screen's rate
-const MAX_FPS = 60;
+const MAX_FPS = LIGHT ? 30 : 60;
 // Its terrain's nodes chosen at most this often (ms) while it turns: 1.5° of its turn, the limbs whole
-const CHOOSE_MS = 250;
+const CHOOSE_MS = LIGHT ? 500 : 250;
 // The globe turning on itself (Kaveh 2026-11-30, "The globe should rotate on itself at page load. When the user grab
 // it, it stops rotating and follow user rotations, but when the user releases it, the globe start rotating again after
 // 2 secondes without any mouse button pressed"): about its axis, eastward as the Earth; held while grabbed or while a
@@ -127,7 +137,9 @@ const BAND_MS = 10000; // across and back (his "2x slower": was 5 s)
 const BAND_SHARE = 1 / 3; // its width, of the globe's diameter
 const BAND_CORE = 0.35; // of its half-width fully lit, the rest fading out
 const BAND_FADE_MS = 600; // shown, hidden (a card's layers shown, the Lines look)
-const MESH_CELLS = 1200; // round the globe (0.3° a quad); half as many from pole to pole
+// Round the globe (0.3° a quad: 1.7 px on a computer's globe); half as many from pole to pole. A touch screen's lighter
+// globe, about 380 px wide: 450 (0.8°, about the same pixels; 1200 drew 2.6 M vertices a frame there, finer than its pixels)
+const MESH_CELLS = LIGHT ? 450 : 1200;
 const MESH_LEVEL = 3; // the heights' level (the terrain's roots, always held)
 const MESH_ALPHA = 0.9;
 // C1's watermelon (Kaveh 2026-12-02, "For the C1 card, you could, while hovering it, play with the geographic clipping
@@ -384,6 +396,9 @@ await readDataHome();
 const app = createApp();
 const vm = new ViewportManager(app);
 createScene(app, 'canvas-container', { skipGrid: true, fov: FOV, cameraPosition: [0, 0, DISTANCE], antialias: false });
+// A touch screen's lighter globe: at most 1.5 pixels a page pixel (a phone's 2.6 to 3 drew 3 to 4 times the fragments;
+// at 1 its thin lines came out 2 to 3 pixels thick), ?dpr= to try others
+if (LIGHT) app.renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, Number(PARAMS.get('dpr') ?? 1.5)));
 // Transparent: the site's background around the globe
 app.scene.background = null;
 if (app._debugTargetMarker) app._debugTargetMarker.visible = false;
@@ -1749,8 +1764,10 @@ function tickAmbient(now) {
 
 window.addEventListener('message', (event) => {
     if (event.origin !== location.origin || !event.data?.prismGlobe) return;
-    if (event.data.prismGlobe === 'show') show(event.data.key ?? null, event.data.card ?? null);
-    else if (event.data.prismGlobe === 'look') setLook(event.data.look);
+    // A touch screen's lighter globe takes no card's layers (a tap fires a hover's events)
+    if (event.data.prismGlobe === 'show') {
+        if (!LIGHT) show(event.data.key ?? null, event.data.card ?? null);
+    } else if (event.data.prismGlobe === 'look') setLook(event.data.look);
 });
 
 // ── The boot ─────────────────────────────────────────────────────────
@@ -1764,7 +1781,11 @@ PRISM.boot(
                 COAST,
                 'Coastlines HD',
                 'coastlines',
-                { type: 'tiles', path: 'data/CoastlinesHD/tiles', format: 'json-tiles' },
+                {
+                    type: 'tiles',
+                    path: LIGHT ? 'data/CoastlinesHD/light' : 'data/CoastlinesHD/tiles',
+                    format: 'json-tiles',
+                },
                 {},
                 0.9
             ),
