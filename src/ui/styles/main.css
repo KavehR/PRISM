@@ -524,6 +524,16 @@ video.prism-splash-logo {
     transform: scale(1.1);
 }
 
+/* The animated logo (its video, MenuBar.js): its near-black ground dropped against the bar, its edges faded */
+.prism-menubar-logo.animated {
+    width: 24px;
+    height: 24px;
+    margin: 0 7px;
+    mix-blend-mode: screen;
+    -webkit-mask-image: radial-gradient(closest-side, #000 78%, transparent 100%);
+    mask-image: radial-gradient(closest-side, #000 78%, transparent 100%);
+}
+
 .prism-menu-item {
     position: relative;
     height: 100%;

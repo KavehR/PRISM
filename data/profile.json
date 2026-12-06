@@ -11,7 +11,12 @@
     "Copyright ©2006-2026 Mediterranean Science Commission (CIESM Monaco - Paris). Author: Kaveh Rassoulzadegan.",
     "Released under the MIT License."
   ],
-  "logo": { "splash": "logo/prism_logo_animated.mp4", "splashType": "video", "menu": "logo/prism_logo_64x64.png" },
+  "logo": {
+    "splash": "logo/prism_logo_animated.mp4",
+    "splashType": "video",
+    "menu": "logo/prism_logo_64x64.png",
+    "menuVideo": "logo/prism_logo_animated_192.mp4"
+  },
   "poweredBy": { "label": "PRISM", "url": "https://github.com/KavehR/prism" },
   "spinoff": { "title": "CIESM Prism 3D data visualization", "credits": "", "publishFolder": "programs/HMS" }
 }

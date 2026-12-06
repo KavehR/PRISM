@@ -48,7 +48,11 @@ test('the app names and signs itself from the profile', async ({ page }) => {
     });
     const r = await page.evaluate(() => ({
         title: document.title,
-        menuLogo: document.querySelector('.prism-menubar-logo')?.getAttribute('src'),
+        menuLogo: ['src', 'poster'].map((a) => document.querySelector('.prism-menubar-logo')?.getAttribute(a)),
+        // The logo animated: silent, looping, playing by itself
+        menuLogoVideo: ((v) => v?.tagName === 'VIDEO' && v.muted && v.loop && v.autoplay)(
+            document.querySelector('.prism-menubar-logo')
+        ),
         spinoff: { ...APP.spinoffPanel._selections.about },
     }));
     // The About box, from the logo menu: the start's splash with its animated logo, no alert
@@ -60,7 +64,8 @@ test('the app names and signs itself from the profile', async ({ page }) => {
     expect(splash).toEqual({ title: 'CIESM PRISM', subtitle: EXPANSION });
     expect(r).toEqual({
         title: `PRISM - ${EXPANSION}`,
-        menuLogo: 'logo/prism_logo_64x64.png',
+        menuLogo: ['logo/prism_logo_animated_192.mp4', 'logo/prism_logo_64x64.png'],
+        menuLogoVideo: true,
         spinoff: { title: 'CIESM Prism 3D data visualization', credits: '' },
     });
     expect(about.text).toBe(

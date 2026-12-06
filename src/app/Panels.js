@@ -133,7 +133,13 @@ export function createPanels(app, page = {}) {
         ? spinoffMenus(spinoff, (action) => action in actions, spinoffTitle(app.profile, spinoff.about))
         : (page.menus ?? {});
     if (menus) {
-        app.menuBar = new MenuBar({ logoUrl: app.profile.logo.menu, name: app.profile.name, menus });
+        // The logo animated where the profile gives a video of it (PRISM's own), else its picture
+        app.menuBar = new MenuBar({
+            logoUrl: app.profile.logo.menu,
+            logoVideo: app.profile.logo.menuVideo,
+            name: app.profile.name,
+            menus,
+        });
         app.menuBar.mount(document.body);
         app.menuBar.on('action', ({ action, item }) => {
             log.debug('Menu action:', action);

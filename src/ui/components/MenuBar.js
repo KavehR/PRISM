@@ -200,12 +200,14 @@ export class MenuBar {
      * Create a MenuBar
      * @param {Object} [options={}] - Configuration options
      * @param {string} [options.logoUrl='logo/prism_logo_64x64.png'] - Logo image URL
+     * @param {string} [options.logoVideo] - The logo animated (a looping silent video, the picture its poster)
      * @param {string} [options.name='PRISM'] - The app's name (the logo's text)
      * @param {Object} [options.menus] - Custom menu structure (merges with defaults)
      */
     constructor(options = {}) {
         this.options = {
             logoUrl: options.logoUrl || 'logo/prism_logo_64x64.png',
+            logoVideo: options.logoVideo || null,
             name: options.name || 'PRISM',
             menus: { ...DEFAULT_MENUS, ...options.menus },
         };
@@ -265,6 +267,36 @@ export class MenuBar {
     }
 
     /**
+     * The logo: its looping silent video where one is given (its picture shown until it plays), else its picture
+     * @returns {HTMLElement}
+     * @private
+     */
+    _createLogo() {
+        const { logoUrl, logoVideo, name } = this.options;
+        if (!logoVideo) {
+            const img = document.createElement('img');
+            img.className = 'prism-menubar-logo';
+            img.src = logoUrl;
+            img.alt = name;
+            return img;
+        }
+        const video = document.createElement('video');
+        video.className = 'prism-menubar-logo animated';
+        video.poster = logoUrl;
+        // Silent, so it may start by itself
+        video.muted = true;
+        video.defaultMuted = true;
+        video.loop = true;
+        video.autoplay = true;
+        video.playsInline = true;
+        video.disablePictureInPicture = true;
+        video.setAttribute('muted', '');
+        video.setAttribute('aria-label', name);
+        video.src = logoVideo;
+        return video;
+    }
+
+    /**
      * Create a menu item element
      * @param {Object} menu - Menu definition
      * @returns {HTMLElement}
@@ -283,11 +315,7 @@ export class MenuBar {
         trigger.className = 'prism-menu-trigger';
 
         if (menu.isLogo) {
-            const logo = document.createElement('img');
-            logo.className = 'prism-menubar-logo';
-            logo.src = this.options.logoUrl;
-            logo.alt = this.options.name;
-            trigger.appendChild(logo);
+            trigger.appendChild(this._createLogo());
         } else {
             trigger.textContent = menu.label;
         }
