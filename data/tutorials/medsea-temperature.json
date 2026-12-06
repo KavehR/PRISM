@@ -1,0 +1,123 @@
+{
+  "format": "prism-tutorial/v1",
+  "title": "MEDSEA Temperature: opacity, colours, clipping",
+  "start": { "example": "medsea-temperature" },
+  "intro": "The Mediterranean Sea temperature of the CMEMS reanalysis as 3-D volumes. Where to select a volume, change its opacity and its colour ramp, and cut it with the geographic clipping.",
+  "end": "Each volume has its controls in Visualization Controls once its row is selected in the Outliner. Edit > Undo takes these steps back one by one.",
+  "steps": [
+    {
+      "id": "s1",
+      "kind": "eye",
+      "label": "Hide MEDSEA Daily Temperature (2024-2025)",
+      "rows": [
+        {
+          "id": "01a24b50-5c38-73be-a7c7-337b6c89d77c",
+          "name": "MEDSEA Daily Temperature (2024-2025)",
+          "bundle": "medseaDaily"
+        }
+      ],
+      "before": { "01a24b50-5c38-73be-a7c7-337b6c89d77c": true },
+      "after": { "01a24b50-5c38-73be-a7c7-337b6c89d77c": false },
+      "view": {
+        "camera": { "position": [0, 1.02, 1.12], "target": [0, -0.06, 0.06], "up": [0, 1, 0] },
+        "viewport": { "lonMin": -6.25, "lonMax": 36.25, "latMin": 30.25, "latMax": 46.25 },
+        "currentView": "persp",
+        "currentProjection": "planar",
+        "isOrthographic": false,
+        "elevationExaggerationSurface": 40,
+        "elevationExaggerationDepth": 40,
+        "clipping": { "west": -180, "east": 180, "south": -90, "north": 90 }
+      },
+      "caption": "Hide MEDSEA Daily Temperature (2024-2025)"
+    },
+    {
+      "id": "s2",
+      "kind": "control",
+      "control": "opacity",
+      "label": "Opacity: 80% → 40% (MEDSEA Monthly Temperature)",
+      "rows": [{ "id": "01a24b50-59ed-7597-89d0-2b4c6c0aff22", "name": "MEDSEA Monthly Temperature", "bundle": "medsea" }],
+      "before": 0.8,
+      "after": 0.4,
+      "view": {
+        "camera": { "position": [0, 1.02, 1.12], "target": [0, -0.06, 0.06], "up": [0, 1, 0] },
+        "viewport": { "lonMin": -6.25, "lonMax": 36.25, "latMin": 30.25, "latMax": 46.25 },
+        "currentView": "persp",
+        "currentProjection": "planar",
+        "isOrthographic": false,
+        "elevationExaggerationSurface": 40,
+        "elevationExaggerationDepth": 40,
+        "clipping": { "west": -180, "east": 180, "south": -90, "north": 90 }
+      },
+      "caption": "Set MEDSEA Monthly Temperature's Opacity to 40 %"
+    },
+    {
+      "id": "s3",
+      "kind": "gradient",
+      "label": "Color Ramp thermal (MEDSEA Monthly Temperature)",
+      "rows": [{ "id": "01a24b50-59ed-7597-89d0-2b4c6c0aff22", "name": "MEDSEA Monthly Temperature", "bundle": "medsea" }],
+      "before": {
+        "css": "linear-gradient(90deg, rgb(0,0,179) 0%, rgb(128,102,255) 14%, rgb(102,204,230) 29%, rgb(179,255,230) 43%, rgb(255,242,153) 57%, rgb(255,153,77) 71%, rgb(255,26,0) 100%)",
+        "colorRamp": { "name": "Rainbow PRISM" }
+      },
+      "after": {
+        "css": "linear-gradient(90deg, rgb(4,35,51) 0%, rgb(31,52,134) 14%, rgb(101,66,151) 29%, rgb(150,87,138) 43%, rgb(203,103,116) 57%, rgb(244,133,75) 71%, rgb(232,250,91) 100%)",
+        "colorRamp": { "name": "thermal" }
+      },
+      "view": {
+        "camera": { "position": [0, 1.02, 1.12], "target": [0, -0.06, 0.06], "up": [0, 1, 0] },
+        "viewport": { "lonMin": -6.25, "lonMax": 36.25, "latMin": 30.25, "latMax": 46.25 },
+        "currentView": "persp",
+        "currentProjection": "planar",
+        "isOrthographic": false,
+        "elevationExaggerationSurface": 40,
+        "elevationExaggerationDepth": 40,
+        "clipping": { "west": -180, "east": 180, "south": -90, "north": 90 }
+      },
+      "caption": "Set MEDSEA Monthly Temperature's Color Ramp to thermal"
+    },
+    {
+      "id": "s4",
+      "kind": "clip",
+      "field": "west",
+      "userField": "userWest",
+      "bucket": "shared",
+      "rows": [],
+      "label": "Clipping West (°): -180.00° → 15.00°",
+      "before": -180,
+      "after": 15,
+      "view": {
+        "camera": { "position": [0, 1.02, 1.12], "target": [0, -0.06, 0.06], "up": [0, 1, 0] },
+        "viewport": { "lonMin": -6.25, "lonMax": 36.25, "latMin": 30.25, "latMax": 46.25 },
+        "currentView": "persp",
+        "currentProjection": "planar",
+        "isOrthographic": false,
+        "elevationExaggerationSurface": 40,
+        "elevationExaggerationDepth": 40,
+        "clipping": { "west": 15, "east": 180, "south": -90, "north": 90 }
+      },
+      "caption": "Set the clipping's West edge to 15.00°"
+    },
+    {
+      "id": "s5",
+      "kind": "clip",
+      "field": "north",
+      "userField": "userNorth",
+      "bucket": "shared",
+      "rows": [],
+      "label": "Clipping North (°): 90.00° → 40.00°",
+      "before": 90,
+      "after": 40,
+      "view": {
+        "camera": { "position": [0, 1.02, 1.12], "target": [0, -0.06, 0.06], "up": [0, 1, 0] },
+        "viewport": { "lonMin": -6.25, "lonMax": 36.25, "latMin": 30.25, "latMax": 46.25 },
+        "currentView": "persp",
+        "currentProjection": "planar",
+        "isOrthographic": false,
+        "elevationExaggerationSurface": 40,
+        "elevationExaggerationDepth": 40,
+        "clipping": { "west": 15, "east": 180, "south": -90, "north": 40 }
+      },
+      "caption": "Set the clipping's North edge to 40.00°"
+    }
+  ]
+}

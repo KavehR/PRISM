@@ -395,6 +395,20 @@ export class ControlFactory {
     }
 
     /**
+     * A control's widget as the panel shows it now, and its folder: where a tutorial's pointer goes
+     * (src/tutorial/TutorialPlayer.js); a pair of sliders, its first.
+     * @param {string} id - The control's id
+     * @returns {{element: HTMLElement, folder: Object|null}|null} null when the panel does not show it
+     */
+    widgetOf(id) {
+        const built = this._schemaControls.get(id);
+        if (!built) return null;
+        const name = built.type === 'vec2Slider' || built.type === 'dateRange' ? `${id}_0` : built.label;
+        const element = this.panel.controls.get(name)?.element ?? null;
+        return element ? { element, folder: this.panel.getFolder(built.folderId) ?? null } : null;
+    }
+
+    /**
      * Show/hide controls whose visibleWhen rules reference the given driver.
      * @param {string} driverId - The control whose value changed
      * @param {*} value - New value of the driver

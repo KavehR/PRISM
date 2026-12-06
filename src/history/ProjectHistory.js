@@ -19,8 +19,11 @@
  * within MERGE_MS, joins it (a slider stepped by its arrow keys, a value
  * typed then nudged). The steps are saved with the project (`serialize`,
  * `restore`); a kind that cannot be (`saved: false`: a removed row's data)
- * saves a stub the history stops at. Their data is what a tutorial will
- * replay (Kaveh: "Ready now, build after").
+ * saves a stub the history stops at. Their data is what a tutorial replays
+ * (src/tutorial/): each step also keeps the view of its moment (`view`: the
+ * camera, the projection, the data viewport, as a saved project keeps its
+ * view), never put back by undo or redo, where a tutorial flies the camera
+ * before the step's action.
  *
  * @license MIT
  */
@@ -54,12 +57,25 @@ const same = (a, b) => {
     }
 };
 
+/** A view as a step keeps it: plain data (a copy: the page's own objects change), none when it cannot be read */
+function viewCopy(read) {
+    if (!read) return undefined;
+    try {
+        const view = read();
+        return view ? JSON.parse(JSON.stringify(view)) : undefined;
+    } catch (err) {
+        log.warn('view not kept with the step:', err.message);
+        return undefined;
+    }
+}
+
 /**
  * @param {Object} [options]
  * @param {number} [options.max] - The newest steps kept
  * @param {Function} [options.now] - The clock (ms), for tests
+ * @param {Function} [options.view] - The view of the moment (Prism.js captureView), kept with each step recorded
  */
-export function createHistory({ max = MAX_STEPS, now = () => Date.now() } = {}) {
+export function createHistory({ max = MAX_STEPS, now = () => Date.now(), view = null } = {}) {
     /** @type {Object[]} */
     let steps = [];
     /** The last step done (-1: none) */
@@ -67,6 +83,7 @@ export function createHistory({ max = MAX_STEPS, now = () => Date.now() } = {}) 
     let quiet = 0;
     let applying = false;
     let nextId = 1;
+    let readView = view;
     /** Undo / redo one after another: a kind may put its value back asynchronously (a row added again) */
     let queue = Promise.resolve();
     const kinds = new Map();
@@ -87,7 +104,7 @@ export function createHistory({ max = MAX_STEPS, now = () => Date.now() } = {}) 
     }
 
     /**
-     * A change the user made.
+     * A change the user made, with the view of its moment (the joined step: the view at its last nudge).
      * @param {{kind: string, label: string, before: *, after: *, rows?: Object[], merge?: string}} step
      * @returns {Object|null} The step recorded, null when none (quiet, putting a step back, no change)
      */
@@ -103,6 +120,8 @@ export function createHistory({ max = MAX_STEPS, now = () => Date.now() } = {}) 
             last.after = step.after;
             last.label = step.label;
             last.time = time;
+            const seen = viewCopy(readView);
+            if (seen) last.view = seen;
             if (same(last.before, last.after)) {
                 steps.pop();
                 index--;
@@ -112,7 +131,8 @@ export function createHistory({ max = MAX_STEPS, now = () => Date.now() } = {}) 
         }
         if (same(step.before, step.after)) return null;
         steps.length = index + 1;
-        const recorded = { ...step, id: `s${nextId++}`, time };
+        const seen = viewCopy(readView);
+        const recorded = { ...step, id: `s${nextId++}`, time, ...(seen && { view: seen }) };
         steps.push(recorded);
         if (steps.length > max) steps.splice(0, steps.length - max);
         index = steps.length - 1;
@@ -120,12 +140,12 @@ export function createHistory({ max = MAX_STEPS, now = () => Date.now() } = {}) 
         return recorded;
     }
 
-    function put(step, side) {
+    function put(step, side, value = step[side]) {
         const kind = kinds.get(step.kind);
         applying = true;
         let done;
         try {
-            done = kind.apply(step, step[side], side);
+            done = kind.apply(step, value, side);
         } catch (err) {
             applying = false;
             throw err;
@@ -140,6 +160,18 @@ export function createHistory({ max = MAX_STEPS, now = () => Date.now() } = {}) 
         queue = run.catch((err) => log.error('history step not put back:', err));
         return run;
     };
+
+    /**
+     * A value put through a step's kind as undo and redo put theirs, recording nothing, the history's place unmoved: a
+     * tutorial's slider on its way to the step's value (src/tutorial/TutorialPlayer.js)
+     * @param {Object} step
+     * @param {*} value
+     * @returns {Promise<void>}
+     */
+    function show(step, value) {
+        if (!kinds.has(step.kind)) return Promise.resolve();
+        return queued(() => put(step, 'after', value));
+    }
 
     /** @returns {Promise<boolean>} Whether a step was undone */
     function undo() {
@@ -256,11 +288,20 @@ export function createHistory({ max = MAX_STEPS, now = () => Date.now() } = {}) 
         changed();
     }
 
+    /**
+     * What gives the view each step recorded keeps (the page's: Prism.js captureView)
+     * @param {Function|null} fn - () => the view, null: none kept
+     */
+    function setView(fn) {
+        readView = typeof fn === 'function' ? fn : null;
+    }
+
     return {
         define,
         record,
         undo,
         redo,
+        show,
         jumpTo,
         remove,
         clear,
@@ -268,6 +309,7 @@ export function createHistory({ max = MAX_STEPS, now = () => Date.now() } = {}) 
         hold,
         serialize,
         restore,
+        setView,
         state,
         /** Whether a step is being put back (its kind's apply runs) */
         get applying() {

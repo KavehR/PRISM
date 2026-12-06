@@ -66,6 +66,8 @@ export const DEFAULT_MENUS = {
             { type: 'separator' },
             { id: 'save', label: 'Save', action: 'file:save', shortcut: 'Ctrl+S' },
             { id: 'save-as', label: 'Save As...', action: 'file:save-as', shortcut: 'Ctrl+Shift+S' },
+            // The history's steps as a tutorial (src/tutorial/TutorialWindow.js), where the page converts
+            { id: 'convert-tutorial', label: 'Convert to Tutorial...', action: 'file:convert-tutorial' },
             { type: 'separator' },
             { id: 'merge-project', label: 'Merge Project...', action: 'file:merge' },
             { id: 'import', label: 'Import Data...', action: 'file:import', shortcut: 'Ctrl+I' },
@@ -247,8 +249,9 @@ export class MenuBar {
         this.element.className = 'prism-menubar';
 
         const menus = this.options.menus;
-        // The built-in menus in their order; any other (a plugin's) before About
-        const builtIn = ['logo', 'file', 'edit', 'create', 'windows', 'examples'];
+        // The built-in menus in their order (Tutorials where the page has them: src/tutorial/); any other (a plugin's)
+        // before About
+        const builtIn = ['logo', 'file', 'edit', 'create', 'windows', 'examples', 'tutorials'];
         const others = Object.keys(menus).filter((id) => !builtIn.includes(id) && id !== 'about');
         const menuOrder = [...builtIn, ...others, 'about'];
 

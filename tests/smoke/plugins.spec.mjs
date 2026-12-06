@@ -66,7 +66,17 @@ test('the git copy: MetaCube’s menu before About, its flyouts nested; Hello wo
     page,
 }) => {
     const { errors, requested } = await boot(page);
-    expect(await menusOf(page)).toEqual(['logo', 'file', 'edit', 'create', 'windows', 'examples', 'metacube', 'about']);
+    expect(await menusOf(page)).toEqual([
+        'logo',
+        'file',
+        'edit',
+        'create',
+        'windows',
+        'examples',
+        'tutorials',
+        'metacube',
+        'about',
+    ]);
     expect(await itemsOf(page, 'metacube', [])).toEqual([
         'Project',
         'Create',
@@ -109,7 +119,7 @@ test('logo > Plugin Manager… lists MetaCube: unticked, it stays off after a re
         page.evaluate(() => document.querySelector('.prism-menu-dropdown-item[data-action="plugin-manager"]').click());
     const row = page.locator('.prism-plugin-row[data-plugin="metacube"]');
     const box = row.locator('input');
-    const without = ['logo', 'file', 'edit', 'create', 'windows', 'examples', 'about'];
+    const without = ['logo', 'file', 'edit', 'create', 'windows', 'examples', 'tutorials', 'about'];
 
     // Unticked (never opened): its menu goes
     await openManager();
@@ -134,7 +144,17 @@ test('logo > Plugin Manager… lists MetaCube: unticked, it stays off after a re
     await expect(box).not.toBeChecked();
     await box.check();
     await expect(box).toBeEnabled();
-    expect(await menusOf(page)).toEqual(['logo', 'file', 'edit', 'create', 'windows', 'examples', 'metacube', 'about']);
+    expect(await menusOf(page)).toEqual([
+        'logo',
+        'file',
+        'edit',
+        'create',
+        'windows',
+        'examples',
+        'tutorials',
+        'metacube',
+        'about',
+    ]);
     expect(await greyed(page, 'Metagenomic samples')).toBe(false);
     expect(await itemsOf(page, 'examples', [C4, 'Metagenomic samples'])).toEqual(
         await itemsOf(page, 'metacube', ['Examples'])
@@ -172,6 +192,7 @@ test('Hello world, PRISM’s plugin example: ticked, kept on after a reload; Say
         'create',
         'windows',
         'examples',
+        'tutorials',
         'metacube',
         'hello-world',
         'about',
@@ -213,7 +234,16 @@ test('Hello world, PRISM’s plugin example: ticked, kept on after a reload; Say
 
 test('with no plugin listed, no plugin menu and nothing from plugins/', async ({ page }) => {
     const { errors, requested } = await boot(page, []);
-    expect(await menusOf(page)).toEqual(['logo', 'file', 'edit', 'create', 'windows', 'examples', 'about']);
+    expect(await menusOf(page)).toEqual([
+        'logo',
+        'file',
+        'edit',
+        'create',
+        'windows',
+        'examples',
+        'tutorials',
+        'about',
+    ]);
     expect(requested).toEqual([]);
     expect(filterKnownErrors(errors)).toEqual([]);
 });

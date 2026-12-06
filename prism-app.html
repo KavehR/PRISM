@@ -188,7 +188,7 @@
         import { createApp, createVolumeEngine, linkProject, linkViewport } from './src/app/App.js';
         import { BUNDLED, bundledDataset, isBundled } from './src/app/BundledData.js';
         import { exampleStates } from './src/project/ExampleFile.js';
-        import { PRISM, applyView, select } from './src/app/Prism.js';
+        import { PRISM, applyView, captureView, select } from './src/app/Prism.js';
         import { createCameraMotion } from './src/app/CameraMotion.js';
         import { createControlFolders } from './src/app/ControlFolders.js';
         import { createPanelDock } from './src/app/PanelDock.js';
@@ -201,6 +201,11 @@
 
         // PRISM History (Undo/Redo): the project's one history
         import { projectHistory } from './src/history/ProjectHistory.js';
+
+        // Tutorials: the history converted, played in the page (?tutorial=<name>, the Tutorials menu)
+        import { tutorialsMenu } from './src/tutorial/Tutorial.js';
+        import { playTutorialNamed, readTutorialsIndex } from './src/tutorial/TutorialPlayer.js';
+        import { openTutorialWindow } from './src/tutorial/TutorialWindow.js';
 
         // PRISM Project System
         import { projectManager, ProjectEvents } from './src/project/ProjectManager.js';
@@ -416,12 +421,14 @@
         // scenario URLs so the heavy datasets don't compete for the slot
         // pool the example wants to use. Explicit `?autoload=...` overrides.
         const _exampleKey = _urlParamsAutoload.get('example') || null;
+        // `?tutorial=<name>` plays data/tutorials/<name>.json once the page is up (it opens its own start)
+        const _tutorialName = _urlParamsAutoload.get('tutorial') || null;
         const AUTOLOAD_MODE =
             _autoloadRaw === 'full' ? 'full' :
             (_autoloadRaw === 'false' || _autoloadRaw === 'none') ? 'none' :
             _autoloadRaw === 'bare' ? 'bare' :
             _autoloadRaw === 'minimal' ? 'minimal' :
-            _exampleKey ? 'bare' :
+            (_exampleKey || _tutorialName) ? 'bare' :
             'minimal';  // coastlines + GEBCO only — lean dev baseline
         APP.autoloadMode = AUTOLOAD_MODE;
         APP.exampleKey = _exampleKey;
@@ -487,7 +494,8 @@
 
                         splash.setProgress(95, 'Setting up menu bar...');
                         // The menu bar and the optional panels, each hidden until opened
-                        initPanels(await _readExamplesIndex());
+                        const [examples, tutorials] = await Promise.all([_readExamplesIndex(), readTutorialsIndex()]);
+                        initPanels(examples, tutorials);
                         await sleep(100);
 
                         // The Outliner and the dock, with the page's own panels
@@ -571,6 +579,8 @@
                         splash.setProgress(100, 'Ready!');
                         await sleep(300);
                         await splash.hide();
+                        // A tutorial asked by the address plays now (src/tutorial/TutorialPlayer.js)
+                        if (_tutorialName) playTutorialNamed(APP, _tutorialName);
                     },
                 },
                 frame: {
@@ -1298,11 +1308,13 @@
         let panels = null;
 
         /** The optional panels and the menu bar, with the menu actions only this page has */
-        function initPanels(examples) {
+        function initPanels(examples, tutorials) {
             panels = createPanels(APP, {
-                // The app's Examples (with the plugins' submenus they name) and the plugins' menus (before About)
+                // The app's Examples (with the plugins' submenus they name), its Tutorials and the plugins' menus
+                // (before About)
                 menus: {
                     ...(examples && { examples: examplesMenu(examples, EXAMPLES_PATH, APP.plugins) }),
+                    tutorials: tutorialsMenu(tutorials),
                     ...pluginMenus(APP.plugins),
                 },
                 actions: {
@@ -1321,6 +1333,9 @@
                     'window:remote-data': () => APP.remoteDataPanel?.toggle(),
                     'window:console': () => APP.consolePanel?.toggle(),
                     'create:spinoff': () => APP.spinoffPanel?.show(),
+                    // The history's steps as a tutorial (File menu, History window), a tutorial played
+                    'file:convert-tutorial': () => openTutorialWindow(APP, { examples }),
+                    'tutorials:play': (item) => item?.tutorial && playTutorialNamed(APP, item.tutorial),
                     'about:shortcuts': () => _toggleShortcutHelp(),
                     // Every Examples entry: `item.file` points at a
                     // `data/examples/<key>.prism` file; `APP.handleExampleLoad`
@@ -1857,29 +1872,8 @@
                     // The stations load again with their bundle
                     APP._tsLoadComplete = false;
                 },
-                onSerializeView: () => {
-                    // Capture live camera + projection + viewport state for .prism save: the camera the user
-                    // moves (on the globe the scene is drawn with its twin: GlobeCamera.js)
-                    const cam = APP.userCamera ?? APP.camera;
-                    const ctrl = APP.controls;
-                    if (!cam || !ctrl) return null;
-                    return {
-                        camera: {
-                            position: [cam.position.x, cam.position.y, cam.position.z],
-                            target: [ctrl.target.x, ctrl.target.y, ctrl.target.z],
-                            up: [cam.up.x, cam.up.y, cam.up.z],
-                        },
-                        viewport: viewportManager.getEffectiveLatLonRange(),
-                        currentView: APP.currentView || 'persp',
-                        currentProjection: APP.currentProjection || 'planar',
-                        isOrthographic: APP.isOrthographic || false,
-                        elevationExaggerationSurface: APP.elevationExaggerationSurface,
-                        elevationExaggerationDepth: APP.elevationExaggerationDepth,
-                        clipping: clippingManager.box(),
-                        // Saved on the globe, its data viewport: centre, turn, box width (Kaveh 2026-11-14, "Save it")
-                        globe: APP.currentProjection === 'spherical' ? viewportManager.globe.state() : undefined,
-                    };
-                },
+                // The live view for a .prism save (Prism.js captureView: camera, projection, viewport, clipping)
+                onSerializeView: () => captureView(APP),
 
                 onApplyView: _applyView,
             });

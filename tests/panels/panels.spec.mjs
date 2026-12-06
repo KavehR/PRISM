@@ -79,7 +79,8 @@ test("prism-app: every panel, hidden; its menus as before; a click runs the modu
     }));
     expect(made).toEqual({ panels: [true, true, true, true, true], hidden: [true, true, true], gpu: true });
     const shown = await menus(page);
-    expect(Object.keys(shown)).toEqual(['logo', 'file', 'edit', 'create', 'windows', 'examples', 'about']);
+    expect(Object.keys(shown)).toEqual(['logo', 'file', 'edit', 'create', 'windows', 'examples', 'tutorials', 'about']);
+    expect(shown.file).toContain('file:convert-tutorial');
     expect(shown.windows).toContain('window:history');
     expect(shown.windows).toContain('window:console');
 

@@ -66,8 +66,10 @@ async function boot(manifest, page) {
     const app = page.app;
     const steps = page.steps ?? {};
     const progress = page.progress ?? (() => {});
-    // The start is no step of the project's history (an example it runs neither)
+    // The start is no step of the project's history (an example it runs neither); each step keeps the view of its
+    // moment (a tutorial flies the camera there: src/tutorial/)
     const recording = projectHistory.hold();
+    projectHistory.setView(() => captureView(app));
 
     // Dataset layers (src/layers): one per dataset whose type registers createLayer
     app.layers = new LayerList(createHost(app));
@@ -252,6 +254,37 @@ export function applyView(app, view) {
     }
     // The camera drawn with follows the user's and the globe's
     app.syncCamera?.();
+}
+
+/**
+ * The view now in the saved-project format (applyView's twin: what File > Save writes, what each step of the project's
+ * history keeps): the camera the user moves (on the globe the scene is drawn with its twin: GlobeCamera.js), the data
+ * viewport, the named view, the projection, the orthographic camera, both exaggerations, the shared clipping box and,
+ * on the globe, its data viewport (centre, turn, box).
+ * @param {Object} app
+ * @returns {Object|null} null before the page has its camera and orbit
+ */
+export function captureView(app) {
+    const cam = app.userCamera ?? app.camera;
+    const ctrl = app.controls;
+    const vm = app.viewportManager;
+    if (!cam || !ctrl || !vm) return null;
+    return {
+        camera: {
+            position: [cam.position.x, cam.position.y, cam.position.z],
+            target: [ctrl.target.x, ctrl.target.y, ctrl.target.z],
+            up: [cam.up.x, cam.up.y, cam.up.z],
+        },
+        viewport: vm.getEffectiveLatLonRange(),
+        currentView: app.currentView || 'persp',
+        currentProjection: app.currentProjection || 'planar',
+        isOrthographic: app.isOrthographic || false,
+        elevationExaggerationSurface: app.elevationExaggerationSurface,
+        elevationExaggerationDepth: app.elevationExaggerationDepth,
+        clipping: app.clippingManager?.box(),
+        // On the globe, its data viewport: centre, turn, box width
+        globe: app.currentProjection === 'spherical' ? vm.globe?.state() : undefined,
+    };
 }
 
 /**

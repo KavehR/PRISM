@@ -153,7 +153,12 @@ export function createPanels(app, page = {}) {
     if (has.dataAnalysis) app.dataAnalysisPanel = new DataAnalysisPanel(document.body, { APP: app });
     if (has.legend) app.legendPanel = new LegendPanel(document.body);
     if (has.rawData) app.rawDataPanel = new RawDataPanel(document.body, { APP: app });
-    if (has.history) app.historyPanel = new HistoryPanel(document.body);
+    // With its Convert to Tutorial button where the page converts (prism-app)
+    if (has.history) {
+        app.historyPanel = new HistoryPanel(document.body, projectHistory, {
+            onConvert: actions['file:convert-tutorial'] ?? null,
+        });
+    }
 
     return {
         /** A rendered frame: the Data Analysis sting gizmo keeps its size on screen */

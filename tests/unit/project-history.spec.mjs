@@ -170,3 +170,61 @@ test('saved with the project and restored; a kind that cannot be saved is a stub
     expect(again.history.state().steps).toEqual([]);
     expect(world.value).toBe(2);
 });
+
+test('each step keeps the view of its moment (a copy), a joined step the last; none read while quiet; undo leaves it', async () => {
+    let seen = { camera: { position: [1, 2, 3] }, currentProjection: 'planar' };
+    let reads = 0;
+    const { world, history, set, tick } = setup({
+        view: () => {
+            reads++;
+            return seen;
+        },
+    });
+    set(1);
+    const [first] = history.state().steps;
+    expect(first.view).toEqual({ camera: { position: [1, 2, 3] }, currentProjection: 'planar' });
+    // A copy: the page's own objects move on
+    seen.camera.position[0] = 9;
+    expect(history.state().steps[0].view.camera.position).toEqual([1, 2, 3]);
+
+    // A joined nudge: the view at its end
+    seen = { camera: { position: [4, 5, 6] } };
+    set(2, { merge: 'opacity' });
+    tick(MERGE_MS / 2);
+    seen = { camera: { position: [7, 8, 9] } };
+    set(3, { merge: 'opacity' });
+    expect(history.state().steps.map((s) => s.view.camera.position)).toEqual([
+        [1, 2, 3],
+        [7, 8, 9],
+    ]);
+
+    // Nothing recorded, nothing read
+    const before = reads;
+    history.quietly(() => set(4));
+    expect(set(4)).toBeNull();
+    expect(reads).toBe(before);
+
+    // Undo and redo put values back, never a view; the view is saved with the step
+    await history.undo();
+    expect(world.value).toBe(1);
+    expect(history.serialize().steps[1].view).toEqual({ camera: { position: [7, 8, 9] } });
+
+    // A view that cannot be read: the step is kept without one; none given later: none kept
+    history.setView(() => {
+        throw new Error('no camera yet');
+    });
+    expect(set(5).view).toBeUndefined();
+    history.setView(null);
+    expect(set(6).view).toBeUndefined();
+});
+
+test('a value shown through a step kind (a tutorial slider on its way) records nothing and moves no place', async () => {
+    const { world, history, set } = setup();
+    set(1);
+    const [step] = history.state().steps;
+    await history.show(step, 0.5);
+    expect(world.value).toBe(0.5);
+    expect(world.applied).toEqual(['after:0.5']);
+    expect(history.state()).toMatchObject({ index: 0, canUndo: true });
+    expect(history.state().steps.length).toBe(1);
+});

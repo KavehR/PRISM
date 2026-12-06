@@ -1,0 +1,10 @@
+{
+  "format": "prism-tutorials/v1",
+  "items": [
+    {
+      "id": "tutorials-medsea-temperature",
+      "label": "MEDSEA Temperature: a volume",
+      "name": "medsea-temperature"
+    }
+  ]
+}

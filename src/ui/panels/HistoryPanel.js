@@ -5,7 +5,8 @@
  * highlighted, the steps undone dimmed. A click goes back (or forward) to a
  * step; Delete forgets the selected one (undone first). A step a saved
  * project could not keep (a removed row's data) shows as such: the history
- * stops there.
+ * stops there. Where the page converts the history to a tutorial, its button
+ * at the foot (src/tutorial/TutorialWindow.js).
  *
  * @license MIT
  */
@@ -17,10 +18,13 @@ export class HistoryPanel {
     /**
      * @param {HTMLElement} container - Container to append panel to
      * @param {Object} [history] - The history shown (default: the page's)
+     * @param {Object} [options]
+     * @param {Function} [options.onConvert] - Convert to Tutorial (its button where the page has it)
      */
-    constructor(container, history = projectHistory) {
+    constructor(container, history = projectHistory, { onConvert = null } = {}) {
         this.container = container;
         this.history = history;
+        this.onConvert = onConvert;
         this.visible = false;
         this.selectedStepId = null;
 
@@ -135,6 +139,14 @@ export class HistoryPanel {
             <span style="color: #888;">Ctrl+Y</span> Redo &nbsp;|&nbsp;
             <span style="color: #888;">Del</span> Remove
         `;
+        if (this.onConvert) {
+            const convert = document.createElement('button');
+            convert.className = 'history-convert-btn';
+            convert.textContent = 'Convert to Tutorial…';
+            convert.title = 'These steps as a tutorial: a pointer replays them in the page';
+            convert.addEventListener('click', () => this.onConvert());
+            this.panel.appendChild(convert);
+        }
         this.panel.appendChild(footer);
 
         this.container.appendChild(this.panel);
