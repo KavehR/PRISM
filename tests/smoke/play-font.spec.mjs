@@ -3,7 +3,8 @@
  * PRISM and of MetaCube's views is set in Play, the fonts Chrome reports for
  * the Outliner's rows and search box and MetaCube's sample names are Play
  * Regular, bold text Play Bold, the symbols Play lacks PRISM Symbols (the
- * Outliner's eye and bin). Off the network. (The sources: unit/play-font.spec.mjs.)
+ * Outliner's hidden eye and bin), but the open eye: the system's colour emoji.
+ * Off the network. (The sources: unit/play-font.spec.mjs.)
  */
 import { test, expect } from '@playwright/test';
 import { APP_BASE } from '../helpers/app-base.mjs';
@@ -12,7 +13,7 @@ import { standInOrganismSources } from '../helpers/organisms.mjs';
 
 test.setTimeout(180000);
 
-/** Every element holding text, and every form control, not set in Play */
+/** Every element holding text, and every form control, not set in Play (but the open eye: the system's colour emoji) */
 const notPlay = (page) =>
     page.evaluate(() => {
         const form = new Set(['INPUT', 'SELECT', 'TEXTAREA', 'BUTTON', 'OPTION']);
@@ -20,6 +21,7 @@ const notPlay = (page) =>
         const wrong = new Set();
         for (const el of document.body.querySelectorAll('*')) {
             if (code.has(el.tagName)) continue;
+            if (el.matches('.outliner-visibility-toggle.visible')) continue;
             const holdsText = [...el.childNodes].some((n) => n.nodeType === 3 && n.textContent.trim());
             if (!holdsText && !form.has(el.tagName)) continue;
             const family = getComputedStyle(el).fontFamily;
@@ -57,7 +59,13 @@ test('PRISM and MetaCube: every text in Play, bold in Play Bold', async ({ page 
     expect(await notPlay(page)).toEqual([]);
     expect(await drawnWith(page, '#outliner-panel .fancytree-title')).toEqual(['Play-Regular']);
     expect(await drawnWith(page, '#outliner-panel input')).toEqual(['Play-Regular']);
-    expect(await drawnWith(page, '#outliner-panel .outliner-visibility-toggle')).toEqual(['PRISMSymbols-Regular']);
+    // The hidden eye PRISM Symbols' slashed one; the open eye the system's colour emoji (U+FE0F), not a PRISM font
+    expect(await drawnWith(page, '#outliner-panel .outliner-visibility-toggle:not(.visible)')).toEqual([
+        'PRISMSymbols-Regular',
+    ]);
+    const openEye = await drawnWith(page, '#outliner-panel .outliner-visibility-toggle.visible');
+    expect(openEye).toHaveLength(1);
+    expect(openEye[0]).not.toMatch(/^(Play|PRISMSymbols)-/);
     expect(await drawnWith(page, '#outliner-panel .outliner-delete-btn')).toEqual(['PRISMSymbols-Regular']);
 
     // MetaCube's Legionella example, the Venn on (the strains' names in the 3-D view), a pathway selected

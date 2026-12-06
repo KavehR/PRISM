@@ -23,6 +23,10 @@ const sources = () =>
 
 // A value's first part: `font-family: X,` `fontFamily: 'X',` `font: 12px X,` `ctx.font = '12px X'`
 const DECLARATION = /\b(font-family|fontFamily|font)\s*[:=]\s*([^;,}\n]+)/g;
+// The one exception: the open eye of the Outliner and of the spin-off window, the system's colour emoji (the CSS
+// generic family `emoji` and U+FE0F: Chrome keeps PRISM Symbols for it without the family, the system's
+// one-colour Segoe UI Symbol without the selector). The hidden eye stays PRISM Symbols'
+const OPEN_EYE = { files: new Set(['src/ui/panels/OutlinerPanel.js', 'src/ui/panels/SpinoffPanel.js']), value: /^'?emoji'?$/ };
 
 test('no source names another font than Play', () => {
     const found = [];
@@ -32,6 +36,7 @@ test('no source names another font than Play', () => {
             .forEach((line, i) => {
                 // Without a template literal's ${…}, whose braces would end the value
                 for (const [text, , value] of line.replace(/\$\{[^}]*\}/g, '').matchAll(DECLARATION)) {
+                    if (OPEN_EYE.files.has(file) && OPEN_EYE.value.test(value.trim())) continue;
                     if (!/\bPlay\b|\binherit\b/.test(value)) found.push(`${file}:${i + 1}: ${text.trim()}`);
                 }
             });
@@ -148,16 +153,19 @@ function shownText(file, text) {
 }
 
 // U+FE0F (the emoji-style selector) is in neither font on purpose: with it, browsers skip PRISM Symbols for their
-// own colour emoji.
+// own colour emoji. Allowed after the open eye alone (OPEN_EYE above: U+1F441 U+FE0F in the emoji family).
 test('every character the sources show is in Play or PRISM Symbols', () => {
     const fonts = new Set([...charsOf('fonts/Play-Regular.ttf'), ...charsOf('fonts/PRISM-Symbols-Regular.ttf')]);
     const missing = new Set();
     for (const file of sources()) {
+        let previous = 0;
         for (const ch of shownText(file, fs.readFileSync(path.join(ROOT, file), 'utf8'))) {
             const c = ch.codePointAt(0);
-            if (c >= 0x20 && c !== 0x7f && !fonts.has(c)) {
+            const openEye = c === 0xfe0f && previous === 0x1f441 && OPEN_EYE.files.has(file);
+            if (c >= 0x20 && c !== 0x7f && !fonts.has(c) && !openEye) {
                 missing.add(`U+${c.toString(16).toUpperCase().padStart(4, '0')} ${ch} in ${file}`);
             }
+            previous = c;
         }
     }
     expect([...missing]).toEqual([]);

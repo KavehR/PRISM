@@ -435,6 +435,8 @@ export class OutlinerPanel {
 
             .outliner-visibility-toggle.visible {
                 opacity: 1.0;
+                /* The open eye (U+FE0F): the system's colour emoji (Chrome keeps PRISM Symbols for it without this family) */
+                font-family: emoji;
             }
 
             /* Drag and drop indicators */
@@ -583,7 +585,9 @@ export class OutlinerPanel {
 
                 // ── Helper: create eye toggle ──
                 const makeEye = (visible, title, onClick) => {
-                    const icon = visible ? '\uD83D\uDC41' : '\uD83D\uDC41\u200D\uD83D\uDDE8';
+                    // The open eye in the system's colours (U+FE0F, and .visible's font-family emoji); the hidden one PRISM
+                    // Symbols' slashed eye
+                    const icon = visible ? '\uD83D\uDC41\uFE0F' : '\uD83D\uDC41\u200D\uD83D\uDDE8';
                     const $el = $(
                         `<span class="outliner-visibility-toggle ${visible ? 'visible' : ''}" title="${title}">${icon}</span>`
                     );
@@ -840,7 +844,7 @@ export class OutlinerPanel {
                     color: ${dataset.visualization.visible ? '#4fc3f7' : '#666'};
                 `;
                 toggle.textContent = dataset.visualization.visible
-                    ? '\uD83D\uDC41'
+                    ? '\uD83D\uDC41\uFE0F'
                     : '\uD83D\uDC41\u200D\uD83D\uDDE8';
                 toggle.title = 'Toggle visibility';
                 toggle.addEventListener('click', (e) => {

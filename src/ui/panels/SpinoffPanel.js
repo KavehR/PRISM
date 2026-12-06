@@ -905,7 +905,10 @@ export class SpinoffPanel {
         // Eye toggle (synced with Outliner)
         const eyeBtn = document.createElement('span');
         eyeBtn.style.cssText = 'cursor: pointer; margin-left: 6px; font-size: 12px; opacity: 0.7;';
-        eyeBtn.textContent = dataset.visualization.visible ? '\uD83D\uDC41' : '\uD83D\uDC41\u200D\uD83D\uDDE8';
+        // The open eye in the system's colours (U+FE0F in the emoji family), as the Outliner's; the hidden one PRISM
+        // Symbols' slashed eye
+        if (dataset.visualization.visible) eyeBtn.style.fontFamily = 'emoji';
+        eyeBtn.textContent = dataset.visualization.visible ? '\uD83D\uDC41\uFE0F' : '\uD83D\uDC41\u200D\uD83D\uDDE8';
         eyeBtn.title = 'Toggle visibility';
         eyeBtn.addEventListener('click', (e) => {
             e.stopPropagation();
