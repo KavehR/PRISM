@@ -449,6 +449,12 @@ export class OutlinerPanel {
                 background: rgba(79, 195, 247, 0.1);
             }
 
+            /* A child row dropped inside another (registration outliner.dropModes 'over') */
+            #outliner-tree .fancytree-drop-over > .fancytree-title {
+                outline: 1px dashed #4fc3f7;
+                background: rgba(79, 195, 247, 0.25);
+            }
+
             #outliner-tree li {
                 position: relative;
             }
@@ -633,6 +639,8 @@ export class OutlinerPanel {
                     );
                 } else if (d.isKEGGCompound) {
                     // Compound leaves — selectable only, no visibility toggle
+                } else if (d.noButtons) {
+                    // A child row its type gives no buttons: the dataset's own would act on the whole dataset
                 } else if (d.datasetId) {
                     // Dataset-level node (root folder): trash + eye
                     const dataset = projectManager.getDataset(d.datasetId);
@@ -673,12 +681,21 @@ export class OutlinerPanel {
                 preventNonNodes: true,
                 preventRecursion: true,
                 preventVoidMoves: true,
-                dragStart: (node, data) => {
+                dragStart: (node) => {
                     // Allow dragging top-level nodes (groups or root datasets) for render order
                     if (node.data.isMetadata) return false;
-                    return node.getLevel() === 1; // only top-level tree nodes
+                    if (node.getLevel() === 1) return true; // top-level tree nodes
+                    // A dataset's child row, when its type moves it (registration outliner.drag)
+                    return !!self._typeOutliner(node)?.drag?.(node.data, node);
                 },
                 dragEnter: (node, data) => {
+                    const dragged = data.otherNode;
+                    if (dragged && dragged.getLevel() > 1) {
+                        // A child row: inside its own dataset, where its type says (registration
+                        // outliner.dropModes: 'over', 'before', 'after', or false)
+                        if (node.data?.datasetId !== dragged.data.datasetId) return false;
+                        return self._typeOutliner(dragged)?.dropModes?.(dragged.data, node) || false;
+                    }
                     if (node.getLevel() !== 1) return false;
                     if (node.data.isMetadata) return false;
                     if (data.otherNode === node) return false;
@@ -693,6 +710,11 @@ export class OutlinerPanel {
                 },
                 dragDrop: (node, data) => {
                     self._clearDropClasses();
+                    // A child row: its type moves it (registration outliner.drop), then shows its tree again
+                    if (data.otherNode && data.otherNode.getLevel() > 1) {
+                        self._typeOutliner(data.otherNode)?.drop?.(data.otherNode.data, node, data.hitMode);
+                        return;
+                    }
                     // Handle reorder
                     self._onDatasetReorder(data.otherNode, node, data.hitMode);
                 },
@@ -1421,6 +1443,17 @@ export class OutlinerPanel {
      * @param {Object} node — Fancytree node
      * @private
      */
+    /**
+     * The outliner hooks of a row's type (its dataset's registration `outliner`)
+     * @param {Object} node - A Fancytree node
+     * @returns {Object|null}
+     * @private
+     */
+    _typeOutliner(node) {
+        const dataset = node?.data?.datasetId ? projectManager.getDataset(node.data.datasetId) : null;
+        return (dataset && typeRegistry.get(dataset.dataSpec)?.outliner) || null;
+    }
+
     _showNodeContextMenu(x, y, node) {
         const d = node.data;
         if (!d?.datasetId || d.isMetadata) return;
@@ -1475,6 +1508,9 @@ export class OutlinerPanel {
             enabled: !holds,
             action: () => terrain.use(dataset.id),
         });
+
+        // The row's own items, as its type gives them (registration outliner.menu(d, node): a child row's)
+        for (const item of this._typeOutliner(node)?.menu?.(d, node) || []) items.push(item);
 
         // Only show if there are visible items
         const visibleItems = items.filter((i) => i.visible !== false);
@@ -1606,8 +1642,10 @@ export class OutlinerPanel {
     _clearDropClasses() {
         const tree = this.panel?.querySelector('#outliner-tree');
         if (!tree) return;
-        tree.querySelectorAll('.fancytree-drop-before, .fancytree-drop-after, .fancytree-drop-target').forEach((el) => {
-            el.classList.remove('fancytree-drop-before', 'fancytree-drop-after', 'fancytree-drop-target');
+        tree.querySelectorAll(
+            '.fancytree-drop-before, .fancytree-drop-after, .fancytree-drop-target, .fancytree-drop-over'
+        ).forEach((el) => {
+            el.classList.remove('fancytree-drop-before', 'fancytree-drop-after', 'fancytree-drop-target', 'fancytree-drop-over');
         });
     }
 

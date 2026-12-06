@@ -135,8 +135,10 @@ typeRegistry.register({
     outliner: {
         icon: { char: '\u{1F30C}', color: '#ce93d8' },
         tree: (ds) => (ds.metadagMetadata?.hierarchy ? { children: metaDAGChildren(ds), expanded: true } : null),
-        // MetaDAG node clicked — emit selection event (Shift adds, Alt removes, else it replaces)
+        // MetaDAG node clicked — emit selection event (Shift adds, Alt removes, else it replaces); MetaCube's own
+        // nodes are in no view: selected in the Outliner only (where MetaCube > Create puts the next one)
         activate(d, node, event) {
+            if (d.mcNode) return;
             const e = event?.originalEvent;
             eventBus.emit('metadag:node:selected', {
                 datasetId: d.datasetId,
@@ -148,6 +150,7 @@ typeRegistry.register({
         },
         // MetaDAG node hovered — the MetaDAG view highlights it
         hover(d, node, entering) {
+            if (d.mcNode) return;
             eventBus.emit('metadag:node:hover', {
                 datasetId: d.datasetId,
                 nodeKey: d.metadagKey,
@@ -155,6 +158,12 @@ typeRegistry.register({
                 entering,
             });
         },
+        // MetaCube's own nodes move by drag and drop in the biological order, rename and delete by right click
+        // (mc-outline.js, through MetaCube once opened: its project holds them)
+        drag: (d) => !!d.mcNode,
+        dropModes: (d, target) => metaCube?.outlineDropModes(d.metadagKey, target.data) || false,
+        drop: (d, target, mode) => metaCube?.outlineDrop(d.metadagKey, target.data, mode),
+        menu: (d) => (d.mcNode && metaCube ? metaCube.outlineMenu(d.metadagKey) : []),
     },
     controls: () => [
         {
@@ -406,7 +415,10 @@ function keggChildren(dataset) {
     return catNodes;
 }
 
-/** MetaDAG project hierarchy: sample → pathway → reaction (metadagMetadata.hierarchy). */
+/**
+ * MetaDAG project hierarchy: sample → pathway → reaction (metadagMetadata.hierarchy), and MetaCube's own
+ * nodes (MetaCube > Create, `user`: mc-outline.js), which drag and drop in the biological order.
+ */
 function metaDAGChildren(dataset) {
     const hierarchy = dataset.metadagMetadata.hierarchy;
     const TYPE_FLAGS = {
@@ -416,24 +428,32 @@ function metaDAGChildren(dataset) {
     };
     const TYPE_ICONS = {
         sample: { char: '\u{1F9EA}', color: '#a5d6a7' },
+        metagenome: { char: '\u{1F310}', color: '#80deea' },
+        metabolism: { char: '♻', color: '#c5e1a5' },
         pathway: { char: '\u{1F6E4}', color: '#90caf9' },
         reaction: { char: '⚗', color: '#ffcc80' },
+        enzyme: { char: '⚙', color: '#f48fb1' },
+        'enzyme-sub': { char: '⚙', color: '#ce93d8' },
     };
     const ITEM_ICON = { char: '•', color: '#b0bec5' };
 
     const buildNodes = (items, dsId) => {
         return items.map((item) => {
-            const flag = TYPE_FLAGS[item.type] || 'isMetaDAGItem';
+            // MetaCube's own nodes carry no view's flag: no eye, no view to select in
+            const flag = item.user ? 'mcNode' : TYPE_FLAGS[item.type] || 'isMetaDAGItem';
             const hasChildren = item.children && item.children.length > 0;
             const childCount = hasChildren ? ` (${item.children.length})` : '';
             return {
                 title: `${item.name}${childCount}`,
                 key: `${dsId}_md_${item.id}`,
-                expanded: false,
-                folder: hasChildren,
+                expanded: !!item.expanded,
+                folder: hasChildren || (!!item.user && item.type !== 'enzyme-sub'),
                 data: {
                     datasetId: dsId,
                     [flag]: true,
+                    // Rows without an eye of their own (MetaCube's nodes, reactions) carry no buttons: the
+                    // dataset row's trash and eye, which the Outliner gives an unmarked row, act on the whole project
+                    noButtons: flag !== 'isMetaDAGSample' && flag !== 'isMetaDAGPathway',
                     metadagKey: item.id,
                     metadagType: item.type,
                     visible: item.visible !== false,
@@ -705,15 +725,16 @@ export const menuItems = {
         { id: 'mc-import', label: 'Import (MetaDAG) zip...', action: 'mc:file:import' },
         { id: 'mc-export', label: 'Export (MetaDAG) zip...', action: 'mc:file:export' },
     ],
-    // Organism: its window (mc-organism-panel.js). Greyed: Metagenome and Reaction failed at OK, the others never written
+    // Organism: its window (mc-organism-panel.js); the others: a blank node of their kind in the Outliner, inside the
+    // selected one when the biological order allows it (MGS.2.GUI.js _createBlank, mc-outline.js)
     create: [
-        { id: 'mc-metagenome', label: 'Metagenome', action: 'mc:create:metagenome', disabled: true },
+        { id: 'mc-metagenome', label: 'Metagenome', action: 'mc:create:metagenome' },
         { id: 'mc-organism', label: 'Organism', action: 'mc:create:organism' },
-        { id: 'mc-metabolism', label: 'Metabolism', action: 'mc:create:metabolism', disabled: true },
-        { id: 'mc-pathway', label: 'Pathway', action: 'mc:create:pathway', disabled: true },
-        { id: 'mc-reaction', label: 'Reaction', action: 'mc:create:reaction', disabled: true },
-        { id: 'mc-enzyme', label: 'Enzyme', action: 'mc:create:enzyme', disabled: true },
-        { id: 'mc-enzyme-sub', label: 'Custom Enzyme SubType', action: 'mc:create:enzyme-sub', disabled: true },
+        { id: 'mc-metabolism', label: 'Metabolism', action: 'mc:create:metabolism' },
+        { id: 'mc-pathway', label: 'Pathway', action: 'mc:create:pathway' },
+        { id: 'mc-reaction', label: 'Reaction', action: 'mc:create:reaction' },
+        { id: 'mc-enzyme', label: 'Enzyme', action: 'mc:create:enzyme' },
+        { id: 'mc-enzyme-sub', label: 'Custom Enzyme SubType', action: 'mc:create:enzyme-sub' },
     ],
     examples: EXAMPLES.map((ex, i) => ({ id: `mc-example-${i}`, action: 'mc:example:load', ...ex })),
     megaGraph: [

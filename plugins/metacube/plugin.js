@@ -93,6 +93,8 @@ function follow(app, scope) {
 
 /** A MetaCube menu action from PRISM's MetaCube menu */
 export { runMenuAction };
+// MetaCube's own Outliner nodes moved and edited (index.js registration's outliner hooks)
+export { outlineDrop, outlineDropModes, outlineMenu } from './MGS.2.GUI.js';
 
 /**
  * The .mgp of MetaCube's open project, for its row: what a PRISM project file

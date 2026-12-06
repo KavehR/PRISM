@@ -110,6 +110,8 @@ export class MCProject {
         this.folder = true;
         this.expanded = true;
         this.children = [];
+        // MetaCube's own Outliner nodes (MetaCube > Create), apart from the samples: mc-outline.js
+        this.outline = [];
     }
 
     reset() {
@@ -117,6 +119,7 @@ export class MCProject {
         this.folder = true;
         this.expanded = true;
         this.children = [];
+        this.outline = [];
         //console.log("New project");
     }
 

@@ -21,6 +21,7 @@ import { followSamples } from './mc-geo-markers.js';
 import { reportHover } from './mc-raw-hover.js';
 import { mcInteraction } from './mc-interaction.js';
 import { openOrganismPanel } from './mc-organism-panel.js';
+import * as outline from './mc-outline.js';
 import { RenderPanel, RenderPanelManager, makeDockable } from './mc-render-panel.js';
 import { projectManager } from '../../src/project/ProjectManager.js';
 import { Dataset, DataSpec } from '../../src/project/Dataset.js';
@@ -1081,26 +1082,134 @@ export function createFileGUI() {
     };
 }
 
+// ── MetaCube's own Outliner nodes (MetaCube > Create, mc-outline.js) ─────────
+
+// The nodes shown open after a change: the path to the node made or moved
+let _outlineOpen = new Set();
+
+/**
+ * A name asked in MetaCube's dialog, the given one offered and selected
+ * @param {string} title
+ * @param {string} offered
+ * @param {(name: string) => void} done - With the name, on OK or Enter
+ */
+function _askName(title, offered, done) {
+    const input = document.createElement('input');
+    input.type = 'text';
+    input.value = offered;
+    input.style.width = '100%';
+    const label = document.createElement('label');
+    label.textContent = 'Name';
+    label.style.display = 'block';
+    label.style.marginBottom = '6px';
+    const body = document.createElement('div');
+    body.append(label, input);
+    _mcModal(title, body, {
+        OK: (close) => {
+            const name = input.value.trim();
+            if (!name) return input.focus();
+            close();
+            done(name);
+        },
+        Cancel: (close) => close(),
+    });
+    input.focus();
+    input.select();
+}
+
+/** Where the Outliner's selected row puts a new node: inside a MetaCube node or an organism, else at the top */
+function _outlinerTarget() {
+    const d = window.APP?.outlinerPanel?.fancytree?.getActiveNode?.()?.data;
+    return _outlinePlace(d) || { top: true };
+}
+
+/**
+ * A row of the Outliner as a place of the outline (mc-outline.js), or null where nothing goes: a pathway or
+ * reaction read from a sample's data, another dataset's row
+ */
+function _outlinePlace(d) {
+    if (!d || !MC.data._metadagDatasetId || d.datasetId !== MC.data._metadagDatasetId) return null;
+    if (d.mcNode) return { node: d.metadagKey };
+    if (d.metadagType === 'sample') return { sample: d.metadagKey };
+    if (!d.metadagKey) return { top: true }; // the project's own row
+    return null;
+}
+
+/**
+ * The project's row shows the outline again (made when the project has none), the node changed selected in it
+ * and the path to it open
+ * @param {string|null} id - The node made, moved or renamed; null: one removed
+ */
+function _outlineChanged(id) {
+    const project = MC.data.currentProject;
+    _outlineOpen = new Set(id ? outline.pathTo(project, id) : []);
+    const row = MC.data._metadagDatasetId && projectManager.getDataset(MC.data._metadagDatasetId);
+    if (row) row.metadagMetadata = { hierarchy: _metaDAGHierarchy(project) };
+    else _registerMetaDAGDataset(project.title);
+    const panel = window.APP?.outlinerPanel;
+    panel?.refresh();
+    // Selected once a new row's own selection is through (plugin.js selects a row MetaCube adds, in a microtask)
+    if (id) {
+        setTimeout(() => {
+            panel?.fancytree?.getNodeByKey(`${MC.data._metadagDatasetId}_md_${id}`)?.setActive(true, { noEvents: true });
+        });
+    }
+}
+
+/** MetaCube > Create > a blank node of a kind, its name asked: inside the selected node when its kind may stand there */
+function _createBlank(kind) {
+    const project = MC.data.currentProject;
+    const target = _outlinerTarget();
+    _askName(`New ${outline.KINDS[kind].label}`, outline.nextName(project, kind), (name) => {
+        const node = outline.makeNode(kind, name);
+        outline.addNode(project, node, target);
+        _outlineChanged(node.id);
+    });
+}
+
+/**
+ * Where an Outliner row of a MetaCube node may drop on another row (registration outliner.dropModes)
+ * @returns {string[]|false}
+ */
+export function outlineDropModes(id, targetData) {
+    const place = _outlinePlace(targetData);
+    const modes = place ? outline.dropModes(MC.data.currentProject, id, place) : [];
+    return modes.length ? modes : false;
+}
+
+/** A MetaCube node dropped on a row (registration outliner.drop) */
+export function outlineDrop(id, targetData, mode) {
+    const place = _outlinePlace(targetData);
+    if (place && outline.moveNode(MC.data.currentProject, id, place, mode)) _outlineChanged(id);
+}
+
+/** A MetaCube node's right-click items: rename it, delete it with what it holds (registration outliner.menu) */
+export function outlineMenu(id) {
+    const project = MC.data.currentProject;
+    const at = outline.locate(project, id);
+    if (!at) return [];
+    return [
+        {
+            label: 'Rename…',
+            action: () =>
+                _askName(`Rename ${outline.KINDS[at.node.type]?.label || 'node'}`, at.node.name, (name) => {
+                    if (outline.renameNode(project, id, name)) _outlineChanged(id);
+                }),
+        },
+        {
+            label: 'Delete',
+            icon: '×',
+            action: () => {
+                if (outline.removeNode(project, id)) _outlineChanged(null);
+            },
+        },
+    ];
+}
+
 // Create menu action handlers (menu UI created in createMenuBar)
 const _createActions = {
-    metagenome: () => {
-        const _nameIn = document.createElement('input');
-        _nameIn.type = 'text'; _nameIn.required = true;
-        const _form = document.createElement('form');
-        const _lbl = document.createElement('label');
-        _lbl.textContent = 'Name: ';
-        _form.append(_lbl, _nameIn);
-
-        _mcModal('New Metagenome', _form, {
-            OK: (close) => {
-                const name = _nameIn.value.trim();
-                if (!name) { alert('Please enter a name'); return; }
-                new Metagenome(name);
-                close();
-            },
-            Cancel: (close) => close()
-        });
-    },
+    // Blank nodes in the Outliner, nested in the biological order (mc-outline.js); an organism: its window
+    metagenome: () => _createBlank('metagenome'),
     organism: () => {
         // A project without reactions: its MetaDAG window waits for an organism bringing some
         if (!projectHasReactions()) {
@@ -1109,30 +1218,11 @@ const _createActions = {
         }
         openOrganismPanel(window.APP, { add: addOrganism });
     },
-    metabolism: () => { /* … */ },
-    pathway: () => { /* … */ },
-    reaction: () => {
-        const _idIn = document.createElement('input');
-        _idIn.type = 'text'; _idIn.required = true;
-        const _form2 = document.createElement('form');
-        const _lbl2 = document.createElement('label');
-        _lbl2.textContent = 'reaction ID: ';
-        _form2.append(_lbl2, _idIn);
-
-        _mcModal('New Reaction', _form2, {
-            OK: (close) => {
-                const id = _idIn.value.trim();
-                if (!id) { alert('Please enter a name'); return; }
-                const re = new bioModels.Reaction(id);
-                MC.data.currentProject.addReaction(re);
-                updateRender.createReactionsGeometry(re);
-                close();
-            },
-            Cancel: (close) => close()
-        });
-    },
-    enzyme: () => { /* … */ },
-    enzymeSubType: () => { /* … */ }
+    metabolism: () => _createBlank('metabolism'),
+    pathway: () => _createBlank('pathway'),
+    reaction: () => _createBlank('reaction'),
+    enzyme: () => _createBlank('enzyme'),
+    enzymeSubType: () => _createBlank('enzyme-sub'),
 };
 let guard = false;
 // 6) when A changes
@@ -1565,7 +1655,9 @@ function _buildMetaDAGSubtree(children) {
 
 /**
  * MetaCube's project as the Outliner's tree: each sample, then its own children (a MetaDAG
- * import's pathways → reactions), else its pathways and their reactions from its rows
+ * import's pathways → reactions), else its pathways and their reactions from its rows; MetaCube's
+ * own nodes (MetaCube > Create, mc-outline.js) first under the organism they stand under, the
+ * others after the samples
  */
 function _metaDAGHierarchy(project) {
     const hierarchy = [];
@@ -1583,7 +1675,14 @@ function _metaDAGHierarchy(project) {
             });
         }
     }
-    return hierarchy;
+    if (!project) return hierarchy;
+    const { under, top } = outline.outlineItems(project, new Set(hierarchy.map((s) => s.id)), _outlineOpen);
+    for (const sample of hierarchy) {
+        const own = under.get(sample.id);
+        if (own) sample.children = [...own, ...sample.children];
+        if (_outlineOpen.has(sample.id)) sample.expanded = true;
+    }
+    return [...hierarchy, ...top];
 }
 
 /**
@@ -4332,7 +4431,11 @@ const MENU_ACTIONS = {
     'mc:file:export':   () => fileGUIParameters.exportCompressed(),
     'mc:create:metagenome': () => _createActions.metagenome(),
     'mc:create:organism':   () => _createActions.organism(),
+    'mc:create:metabolism': () => _createActions.metabolism(),
+    'mc:create:pathway':    () => _createActions.pathway(),
     'mc:create:reaction':   () => _createActions.reaction(),
+    'mc:create:enzyme':     () => _createActions.enzyme(),
+    'mc:create:enzyme-sub': () => _createActions.enzymeSubType(),
     'mc:window:outliner':    () => window.APP?.outlinerPanel?.toggle(),
     'mc:window:controls':    () => window.APP?.controlPanel?.toggle(),
     'mc:window:rawdata':     () => window.APP?.rawDataPanel?.toggle(),
