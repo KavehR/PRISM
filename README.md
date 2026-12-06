@@ -95,11 +95,19 @@ Data Info names its source and references.
 PRISM opens at [prism.ciesm.org/app](https://prism.ciesm.org/app/) with the coastlines and the GEBCO terrain. Every
 example in the Examples menu streams its data from the same server. No account, nothing to install.
 
+### On your computer, in one command
+
+- **With Node.js** 18 or later: `npx ciesm-prism` serves PRISM at http://localhost:8080/ (`--open` opens it in the
+  browser, `--port` sets another port). Installed once with `npm install -g ciesm-prism`, the command is
+  `ciesm-prism`; `ciesm-prism copy <folder>` copies PRISM into a folder for any web server.
+- **With Docker:** `docker run -p 8080:80 ghcr.io/kavehr/prism` runs PRISM in Apache with PHP, at
+  http://localhost:8080/.
+
 ### Your own copy, in three steps
 
 1. **Get the code:** `git clone https://github.com/KavehR/PRISM.git`, or Code › Download ZIP on this page.
 2. **Serve the folder** with any web server: Apache, nginx, IIS or another. To try it on your own computer, run
-   `npx http-server -p 8080` or `python -m http.server 8080` in the folder.
+   `node bin/prism.mjs` in the folder (Node.js 18 or later).
 3. **Open `prism-app.html`** through that server (for example http://localhost:8080/prism-app.html). There is no
    build step and no package to install: every library the pages load ships in `libs/`.
 
@@ -116,6 +124,7 @@ example in the Examples menu streams its data from the same server. No account, 
   `data/servers.json`.
 - `api/publish-spinoff.php` publishes the spin-off pages made in the app.
 - Both need PHP. Everything else works on a plain static server.
+- The Docker image closes `api/publish-spinoff.php`: it would let anyone reaching the container write pages.
 
 ### Requirements
 
@@ -183,7 +192,7 @@ PRISM is developed by Kaveh Rassoulzadegan for the Mediterranean Science Commiss
 memory of his father, Professor of Microbiology Fereidoun Rassoulzadegan (1944–2026).
 
 <img src="docs/images/claude.svg" width="16" height="16" alt="Claude logo"> Written with Claude Code, Anthropic’s
-coding agent, co-author of 1,328 of its commits.
+coding agent, co-author of 1,337 of its commits.
 
 <img src="docs/images/openai.svg" width="16" height="16" alt="OpenAI logo"> OpenAI’s Codex and GPT models contributed
 to some of the foundations and planning of the early versions.
