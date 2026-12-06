@@ -18,6 +18,7 @@ Do not introduce a fourth source (session journals, running logs, narrative prom
 
 ## Writing in the repository
 The repository is meant to be public. Commit messages, code comments and this file say what changed and why, in technical terms. They never quote the project's author nor attribute decisions to him with a date: his words and decisions are kept outside git.
+Commits written by Claude Code name Claude as their author (`Claude <noreply@anthropic.com>`, the github.com/claude account) and the project's author as co-author (a `Co-authored-by:` trailer with his GitHub address); he stays the committer.
 
 ## Session Splitting
 When a task is too large for one session, split it and prepare a self-contained restart prompt for the next session. Include: (1) what was done (cite commits), (2) what remains, (3) which files/lines to touch, (4) any gotchas discovered. Start the next session with `/effort max` and paste the prompt.
