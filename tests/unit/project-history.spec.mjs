@@ -7,7 +7,7 @@
  * cannot be saved kept as a stub the history stops at.
  */
 import { test, expect } from '@playwright/test';
-import { createHistory, HISTORY_FORMAT, MERGE_MS } from '../../src/history/ProjectHistory.js';
+import { createHistory, findRow, HISTORY_FORMAT, MERGE_MS, rowOf } from '../../src/history/ProjectHistory.js';
 
 /** A history over one value, with a clock the test moves */
 function setup(options = {}) {
@@ -227,4 +227,23 @@ test('a value shown through a step kind (a tutorial slider on its way) records n
     expect(world.applied).toEqual(['after:0.5']);
     expect(history.state()).toMatchObject({ index: 0, canUndo: true });
     expect(history.state().steps.length).toBe(1);
+});
+
+test('a row is found again in another session: by its name in its Outliner group when two rows share the name', () => {
+    const ds = (id, name, group) => ({ id, name, dataSource: {}, dataMetadata: group ? { group } : {} });
+    // Recorded: the potential tsunamis' "Depth colours", a session's id
+    const recorded = rowOf(ds('old-2', 'Depth colours', 'Potential tsunamis'));
+    expect(recorded).toEqual({ id: 'old-2', name: 'Depth colours', group: 'Potential tsunamis' });
+    expect(rowOf(ds('x', 'Coastlines'))).toEqual({ id: 'x', name: 'Coastlines' });
+    // Played: the same rows, new ids
+    const rows = [
+        ds('new-1', 'Depth colours', 'Recorded tsunamis'),
+        ds('new-2', 'Depth colours', 'Potential tsunamis'),
+    ];
+    const pm = { getDataset: (id) => rows.find((d) => d.id === id), getAllDatasets: () => rows };
+    expect(findRow(pm, recorded)?.id).toBe('new-2');
+    // Its own id first; a row without a group (a step saved before): the name alone
+    expect(findRow(pm, { ...recorded, id: 'new-1' })?.id).toBe('new-1');
+    expect(findRow(pm, { id: 'old', name: 'Depth colours' })?.id).toBe('new-1');
+    expect(findRow(pm, { id: 'old', name: 'Gone' })).toBeNull();
 });

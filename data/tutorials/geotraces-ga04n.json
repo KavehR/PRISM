@@ -1,0 +1,69 @@
+{
+  "format": "prism-tutorial/v1",
+  "title": "GEOTRACES GA04N: what the stations measured",
+  "start": { "example": "geotraces-ga04n" },
+  "intro": "The GEOTRACES GA04N section of 2013: 68 stations from Lisbon to the Black Sea and back, each a water column of bottle samples. Where to choose what the columns show and how.",
+  "end": "Parameter, Interpolation and Size on screen are shared by every station. The timeline replays the cruise, station by station.",
+  "steps": [
+    {
+      "id": "s1",
+      "kind": "control",
+      "control": "geotraces_parameter",
+      "label": "Parameter: Temperature (°C) → Oxygen (sensor) (µmol/kg) (Station 05 · 64PE373)",
+      "rows": [{ "id": "01a24c72-9e28-7b00-8d19-bed6dfa3466d", "name": "Station 05 · 64PE373", "group": "GEOTRACES" }],
+      "before": "CTDTMP",
+      "after": "CTDOXY",
+      "view": {
+        "camera": { "position": [0, 0.9, 1.3], "target": [0, -0.05, 0.02], "up": [0, 1, 0] },
+        "viewport": { "lonMin": -15.75, "lonMax": 42.25, "latMin": 29.75, "latMax": 46.75 },
+        "currentView": "persp",
+        "currentProjection": "planar",
+        "isOrthographic": false,
+        "elevationExaggerationSurface": 40,
+        "elevationExaggerationDepth": 40,
+        "clipping": { "west": -180, "east": 180, "south": -90, "north": 90 }
+      },
+      "caption": "Set the stations' Parameter to Oxygen: the deep Black Sea has none"
+    },
+    {
+      "id": "s2",
+      "kind": "control",
+      "control": "geotraces_render_mode",
+      "label": "Interpolation: Linear → Nearest (Station 05 · 64PE373)",
+      "rows": [{ "id": "01a24c72-9e28-7b00-8d19-bed6dfa3466d", "name": "Station 05 · 64PE373", "group": "GEOTRACES" }],
+      "before": "linear",
+      "after": "nearest",
+      "view": {
+        "camera": { "position": [0, 0.9, 1.3], "target": [0, -0.05, 0.02], "up": [0, 1, 0] },
+        "viewport": { "lonMin": -15.75, "lonMax": 42.25, "latMin": 29.75, "latMax": 46.75 },
+        "currentView": "persp",
+        "currentProjection": "planar",
+        "isOrthographic": false,
+        "elevationExaggerationSurface": 40,
+        "elevationExaggerationDepth": 40,
+        "clipping": { "west": -180, "east": 180, "south": -90, "north": 90 }
+      },
+      "caption": "Set Interpolation to Nearest: each bottle keeps its own value"
+    },
+    {
+      "id": "s3",
+      "kind": "control",
+      "control": "geotraces_screen_size",
+      "label": "Size on screen: 10 px → 26 px (Station 05 · 64PE373)",
+      "rows": [{ "id": "01a24c72-9e28-7b00-8d19-bed6dfa3466d", "name": "Station 05 · 64PE373", "group": "GEOTRACES" }],
+      "before": 10,
+      "after": 26,
+      "view": {
+        "camera": { "position": [0, 0.9, 1.3], "target": [0, -0.05, 0.02], "up": [0, 1, 0] },
+        "viewport": { "lonMin": -15.75, "lonMax": 42.25, "latMin": 29.75, "latMax": 46.75 },
+        "currentView": "persp",
+        "currentProjection": "planar",
+        "isOrthographic": false,
+        "elevationExaggerationSurface": 40,
+        "elevationExaggerationDepth": 40,
+        "clipping": { "west": -180, "east": 180, "south": -90, "north": 90 }
+      },
+      "caption": "Set the stations' Size on screen to 26 px"
+    }
+  ]
+}

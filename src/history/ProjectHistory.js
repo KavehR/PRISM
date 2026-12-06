@@ -327,24 +327,28 @@ export const projectHistory = createHistory();
 
 /**
  * A row as a step names it: its id, with what the examples' recipes find it
- * by (its bundle key, its name: RecipeRunner stepDataset).
+ * by (its bundle key, its name: RecipeRunner stepDataset) and its Outliner
+ * group (two rows of one name in two groups: a tutorial's start opened again).
  * @param {Object} dataset
- * @returns {{id: string, name: string, bundle?: string}}
+ * @returns {{id: string, name: string, bundle?: string, group?: string}}
  */
 export function rowOf(dataset) {
     const bundle = bundleKeyOf(dataset);
-    return { id: dataset.id, name: dataset.name, ...(bundle && { bundle }) };
+    const group = dataset.dataMetadata?.group;
+    return { id: dataset.id, name: dataset.name, ...(bundle && { bundle }), ...(group && { group }) };
 }
 
 /**
- * The row a step names, as the recipes find it: by id, else its bundle key, else its name.
+ * The row a step names, as the recipes find it: by id, else its bundle key, else its name in its group, else its name.
  * @returns {Object|null} The dataset
  */
 export function findRow(projectManager, row) {
+    const all = () => projectManager.getAllDatasets();
     return (
         projectManager.getDataset(row.id) ??
         (row.bundle ? bundledDataset(projectManager, row.bundle) : null) ??
-        projectManager.getAllDatasets().find((d) => d.name === row.name) ??
+        (row.group ? all().find((d) => d.name === row.name && d.dataMetadata?.group === row.group) : null) ??
+        all().find((d) => d.name === row.name) ??
         null
     );
 }

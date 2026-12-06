@@ -145,6 +145,8 @@ function createPlayer(app, tutorial, { history, speed: startSpeed, onClose }) {
     let current = null;
     /** A control of the bar is being carried out (next, previous): the others wait */
     let busy = false;
+    /** A slider glides to its step's value */
+    let gliding = false;
     /** Timers and animations on the tutorial's clock */
     const pending = new Set();
     /** Waiting for play */
@@ -577,15 +579,15 @@ function createPlayer(app, tutorial, { history, speed: startSpeed, onClose }) {
         if (!datasets.length || selected(datasets)) return;
         const node = await outlinerNode(datasets);
         checkpoint(id);
-        const title = node?.span?.querySelector('.fancytree-title') ?? node?.span ?? null;
-        if (title) await pointAt(() => title, id);
+        const title = () => node?.span?.querySelector('.fancytree-title') ?? node?.span ?? null;
+        if (title()) await pointAt(title, id);
         await click(id, () => select(datasets, node));
     }
 
-    /** A button of a row in the Outliner (its eye, its bin) */
+    /** A button of a row in the Outliner (its eye, its bin), found again each frame: its row is drawn again on a click */
     async function outlinerButton(datasets, selector) {
-        const span = (await outlinerNode(datasets))?.span;
-        return span?.querySelector(selector) ?? span?.querySelector('.fancytree-title') ?? null;
+        const node = await outlinerNode(datasets);
+        return () => node?.span?.querySelector(selector) ?? node?.span?.querySelector('.fancytree-title') ?? null;
     }
 
     /** A global control's widget (View, Projection, Geographic Clipping…) and its folder */
@@ -620,20 +622,19 @@ function createPlayer(app, tutorial, { history, speed: startSpeed, onClose }) {
             return;
         }
         el.closest('.prism-control-row')?.scrollIntoView?.({ block: 'nearest' });
+        // The widget as the panel shows it now (a change may build the selection's controls again)
+        const shown = () => (widget()?.element?.isConnected ? widget().element : el);
         const range = el.type === 'range' && Number.isFinite(step.before) && Number.isFinite(step.after);
         if (!range) {
-            await pointAt(() => el, id);
+            await pointAt(shown, id);
             await click(id, () => doStep(step));
             return;
         }
         // A slider: the pointer on its thumb, dragged to the value, the scene following
-        await pointAt(
-            () => el,
-            id,
-            () => thumbAt(el, step.before)
-        );
+        await pointAt(shown, id, () => thumbAt(el, step.before));
         ui.ripple();
         let frames = 0;
+        gliding = true;
         await animate(
             TIMING.slide,
             (t) => {
@@ -646,7 +647,7 @@ function createPlayer(app, tutorial, { history, speed: startSpeed, onClose }) {
                 }
             },
             id
-        );
+        ).finally(() => (gliding = false));
         await doStep(step);
         checkpoint(id);
         await wait(TIMING.settle, id);
@@ -662,22 +663,23 @@ function createPlayer(app, tutorial, { history, speed: startSpeed, onClose }) {
         await clickLeg(step, () => place, id);
     }
 
-    /** The pointer to a place, a click there: the step's action */
+    /** The pointer to a place (an element, or what finds it each frame), a click there: the step's action */
     async function clickLeg(step, target, id) {
-        const el = await target();
+        const got = await target();
         checkpoint(id);
-        if (el) await pointAt(() => el, id);
+        const find = typeof got === 'function' ? got : () => got;
+        if (find()) await pointAt(find, id);
         await click(id, () => doStep(step));
     }
 
     /**
      * The pointer glides to a place (its element's middle, or `at()`), the halo round the element
-     * @param {Function} element - () => the element (read each frame: the page may lay it out again)
+     * @param {Function} element - () => the element (read each frame: the page may lay it out again, or draw it anew)
      */
     async function pointAt(element, id, at = null) {
         const el = element();
         if (!el) return;
-        ui.halo(el);
+        ui.halo(element);
         const from = ui.at();
         await animate(
             TIMING.glide,
@@ -720,9 +722,12 @@ function createPlayer(app, tutorial, { history, speed: startSpeed, onClose }) {
         get tutorial() {
             return tutorial;
         },
-        /** Where it stands: its phase, the step shown (-1 its title card, its step count at its end), playing, speed */
+        /**
+         * Where it stands: its phase, the step shown (-1 its title card, its step count at its end), playing, speed,
+         * whether a slider glides
+         */
         get state() {
-            return { phase, pos, steps: n, playing, speed };
+            return { phase, pos, steps: n, playing, speed, gliding };
         },
     };
     return player;
@@ -957,6 +962,8 @@ function createOverlay(title, on) {
     let x = window.innerWidth / 2;
     let y = window.innerHeight / 2;
     let target = null;
+    // The last element the halo's target was (a finder may miss a frame while the page draws it again)
+    let last = null;
     let caption = null;
     let shown = false;
 
@@ -979,9 +986,10 @@ function createOverlay(title, on) {
             shown = visible;
             pointer.classList.toggle('shown', visible);
         },
-        /** The halo round an element (null: none) */
+        /** The halo round an element, or round what a function finds each frame (null: none) */
         halo(el) {
             target = el;
+            last = null;
             if (!el) halo.classList.remove('shown');
         },
         caption(text) {
@@ -1033,7 +1041,10 @@ function createOverlay(title, on) {
          * sight), on the side towards the middle of the screen, else beside the pointer
          */
         follow() {
-            const r = target?.isConnected ? target.getBoundingClientRect() : null;
+            const found = typeof target === 'function' ? target() : target;
+            if (found?.isConnected) last = found;
+            const el = last?.isConnected ? last : null;
+            const r = el ? el.getBoundingClientRect() : null;
             const marked = !!r && (r.width > 0 || r.height > 0);
             halo.classList.toggle('shown', marked);
             if (marked) {
@@ -1054,7 +1065,7 @@ function createOverlay(title, on) {
                 bubble.style.top = '96px';
                 return;
             }
-            const row = target.closest?.('.prism-control-row, .fancytree-node') ?? target;
+            const row = el.closest?.('.prism-control-row, .fancytree-node') ?? el;
             const a = row.getBoundingClientRect();
             const middle = (a.top + a.bottom) / 2;
             const toRight = (a.left + a.right) / 2 < window.innerWidth / 2;

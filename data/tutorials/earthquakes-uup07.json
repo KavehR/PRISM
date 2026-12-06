@@ -1,0 +1,104 @@
+{
+  "format": "prism-tutorial/v1",
+  "title": "UU-P07: the mantle under Italy",
+  "start": { "example": "earthquakes-uup07" },
+  "intro": "The UU-P07 tomography model of the mantle's temperature anomalies, with 38,677 earthquakes. Where to change how a volume is drawn, light it and cut it at a depth.",
+  "end": "Render Mode, Lighting and the clipping depths belong to the selected volume: each volume keeps its own.",
+  "steps": [
+    {
+      "id": "s1",
+      "kind": "control",
+      "control": "render_mode",
+      "label": "Render Mode: MIP → ISO Surface (UU-P07 - Mantle Temperature Anomalies)",
+      "rows": [
+        {
+          "id": "01a24c72-e2a5-7642-b1c9-9ceb8a60a71a",
+          "name": "UU-P07 - Mantle Temperature Anomalies",
+          "bundle": "uup07",
+          "group": "CIESM C1"
+        }
+      ],
+      "before": "mip",
+      "after": "iso",
+      "view": {
+        "camera": {
+          "position": [1.3965131812841383, -0.4425756126202164, 2.0171013890556706],
+          "target": [0.6538389511341121, -0.3767922593888717, 0.9938923627262801],
+          "up": [0, 1, 0]
+        },
+        "viewport": { "lonMin": 6.75, "lonMax": 22.25, "latMin": 29.75, "latMax": 45.25 },
+        "currentView": "persp",
+        "currentProjection": "planar",
+        "isOrthographic": false,
+        "elevationExaggerationSurface": 103,
+        "elevationExaggerationDepth": 7,
+        "clipping": { "west": -180, "east": 180, "south": -90, "north": 90 }
+      },
+      "caption": "Set the volume's Render Mode to ISO Surface"
+    },
+    {
+      "id": "s2",
+      "kind": "control",
+      "control": "lighting",
+      "label": "Lighting: 0.00 → 1.20 (UU-P07 - Mantle Temperature Anomalies)",
+      "rows": [
+        {
+          "id": "01a24c72-e2a5-7642-b1c9-9ceb8a60a71a",
+          "name": "UU-P07 - Mantle Temperature Anomalies",
+          "bundle": "uup07",
+          "group": "CIESM C1"
+        }
+      ],
+      "before": 0,
+      "after": 1.2,
+      "view": {
+        "camera": {
+          "position": [1.3965131812841383, -0.4425756126202164, 2.0171013890556706],
+          "target": [0.6538389511341121, -0.3767922593888717, 0.9938923627262801],
+          "up": [0, 1, 0]
+        },
+        "viewport": { "lonMin": 6.75, "lonMax": 22.25, "latMin": 29.75, "latMax": 45.25 },
+        "currentView": "persp",
+        "currentProjection": "planar",
+        "isOrthographic": false,
+        "elevationExaggerationSurface": 103,
+        "elevationExaggerationDepth": 7,
+        "clipping": { "west": -180, "east": 180, "south": -90, "north": 90 }
+      },
+      "caption": "Set its Lighting to 1.20: the surfaces shaded"
+    },
+    {
+      "id": "s3",
+      "kind": "clip",
+      "field": "topDepth",
+      "userField": null,
+      "bucket": "depth",
+      "rows": [
+        {
+          "id": "01a24c72-e2a5-7642-b1c9-9ceb8a60a71a",
+          "name": "UU-P07 - Mantle Temperature Anomalies",
+          "bundle": "uup07",
+          "group": "CIESM C1"
+        }
+      ],
+      "label": "Clipping Top Depth (km): 5 km → 125 km (UU-P07 - Mantle Temperature Anomalies)",
+      "before": 5,
+      "after": 125,
+      "view": {
+        "camera": {
+          "position": [1.3965131812841383, -0.4425756126202164, 2.0171013890556706],
+          "target": [0.6538389511341121, -0.3767922593888717, 0.9938923627262801],
+          "up": [0, 1, 0]
+        },
+        "viewport": { "lonMin": 6.75, "lonMax": 22.25, "latMin": 29.75, "latMax": 45.25 },
+        "currentView": "persp",
+        "currentProjection": "planar",
+        "isOrthographic": false,
+        "elevationExaggerationSurface": 103,
+        "elevationExaggerationDepth": 7,
+        "clipping": { "west": -180, "east": 180, "south": -90, "north": 90 }
+      },
+      "caption": "Cut its top 125 km away: clipping Top Depth"
+    }
+  ]
+}

@@ -3,8 +3,10 @@
  * replays its steps (data/tutorials/medsea-temperature.json) at ×4, the pointer, the halo, each caption and the bar
  * shown, the page's input held; at its end the project holds what the steps made (MEDSEA Daily hidden, MEDSEA Monthly
  * at 40 % in the thermal ramp, the clipping at 15°E and 40°N), the history its steps (undoable), and the page is the
- * viewer's again. File > Convert to Tutorial then lists those steps and saves the same tutorial.
+ * viewer's again. File > Convert to Tutorial then lists those steps and saves the same tutorial. Every other tutorial
+ * data/tutorials/index.json lists plays to its end, its steps all done (their rows found again by name and group).
  */
+import { readFileSync } from 'node:fs';
 import { readFile } from 'node:fs/promises';
 import { test, expect } from '@playwright/test';
 import { APP_BASE } from '../helpers/app-base.mjs';
@@ -113,3 +115,27 @@ test('?tutorial= plays its steps at ×4 with pointer, halo and captions; convert
 
     expect(filterKnownErrors(errors)).toEqual([]);
 });
+
+const INDEX = JSON.parse(readFileSync(new URL('../../data/tutorials/index.json', import.meta.url), 'utf8'));
+for (const { name } of INDEX.items.filter((e) => e.name && e.name !== 'medsea-temperature')) {
+    test(`the ${name} tutorial plays to its end at ×4, every step done`, async ({ page }) => {
+        test.setTimeout(240000);
+        const tutorial = JSON.parse(
+            await readFile(new URL(`../../data/tutorials/${name}.json`, import.meta.url), 'utf8')
+        );
+        const errors = [];
+        page.on('console', (m) => m.type() === 'error' && errors.push(m.text()));
+        page.on('pageerror', (e) => errors.push(`pageerror: ${e.message}`));
+        await page.goto(`${APP_BASE}/prism-app.html?tutorial=${name}`);
+        await page.waitForFunction(() => window.APP?.tutorial, null, { timeout: 120000 });
+        await page.evaluate(() => window.APP.tutorial.setSpeed(4));
+        await page.waitForFunction(() => window.APP.tutorial?.state.phase === 'ended', null, { timeout: 180000 });
+        const end = await page.evaluate(async () => {
+            const { projectHistory } = await import('./src/history/ProjectHistory.js');
+            const state = projectHistory.state();
+            return { index: state.index, ids: state.steps.map((s) => s.id) };
+        });
+        expect(end).toEqual({ index: tutorial.steps.length - 1, ids: tutorial.steps.map((s) => s.id) });
+        expect(filterKnownErrors(errors)).toEqual([]);
+    });
+}

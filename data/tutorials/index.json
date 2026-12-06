@@ -5,6 +5,21 @@
       "id": "tutorials-medsea-temperature",
       "label": "MEDSEA Temperature: a volume",
       "name": "medsea-temperature"
+    },
+    {
+      "id": "tutorials-geotraces-ga04n",
+      "label": "GEOTRACES GA04N: stations along a section",
+      "name": "geotraces-ga04n"
+    },
+    {
+      "id": "tutorials-tsunami-world",
+      "label": "World Tsunami Risk: layers and the globe",
+      "name": "tsunami-world"
+    },
+    {
+      "id": "tutorials-earthquakes-uup07",
+      "label": "UU-P07: the mantle under Italy",
+      "name": "earthquakes-uup07"
     }
   ]
 }

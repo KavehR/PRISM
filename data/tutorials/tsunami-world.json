@@ -1,0 +1,106 @@
+{
+  "format": "prism-tutorial/v1",
+  "title": "World Tsunami Risk: its layers, then the globe",
+  "start": { "example": "tsunami-world" },
+  "intro": "The tsunami flood risk of the world's coasts, from 51 recorded and 53 potential earthquakes. Where to hide a group of layers, fade a layer, widen its outlines and turn the map into a globe.",
+  "end": "A group's eye shows or hides all its rows. Projection turns the map into a globe and back at any time.",
+  "steps": [
+    {
+      "id": "s1",
+      "kind": "eye",
+      "label": "Hide Recorded tsunamis (5 rows)",
+      "rows": [
+        { "id": "tsunami-risk", "name": "Depth colours", "group": "Recorded tsunamis" },
+        { "id": "tsunami-outlines", "name": "Outlines", "group": "Recorded tsunamis" },
+        { "id": "tsunami-faults-other", "name": "Faults (normal, strike-slip)", "group": "Recorded tsunamis" },
+        { "id": "tsunami-faults-thrust", "name": "Faults (thrust)", "group": "Recorded tsunamis" },
+        { "id": "tsunami-waves", "name": "Recorded tsunami waves", "group": "Recorded tsunamis" }
+      ],
+      "before": {
+        "tsunami-risk": true,
+        "tsunami-outlines": true,
+        "tsunami-faults-other": true,
+        "tsunami-faults-thrust": true,
+        "tsunami-waves": true
+      },
+      "after": {
+        "tsunami-risk": false,
+        "tsunami-outlines": false,
+        "tsunami-faults-other": false,
+        "tsunami-faults-thrust": false,
+        "tsunami-waves": false
+      },
+      "view": {
+        "camera": { "position": [0, 1.05, 1.2], "target": [0, -0.04, 0.05], "up": [0, 1, 0] },
+        "viewport": { "lonMin": 122.25, "lonMax": 150.25, "latMin": 25.75, "latMax": 45.75 },
+        "currentView": "persp",
+        "currentProjection": "planar",
+        "isOrthographic": false,
+        "elevationExaggerationSurface": 40,
+        "elevationExaggerationDepth": 40,
+        "clipping": { "west": 122, "east": 150.5, "south": 25.5, "north": 46 }
+      },
+      "caption": "Hide the recorded tsunamis: the potential ones stay"
+    },
+    {
+      "id": "s2",
+      "kind": "control",
+      "control": "opacity",
+      "label": "Opacity: 100% → 60% (Depth colours)",
+      "rows": [{ "id": "tsunami-potential-risk", "name": "Depth colours", "group": "Potential tsunamis" }],
+      "before": 1,
+      "after": 0.6,
+      "view": {
+        "camera": { "position": [0, 1.05, 1.2], "target": [0, -0.04, 0.05], "up": [0, 1, 0] },
+        "viewport": { "lonMin": 122.25, "lonMax": 150.25, "latMin": 25.75, "latMax": 45.75 },
+        "currentView": "persp",
+        "currentProjection": "planar",
+        "isOrthographic": false,
+        "elevationExaggerationSurface": 40,
+        "elevationExaggerationDepth": 40,
+        "clipping": { "west": 122, "east": 150.5, "south": 25.5, "north": 46 }
+      },
+      "caption": "Set the potential flood colours' Opacity to 60 %"
+    },
+    {
+      "id": "s3",
+      "kind": "control",
+      "control": "lineWidth",
+      "label": "Line Width: 2.0 px → 4.0 px (Outlines)",
+      "rows": [{ "id": "tsunami-potential-outlines", "name": "Outlines", "group": "Potential tsunamis" }],
+      "before": 2,
+      "after": 4,
+      "view": {
+        "camera": { "position": [0, 1.05, 1.2], "target": [0, -0.04, 0.05], "up": [0, 1, 0] },
+        "viewport": { "lonMin": 122.25, "lonMax": 150.25, "latMin": 25.75, "latMax": 45.75 },
+        "currentView": "persp",
+        "currentProjection": "planar",
+        "isOrthographic": false,
+        "elevationExaggerationSurface": 40,
+        "elevationExaggerationDepth": 40,
+        "clipping": { "west": 122, "east": 150.5, "south": 25.5, "north": 46 }
+      },
+      "caption": "Set the potential flood outlines' Line Width to 4 px"
+    },
+    {
+      "id": "s4",
+      "kind": "panel",
+      "control": "Projection",
+      "label": "Projection: Planar → Spherical",
+      "before": "Planar",
+      "after": "Spherical",
+      "view": {
+        "camera": { "position": [0, 1.05, 1.2], "target": [0, -0.04, 0.05], "up": [0, 1, 0] },
+        "viewport": { "lonMin": 122.25, "lonMax": 150.25, "latMin": 25.75, "latMax": 45.75 },
+        "currentView": "persp",
+        "currentProjection": "spherical",
+        "isOrthographic": false,
+        "elevationExaggerationSurface": 40,
+        "elevationExaggerationDepth": 40,
+        "clipping": { "west": -180, "east": 180, "south": -90, "north": 90 },
+        "globe": { "lon": 136.25, "lat": 35.75, "width": 360, "height": 180, "heading": 0 }
+      },
+      "caption": "Set Projection to Spherical"
+    }
+  ]
+}
