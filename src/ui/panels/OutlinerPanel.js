@@ -56,6 +56,8 @@ export class OutlinerPanel {
         this.terrain = null;
         /** Whether the page answers a stream's query items and double-click (its Remote Data panel); set by the host */
         this.remoteQueries = false;
+        /** The "On select go to" box (offerGoTo), null until the host offers it */
+        this.goToBox = null;
 
         this._createPanel();
         this._injectStyles();
@@ -131,17 +133,19 @@ export class OutlinerPanel {
         // Close button handler
         header.querySelector('.outliner-close-btn').addEventListener('click', () => this.hide());
 
-        // Toolbar with search
+        // Toolbar with search (and "On select go to" on a line of its own, where the host offers it)
         const toolbar = document.createElement('div');
         toolbar.className = 'outliner-toolbar';
         toolbar.style.cssText = `
             display: flex;
+            flex-wrap: wrap;
             align-items: center;
             padding: 8px;
             background: rgba(25, 25, 40, 0.5);
             border-bottom: 1px solid #333355;
             gap: 6px;
         `;
+        this.toolbar = toolbar;
 
         // Search input
         this.searchInput = document.createElement('input');
@@ -149,6 +153,7 @@ export class OutlinerPanel {
         this.searchInput.placeholder = 'Search datasets...';
         this.searchInput.style.cssText = `
             flex: 1;
+            min-width: 0;
             padding: 6px 10px;
             background: rgba(15, 15, 25, 0.8);
             border: 1px solid #333355;
@@ -222,6 +227,43 @@ export class OutlinerPanel {
         this.panel.appendChild(this.footer);
 
         this.container.appendChild(this.panel);
+    }
+
+    /**
+     * "On select go to" under the search, unticked: offered by a host whose camera flies back to the view a row was
+     * left with (the Data Centre orbit, DataCentre.js, which reads goToOnSelect at each selection). Unticked, selecting
+     * a row never moves the camera; every new project unticks it again.
+     */
+    offerGoTo() {
+        if (this.goToBox) return;
+        const label = document.createElement('label');
+        label.className = 'outliner-go-to';
+        label.title =
+            'When ticked, selecting a row flies the camera back to the view it was left with (Orbit Mode Data Centre)';
+        label.style.cssText = `
+            flex: 0 0 100%;
+            display: flex;
+            align-items: center;
+            gap: 6px;
+            color: #9a9ab0;
+            font-size: 11px;
+            cursor: pointer;
+            user-select: none;
+        `;
+        this.goToBox = document.createElement('input');
+        this.goToBox.type = 'checkbox';
+        this.goToBox.style.cssText = 'accent-color: #4fc3f7; cursor: pointer; margin: 0;';
+        label.append(this.goToBox, 'On select go to');
+        this.toolbar.appendChild(label);
+    }
+
+    /** Whether selecting a row flies back to the view it was left with ("On select go to" ticked) */
+    get goToOnSelect() {
+        return this.goToBox?.checked === true;
+    }
+
+    set goToOnSelect(on) {
+        if (this.goToBox) this.goToBox.checked = !!on;
     }
 
     /**
@@ -1299,8 +1341,13 @@ export class OutlinerPanel {
         // Store unsubscribe handles for cleanup in dispose()
         this._unsubs = [];
 
-        // Project events
-        this._unsubs.push(eventBus.on(ProjectEvents.NEW_PROJECT, () => this._refreshTree()));
+        // Project events; every new project (File > New, each example or project opened) unticks "On select go to"
+        this._unsubs.push(
+            eventBus.on(ProjectEvents.NEW_PROJECT, () => {
+                this.goToOnSelect = false;
+                this._refreshTree();
+            })
+        );
         this._unsubs.push(eventBus.on(ProjectEvents.PROJECT_LOADED, () => this._refreshTree()));
         this._unsubs.push(eventBus.on(ProjectEvents.DATASET_ADDED, () => this._refreshTree()));
         this._unsubs.push(eventBus.on(ProjectEvents.DATASET_REMOVED, () => this._refreshTree()));

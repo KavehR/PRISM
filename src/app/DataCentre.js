@@ -18,9 +18,11 @@
  * The views kept per Outliner row (this mode only, for the session): leaving a row (a dataset or a group) keeps its
  * whole view in the projection shown (the camera from the pivot, its gaze and horizon, its lens: field of view,
  * orthographic zoom; the plane's centre and width, or the globe's turn: its centre and heading); selecting it again
- * flies back there over 2 s; a row never left in that projection moves nothing. The exception to "the Outliner never
- * moves the camera", which holds in every other mode. A press or the wheel ends a flight where it stands; a camera
- * move of the page's own (Go to layer, a named view, the projection switch) ends a glide or a flight.
+ * flies back there over 2 s while the Outliner's "On select go to" is ticked (unticked at every start and in every new
+ * project: the view stays); a row never left in that projection moves nothing. The exception to "the Outliner never
+ * moves the camera", which holds in every other mode and with the box unticked. A press or the wheel ends a flight
+ * where it stands; a camera move of the page's own (Go to layer, a named view, the projection switch) ends a glide or
+ * a flight.
  *
  * @license MIT
  */
@@ -65,7 +67,8 @@ const overlaps = (b, west, east, south, north) => b.east > west && b.west < east
  * The Data Centre orbit's pivot and the views kept per Outliner row (app.dataCentre: made by the View folder,
  * ControlFolders.js; its Orbit Mode turns it on and off, setOrbitMode; CameraMotion.update ticks it every frame)
  * @param {Object} app - controls, userCamera (else camera), layers, projectManager, viewportManager (its globe),
- *   clippingManager, currentProjection, exaggerationOf, requestRender when the page has them
+ *   clippingManager, currentProjection, exaggerationOf, requestRender, outlinerPanel (goToOnSelect) when the page has
+ *   them
  * @param {{motion?: Object}} [parts] - The page's camera moves (CameraMotion.js): theirs end a glide or a flight
  * @returns {{setActive: Function, tick: Function, barycentre: Function, pivot: THREE.Vector3, active: boolean,
  *   gliding: boolean, flying: boolean}}
@@ -374,9 +377,10 @@ export function createDataCentre(app, { motion = null } = {}) {
     }
 
     /**
-     * Another Outliner row selected (a dataset or a group): this mode keeps the view left on the row before and flies
-     * back to the new row's own, when it has one in the projection shown. A dataset removed (its place taken by
-     * another) keeps nothing and flies nowhere.
+     * Another Outliner row selected (a dataset or a group): this mode keeps the view left on the row before and, while
+     * the Outliner's "On select go to" is ticked, flies back to the new row's own, when it has one in the projection
+     * shown (unticked, the camera stays: the views kept meanwhile are the ones a tick flies to). A dataset removed (its
+     * place taken by another) keeps nothing and flies nowhere.
      */
     function selected(event) {
         const key = rowKey();
@@ -387,6 +391,7 @@ export function createDataCentre(app, { motion = null } = {}) {
         const gone = !!event?.previousDatasetId && !app.projectManager?.getDataset?.(event.previousDatasetId);
         if (gone) return;
         if (left) keep(left);
+        if (app.outlinerPanel?.goToOnSelect !== true) return;
         const view = key ? views.get(key)?.[globeOf() ? 'spherical' : 'planar'] : null;
         if (view) flyTo(view);
     }

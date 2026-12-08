@@ -4,7 +4,8 @@
  * volumes and grids (the start's GEBCO and UU-P07: their heights through their exaggeration; on the globe, both whole:
  * the planet's centre), a left drag keeping it in its place on screen; a right drag over nothing turns the camera's
  * head where it stands, over the map it drags the data; the Outliner's eye glides the pivot 2 s, the camera carried;
- * leaving a row keeps its view and coming back flies there (the plane's centre and width, the globe's turn), a first
+ * leaving a row keeps its view and coming back flies there (the plane's centre and width, the globe's turn) while the
+ * Outliner's "On select go to" is ticked (unticked at the start and in every new project: the camera stays), a first
  * visit moves nothing; in Auto-Center a row moves nothing ("the Outliner never moves the camera").
  */
 /* global bundledId */
@@ -60,6 +61,9 @@ const orbitMode = (page, mode) =>
         select.dispatchEvent(new Event('change', { bubbles: true }));
         return { focus: APP.controls.focusMode, active: APP.dataCentre.active };
     }, mode);
+
+/** The Outliner's "On select go to" box */
+const goToBox = (page) => page.locator('#outliner-panel .outliner-go-to input');
 
 /** The camera at a pose (the user's frame) */
 const pose = (page, position, target) =>
@@ -147,7 +151,7 @@ test('the plane: the pivot at the shown volumes and grids barycenter on the cent
     expect(errors).toEqual([]);
 });
 
-test("the Outliner: its eye glides the pivot 2 s, the camera carried; leaving a row keeps its view, coming back flies there over 2 s, a first visit moves nothing; Auto-Center's rows move nothing", async ({
+test('the Outliner: its eye glides the pivot 2 s, the camera carried; leaving a row keeps its view, coming back flies there over 2 s while "On select go to" is ticked, unticked (the start, a new project) the camera stays; a first visit moves nothing; Auto-Center\'s rows move nothing', async ({
     prismPage: page,
 }) => {
     await startupOver(page);
@@ -193,7 +197,7 @@ test("the Outliner: its eye glides the pivot 2 s, the camera carried; leaving a 
     for (const s of glide.samples) expect(s.offset).toBeCloseTo(glide.from.offset, 9);
     expect(glide.back).toBeCloseTo(glide.from.pivot, 9);
 
-    // Rows: UU-P07 left with view A, GEBCO a first visit (nothing moves), then back to UU-P07 (flies to A)
+    // Rows: UU-P07 left with view A, GEBCO a first visit (nothing moves)
     await pose(page, [0.9, 0.3, 1.6], [0.1, -0.5, 0.2]);
     await page.evaluate(() => APP.viewportManager.setView(14.5, 37.5, 16));
     await page.waitForTimeout(300);
@@ -207,33 +211,56 @@ test("the Outliner: its eye glides the pivot 2 s, the camera carried; leaving a 
     await page.evaluate(() => APP.viewportManager.setView(5, 43, 30));
     await page.waitForTimeout(300);
     const viewB = await read(page);
+
+    // "On select go to" unticked, as every page starts: back to UU-P07 the camera stays (GEBCO's view B kept all the
+    // same)
+    await expect(goToBox(page)).not.toBeChecked();
     await select('uup07');
+    await page.waitForTimeout(1000);
+    const unticked = { ...(await read(page)), flying: await page.evaluate(() => APP.dataCentre.flying) };
+    expect(unticked.flying).toBe(false);
+    expect(unticked.camera).toEqual(viewB.camera);
+    expect(unticked.centre).toEqual(viewB.centre);
+
+    // Ticked (the user's click), UU-P07 at A again: back to GEBCO flies to B, back to UU-P07 to A
+    await goToBox(page).check();
+    await pose(page, [0.9, 0.3, 1.6], [0.1, -0.5, 0.2]);
+    await page.evaluate(() => APP.viewportManager.setView(14.5, 37.5, 16));
+    await page.waitForTimeout(300);
+    await select('gebco');
     await page.waitForTimeout(1000);
     const flying = await page.evaluate(() => APP.dataCentre.flying);
     await page.waitForTimeout(1800);
-    const backA = await read(page);
+    const backB = await read(page);
     expect(flying).toBe(true);
+    expect(apart(backB.camera, viewB.camera)).toBeLessThan(1e-9);
+    expect(apart(backB.target, viewB.target)).toBeLessThan(1e-9);
+    expect(backB.centre.lon).toBeCloseTo(viewB.centre.lon, 6);
+    expect(backB.centre.lat).toBeCloseTo(viewB.centre.lat, 6);
+    expect(backB.width).toBeCloseTo(viewB.width, 6);
+    await select('uup07');
+    await page.waitForTimeout(2800);
+    const backA = await read(page);
     expect(apart(backA.camera, viewA.camera)).toBeLessThan(1e-9);
     expect(apart(backA.target, viewA.target)).toBeLessThan(1e-9);
     expect(backA.centre.lon).toBeCloseTo(viewA.centre.lon, 6);
     expect(backA.centre.lat).toBeCloseTo(viewA.centre.lat, 6);
     expect(backA.width).toBeCloseTo(viewA.width, 6);
+
+    // Auto-Center: a row selected moves nothing, the box ticked or not (the rule outside Data Centre)
+    expect(await orbitMode(page, 'Auto-Center')).toEqual({ focus: 'auto-center', active: false });
     await select('gebco');
     await page.waitForTimeout(2800);
-    const backB = await read(page);
-    expect(apart(backB.camera, viewB.camera)).toBeLessThan(1e-9);
-    expect(backB.centre.lon).toBeCloseTo(viewB.centre.lon, 6);
-    expect(backB.width).toBeCloseTo(viewB.width, 6);
-
-    // Auto-Center: a row selected moves nothing (Kaveh's rule outside Data Centre)
-    expect(await orbitMode(page, 'Auto-Center')).toEqual({ focus: 'auto-center', active: false });
-    await select('uup07');
-    await page.waitForTimeout(2800);
     const still = await read(page);
-    expect(still.camera).toEqual(backB.camera);
-    expect(still.centre).toEqual(backB.centre);
+    expect(still.camera).toEqual(backA.camera);
+    expect(still.centre).toEqual(backA.centre);
     const errors = await page.evaluate(() => window.prismConsole?.lines.filter((l) => l.level === 'error') ?? []);
     expect(errors).toEqual([]);
+
+    // A new project (File > New, an example or a project opened) unticks it again
+    await expect(goToBox(page)).toBeChecked();
+    await page.evaluate(() => APP.projectManager.newProject());
+    await expect(goToBox(page)).not.toBeChecked();
 });
 
 test("the globe: the pivot at the planet's centre (GEBCO and UU-P07 whole), a left drag keeps it on screen; a row's view comes back with the globe's turn", async ({
@@ -266,8 +293,9 @@ test("the globe: the pivot at the planet's centre (GEBCO and UU-P07 whole), a le
     expect(apart(turned.pivotScreen, start.pivotScreen)).toBeLessThan(0.01);
     expect(apart(turned.camera, turned.pivot)).toBeCloseTo(apart(start.camera, start.pivot), 9);
 
-    // Rows: UU-P07 left facing (12°E, 41°N) heading 20, GEBCO elsewhere (a first visit), then back: the globe turns
-    // back
+    // Rows, the Outliner's "On select go to" ticked: UU-P07 left facing (12°E, 41°N) heading 20, GEBCO elsewhere (a
+    // first visit), then back: the globe turns back
+    await goToBox(page).check();
     await page.evaluate(() => {
         APP.viewportManager.globe.setCentre(12, 41, 20);
         APP.syncCamera();

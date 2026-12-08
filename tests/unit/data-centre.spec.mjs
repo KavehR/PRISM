@@ -6,7 +6,8 @@
  * study position at the barycenter of the box around the shown volumes and grids, as it is (the plane's (0, y, 0), the
  * globe's planet centre for whole layers); an Outliner eye click glides it over 2 s with the camera carried ("Glides
  * over 2 s"), anything else re-places it at once ("Re-placed quietly"); leaving an Outliner row keeps its view, coming
- * back flies there over 2 s, a first visit moves nothing ("Its whole view", "The view stays").
+ * back flies there over 2 s, a first visit moves nothing ("Its whole view", "The view stays"); the flight only while
+ * the Outliner's "On select go to" is ticked (unticked by default: the views still kept, the camera stays).
  */
 /* global t, d */
 import { test, expect } from '@playwright/test';
@@ -238,6 +239,8 @@ async function dataCentre(page) {
                 setView: (lon, lat, width) => Object.assign(place, { lon, lat, width }),
             },
             clippingManager: { boxOf: (ds) => ({ ...WORLD, ...(depths[ds.id] ?? {}) }) },
+            // The Outliner's "On select go to", unticked as the page starts
+            outlinerPanel: { goToOnSelect: false },
         };
         app.controls = new PrismOrbitControls(camera, canvas);
         const motion = { moving: false };
@@ -396,7 +399,7 @@ test('an Outliner eye click glides the pivot 2 s, camera and gaze carried; a cam
     expect(r.quiet.gliding).toBe(false);
 });
 
-test('a row left keeps its view, coming back flies there over 2 s (camera from the pivot, its place); a first visit moves nothing; a press stops a flight; nothing in the other modes', async ({
+test('a row left keeps its view, coming back flies there over 2 s while "On select go to" is ticked (camera from the pivot, its place), unticked the camera stays; a first visit moves nothing; a press stops a flight; nothing in the other modes', async ({
     page,
 }) => {
     await dataCentre(page);
@@ -404,6 +407,8 @@ test('a row left keeps its view, coming back flies there over 2 s (camera from t
         const { app, dc, place, pose, select, camera } = d;
         app.controls.focusMode = 'data-centre';
         dc.setActive(true);
+        // The Outliner's "On select go to" ticked
+        app.outlinerPanel.goToOnSelect = true;
         dc.tick(0);
         select('uu');
         // A's view
@@ -440,14 +445,31 @@ test('a row left keeps its view, coming back flies there over 2 s (camera from t
         const stopped = { lon: place.lon, flying: dc.flying };
         dc.tick(7600);
         const after = { lon: place.lon };
+        // Unticked: back to A the camera stays, B's view (where the flight stopped) kept all the same
+        app.outlinerPanel.goToOnSelect = false;
+        const leftB = camera.position.toArray();
+        select('uu');
+        dc.tick(8000);
+        app.controls.update();
+        const unticked = { camera: camera.position.toArray(), lon: place.lon, flying: dc.flying };
+        // Elsewhere on A, ticked again: back to B flies to the view it was left with, unticked
+        pose([0.2, 0.9, 1.9], [0, -0.3, 0]);
+        Object.assign(place, { lon: 20, lat: 35, width: 12 });
+        app.outlinerPanel.goToOnSelect = true;
+        select('dem');
+        const reticked = dc.flying;
+        dc.tick(9000);
+        dc.tick(11000);
+        app.controls.update();
+        const backLeft = { camera: camera.position.toArray(), lon: place.lon, flying: dc.flying };
         // Another mode: rows move nothing
         app.controls.focusMode = 'free';
         dc.setActive(false);
         const cam = camera.position.toArray();
         select('uu');
-        dc.tick(9000);
+        dc.tick(13000);
         const other = { camera: camera.position.toArray(), cam, flying: dc.flying, pivot: app.controls.pivot };
-        return { viewA, atB, viewB, flying, mid, backA, stopped, after, other };
+        return { viewA, atB, viewB, flying, mid, backA, stopped, after, leftB, unticked, reticked, backLeft, other };
     });
     expect(r.atB.camera).toEqual(r.viewA.camera);
     expect(r.atB.place).toEqual(r.viewA.place);
@@ -466,6 +488,13 @@ test('a row left keeps its view, coming back flies there over 2 s (camera from t
     expect(r.stopped.lon).toBeGreaterThan(5);
     expect(r.stopped.lon).toBeLessThan(14.5);
     expect(r.after.lon).toBe(r.stopped.lon);
+    expect(r.unticked.flying).toBe(false);
+    expect(r.unticked.camera).toEqual(r.leftB);
+    expect(r.unticked.lon).toBe(r.after.lon);
+    expect(r.reticked).toBe(true);
+    expect(r.backLeft.flying).toBe(false);
+    for (let i = 0; i < 3; i++) expect(r.backLeft.camera[i]).toBeCloseTo(r.leftB[i], 9);
+    expect(r.backLeft.lon).toBeCloseTo(r.after.lon, 9);
     expect(r.other.camera).toEqual(r.other.cam);
     expect(r.other.flying).toBe(false);
     expect(r.other.pivot).toBeNull();
