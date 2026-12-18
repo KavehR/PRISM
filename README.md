@@ -13,7 +13,7 @@ PRISM brings seafloor relief, ocean models, observations at sea and biological n
 map or globe, in 3-D and 4-D, from the Earth’s mantle to the microbe. It reads the formats and services scientists
 already use, for analyses as well as simulations, and runs in a web browser with no third-party component to install.
 
-PRISM is developed for the Mediterranean Science Commission (CIESM).
+PRISM is developed for the International Commission for the Scientific Exploration of the Mediterranean Sea (CIESM).
 
 **Use it online: [prism.ciesm.org/app](https://prism.ciesm.org/app/)**
 
@@ -57,10 +57,10 @@ One platform for data that usually live apart.
 
 ## Examples
 
-The Mediterranean Science Commission (CIESM) is devoted to the marine sciences of the Mediterranean and Black Seas,
-through six scientific committees. Beyond these two seas, PRISM works with the world’s scientific data standards, for
-general or specialized dataset analysis. Each example opens from PRISM’s Examples menu with its data, view and
-settings.
+The International Commission for the Scientific Exploration of the Mediterranean Sea (CIESM) is devoted to the marine
+sciences of the Mediterranean and Black Seas, through six scientific committees. Beyond these two seas, PRISM works
+with the world’s scientific data standards, for general or specialized dataset analysis. Each example opens from
+PRISM’s Examples menu with its data, view and settings.
 
 - **Marine Geosciences (C1): multi-source bathymetry.** GEBCO 2026, EMODnet DTM 2024 and surveys from Ifremer, SHOM,
   Université de Nantes and Géoazur merged into one seafloor, down to 1 m. The committee also has geo-tectonic layers
@@ -188,8 +188,9 @@ each number names one exact state of the code. The About box and every saved pro
 
 ## Credits
 
-PRISM is developed by Kaveh Rassoulzadegan for the Mediterranean Science Commission (CIESM), and dedicated to the
-memory of his father, Professor of Microbiology Fereidoun Rassoulzadegan (1944–2026).
+PRISM is developed by Kaveh Rassoulzadegan for the International Commission for the Scientific Exploration of the
+Mediterranean Sea (CIESM), and dedicated to the memory of his father, Professor of Microbiology Fereidoun
+Rassoulzadegan (1944–2026).
 
 <img src="docs/images/claude.svg" width="16" height="16" alt="Claude logo"> Written with Claude Code, Anthropic’s
 coding agent.
@@ -197,13 +198,15 @@ coding agent.
 <img src="docs/images/openai.svg" width="16" height="16" alt="OpenAI logo"> OpenAI’s Codex and GPT models contributed
 to some of the foundations and planning of the early versions.
 
-Founded in 1910, the Mediterranean Science Commission coordinates marine research across the Mediterranean and Black
-Seas through six committees: Marine Geosciences; Physics and Climate of the Ocean; Marine Biogeochemistry; Marine
-Microbiology and Biotechnology; Living Resources and Marine Ecosystems; Coastal Systems and Marine Policies.
+Founded in 1910, the International Commission for the Scientific Exploration of the Mediterranean Sea coordinates
+marine research across the Mediterranean and Black Seas through six committees: Marine Geosciences; Physics and Climate
+of the Ocean; Marine Biogeochemistry; Marine Microbiology and Biotechnology; Living Resources and Marine Ecosystems;
+Coastal Systems and Marine Policies.
 [www.ciesm.org](https://www.ciesm.org)
 
 The libraries and fonts PRISM ships keep their own licences ([THIRD-PARTY-NOTICES.md](THIRD-PARTY-NOTICES.md)); the
 datasets it shows keep their providers’ terms.
 
-Copyright ©2006-2026 Mediterranean Science Commission (CIESM Monaco - Paris). Author: Kaveh Rassoulzadegan.<br>
+Copyright ©2006-2026 International Commission for the Scientific Exploration of the Mediterranean Sea
+(CIESM Monaco - Paris). Author: Kaveh Rassoulzadegan.<br>
 Released under the MIT License: see [LICENSE](LICENSE).

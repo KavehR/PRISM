@@ -17,7 +17,8 @@
  * Usage: node tools/tsunami/outlines.mjs --depth <risk.mjs's depth folder> --out data/Tsunami/outlines [--z 9]
  *
  * @license MIT
- * Copyright ©2006-2026 Mediterranean Science Commission (CIESM Monaco - Paris). Author: Kaveh Rassoulzadegan.
+ * Copyright ©2006-2026 International Commission for the Scientific Exploration of the Mediterranean Sea
+ * (CIESM Monaco - Paris). Author: Kaveh Rassoulzadegan.
  * Released under the MIT License.
  */
 import fs from 'node:fs';

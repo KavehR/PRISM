@@ -22,7 +22,7 @@ const SIGNING = [
     'Professor of Microbiology Fereidoun Rassoulzadegan (1944–2026).',
 ];
 const COPYRIGHT = [
-    'Copyright ©2006-2026 Mediterranean Science Commission (CIESM Monaco - Paris). Author: Kaveh Rassoulzadegan.',
+    'Copyright ©2006-2026 International Commission for the Scientific Exploration of the Mediterranean Sea (CIESM Monaco - Paris). Author: Kaveh Rassoulzadegan.',
     'Released under the MIT License.',
 ];
 /** The version the pages read: git's, else MAJOR.MINOR alone */

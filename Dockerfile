@@ -12,7 +12,7 @@ LABEL org.opencontainers.image.title="PRISM" \
       org.opencontainers.image.source="https://github.com/KavehR/PRISM" \
       org.opencontainers.image.url="https://prism.ciesm.org/app/" \
       org.opencontainers.image.licenses="MIT" \
-      org.opencontainers.image.vendor="Mediterranean Science Commission (CIESM Monaco - Paris)" \
+      org.opencontainers.image.vendor="International Commission for the Scientific Exploration of the Mediterranean Sea (CIESM Monaco - Paris)" \
       org.opencontainers.image.authors="Kaveh Rassoulzadegan"
 
 # .htaccess rules on, prism-app.html as the folder's page. api/publish-spinoff.php writes pages into programs/:

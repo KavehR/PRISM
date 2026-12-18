@@ -96,7 +96,9 @@ function main() {
         repository: { type: 'git', url: 'git+https://github.com/KavehR/PRISM.git' },
         license: repo.license || 'MIT',
         // No parentheses: npm reads them as the author's web address, in a string or an object's name alike
-        author: 'Kaveh Rassoulzadegan, Mediterranean Science Commission, CIESM Monaco - Paris',
+        author:
+            'Kaveh Rassoulzadegan, International Commission for the Scientific Exploration of the Mediterranean Sea, ' +
+            'CIESM Monaco - Paris',
         type: 'module',
         bin: { [name]: 'bin/prism.mjs' },
         engines: { node: '>=18' },
