@@ -64,7 +64,7 @@ const END = {
         ...START,
         exag: [40, 40],
     },
-    'tropical-signals-moschella': {
+    'tropical-signals': {
         selected: 'Coastlines',
         project: UNTITLED,
         cells: [347, 56, 98, 98],

@@ -42,8 +42,8 @@
         },
         {
           "id": "examples-c2-tropical-signals",
-          "label": "Tropical Signals Program (Dr. P. Moschella)",
-          "file": "tropical-signals-moschella.prism"
+          "label": "Tropical Signals Program",
+          "file": "tropical-signals.prism"
         }
       ]
     },
